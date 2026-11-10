@@ -1,12 +1,14 @@
 # P06 isolated-environment verification runbook (owner-run)
 
 **Who runs this:** the owner, by hand, in the disposable dev project. **The agent never runs any of it.**
-It exists because five P06 artifacts are written and statically parsed but have never executed anywhere,
+It exists because six P06 artifacts are written and statically parsed but have never executed anywhere,
 and because a parse is structurally unable to answer the questions that decide whether they work. Each
 question is listed in `docs/qa/sql-static-parse-check.md` §5 and in the headers of
 `20270118120700_attachment_reference_capture.sql` (AUDIT-075),
-`20270118120800_attachment_registry_backfill.sql` (AUDIT-076) and
-`20270118120900_group_photo_registration.sql` (AUDIT-077). This procedure turns them into observations.
+`20270118120800_attachment_registry_backfill.sql` (AUDIT-076),
+`20270118120900_group_photo_registration.sql` (AUDIT-077) and
+`20270118121000_remaining_media_class_registration.sql` (AUDIT-078). This procedure turns them into
+observations.
 
 **What it is not:** it is not production evidence, not a Storage test, not a concurrency test, and not a
 substitute for P00-099 (which is about a trigger on the platform-owned `storage.objects` table — probe A
@@ -14,8 +16,8 @@ below uses a table we own, so it cannot answer that question). Nothing here eras
 a byte.
 
 **Approvals.** The owner's narrow P06 exception of 2026-11-09 covers *writing code only*. Applying these
-five migrations to the dev project, and running either backfill there, are owner actions: this runbook is the
-procedure, and choosing to run it is the approval. Production (`wflcfgmqwymgqnuuxwqc`) is not a target of
+six migrations to the dev project, and running any of the three backfills there, are owner actions: this
+runbook is the procedure, and choosing to run it is the approval. Production (`wflcfgmqwymgqnuuxwqc`) is not a target of
 any step, and no step here may be repeated against it without a separate explicit decision.
 
 ---
@@ -26,14 +28,14 @@ any step, and no step here may be repeated against it without a separate explici
 | --- | --- | --- |
 | 1 | Linked project is **MetoChat-Dev** `jvgmwgzewzoruiesfqdn` | §1 |
 | 2 | Stage A already applied: ledger **77**, head `20270118120300` | §1 |
-| 3 | Checkout is on `arena/39eca1a8-metochat` at or after the P06-005 commit and `git status` is clean | `git log --oneline -1` |
-| 4 | The tree holds **83** migration files, six of them unapplied | `ls supabase/migrations/*.sql \| wc -l` |
+| 3 | Checkout is on `arena/39eca1a8-metochat` at or after the P06-006 commit and `git status` is clean | `git log --oneline -1` |
+| 4 | The tree holds **84** migration files, seven of them unapplied | `ls supabase/migrations/*.sql \| wc -l` |
 | 5 | You have 45–60 minutes and can paste output back verbatim | — |
 
 Read `docs/qa/isolated-test-environment-runbook.md` §2 first if you have not: it explains why a naive
-`supabase db push` would install six unapproved migrations, and the five P06 files are order-dependent
-(P06-003's foreign key targets P06-002's table; P06-009 and P06-004 reference both; P06-005 needs all
-four), so a partial application fails on unresolved relations, functions or columns.
+`supabase db push` would install seven unapproved migrations, and the six P06 files are order-dependent
+(P06-003's foreign key targets P06-002's table; P06-009 and P06-004 reference both; P06-005 and P06-006 each
+need all four), so a partial application fails on unresolved relations, functions or columns.
 
 ## 1. Verify the target and the ledger (read-only)
 
@@ -59,9 +61,9 @@ Expected: `applied = 77`, `head = 20270118120300`. **Record the two version stri
 PostgreSQL 17.11, and every conclusion below is only as strong as the version parity you record here. If
 the ledger is not 77/head, run Stage A of the isolated-environment runbook first and come back.
 
-## 2. Apply the five P06 files — and not the journal
+## 2. Apply the six P06 files — and not the journal
 
-`supabase db push` would apply **six** pending files, including
+`supabase db push` would apply **seven** pending files, including
 `20270118120400_storage_deletion_journal.sql`. The journal is Stage B / P00-099 and is a separate
 decision, so hold it out with the same technique Stage A uses:
 
@@ -69,37 +71,40 @@ decision, so hold it out with the same technique Stage A uses:
 HOLD=$(mktemp -d)
 mv supabase/migrations/20270118120400_storage_deletion_journal.sql "$HOLD/"
 
-supabase db push --dry-run     # must list exactly five: 120500, 120600, 120700, 120800, 120900
-supabase db push               # applies exactly those five and records them in the ledger
+supabase db push --dry-run     # must list exactly six: 120500, 120600, 120700, 120800, 120900, 121000
+supabase db push               # applies exactly those six and records them in the ledger
 
 mv "$HOLD"/20270118120400_storage_deletion_journal.sql supabase/migrations/
 rm -rf "$HOLD"
 git status --porcelain supabase/migrations/    # must print nothing
 ```
 
-**If `--dry-run` lists anything other than those five, stop and send the output.** Do not push.
+**If `--dry-run` lists anything other than those six, stop and send the output.** Do not push.
 
 Then re-read the ledger:
 
 ```sql
 select count(*) as applied, max(version) as head
-from supabase_migrations.schema_migrations;   -- expected 82 / 20270118120900
+from supabase_migrations.schema_migrations;   -- expected 83 / 20270118121000
 select count(*) from public.attachment_objects;             -- expected 0
 select count(*) from public.attachment_object_references;   -- expected 0
 select key, value from public.attachment_lifecycle_config;  -- expected 1 row, value 'false'
 ```
 
-> **Do not paste the five files into the SQL Editor instead.** Manual execution applies the objects but
+> **Do not paste the six files into the SQL Editor instead.** Manual execution applies the objects but
 > writes no ledger rows, so the next `db push` would try to apply them again and fail: neither
 > `create constraint trigger` nor `alter table … add constraint` has an `IF NOT EXISTS` form. If you ever
-> do paste them, insert the five version rows into `supabase_migrations.schema_migrations` yourself.
+> do paste them, insert the six version rows into `supabase_migrations.schema_migrations` yourself.
 
-Three consequences to note now rather than discover later: the dev project no longer reproduces production
-(it is five migrations ahead), so Stage A parity is gone until you build a fresh project; P06-009's two
+Four consequences to note now rather than discover later: the dev project no longer reproduces production
+(it is six migrations ahead), so Stage A parity is gone until you build a fresh project; P06-009's two
 triggers are now attached to the live `message_attachments` table with the gate closed, so every attachment
-insert registers a deferred event and every delete fires the cleanup trigger; and P06-005's trigger is
+insert registers a deferred event and every delete fires the cleanup trigger; P06-005's trigger is
 attached to the live `conversations` table, reading the same closed gate on every conversation INSERT —
-including direct chats — and on every `group_photo_path` UPDATE.
+including direct chats — and on every `group_photo_path` UPDATE; and P06-006 attaches **five** more triggers
+to the two hottest tables in the schema, so from this point on every `messages` INSERT/UPDATE/DELETE and
+every `profiles` INSERT/UPDATE performs one extra indexed lookup of the closed gate. §6b.3 is the step that
+proves the gate really silences all five.
 
 ## 3. Probe A — deferred constraint trigger, definer rollback, revoked EXECUTE
 
@@ -615,9 +620,11 @@ the same transaction as a real group-photo change:
 ```sql
 begin;
 set role authenticated;
-set request.jwt.claims = json_build_object(
+-- `SET x = <expression>` is not valid SQL (SET takes a literal), so this uses set_config with
+-- is_local = true: the claim lives only inside this transaction.
+select set_config('request.jwt.claims', json_build_object(
     'sub', (select id::text from public.profiles order by created_at limit 1),
-    'role', 'authenticated')::text;
+    'role', 'authenticated')::text, true);
 select public.set_group_photo(
     (select id from public.conversations where title = 'p06-probe-e3'),
     (select name from storage.objects where name like '%p06-probe-e4%'));
@@ -687,6 +694,600 @@ row points elsewhere, no relational row mentions the old path, so the backfill c
 project that is harmless; in production it is precisely INC-001 §2.7's category — catalog objects nobody
 claims. Say so in the reply rather than letting a full PASS imply otherwise.
 
+## 6b. Probe F — the four remaining media classes (P06-006)
+
+This is the probe that produces P06-006's acceptance evidence ("each class has a reference owner and a
+cleanup rule"). It is deliberately **not** a repeat of probe E: P06-005 answered whether a gated definer
+trigger can register an object on a live table. Probe F answers four questions that only execution can
+answer, because P06-006's five triggers sit on the two hottest tables in the schema and because two of its
+classes hold the object identity **inside a URL** rather than in a path column:
+
+1. Does the URL discriminator recognise *this* project's public URL shape, and does it correctly refuse to
+   invent an object identity for a URL that is not ours (F9)? This is the most important observation here:
+   if the marker string is wrong, nothing is ever registered and P06-006 is silently useless; if it is too
+   loose, a third-party image gets a registry row nobody can ever delete.
+2. Do the five AFTER triggers fire at all for the columns production actually writes — `messages.link_preview`
+   is written by the `unfurl-link` worker through a **service-role UPDATE**
+   (`supabase/functions/unfurl-link/index.ts:1958,1971`), and `dsar_export_jobs.storage_path` by the
+   `export-user-data` function (`supabase/functions/export-user-data/index.ts:814`), never by a DB function?
+3. Does the drop-then-attach ordering hold on **five** holders at once, including the case where one object
+   has two holders (`link_preview_cache` and `link_preview_message`) — the situation
+   `purge_expired_link_previews` handles today with two hand-written `not exists` guards
+   (`20261106120100_link_preview_hardening.sql:79-93`)?
+4. Does the deliberately **asymmetric** failure behaviour hold: a hard error for avatar / sticker / DSAR when
+   the object is already in a deletable state, and a silent skip for both link-preview holders, so a
+   decorative thumbnail can never fail a message send (F10)?
+
+Run it **after** §6a, so the gate is closed again when you start. Everything runs as the dashboard `postgres`
+role: `profiles`, `messages`, `sticker_pack_items` and `link_preview_cache` all have RLS, and an
+`authenticated` write from a session that is not a participant would silently affect 0 rows.
+
+> **Fixtures are shaped by constraints that were read, not guessed**, and two of them are worth knowing
+> before you run anything: a synthetic message must be **encrypted** (`messages_qr_ciphertext_guard` rejects
+> any row that is not `is_encrypted = true`, and `e2ee_content_exclusivity` then requires `body is null` with
+> non-empty `ciphertext`, `nonce` and `sender_key_id` — §5.2 already records this); and a `link_preview`
+> additionally requires `kind = 'text'`, `deleted_at is null`, `link_preview_suppressed = false` and both a
+> `url` and a `domain` key (`messages_link_preview_shape`). `sticker_pack_items.storage_path` is CHECKed to
+> be exactly `<user_id>/<pack_id>/<item_id>.png|.webp`
+> (`20261015120300_sticker_library_backup.sql:53-56`), and a DSAR `storage_path` is
+> `<user_id>/<job_id>/<file_name>` (`supabase/functions/export-user-data/index.ts:814`), so neither fixture
+> can carry a `p06-probe-f` marker in its path — cleanup in §7 therefore matches those two by their holder
+> rows instead.
+
+### 6b.1 Baseline, before any fixture
+
+```sql
+select key, value from public.attachment_lifecycle_config
+ where key = 'attachment_reference_guard_enabled';   -- expected 'false' (§6a.8 closed it)
+select public.remaining_media_class_backfill_status();   -- F0: RECORD THIS JSON as BASE-F
+```
+
+The dev project already contains real profiles, sticker items and possibly real previews, so **every
+expectation below is a delta against BASE-F**, not an absolute. Paste F0's JSON verbatim. The two keys that
+matter most as a baseline are `avatar.holder_rows_with_external_url` and
+`link_preview_message.holder_rows_with_external_url`: they count rows whose URL is **not** ours, and they
+must never turn into registry rows.
+
+### 6b.2 Fixtures, created with the gate CLOSED
+
+Two throwaway identities from §5.1, two catalog rows so the avatar/preview captures have metadata to copy,
+six holder rows written while the gate is closed (these are the backfill's targets), and two external-URL
+controls.
+
+```sql
+create table if not exists public.p06_probe_f (k text primary key, v text);
+
+do $$
+declare
+    v_a uuid; v_b uuid; v_conv uuid; v_msg uuid; v_msg2 uuid;
+    v_pack uuid; v_item uuid; v_job uuid;
+    v_old_avatar text; v_now_millis bigint;
+    v_base text;      -- the project's public storage base URL, e.g. https://<ref>.supabase.co
+    v_av1 text; v_av2 text; v_thumb text; v_zip text;
+    v_preview jsonb;
+begin
+    select id into v_a from public.profiles order by created_at limit 1;
+    select id into v_b from public.profiles order by created_at offset 1 limit 1;
+    if v_a is null or v_b is null then
+        raise exception 'probe F needs the two profiles from section 5.1';
+    end if;
+
+    -- EDIT THIS to your dev project: select current_setting('request.headers', true) is not reliable in the
+    -- SQL Editor, so read it from any existing avatar_url, or paste it from the dashboard (Project Settings
+    -- -> API -> Project URL). Everything below derives from it.
+    v_base := coalesce(
+        (select left(avatar_url, position('/storage/v1/object/public/' in avatar_url) - 1)
+           from public.profiles where avatar_url like '%/storage/v1/object/public/%' limit 1),
+        'https://REPLACE-ME.supabase.co');
+    if v_base like '%REPLACE-ME%' then
+        raise exception 'probe F: set v_base to your dev project URL (no avatar_url in this project to copy)';
+    end if;
+    insert into public.p06_probe_f (k, v) values ('base', v_base)
+    on conflict (k) do update set v = excluded.v;
+
+    -- Keep the real avatar so §7 can restore it: this probe overwrites v_a's and v_b's avatar_url.
+    select avatar_url into v_old_avatar from public.profiles where id = v_a;
+    insert into public.p06_probe_f (k, v) values ('avatar_old_a', coalesce(v_old_avatar, ''))
+    on conflict (k) do update set v = excluded.v;
+    select avatar_url into v_old_avatar from public.profiles where id = v_b;
+    insert into public.p06_probe_f (k, v) values ('avatar_old_b', coalesce(v_old_avatar, ''))
+    on conflict (k) do update set v = excluded.v;
+    -- the probe conversation gets no marker of its own, so §7 needs its id
+
+    -- Client avatar format is '<user id>/<photo id>.jpg' (core/data/.../user/AvatarPathTest.kt:12-21),
+    -- so the marker goes in the file name, which keeps both realism and cleanup possible.
+    v_av1   := v_a::text || '/p06-probe-f-avatar-1.jpg';
+    v_av2   := v_a::text || '/p06-probe-f-avatar-2.jpg';
+    v_thumb := 'p06-probe-f-thumb-1.png';
+
+    -- Two catalog rows: avatars metadata is read from here (the trigger copies mimetype/size/created_at),
+    -- the preview thumbnail likewise. If these inserts are refused, see the note after this block.
+    insert into storage.objects (bucket_id, name, owner_id, metadata)
+    values ('avatars', v_av1, v_a::text, jsonb_build_object('mimetype', 'image/jpeg', 'size', 1100)),
+           ('avatars', v_av2, v_a::text, jsonb_build_object('mimetype', 'image/jpeg', 'size', 1200)),
+           ('link-previews', v_thumb, null, jsonb_build_object('mimetype', 'image/png', 'size', 900));
+
+    -- (1) avatar holder row, gate closed -> backfill target
+    update public.profiles
+       set avatar_url = v_base || '/storage/v1/object/public/avatars/' || v_av1
+     where id = v_a;
+
+    -- (2) sticker pack + item, gate closed. storage_path is CHECKed to <user>/<pack>/<item>.png
+    v_now_millis := (extract(epoch from now()) * 1000)::bigint;
+    insert into public.sticker_packs (id, user_id, name, created_at_millis, updated_at_millis)
+    values (gen_random_uuid(), v_a, 'p06-probe-f-pack', v_now_millis, v_now_millis)
+    returning id into v_pack;
+    v_item := gen_random_uuid();
+    insert into public.sticker_pack_items
+        (id, user_id, pack_id, name, storage_path, mime_type, size_bytes, position, updated_at_millis)
+    values (v_item, v_a, v_pack, 'p06-probe-f sticker',
+            v_a::text || '/' || v_pack::text || '/' || v_item::text || '.png',
+            'image/png', 4096, 0, v_now_millis);
+    insert into storage.objects (bucket_id, name, owner_id, metadata)
+    values ('sticker-library', v_a::text || '/' || v_pack::text || '/' || v_item::text || '.png',
+            v_a::text, jsonb_build_object('mimetype', 'image/png', 'size', 4096));
+
+    -- (3) DSAR job, gate closed. status must be one of pending/processing/ready/expired/failed —
+    --     there is no 'completed' in this schema (20261031120000_dsar_data_export.sql:37).
+    v_job := gen_random_uuid();
+    insert into public.dsar_export_jobs
+        (id, user_id, delivery_method, status, storage_path, file_name, size_bytes, completed_at, expires_at)
+    values (v_job, v_a, 'in_app', 'ready',
+            v_a::text || '/' || v_job::text || '/p06-probe-f-export.zip',
+            'p06-probe-f-export.zip', 2048,
+            now() - interval '1 hour', now() + interval '6 days');
+
+    -- (4) an encrypted text message carrying our thumbnail, and (5) the cache row for the same URL:
+    --     one object, two holders. link_preview requires kind='text' and both 'url' and 'domain'.
+    insert into public.conversations (kind, direct_key, created_by)
+    values ('direct', least(v_a, v_b)::text || ':' || greatest(v_a, v_b)::text, v_a)
+    returning id into v_conv;
+    insert into public.p06_probe_f (k, v) values ('conv', v_conv::text)
+    on conflict (k) do update set v = excluded.v;
+
+    v_preview := jsonb_build_object(
+        'url', 'https://example.com/p06-probe-f',
+        'domain', 'example.com',
+        'title', 'p06 probe f',
+        'image_url', v_base || '/storage/v1/object/public/link-previews/' || v_thumb);
+
+    insert into public.messages
+        (id, conversation_id, sender_id, client_id, kind, is_encrypted,
+         ciphertext, nonce, sender_key_id, link_preview)
+    values (gen_random_uuid(), v_conv, v_a, gen_random_uuid(), 'text', true,
+            'p06-probe-f-fake-ciphertext', 'p06-probe-f-fake-nonce', 'p06-probe-f-fake-sender-key',
+            v_preview)
+    returning id into v_msg;
+
+    insert into public.link_preview_cache (url_hash, normalized_url, status, preview, expires_at)
+    values (encode(extensions.digest(convert_to('https://example.com/p06-probe-f', 'UTF8'), 'sha256'), 'hex'),
+            'https://example.com/p06-probe-f', 'ready', v_preview, now() + interval '7 days');
+
+    -- (6) external-URL controls: an OAuth avatar and a third-party preview image. Both pass their own
+    --     column CHECKs, so only the discriminator keeps them out of the registry.
+    update public.profiles set avatar_url = 'https://lh3.googleusercontent.com/a/p06-probe-f-external'
+     where id = v_b;
+
+    insert into public.messages
+        (id, conversation_id, sender_id, client_id, kind, is_encrypted,
+         ciphertext, nonce, sender_key_id, link_preview)
+    values (gen_random_uuid(), v_conv, v_a, gen_random_uuid(), 'text', true,
+            'p06-probe-f-external-ciphertext', 'p06-probe-f-external-nonce', 'p06-probe-f-external-key',
+            jsonb_build_object('url', 'https://example.org/p06-probe-f-external',
+                               'domain', 'example.org',
+                               'image_url', 'https://example.org/p06-probe-f-external.png'))
+    returning id into v_msg2;
+
+    raise notice 'probe F: base=% a=% b=% conv=% msg=% msg2=% pack=% item=% job=%',
+        v_base, v_a, v_b, v_conv, v_msg, v_msg2, v_pack, v_item, v_job;
+end $$;
+```
+
+**F1 — if any of those inserts is refused, record the message verbatim.** The `storage.objects` inserts are
+the same risk probe E documented (§6a.2): a platform-owned table with its own policies. If they are refused,
+the fallback is to continue **without** catalog rows — the avatar and preview captures are written to
+tolerate absence, so F5 then legitimately expects `content_type`/`size_bytes` NULL and `uploaded_at = now()`
+instead of the catalog values. That still proves the discriminator, the ordering, the owner derivation and
+the gate; it does not prove the metadata copy, and you should say which of the two you ran. If instead a
+**holder** insert is refused (the sticker path CHECK, the `link_preview` shape, the encrypted-message
+guards), stop and send the message: that means a constraint was read wrongly here, and the rest of the probe
+would be measuring the wrong thing.
+
+### 6b.3 The closed gate is a closed gate
+
+```sql
+select count(*) from public.attachment_objects
+ where object_class in ('avatar', 'sticker', 'dsar_export', 'link_preview')
+   and (object_path like '%p06-probe-f%' or object_path like '%/p06-probe-f-export.zip');
+                                                              -- F2: expected 0
+select count(*) from public.attachment_object_references
+ where reference_class in ('profile_avatar', 'sticker_pack_item', 'dsar_export_job',
+                           'link_preview_cache', 'link_preview_message')
+   and object_id in (select id from public.attachment_objects
+                      where object_class in ('avatar', 'sticker', 'dsar_export', 'link_preview')
+                        and object_path like '%p06-probe-f%');   -- F3: expected 0
+```
+
+**F2/F3 are the most important numbers in this probe before the gate opens.** Six holder rows were written
+across five triggers on five live tables — including an INSERT into `messages` and an UPDATE of
+`profiles.avatar_url`, the two hottest paths in the product — and nothing was registered. That is the claim
+in the file header: applying P06-006 changes no behaviour until the gate is opened. If either count is
+non-zero, the gate is not closed or a trigger is not gated: stop and report it.
+
+### 6b.4 Open the gate, and capture an avatar
+
+```sql
+update public.attachment_lifecycle_config
+   set value = 'true', updated_at = now()
+ where key = 'attachment_reference_guard_enabled';
+select key, value from public.attachment_lifecycle_config;      -- F4: expected 'true'
+```
+
+The second avatar, written with the `?v=2` cache-busting suffix the client really uses
+(`core/data/.../user/AvatarPathTest.kt:19`), so the same query proves capture **and** query stripping:
+
+```sql
+do $$
+declare v_base text; v_a uuid; v_av2 text;
+begin
+    select v into v_base from public.p06_probe_f where k = 'base';
+    select id into v_a from public.profiles order by created_at limit 1;
+    v_av2 := v_a::text || '/p06-probe-f-avatar-2.jpg';
+    update public.profiles
+       set avatar_url = v_base || '/storage/v1/object/public/avatars/' || v_av2 || '?v=2'
+     where id = v_a;
+end $$;
+
+select o.object_class, o.bucket_id, o.object_path, o.content_type, o.size_bytes,
+       o.lifecycle_state, o.physical_state,
+       (o.uploaded_at is not null) as has_uploaded_at,
+       o.owner_uuid is not null as object_has_owner,
+       r.reference_class, r.reference_id, r.owner_uuid is not null as ref_has_owner
+from public.attachment_objects o
+left join public.attachment_object_references r on r.object_id = o.id
+where o.object_class = 'avatar' and o.object_path like '%p06-probe-f-avatar-2.jpg';
+                                                                -- F5: expected ONE row
+```
+
+| Column | Expected |
+| --- | --- |
+| `bucket_id` / `object_path` | `avatars` / `<user id>/p06-probe-f-avatar-2.jpg` — **no `?v=2`**, no leading `/`, folder prefix kept |
+| `content_type` / `size_bytes` | `image/jpeg` / `1200` if the catalog row exists, else NULL/NULL (see F1's fallback) |
+| `lifecycle_state` / `physical_state` | `uploaded` / `unknown` — **never** `present`; P06-008, which would set that, is unapplied |
+| `object_has_owner` / `ref_has_owner` | `t` / `t`, both the same user id (`profiles.id` **is** the `auth.users` id — a relational fact, not a guess) |
+| `reference_class` / `reference_id` | `profile_avatar` / `<user id>` |
+
+Then the cleanup rule for this class, observed: the **previous** avatar's reference must be gone while its
+object row survives.
+
+```sql
+select (select count(*) from public.attachment_object_references r
+         join public.attachment_objects o on o.id = r.object_id
+        where o.object_class = 'avatar' and o.object_path like '%p06-probe-f-avatar-1.jpg')
+                                                                 as references_to_avatar_1,
+       (select count(*) from public.attachment_objects
+         where object_class = 'avatar' and object_path like '%p06-probe-f-avatar-1.jpg')
+                                                                 as objects_for_avatar_1,
+       (select lifecycle_state from public.attachment_objects
+         where object_class = 'avatar' and object_path like '%p06-probe-f-avatar-1.jpg')
+                                                                 as state_of_avatar_1;
+                                                                 -- F6: expected 0 / 1 / 'uploaded'
+```
+
+**F6 reads as: dropping a reference is not deleting an object.** P06-006 never marks anything eligible and
+never deletes; the client already deletes the previous avatar object itself
+(`20261019120000_profile_details.sql:52-55`), which is exactly why `physical_state` stays `unknown` — a
+registry row may legitimately outlive its bytes.
+
+### 6b.5 Sticker and DSAR capture: metadata from the row, and `expired` is not the end
+
+```sql
+do $$
+declare v_a uuid; v_pack uuid; v_item uuid; v_now bigint;
+begin
+    select id into v_a from public.profiles order by created_at limit 1;
+    select id into v_pack from public.sticker_packs where name = 'p06-probe-f-pack';
+    v_item := gen_random_uuid();
+    v_now  := (extract(epoch from now()) * 1000)::bigint;
+    insert into public.sticker_pack_items
+        (id, user_id, pack_id, name, storage_path, mime_type, size_bytes, position, updated_at_millis)
+    values (v_item, v_a, v_pack, 'p06-probe-f sticker 2',
+            v_a::text || '/' || v_pack::text || '/' || v_item::text || '.webp',
+            'image/webp', 8192, 1, v_now);
+end $$;
+
+select o.object_path, o.content_type, o.size_bytes, o.lifecycle_state, o.physical_state,
+       o.owner_uuid is not null as has_owner, r.reference_class, r.reference_id
+from public.attachment_objects o
+join public.attachment_object_references r on r.object_id = o.id
+where o.object_class = 'sticker' and r.reference_class = 'sticker_pack_item'
+  and o.object_path like '%.webp'
+order by o.uploaded_at desc limit 1;                             -- F7: expected ONE row
+```
+
+| Column | Expected |
+| --- | --- |
+| `content_type` / `size_bytes` | `image/webp` / `8192` — taken from the **holder row**, whose columns are `not null` and CHECKed (`image/png`/`image/webp`, 1..5242880), so it is stronger evidence than a catalog read |
+| `has_owner` | `t` (the uploader, from the row) |
+| `reference_class` | `sticker_pack_item`, `reference_id` = the item's uuid as text |
+
+Now the DSAR rule that is easiest to get wrong: `reconcile_user_data_export_jobs` moves a job to `expired`
+and deletes the archive bytes but **leaves `storage_path` set**
+(`20261031120000_dsar_data_export.sql:212-229`). So expiring a job must **not** drop its reference — the row
+still points at an object that may already be gone, and registering that is the point: it makes the loss
+visible instead of silent.
+
+```sql
+do $$
+declare v_a uuid; v_job uuid;
+begin
+    select id into v_a from public.profiles order by created_at limit 1;
+    select id into v_job from public.dsar_export_jobs where file_name = 'p06-probe-f-export.zip';
+    insert into public.dsar_export_jobs
+        (id, user_id, delivery_method, status, storage_path, file_name, size_bytes, completed_at, expires_at)
+    values (gen_random_uuid(), v_a, 'in_app', 'ready',
+            v_a::text || '/' || v_job::text || '/p06-probe-f-export-2.zip',
+            'p06-probe-f-export-2.zip', 3072, now(), now() + interval '7 days');
+end $$;
+
+update public.dsar_export_jobs
+   set status = 'expired', expires_at = now() - interval '1 second'
+ where file_name like 'p06-probe-f-export%';
+
+select o.object_path, o.lifecycle_state, o.physical_state, r.reference_class, r.reference_id
+from public.attachment_objects o
+join public.attachment_object_references r on r.object_id = o.id
+where o.object_class = 'dsar_export'
+order by o.uploaded_at;                                          -- F8: expected TWO rows
+```
+
+**F8 expected: two rows, both `uploaded` / `unknown`, both `dsar_export_job`.** Expiring them removed
+nothing. `uploaded_at` is derived from `coalesce(completed_at, requested_at)`, so a job completed before
+registration still gets a real floor rather than "now" — worth recording, because a false `now()` would make
+every backfilled object look freshly uploaded.
+
+### 6b.6 Two holders, one thumbnail, and the order in which they let go
+
+The cache row for the same URL was already inserted in 6b.2 with the gate closed, so register it live by
+re-fetching — the same write the unfurl worker makes:
+
+```sql
+do $$
+declare v_base text; v_thumb text; v_preview jsonb;
+begin
+    select v into v_base from public.p06_probe_f where k = 'base';
+    v_thumb := 'p06-probe-f-thumb-1.png';
+    v_preview := jsonb_build_object(
+        'url', 'https://example.com/p06-probe-f-2',
+        'domain', 'example.com',
+        'title', 'p06 probe f 2',
+        'image_url', v_base || '/storage/v1/object/public/link-previews/' || v_thumb);
+    insert into public.link_preview_cache (url_hash, normalized_url, status, preview, expires_at)
+    values (encode(extensions.digest(convert_to('https://example.com/p06-probe-f-2', 'UTF8'), 'sha256'), 'hex'),
+            'https://example.com/p06-probe-f-2', 'ready', v_preview, now() + interval '7 days');
+end $$;
+
+select r.reference_class, count(*) as reference_count,
+       bool_and(r.owner_uuid is null) as owner_is_null
+from public.attachment_object_references r
+join public.attachment_objects o on o.id = r.object_id
+where o.object_class = 'link_preview' and o.object_path = 'p06-probe-f-thumb-1.png'
+group by r.reference_class
+order by r.reference_class;
+-- F9: expected link_preview_cache 1 / link_preview_message 1, owner_is_null = t for BOTH
+```
+
+**F9 has two claims in it.** One object, two holders, both references live at once — which is exactly the
+situation `purge_expired_link_previews` guards with two `not exists` subqueries today. And `owner_uuid` is
+**NULL on both sides**: a cached thumbnail belongs to no user, `link_preview_cache` has no user column, and
+the message-side thumbnail is not the sender's property either. If you see an owner id here, the trigger is
+attributing someone else's bytes to a user, and that is a finding.
+
+Then the two ways the reference ends, in order — edit-away first, then the cache row:
+
+```sql
+update public.messages
+   set link_preview = null, link_preview_suppressed = true
+ where ciphertext = 'p06-probe-f-fake-ciphertext';
+
+select (select count(*) from public.attachment_object_references r
+         join public.attachment_objects o on o.id = r.object_id
+        where o.object_class = 'link_preview' and o.object_path = 'p06-probe-f-thumb-1.png')
+       as references_left,
+       (select lifecycle_state from public.attachment_objects
+         where object_class = 'link_preview' and object_path = 'p06-probe-f-thumb-1.png')
+       as object_state;                        -- F10: expected 1 / 'uploaded'
+
+delete from public.link_preview_cache
+ where normalized_url in ('https://example.com/p06-probe-f', 'https://example.com/p06-probe-f-2');
+
+select (select count(*) from public.attachment_object_references r
+         join public.attachment_objects o on o.id = r.object_id
+        where o.object_class = 'link_preview' and o.object_path = 'p06-probe-f-thumb-1.png')
+       as references_left,
+       (select count(*) from public.attachment_objects
+         where object_class = 'link_preview' and object_path = 'p06-probe-f-thumb-1.png')
+       as objects_left,
+       (select count(*) from public.storage_deletion_journal
+         where object_path = 'p06-probe-f-thumb-1.png')
+       as journal_rows;                        -- F11: expected 0 / 1 / 0
+```
+
+**F11 reads as: losing every reference is not a deletion decision.** The object row survives with no
+references and nothing is queued in the journal — that transition belongs to P06-007 (eligibility) and
+P06-008 (physical state), both unapplied. The DELETE on `link_preview_cache` is also the observation that
+the cache-side trigger can drop a reference at all, which is the definer-privilege question P00-099 left
+open: `attachment_object_references` has no client grants, so only the definer's own rights make that work.
+
+### 6b.7 The discriminator's negative control
+
+F9's two external-URL controls were written in 6b.2 — an OAuth avatar on `v_b` and a third-party preview
+image on a second message. Both rows exist, both pass their own column CHECKs, and **neither may have
+produced a registry row**:
+
+```sql
+select (select count(*) from public.attachment_objects
+         where object_class in ('avatar', 'link_preview')
+           and object_path like '%p06-probe-f-external%')          as external_paths_registered,
+       (select count(*) from public.profiles
+         where avatar_url like 'https://lh3.googleusercontent.com/%') as external_avatar_rows,
+       (select count(*) from public.messages
+         where link_preview ->> 'image_url' like 'https://example.org/%')
+                                                                   as external_preview_rows;
+                                          -- F12: expected 0 / >=1 / >=1
+```
+
+**F12 expected: `external_paths_registered` = 0 while the other two are non-zero.** The rows are there; the
+registry is not. That asymmetry is the whole point of the helper: `avatar_url` may legitimately hold an
+OAuth `picture` URL (`core/data/.../auth/UserInfoMapper.kt:18`) and `image_url` may legitimately hold the
+origin site's own image, and neither is an object this project can delete. A registry row for either would
+be an undeletable lie.
+
+Also record that the external preview **did not block the send**: the 6b.2 message with
+`ciphertext = 'p06-probe-f-external-ciphertext'` exists, which it only can if the trigger returned without
+raising.
+
+### 6b.8 The asymmetry, observed on both sides
+
+Three classes fail hard, two fail soft, and the difference is deliberate: an avatar, sticker or export path
+is written fresh on every change, so a path the registry refuses would never be revisited and the loss would
+be invisible — while a preview thumbnail is decorative, and no message send may ever fail because of one.
+Prove both halves by putting one object of each into a state the triggers treat as deletable. Only the table
+owner can do this (`attachment_objects` has no UPDATE or DELETE grant for any application role), which is
+itself worth recording.
+
+```sql
+update public.attachment_objects
+   set lifecycle_state = 'deletion_eligible'
+ where object_class = 'avatar' and object_path like '%p06-probe-f-avatar-1.jpg';
+
+-- (a) hard: the avatar capture must REFUSE the row
+do $$
+declare v_base text; v_a uuid;
+begin
+    select v into v_base from public.p06_probe_f where k = 'base';
+    select id into v_a from public.profiles order by created_at limit 1;
+    begin
+        update public.profiles
+           set avatar_url = v_base || '/storage/v1/object/public/avatars/'
+                            || v_a::text || '/p06-probe-f-avatar-1.jpg'
+         where id = v_a;
+        raise notice 'F13 UNEXPECTED: avatar capture did not raise';
+    exception when others then
+        raise notice 'F13 expected exception: %', sqlerrm;
+    end;
+end $$;
+```
+
+**F13 expected: `avatar capture: deletable_state (profile_avatar)`**, and — because the statement ran inside
+a subtransaction — the profile row still points at avatar 2. Verify that, because "the trigger raised" and
+"the trigger raised without corrupting the row" are different claims:
+
+```sql
+select right(avatar_url, 24) as avatar_tail from public.profiles
+ where id = (select id from public.profiles order by created_at limit 1);
+                                    -- F14: expected to end with 'p06-probe-f-avatar-2.jpg'
+```
+
+```sql
+-- (b) soft: the preview capture must SKIP, not raise
+update public.attachment_objects
+   set lifecycle_state = 'deletion_eligible'
+ where object_class = 'link_preview' and object_path = 'p06-probe-f-thumb-1.png';
+
+do $$
+declare v_base text; v_conv uuid; v_msg uuid;
+begin
+    select v into v_base from public.p06_probe_f where k = 'base';
+    select conversation_id into v_conv from public.messages
+     where ciphertext = 'p06-probe-f-external-ciphertext' limit 1;
+    insert into public.messages
+        (id, conversation_id, sender_id, client_id, kind, is_encrypted,
+         ciphertext, nonce, sender_key_id, link_preview)
+    values (gen_random_uuid(), v_conv,
+            (select id from public.profiles order by created_at limit 1),
+            gen_random_uuid(), 'text', true,
+            'p06-probe-f-soft-ciphertext', 'p06-probe-f-soft-nonce', 'p06-probe-f-soft-key',
+            jsonb_build_object('url', 'https://example.com/p06-probe-f-soft',
+                               'domain', 'example.com',
+                               'image_url', v_base ||
+                                   '/storage/v1/object/public/link-previews/p06-probe-f-thumb-1.png'))
+    returning id into v_msg;
+    raise notice 'F15: message inserted, no exception, id=%', v_msg;
+end $$;
+
+select (select count(*) from public.messages
+         where ciphertext = 'p06-probe-f-soft-ciphertext')          as message_inserted,
+       (select count(*) from public.attachment_object_references r
+         join public.attachment_objects o on o.id = r.object_id
+        where o.object_path = 'p06-probe-f-thumb-1.png'
+          and r.reference_class = 'link_preview_message')           as references_attached;
+                                          -- F16: expected 1 / 0
+```
+
+**F16 expected: the send succeeded (`1`) and no reference was attached (`0`).** That is the soft skip. Restore
+both objects before continuing, so the backfill in 6b.9 sees the honest state:
+
+```sql
+update public.attachment_objects set lifecycle_state = 'uploaded'
+ where object_path like '%p06-probe-f%' and lifecycle_state = 'deletion_eligible';
+select count(*) from public.attachment_objects
+ where object_path like '%p06-probe-f%' and lifecycle_state <> 'uploaded';
+                                          -- F17: expected 0
+```
+
+### 6b.9 Close the gate, then let the backfill cover what it missed
+
+```sql
+update public.attachment_lifecycle_config
+   set value = 'false', updated_at = now()
+ where key = 'attachment_reference_guard_enabled';
+select key, value from public.attachment_lifecycle_config;      -- F18: expected 'false'
+
+select public.remaining_media_class_backfill_status();          -- F19: RECORD THIS JSON
+select public.backfill_remaining_media_class_objects(2);        -- F20: RECORD THIS JSON
+select public.backfill_remaining_media_class_objects();         -- F21: RECORD THIS JSON
+select public.remaining_media_class_backfill_status();          -- F22: RECORD THIS JSON
+```
+
+| Step | Expected |
+| --- | --- |
+| F19 vs BASE-F | the classes touched live in 6b.4–6b.6 show `rows_complete` up; the rows written with the gate closed in 6b.2 (sticker item 1, DSAR job 1, the deleted cache row) are still **incomplete** |
+| F20 (`p_batch_limit = 2`) | `batch_limit_per_class` = **2**, and **per class** at most 2 rows `processed` — one call touches at most 5 × 2 rows, which is the point of a per-class limit |
+| F21 (default 200) | everything left is now covered; `rows_still_incomplete` = **0**, `completed` = **true**, `physical_state_written` = **`unknown`**, `catalog_read_for_content_metadata` = **false**, `catalog_read_for_uploaded_at` = **true** |
+| F22 vs BASE-F | `avatar.holder_rows_with_external_url` and `link_preview_message.holder_rows_with_external_url` **unchanged from BASE-F**, and still no registry rows for them — the backfill must exclude external URLs forever, not just on the first pass |
+
+Two honest caveats to write into the reply rather than let a PASS imply:
+
+- F20's `avatar.processed` counts **rows**, and one row can produce both an object and a reference, so a
+  first pass over an untouched class shows `processed = objects_registered = references_written`. On a second
+  pass over the same class all three drop to 0 with `still_incomplete` 0 — that is idempotency, and it is
+  what F21 demonstrates.
+- The backfill's message-side loop reads `messages.link_preview` with **no index to use**: a partial index on
+  that jsonb expression would need `CREATE INDEX CONCURRENTLY`, which cannot run inside a migration
+  transaction, so none was added. In the dev project the table is tiny. In production it is not, which is why
+  the file recommends running it off-peak with a small `p_batch_limit` and why F20 exists at all.
+
+### 6b.10 The gap this probe will NOT show, and you should still record
+
+- **Nothing here deletes a byte or proves one exists.** Every object row this probe creates says
+  `physical_state = 'unknown'`, including for paths that have no catalog row at all. P06-006 registers; it
+  never erases.
+- **Soft-deleted stickers stay referenced, deliberately.** `sticker_pack_items.is_deleted = true` does not end
+  the reference, because the item row is a permanent tombstone and `authenticated` has no DELETE grant on the
+  table (`20261015120300_sticker_library_backup.sql:65`). This probe never flips that flag; if you want the
+  observation, set `is_deleted = true` on one item and confirm the reference count does not change — and say
+  in the reply that you did.
+- **A path replaced before the gate was ever opened is invisible**, exactly as in probe E (§6a.9): once the
+  holder row points elsewhere, no relational row mentions the old path. In production that is INC-001 §2.7's
+  category — catalog objects nobody claims — and P06-006 does not address it.
+- **`retention_run` still does not see any of these classes.** Its comment counts `profiles.avatar_url` as
+  protected (`20261108120000_retention_job.sql:9-11`) but its predicate only covers `message_attachments` and
+  `sticker_pack_items`, and its delete is limited to `bucket_id = 'chat-media'`
+  (`20261108120000_retention_job.sql:165-177`), so `avatars`, `sticker-library`, `dsar-exports` and
+  `link-previews` are outside the sweep entirely. That mismatch is recorded in the migration header and is
+  P06-036/038/061's work; this probe does not test it and does not fix it.
+
 ## 7. Cleanup (dev project only)
 
 ```sql
@@ -711,6 +1312,83 @@ delete from public.conversations where direct_key is not null and kind = 'direct
       select id from auth.users where email like 'p06-probe-%@metochat.invalid'));
 delete from public.conversations where kind = 'group' and title like 'p06-probe-e%';
 ```
+
+### 7a. Probe F cleanup
+
+Probe F overwrote two real `profiles.avatar_url` values, so **restore those first, while the gate is still
+closed** (F18 closed it — restoring with the gate open would register the old paths again). Then remove the
+registry rows: the sticker paths carry **no** probe marker, because
+`sticker_pack_items.storage_path` is CHECKed to be exactly `<user>/<pack>/<item>.png|.webp`
+(`20261015120300_sticker_library_backup.sql:53-56`), so those must be matched through their holder rows
+**before** the holder rows go.
+
+```sql
+-- 1. restore the two avatars (gate closed, so nothing is re-registered)
+update public.profiles
+   set avatar_url = nullif((select v from public.p06_probe_f where k = 'avatar_old_a'), '')
+ where id = (select id from public.profiles order by created_at limit 1);
+update public.profiles
+   set avatar_url = nullif((select v from public.p06_probe_f where k = 'avatar_old_b'), '')
+ where id = (select id from public.profiles order by created_at offset 1 limit 1);
+
+-- 2. registry rows for the marker-less sticker paths, via their holder rows
+delete from public.attachment_object_references
+ where object_id in (select o.id from public.attachment_objects o
+                      where o.object_class = 'sticker'
+                        and o.object_path in (select s.storage_path from public.sticker_pack_items s
+                                               where s.pack_id in (select p.id from public.sticker_packs p
+                                                                    where p.name = 'p06-probe-f-pack')));
+delete from public.attachment_objects
+ where object_class = 'sticker'
+   and object_path in (select s.storage_path from public.sticker_pack_items s
+                        where s.pack_id in (select p.id from public.sticker_packs p
+                                             where p.name = 'p06-probe-f-pack'));
+
+-- 3. the sticker catalog rows must go in the storage.objects transaction further down, BEFORE step 5
+
+-- 4. everything else carries the marker: references first, then objects
+delete from public.attachment_object_references
+ where object_id in (select id from public.attachment_objects
+                      where object_path like '%p06-probe-f%');
+delete from public.attachment_objects where object_path like '%p06-probe-f%';
+
+-- 5. holder rows. Deleting the conversation cascades to all four probe F messages.
+delete from public.link_preview_cache
+ where normalized_url like 'https://example.com/p06-probe-f%';
+delete from public.conversations
+ where id::text = (select v from public.p06_probe_f where k = 'conv');
+delete from public.dsar_export_jobs where file_name like 'p06-probe-f-export%';
+delete from public.sticker_pack_items
+ where pack_id in (select id from public.sticker_packs where name = 'p06-probe-f-pack');
+delete from public.sticker_packs where name = 'p06-probe-f-pack';
+
+-- 6. the probe's own scratch table
+drop table if exists public.p06_probe_f;
+```
+
+Probe F also created four rows in `storage.objects` across three buckets — two in `avatars`, one in
+`sticker-library`, one in `link-previews`. Step 3 above has to run **inside** this transaction and **before**
+step 5, so the ordering that works is: run steps 1–4, then this block, then steps 5–6.
+
+```sql
+begin;
+select set_config('storage.allow_delete_query', 'true', true);   -- transaction-local
+delete from storage.objects
+ where (bucket_id = 'sticker-library'
+        and name in (select s.storage_path from public.sticker_pack_items s
+                      where s.pack_id in (select p.id from public.sticker_packs p
+                                           where p.name = 'p06-probe-f-pack')))
+    or (bucket_id = 'avatars'       and name like '%p06-probe-f%')
+    or (bucket_id = 'link-previews' and name like 'p06-probe-f%');
+commit;
+select count(*) from storage.objects
+ where name like '%p06-probe-f%'
+   and bucket_id in ('avatars', 'sticker-library', 'link-previews');   -- expected 0
+```
+
+**If step 5 ran first**, the sticker subquery finds nothing and that one catalog row survives — delete it
+from the dashboard's **Storage** UI (bucket `sticker-library`, name `<user>/<pack>/<item>.png`, printed by
+the fixture's `raise notice`), because leaving it behind changes the next run's baseline.
 
 Probe E also created four rows in the platform-owned `storage.objects` catalog. That table has a
 protect-delete trigger, which is exactly why `retention_run` sets this GUC inside its transaction
@@ -740,23 +1418,28 @@ select count(*) from public.attachment_objects;             -- expected 0
 select count(*) from public.attachment_object_references;   -- expected 0
 select count(*) from public.message_attachments;            -- expected whatever it was before §5
 select count(*) from public.conversations where title like 'p06-probe-e%';  -- expected 0
+select count(*) from public.profiles where avatar_url like '%p06-probe-f%';  -- expected 0
+select count(*) from public.dsar_export_jobs where file_name like 'p06-probe-f%';  -- expected 0
+select count(*) from public.sticker_packs where name = 'p06-probe-f-pack';  -- expected 0
+select count(*) from public.link_preview_cache
+ where normalized_url like '%p06-probe-f%';  -- expected 0
 select key, value from public.attachment_lifecycle_config;  -- expected 'false'
 ```
 
-**The five P06 migrations stay applied.** Removing them is not part of this runbook; the dev project is now
-five ahead of production, and if you need production parity again, create a fresh project and re-run
+**The six P06 migrations stay applied.** Removing them is not part of this runbook; the dev project is now
+six ahead of production, and if you need production parity again, create a fresh project and re-run
 Stage A. Do not "fix" the divergence by deleting ledger rows.
 
 ## 8. Send this back
 
 Copy the table below into the reply, with the observed column filled in and the JSON documents from C2,
-C3, C4, C5, C6 and E0, E8, E9, E10, E11, E12 pasted verbatim underneath it.
+C3, C4, C5, C6, E0, E8, E9, E10, E11, E12 and F0, F19, F20, F21, F22 pasted verbatim underneath it.
 
 | # | Question | Expected | Observed | PASS/FAIL |
 | --- | --- | --- | --- | --- |
 | 1 | Ledger before §2 | 77 / `20270118120300` | | |
-| 2 | `--dry-run` listed exactly five files | 120500, 120600, 120700, 120800, 120900 | | |
-| 3 | Ledger after §2 | 82 / `20270118120900` | | |
+| 2 | `--dry-run` listed exactly six files | 120500, 120600, 120700, 120800, 120900, 121000 | | |
+| 3 | Ledger after §2 | 83 / `20270118121000` | | |
 | 4 | Server version | recorded | | |
 | A1 | Deferred insert succeeds | 1 row | | |
 | A2 | Commit raises, definer context | `current_user=postgres`, `session_user=authenticated` | | |
@@ -794,7 +1477,21 @@ C3, C4, C5, C6 and E0, E8, E9, E10, E11, E12 pasted verbatim underneath it.
 | E12 | Status after backfill | `rows_incomplete = BASE` | | |
 | E13 | Provenance differs by path | backfilled NULL/`conversation.created_at`; live `image/png`/`catalog.created_at` | | |
 | E14 | Gate closed again | `false` | | |
-| 7 | Cleanup counts | all zero / gate `false` | | |
+| F0 | Baseline status for the four classes | JSON pasted (BASE-F) | | |
+| F2/F3 | Gate closed: nothing registered on five triggers | 0 and 0 | | |
+| F5 | Avatar capture row | `avatars` / path **without** `?v=2`, `uploaded`, `unknown`, owner = profile id | | |
+| F6 | Previous avatar | 0 references, 1 object, `uploaded` | | |
+| F7 | Sticker capture row | metadata from the **row** (`image/webp`, 8192), owner set | | |
+| F8 | DSAR capture after `status = 'expired'` | **2** rows, both still referenced | | |
+| F9 | One thumbnail, two holders | `link_preview_cache` 1 / `link_preview_message` 1, owner NULL on both | | |
+| F10/F11 | Preview cleared, then cache row deleted | 1 ref then 0 refs, object survives, journal 0 | | |
+| F12 | External URLs register nothing | `external_paths_registered = 0`, holder rows still present | | |
+| F13/F14 | Deletable state on an avatar | exception `avatar capture: deletable_state (profile_avatar)`, row unchanged | | |
+| F15/F16 | Deletable state on a preview | **no** exception, message inserted, 0 references attached | | |
+| F17 | States restored | 0 rows not `uploaded` | | |
+| F18 | Gate closed again | `false` | | |
+| F19–F22 | Per-class backfill | F20 `batch_limit_per_class = 2`; F21 `rows_still_incomplete = 0`, `completed = true`, `catalog_read_for_content_metadata = false`, `catalog_read_for_uploaded_at = true`; F22 external counts unchanged from BASE-F | | |
+| 7 | Cleanup counts | all zero / gate `false` / both avatars restored | | |
 
 ## 9. What a full PASS does and does not establish
 
@@ -809,18 +1506,25 @@ path and accepts a registered one when the gate is open; and, from probe E, that
 transaction, that it may read `storage.objects` metadata and call `storage.foldername`, that P06-009's
 primitives are callable from inside it, that replacing a photo drops exactly one reference and leaves the
 old object registered but unreferenced, that nothing at all is captured while the gate is closed, and that
-the group-photo backfill's two-gap predicate progresses and reports honestly. On that evidence
-**P06-004's and P06-005's boxes can be checked** in a later commit, citing this output, because their
-acceptance ("live synthetic references are preserved and unknown objects are not guessed into deletion";
-"group photos no longer depend on an unrelated message-attachment row for lifetime") would then have been
-observed rather than argued.
+the group-photo backfill's two-gap predicate progresses and reports honestly; and, from probe F, that the
+URL discriminator recognises this project's public URL shape and strips a `?v=2` suffix, that it registers
+**nothing** for an OAuth avatar or a third-party preview image, that all five holders capture on the writes
+production actually performs (including a service-role UPDATE of `messages.link_preview` and an Edge-Function
+write of `dsar_export_jobs.storage_path`), that one thumbnail can carry two references and lose them one at a
+time without the object being touched, that `status = 'expired'` does **not** end a DSAR reference, that the
+hard/soft asymmetry behaves as designed on both sides, and that the per-class backfill covers what the closed
+gate missed while leaving external URLs out forever. On that evidence
+**P06-004's, P06-005's and P06-006's boxes can be checked** in a later commit, citing this output, because
+their acceptance ("live synthetic references are preserved and unknown objects are not guessed into
+deletion"; "group photos no longer depend on an unrelated message-attachment row for lifetime"; "each class
+has a reference owner and cleanup rule") would then have been observed rather than argued.
 
 **It would not establish:** anything about production, whose ledger would still be 77 with none of these
 objects; anything about Storage, since no bytes exist behind these paths and no worker or Storage API call
 is involved — `physical_state` stays `unknown` and nothing here can advance it; concurrency, since two
 simultaneous backfill runs and the registration race in `register_attachment_object` need a second session;
-P00-099, which is about a trigger on the platform-owned `storage.objects` — probe E's trigger is on a table
-we own and only *reads* the catalog, so it cannot answer that question either; or P06-009's acceptance,
+P00-099, which is about a trigger on the platform-owned `storage.objects` — probe E's and probe F's triggers
+are on tables we own and only *read* the catalog, so neither can answer that question; or P06-009's acceptance,
 because `send_message` still does not capture. **A full probe E does not make group photos safe**: it makes
 them *registered*, and `retention_run()`'s sweep still consults only `message_attachments` and
 `sticker_pack_items` (`20261108120000_retention_job.sql:165-177`), so until P06-036/P06-038/P06-061 replace
@@ -831,4 +1535,4 @@ off **Proposed**.
 
 **A FAIL is also a result.** Record it and stop; do not patch a migration in place to make a probe pass.
 Migrations in this repository are immutable, so a defect found here becomes a new reviewed migration and a
-new audit entry — and the five files stay unapplied in production either way.
+new audit entry — and the six files stay unapplied in production either way.

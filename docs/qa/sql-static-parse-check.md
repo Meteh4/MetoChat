@@ -1,12 +1,13 @@
 # SQL static parse check — method, result, and limits
 
 **Date:** 2026-11-09
-**Scope:** all 83 files in `supabase/migrations/` — the 78 originally checked plus
+**Scope:** all 84 files in `supabase/migrations/` — the 78 originally checked plus
 `20270118120500_attachment_object_registry.sql` (P06-002),
 `20270118120600_attachment_object_references.sql` (P06-003),
 `20270118120700_attachment_reference_capture.sql` (P06-009),
-`20270118120800_attachment_registry_backfill.sql` (P06-004) and
-`20270118120900_group_photo_registration.sql` (P06-005), all added under the owner's narrow P06
+`20270118120800_attachment_registry_backfill.sql` (P06-004),
+`20270118120900_group_photo_registration.sql` (P06-005) and
+`20270118121000_remaining_media_class_registration.sql` (P06-006), all added under the owner's narrow P06
 implementation exception and re-swept with the same method on the same date.
 **Related:** P00-098 (journal artifact), P00-099 (owner test-environment validation), P06-002
 (additive attachment-object registry), ADR 0070 (proposed).
@@ -52,8 +53,8 @@ syntax error inside plpgsql passes it silently. `parse_plpgsql` uses the separat
 
 | Pass | Result |
 | --- | --- |
-| `parse_sql`, all 83 files | **1267 statements, 0 failures** |
-| `parse_plpgsql`, files containing function bodies | **64 parsed clean** |
+| `parse_sql`, all 84 files | **1303 statements, 0 failures** |
+| `parse_plpgsql`, files containing function bodies | **65 parsed clean** |
 | Files with no function body | 13 (not applicable) |
 | `parse_plpgsql` reported errors | **6 — all proven false positives (§4)**, unchanged by the P06 files |
 
@@ -63,9 +64,11 @@ statements and P06-003 contributes 10, neither with a function body; P06-009 con
 bodies parse clean. P06-004 contributes 15 statements with **one plpgsql body** (the batched backfill)
 plus one `language sql` body (the read-only status function), and both parse clean. P06-005 contributes
 13 statements with **two plpgsql bodies** (the capture trigger function and the group-photo backfill) plus
-one `language sql` body (the read-only status report), and all three parse clean.
+one `language sql` body (the read-only status report), and all three parse clean. P06-006 contributes 36
+statements with **seven plpgsql bodies** (the URL discriminator, five capture trigger functions and the
+per-class backfill) plus one `language sql` body (the read-only status report), and all eight parse clean.
 
-The seven files that matter most right now all parse clean on both passes:
+The eight files that matter most right now all parse clean on both passes:
 
 - `20270118120300_retention_storage_safety_guard.sql` (deployed 2026-11-09)
 - `20270118120400_storage_deletion_journal.sql` (**not deployed**)
@@ -79,6 +82,10 @@ The seven files that matter most right now all parse clean on both passes:
 - `20270118120900_group_photo_registration.sql` (**not deployed**, P06-005 — one capture trigger on
   `conversations` gated by the same closed switch, plus a backfill the file never calls; **no group photo
   has ever been registered anywhere**)
+- `20270118121000_remaining_media_class_registration.sql` (**not deployed**, P06-006 — five capture triggers
+  on `profiles`, `sticker_pack_items`, `dsar_export_jobs`, `link_preview_cache` and `messages`, all gated by
+  the same closed switch, plus a per-class backfill the file never calls; **no avatar, sticker, export or
+  link preview has ever been registered anywhere**)
 
 ## 4. The six reported errors are a parser limitation, not a defect
 
@@ -136,19 +143,20 @@ migration is still **not executed anywhere**. This check narrows the risk; it do
 The same limits apply unchanged to `20270118120500_attachment_object_registry.sql` (P06-002),
 `20270118120600_attachment_object_references.sql` (P06-003),
 `20270118120700_attachment_reference_capture.sql` (P06-009),
-`20270118120800_attachment_registry_backfill.sql` (P06-004) and
-`20270118120900_group_photo_registration.sql` (P06-005): a clean parse does not establish that the
+`20270118120800_attachment_registry_backfill.sql` (P06-004),
+`20270118120900_group_photo_registration.sql` (P06-005) and
+`20270118121000_remaining_media_class_registration.sql` (P06-006): a clean parse does not establish that the
 constraints, indexes, foreign keys, triggers and grants behave as intended on PostgreSQL 17, and none of
-the five has been executed anywhere. Applying any of them is a separate owner action requiring its own
-explicit approval, and **running** P06-004's or P06-005's backfill is a further one — each is a data write,
-not a schema change, and no procedure in this repository performs either.
+the six has been executed anywhere. Applying any of them is a separate owner action requiring its own
+explicit approval, and **running** any of the three backfills (P06-004, P06-005, P06-006) is a further one —
+each is a data write, not a schema change, and no procedure in this repository performs any of them.
 
-**The five P06 files are order-dependent, and a parser is structurally unable to see it.** P06-003's
+**The six P06 files are order-dependent, and a parser is structurally unable to see it.** P06-003's
 `on delete restrict` foreign key targets the table P06-002 creates, P06-009's functions and triggers
 reference both of those tables, P06-004 **alters** P06-002's table while **inserting into** P06-003's, and
 P06-005 needs all four at once — both tables, two of P06-009's primitives (`attach_object_reference`,
-`drop_object_references`), its gate table and P06-004's `physical_state` column — so applying a subset
-fails on unresolved relations, functions or columns. `libpg_query` has no catalog, which is the same
+`drop_object_references`), its gate table and P06-004's `physical_state` column — and P06-006 needs exactly
+the same four, so applying a subset fails on unresolved relations, functions or columns. `libpg_query` has no catalog, which is the same
 limitation that produces the six false positives in §4 — there it causes a false failure, here it would
 cause a false confidence. P06-009 additionally depends on runtime semantics no parser can check: that a
 `DEFERRABLE INITIALLY DEFERRED` constraint trigger fires at commit and rolls the whole transaction back,
@@ -164,6 +172,20 @@ whose object, reference, thumbnail object or thumbnail reference is missing, and
 (`order by message_id, position limit`) makes progress rather than re-selecting the same rows forever. A
 parser can confirm the query is well-formed and nothing else; the two functions' returned JSON summaries
 exist precisely so an operator can observe `rows_still_incomplete` falling to zero in a real environment.
+
+P06-006 inherits every one of those risks across five triggers instead of one, and adds four of its own that
+no parser can see: that a `SECURITY DEFINER` trigger may call a **user-defined** helper
+(`attachment_path_from_public_url`) and P06-009's primitives with `search_path = ''`; that its five AFTER
+triggers fire at all for rows written by *other* `SECURITY DEFINER` functions, which is how
+`dsar_export_jobs.storage_path` and `messages.link_preview` are written in production; that the URL
+discriminator's prefix marker matches the public URL shape this deployment actually produces (the client
+fixtures record a `?v=2` cache-busting suffix, so query stripping is a real requirement); and that the
+message-side backfill predicate — which has **no index to use**, since a partial index on the hottest table
+would need `CREATE INDEX CONCURRENTLY` and that cannot run inside a migration transaction — completes in
+acceptable time rather than locking or timing out. Its selection risk is the same shape as P06-004's and
+P06-005's, per class, and `remaining_media_class_backfill_status()` exists so each is observed rather than
+believed — including the two counts that prove the discriminator works: avatars and message previews whose
+URL is **external** and therefore correctly absent from the registry.
 
 P06-005 inherits both of P06-009's unresolved constraint-name risks and adds three a parser cannot see:
 that a `SECURITY DEFINER` **trigger** function with `set search_path = ''` may read `storage.objects` and

@@ -3688,3 +3688,225 @@ predates a post-containment cron execution; it is not proof of the current live 
   artifacts), SR-21 remains unmet, no product claim changed, the census is unchanged at 798 total / 106
   closed, and no OWNER box was checked.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-078: P06-006 remaining media classes registered, never run — box deliberately left open
+
+- **Authorization:** the owner's narrow P06 implementation exception of 2026-11-09, which covers **writing
+  code only**. Nothing here was applied, deployed, executed or backfilled against any database. Applying the
+  file needs its own explicit owner approval, and running the backfill needs another, because it is a data
+  write rather than a schema change. The owner chose this task explicitly when closing AUDIT-072
+  ("next: P06-006").
+- **Why these four, and what made them harder than the previous two.** P06-004 covered message attachments
+  and P06-005 covered group photos; both hold their object identity in a **path column** that a trigger can
+  read directly. The four classes P06-001's inventory leaves — avatars, sticker items, DSAR export archives
+  and link-preview thumbnails — split into two groups with different problems. Stickers and DSAR exports do
+  have path columns (`sticker_pack_items.storage_path`, `dsar_export_jobs.storage_path`), but their cleanup
+  rules are counter-intuitive and had to be read rather than assumed. Avatars and link previews have **no
+  path column at all**: `profiles.avatar_url` holds a full public URL that may equally be an OAuth
+  provider's `picture` URL (`core/data/.../auth/UserInfoMapper.kt:18` reads
+  `firstString("avatar_url", "picture")`), and `messages.link_preview->>'image_url'` may be the origin site's
+  own image, because `messages_link_preview_shape` requires only `^https://[^[:space:]]+$` and ≤ 2048
+  characters (`20261106120000_link_previews.sql:72-78`). Registering a foreign URL as one of our objects
+  would create a registry row for bytes this project can never delete — the exact inverse of the registry's
+  purpose. Hence the discriminator function rather than a column read.
+- **A second structural fact drove the five-holder design.** `link_preview` has **two** independent holders
+  for one object: the cache row (`link_preview_cache`, subject `<url_hash>`) and the message row
+  (`messages.link_preview`, subject `<message_id>`). The deployed purge already has to cope with this — it
+  refuses to delete a `link-previews` object while either a live message (`deleted_at is null`) or an
+  unexpired cache row still names it, via two hand-written `not exists` subqueries
+  (`20261106120100_link_preview_hardening.sql:79-93`). The registry expresses the same rule as a reference
+  count, which is why P06-006 registers **four classes across five holders** and not four of each.
+- **Read-only investigation before writing.** Every name, CHECK and cleanup fact was read from its defining
+  source: the avatars bucket and its three client policies plus the comment that the client uploads to a new
+  path per change and **deletes the previous object itself** (`20261019120000_profile_details.sql:45-100`,
+  notably `:52-55`); `profiles`' own update policy, which lets `authenticated` write its own `avatar_url`
+  directly with no RPC in between (`20261004120000_create_profiles.sql:25-28`); the sticker tables' full DDL
+  including the `storage_path` CHECK that forces exactly `<user_id>/<pack_id>/<item_id>.png|.webp` and the
+  grant list that has **no delete** for `authenticated` (`20261015120300_sticker_library_backup.sql:38-56`,
+  `:65`); the DSAR jobs table, its status CHECK (`pending/processing/ready/expired/failed` — there is no
+  `completed`) and `reconcile_user_data_export_jobs`, which expires ready jobs and deletes the archive bytes
+  while **leaving `storage_path` set** (`20261031120000_dsar_data_export.sql:33-59`, `:201-240`, `:578-600`);
+  the `messages.link_preview` column comment ("written exclusively by server functions; cleared on edit-away
+  and delete-for-everyone", `20261106120000_link_previews.sql:32-33`) and the two places that actually clear
+  it (`20261106120000:819`, `20261117120000_e2ee_delete_and_kind.sql:103`); the full body of
+  `purge_expired_link_previews` including its `regexp_replace` name extraction, the
+  `storage.allow_delete_query` GUC and its two guards (`20261106120100:15-100`); the account-deletion flows
+  that remove avatars and sticker items (`20261030120000_account_deletion.sql:428-460`, `:571`); the
+  retention job's comment **and** its real predicate (`20261108120000_retention_job.sql:9-11` vs `:165-177`);
+  the registry's own CHECK lists and its lack of any length CHECK on `object_path`
+  (`20270118120500:107-141`, `20270118120600:85-155`, subject formats at `:99-105`); and the two Edge
+  Functions that write the columns in production — `unfurl-link`'s service-role UPDATE of `link_preview`
+  guarded by `link_preview=is.null` (`supabase/functions/unfurl-link/index.ts:1958,1971`) and
+  `export-user-data`'s `storagePath = ${userId}/${job.id}/${fileName}`
+  (`supabase/functions/export-user-data/index.ts:814`). On the client side, `avatarPathOf` and its tests
+  (`core/data/.../user/OfflineFirstProfileRepository.kt:184`,
+  `core/data/src/commonTest/.../user/AvatarPathTest.kt:12-27`) already encode the exact semantics this
+  migration needs — public-URL prefix, `?v=2` stripped, foreign URLs and a bare `avatars/` yielding null —
+  which is corroboration rather than invention, and the reason the helper's rules are what they are.
+- **Artifact:** `supabase/migrations/20270118121000_remaining_media_class_registration.sql` — 36 statements:
+  8 functions (7 `plpgsql`: the URL discriminator, five capture trigger functions, the per-class backfill;
+  plus one `language sql` read-only status report), 5 `drop trigger if exists` + 5 `create trigger`, 8
+  comments, 10 privilege statements. It creates no table, no column, no index, no policy and no constraint,
+  and modifies no existing object.
+- **The five reference owners and cleanup rules (the acceptance criterion), each read from its writer.**
+  1. `avatar` → owner `profiles.avatar_url`, subject `<user_id>`. Ends when the URL changes to another
+     value, to an external URL, to NULL, or when the row is deleted. The object row may legitimately outlive
+     its bytes because the client deletes the previous avatar object itself (`20261019120000:52-55`).
+  2. `sticker` → owner `sticker_pack_items.storage_path`, subject `<item id>`. Ends **only** on a hard
+     delete: `is_deleted = true` is a permanent tombstone, since `authenticated` has select/insert/update and
+     **no delete** (`20261015120300:65`). Treating the soft delete as the end of the reference would unprotect
+     objects that still exist and are still shown.
+  3. `dsar_export` → owner `dsar_export_jobs.storage_path`, subject `<job id>`. Ends when the row is deleted
+     or the path is cleared — **not** when `status = 'expired'`, because `reconcile_user_data_export_jobs`
+     deletes the archive bytes and leaves `storage_path` set (`20261031120000:212-229`). Registering an
+     expired job is the point: it makes an already-lost archive visible instead of silent.
+  4. `link_preview` (cache) → owner `link_preview_cache.preview->>'image_url'`, subject `<url_hash>`. Ends at
+     purge or re-fetch.
+  5. `link_preview` (message) → owner `messages.link_preview->>'image_url'`, subject `<message_id>`. Ends
+     when the preview is cleared by edit-away or delete-for-everyone (`20261106120000:32-33`) or the row is
+     deleted.
+- **Decisions, each with its reason.**
+  1. *A discriminator function instead of two more path columns.* Adding a generated or maintained path
+     column to `profiles` or `messages` would change existing tables, need a backfill of its own and still
+     not answer "is this URL ours?". `attachment_path_from_public_url(text, text)` is `immutable`,
+     `SECURITY DEFINER`, `set search_path = ''`, and returns NULL unless the URL contains
+     `/storage/v1/object/public/<bucket>/`. NULL means "register nothing", which is the fail-safe direction.
+  2. *Query and fragment stripped; percent-decoding deliberately not performed.* The client's own fixtures
+     carry `?v=2` (`AvatarPathTest.kt:19`), so stripping is a real requirement — without it every avatar
+     change would register a second, undeletable path. Percent-decoding is **not** done, matching the
+     deployed purge, which compares the raw `storage.objects.name`
+     (`20261106120100:70-71`, `:86`, `:92`); decoding here but not there would make the two disagree.
+  3. *Bounds are the function's own.* `attachment_objects` has **no** length CHECK on `object_path`
+     (`20270118120500:112-141`), so a path derived from a URL is bounded to 1..1024 with no trailing `/`
+     inside the helper rather than trusting input.
+  4. *Sticker metadata comes from the row, not the catalog.* `sticker_pack_items.mime_type` and `size_bytes`
+     are `not null` and CHECKed (`image/png`/`image/webp`, 1..5242880), which is stronger evidence than a
+     catalog read; `updated_at_millis` is a **client clock** and is not used as a timestamp anywhere.
+  5. *`uploaded_at` has a real floor per class and is never a fabricated "now".* Avatars and stickers:
+     `coalesce(storage.objects.created_at, now())`; DSAR exports: `coalesce(completed_at, requested_at)`;
+     cache rows: `fetched_at`; message previews: `coalesce(catalog created_at, messages.created_at, now())`.
+     The backfill uses the same per-class floors, because stamping the backfill time would claim an upload
+     instant that is recorded nowhere.
+  6. *`owner_uuid` is NULL for both link-preview classes.* `link_preview_cache` has no user column at all,
+     and a cached thumbnail is not the sender's property even on the message side. Attributing it would be a
+     guess dressed as a fact; avatars (`profiles.id`, which **is** the `auth.users` id) and stickers/exports
+     (the row's `user_id`) are relational facts and are recorded as owners.
+  7. *Asymmetric failure, on purpose.* A path already in `deletion_eligible`, `deletion_queued`,
+     `deletion_failed`, `deleted_confirmed` or `quarantined` **raises** for avatar, sticker and DSAR: those
+     paths are written fresh on every change, so a refused registration would never be revisited and the
+     loss would be invisible — and `20270118120500:109-110` forbids path reuse while a registry row exists.
+     Both link-preview holders **skip silently** instead: unfurling can regenerate the same name, and no
+     message send may ever fail because of a decorative thumbnail. Raise texts carry a reason token and the
+     class only, never a path or identifier, because a trigger's `raise` reaches the client through
+     PostgREST.
+  8. *Objects inserted directly as `'uploaded'`, references via P06-009's primitives.* P06-009's
+     `register_attachment_object` always creates `'reserved'`, and a live avatar, sticker, export or
+     thumbnail in `'reserved'` would sit in exactly the state P06-007's reservation expiry is meant to
+     sweep. References use `attach_object_reference`/`drop_object_references` so the reference-count
+     semantics stay in one place, and drop runs **before** attach because old and new share one subject.
+  9. *Same single gate key as P06-009 and P06-005.*
+     `attachment_lifecycle_config.attachment_reference_guard_enabled`, read as `is distinct from 'true'` so a
+     missing row is also closed. One switch for the whole capture mechanism: that table's key CHECK (created
+     by `20270118120700`) admits only that one key, and adding a second would mean operating a constraint
+     another migration created. Consequence stated plainly: **applying this file changes no behaviour at all
+     until the gate is opened.**
+  10. *The backfill is batched per class, not globally.* One call touches at most 5 × `p_batch_limit` rows
+     (default 200, validated 1..5000), so an operator can bound the expensive class — messages — separately
+     from the cheap ones, and the returned JSON reports `processed` / `objects_registered` /
+     `references_written` / `still_incomplete` **per class** plus a total.
+  11. *Two honest flags instead of one misleading one.* The backfill never takes `content_type` or
+     `size_bytes` from the catalog, but it **does** read `storage.objects.created_at` for the `uploaded_at`
+     floor, so the return value says both: `catalog_read_for_content_metadata = false` and
+     `catalog_read_for_uploaded_at = true`. A single `catalog_read = false` would have been the second false
+     claim this file must not make.
+  12. *The status report includes the discriminator's negative control.* Per class it reports holder rows,
+     rows complete, registry objects and references — and for avatars and message previews also
+     `holder_rows_with_external_url`, the rows whose URL is **not** ours. Those must stay out of the registry
+     forever, so the count that proves it is part of the report rather than something an operator has to
+     construct by hand.
+  13. *No index on `messages.link_preview`, named as a cost.* A partial index on that jsonb expression would
+     need `CREATE INDEX CONCURRENTLY`, which cannot run inside a migration transaction, so none was added and
+     the message-side loop is a sequential scan. The file recommends off-peak execution with a small batch
+     limit; in production this is the one step whose duration is genuinely unknown.
+  14. *Privileges follow P06-009's shape.* The five trigger functions and the pure helper are revoked from
+     `public, anon, authenticated` **and** `service_role` — a trigger function is invoked, never called, and
+     the helper is reachable by its definer callers through ownership — while the two operator functions are
+     revoked from client roles and granted to `service_role`.
+- **A retention mismatch found while reading, recorded and NOT fixed.** `retention_job.sql:9-11` states that
+  objects unreferenced by `message_attachments`, `sticker_pack_items` **or `profiles.avatar_url`** are
+  cleaned from `chat-media`; the real predicate (`:165-177`) consults only the first two and its delete is
+  limited to `bucket_id = 'chat-media'`. So `avatars`, `sticker-library`, `dsar-exports` and `link-previews`
+  are outside the sweep entirely, and the comment and the code disagree — the code is what runs. Fixing the
+  sweep is P06-036/P06-038/P06-061's work; `retention_run()` was not touched here, which is also why this
+  file is **not containment**. The deployed guard (`20270118120300`) is still what stops the sweep.
+- **Verification (static only).** `pglast` v8.7 / libpg_query over all **84** migration files: **1303
+  statements, 0 real failures**; this file contributes 36 statements and all **8** function bodies parse
+  clean on the `parse_plpgsql` pass (the six long-standing `record variable cannot be part of multiple-item
+  INTO list` false positives elsewhere are unchanged and remain catalog-less-parser artifacts).
+  `tools/verify-storage-erasure.py`: OK at **166 functions** — up by exactly the eight new ones — with
+  **3 still known-unsafe baselined** and no client/Edge catalog access. `tools/verify-migration-schemas.py`:
+  OK (13 ALTER-only migrations, 29 columns matched, 5 rebuilds SKIPPED, 2 BLOCKED by missing exports).
+  `tools/verify-product-claims.py`: OK. 76 tool unit tests: OK. `bash -n` on all three touched shell scripts:
+  clean; `tools/verify-build-up-to-date-stability.sh --self-test`: **44 assertions PASS**. The runbook's own
+  SQL blocks were re-parsed as a documentation gate — **50 blocks in
+  `p06-isolated-verification-runbook.md`, 51 across both runbooks, 0 errors** — and that gate caught a real
+  defect in probe E's optional client-role step: `SET request.jwt.claims = json_build_object(...)::text` is
+  not valid SQL (`SET` takes a literal, not an expression), so it would have failed in the SQL Editor. It now
+  uses `select set_config('request.jwt.claims', ..., true)` inside the same transaction. The stub-CLI harness
+  re-proved Stage A in **13/13** cases: apply happy path exit 0 with exactly **1** push of **77** migrations,
+  all **seven** held files restored and `git status` on `supabase/migrations/` clean; the seven leak cases
+  (journal, registry, references, capture, backfill, group photos, **remaining classes**) and the
+  production-link case exit **1** with **0** pushes; remaining-classes-missing, group-photo-missing and
+  wrong-count(**85**) exit 1 **before linking**.
+- **NOT established — why the box stays open.** Acceptance is "each class has a reference owner and cleanup
+  rule", and the rules are now written down with their sources, but whether they **hold** is lifetime
+  behaviour that only execution can show. Four questions a parser cannot answer remain: (a) that a
+  `SECURITY DEFINER` trigger with `set search_path = ''` may call a **user-defined** helper and P06-009's
+  two primitives, whose EXECUTE was revoked from every client role; (b) that all five `AFTER` triggers fire
+  for the writes production actually performs — a service-role UPDATE of `messages.link_preview` by
+  `unfurl-link` and an Edge-Function write of `dsar_export_jobs.storage_path` by `export-user-data`, neither
+  of which is a DB function; (c) that the URL marker matches the public URL shape this deployment produces,
+  including the `?v=2` case and the two foreign-URL cases; and (d) that the un-indexed message-side backfill
+  loop completes in acceptable time rather than locking or timing out. Also unproven: that
+  `attachment_objects`' `on conflict on constraint` names resolve on PostgreSQL 17 in five more places, and
+  every privilege behaviour P00-099 records as observed-not-assumed.
+- **Named gaps, recorded rather than hidden.** (1) A path replaced **before** the gate was ever opened leaves
+  no relational trace, so neither the trigger nor the backfill can see it — the same gap probe E records
+  (§6a.9) and, in production, INC-001 §2.7's category. (2) Soft-deleted stickers stay referenced
+  deliberately; if that is wrong, the correction belongs in a reviewed migration, not in this one. (3) The
+  two non-Storage cases (OAuth avatar, origin-site preview image) are excluded by design, which means those
+  bytes are nobody's problem in this registry — correctly, since they are not ours to delete. (4) Nothing
+  here deletes a byte, marks anything eligible, or proves a byte exists: every row says
+  `physical_state = 'unknown'`. (5) The retention mismatch above is documented, not repaired.
+- **Next step handed to the owner, not taken by the agent:** `docs/qa/p06-isolated-verification-runbook.md`
+  **§6b, Probe F (F0–F22)** with cleanup in **§7a**. It records a baseline JSON (F0); writes six holder rows
+  plus two external-URL controls **with the gate closed** and proves nothing was registered across five
+  triggers on five live tables, including `messages` and `profiles` (F2/F3 — the most important numbers
+  before the gate opens); opens the gate and observes an avatar capture **with a `?v=2` suffix**, proving
+  capture and query-stripping in one step, plus that the previous avatar's reference ends while its object
+  survives (F5/F6); observes sticker metadata taken from the holder row (F7) and that expiring a DSAR job
+  drops nothing (F8); observes one thumbnail carrying **two** references and losing them one at a time with
+  the object untouched and the journal empty (F9–F11); observes the negative control — external URLs produce
+  holder rows and **zero** registry rows, and the external preview did not block the send (F12); observes the
+  asymmetry on both sides, a hard `avatar capture: deletable_state (profile_avatar)` exception that leaves
+  the row unchanged, and a silent skip that lets a message send succeed with no reference attached
+  (F13–F17); closes the gate and runs the per-class backfill at limit 2 and then at default, checking
+  `batch_limit_per_class`, `rows_still_incomplete = 0`, `completed = true`, both catalog flags, and that the
+  external counts are unchanged from baseline (F18–F22). §6b.10 states the gaps the probe cannot close, and
+  §7a restores both overwritten `avatar_url` values **before** deleting registry rows, matching the
+  marker-less sticker paths through their holder rows and removing all four catalog rows inside the
+  `storage.allow_delete_query` transaction. §8's table gained 15 rows and §9 now states that P06-006's box
+  could be checked in a later commit citing that output.
+- **Boundary:** no existing table, column, function, policy, trigger or index is modified. The only changes
+  to existing objects are five new triggers on `profiles`, `sticker_pack_items`, `dsar_export_jobs`,
+  `link_preview_cache` and `messages`. `purge_expired_link_previews`, `reconcile_user_data_export_jobs`,
+  `delete_account`, `retention_run`, both Edge Functions and every client are untouched, and no client code
+  changed. The triggers add one indexed gate read per row event on the two hottest tables in the schema —
+  every `messages` INSERT/UPDATE-of-`link_preview`/DELETE and every `profiles` INSERT/UPDATE — a small
+  permanent cost stated in the file header and incurred only by an approved application. Production
+  `wflcfgmqwymgqnuuxwqc` was not contacted for any write and its ledger is still **77** at `20270118120300`.
+  ADR 0070 remains **Proposed** (its implementation note now lists **six** artifacts), SR-21 remains unmet,
+  INC-002's three erasure paths remain unfixed and its undeployed-migration count is now **seven**, no
+  product claim changed, the census is unchanged at **798 total / 106 closed / 692 open**, and no OWNER box
+  was checked.
+- **Publication:** commit and push recorded in Git history.

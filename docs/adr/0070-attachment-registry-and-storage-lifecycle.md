@@ -5,7 +5,7 @@
 - **Task:** P06-001; implementation and acceptance remain P06-002…P06-064
 - **Related:** ADR 0078 §3, ADR 0081, INC-001 and INC-002
 - **Implementation note (2026-11-09, does not change the status above):** under the owner's narrow P06
-  implementation exception, exactly five artifacts now exist — P06-002's
+  implementation exception, exactly six artifacts now exist — P06-002's
   `supabase/migrations/20270118120500_attachment_object_registry.sql`, which creates
   `public.attachment_objects`; P06-003's
   `supabase/migrations/20270118120600_attachment_object_references.sql`, which creates
@@ -18,11 +18,17 @@
   `supabase/migrations/20270118120900_group_photo_registration.sql`, which registers
   `conversations.group_photo_path` objects (`object_class group_photo`) and their
   `conversation_group_photo` references through a capture trigger on the **same closed gate**, plus a
-  batched backfill the file never invokes. None has ever been executed anywhere and
-  none is deployed; applying each is a separate owner approval, and running the backfill is a further
-  separate approval. The four are **order-dependent** — P06-003's `on delete restrict` foreign key targets
-  P06-002's table, P06-009's functions and triggers reference both, and P06-004 alters P06-002's table
-  while inserting into P06-003's.
+  batched backfill the file never invokes; and P06-006's
+  `supabase/migrations/20270118121000_remaining_media_class_registration.sql`, which registers the four
+  remaining classes — `avatar`, `sticker`, `dsar_export` and `link_preview` — with their five reference
+  holders (`profile_avatar`, `sticker_pack_item`, `dsar_export_job`, `link_preview_cache`,
+  `link_preview_message`) through five capture triggers on the **same closed gate**, a URL discriminator
+  that refuses to invent an object identity for an external URL, and a per-class batched backfill the file
+  never invokes. None has ever been executed anywhere and
+  none is deployed; applying each is a separate owner approval, and running any backfill is a further
+  separate approval. The six are **order-dependent** — P06-003's `on delete restrict` foreign key targets
+  P06-002's table, P06-009's functions and triggers reference both, P06-004 alters P06-002's table
+  while inserting into P06-003's, and P06-005 and P06-006 each depend on all four of those.
 
   Together they implement the *expand* step, a closed gate and a backfill mechanism that has **never been
   run**; nothing else: no lifecycle transition, no reservation flow or expiry, no eligibility rule, no
