@@ -173,8 +173,58 @@ class LiveRepositoryTest(unittest.TestCase):
     def test_contained_retention_run_is_not_flagged(self):
         latest, _ = gate.scan(gate.MIGRATIONS)
         filename, deletes, bypasses = latest["public.retention_run"]
+        # The security property is unconditional: whichever file holds the live definition, it performs
+        # no storage.objects delete and no RLS bypass.
         self.assertEqual((deletes, bypasses), (0, 0))
-        self.assertIn("retention_storage_safety_guard", filename)
+        # Provenance: the live body is P00-032's containment until P06-023 supersedes it, and P06-023
+        # must preserve that containment verbatim (it adds only the registry marking step). Any other
+        # file redefining retention_run is an unreviewed re-introduction of the sweep and fails here.
+        self.assertTrue(
+            "retention_storage_safety_guard" in filename
+            or "retention_mark_deletion_candidates" in filename,
+            filename,
+        )
+
+    def test_p06_023_marking_function_is_mark_only(self):
+        """P06-023 marks registry lifecycle state; it must not erase, delete or bypass anything."""
+        latest, _ = gate.scan(gate.MIGRATIONS)
+        name = "public.mark_attachment_deletion_candidates"
+        self.assertIn(name, latest)
+        _filename, deletes, bypasses = latest[name]
+        self.assertEqual((deletes, bypasses), (0, 0))
+
+        path = gate.MIGRATIONS / "20270118121500_retention_mark_deletion_candidates.sql"
+        text = path.read_text(encoding="utf-8")
+
+        def body(fn: str) -> str:
+            start = text.index(f"create or replace function {fn}")
+            open_tag = text.index("$$", start) + 2
+            return gate.strip_comments(text[open_tag:text.index("$$", open_tag)])
+
+        marking = body("public.mark_attachment_deletion_candidates")
+        retention = body("public.retention_run")
+
+        # The marking function erases nothing: no catalog reference and no DELETE of any kind. Its only
+        # write is the eligible transition, guarded so a confirmed deletion can never be re-marked.
+        self.assertNotIn("storage.objects", marking)
+        self.assertNotIn("delete from", marking.lower())
+        self.assertIn("for update", marking.lower())  # ADR 0070 step 3: claim under a row lock
+        self.assertIn("set lifecycle_state = 'deletion_eligible'", marking)
+        self.assertIn("and deletion_confirmed_at is null", marking)
+        # Fail-closed read: a missing, NULL or mistyped knob value cannot enable marking.
+        self.assertIn("is distinct from 'true'", marking)
+        # Marking stops before the worker: no queue/lease/claim is fabricated here (P06-024/P06-029).
+        self.assertNotIn("set lifecycle_state = 'deletion_queued'", marking)
+        self.assertNotIn("set lifecycle_state = 'deleted_confirmed'", marking)
+
+        # Retention keeps the P00-032 containment: still no storage.objects access at all. Its only
+        # deletes remain the tombstone TTL cleanup carried over verbatim from 20270118120300.
+        self.assertNotIn("storage.objects", retention)
+        self.assertIn("delete from public.message_tombstones", retention)
+        self.assertIn("public.mark_attachment_deletion_candidates()", retention)
+
+        # The knob ships closed, in the executable INSERT (not only in prose).
+        self.assertIn("'retention_attachment_marking_enabled', 'false'", gate.strip_comments(text))
 
 
 class ClientSurfaceTest(unittest.TestCase):
