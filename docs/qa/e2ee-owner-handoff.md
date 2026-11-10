@@ -3017,6 +3017,35 @@ predates a post-containment cron execution; it is not proof of the current live 
   wholesale churn, but **up-to-date stability across consecutive no-change builds was not measured**. A
   cheap owner check at any time: run `:androidApp:assembleDebug` twice with no source change and compare
   the executed-task counts. This audit changed no code, checked no box and deployed nothing.
+- **Update (2026-11-09, later the same day):** two things changed about that open item, and neither closes
+  it. **First, a finding this audit did not have.** Reading the post-processor instead of reasoning about it
+  in the abstract shows the rewrite is *guarded*: `KmpComposeConventionPlugin.kt:127-128` writes a file only
+  `if (updated != original)`, and the suppression header round-trips to a fixed point because the canonical
+  header at `:107` contains no nested parenthesis for the non-greedy regex at `:106` to stop at early. The
+  three surviving rewrites are each idempotent by construction (a de-backticked `` .impl. `` cannot match
+  again, an index assignment no longer matches the `put(` regex, a string template no longer matches the
+  concatenation regex), and the declared input `inputs.property("suppressGeneratedIdeWarnings", 19)` at `:85`
+  changes only when someone edits that number. Churn is therefore **unlikely** — which remains an argument
+  and not a measurement, covering only the code paths read here and nothing about Gradle's snapshotting, the
+  configuration cache or other plugins. **Second, the cheap owner check now has a tool:**
+  `tools/verify-build-up-to-date-stability.sh` runs `:androidApp:assembleDebug` twice with no source change,
+  compares the task counts, names every task the second build re-executed, snapshots the generated Compose
+  resource trees for content **and** mtime changes, counts the P00-118 collector warnings, and — only if the
+  second build executed something — runs a third build to separate one-time churn (converges) from
+  every-build churn (does not converge), which is the distinction that decides whether anything is a defect.
+  It defaults to `--no-configuration-cache` because with the configuration cache reused the
+  configuration-time pass at `:74` never runs, so the measurement would disable its own hypothesis; it
+  refuses to start under 6 GB free rather than record a second disk-exhaustion failure as a result, and it
+  does not clean, delete or edit anything. Written in an environment with no JDK, so it was verified in the
+  two ways that environment allows: `--self-test` (28 assertions over the four real summary phrasings
+  recorded in this repository's own build evidence, the executed-task-name filter including a duplicate and
+  the `UP-TO-DATE`/`FROM-CACHE`/`NO-SOURCE`/`SKIPPED` suffixes, the warning counter, and verdict precedence)
+  and a stub-`gradlew` harness across six scenarios — happy → PASS exit 0 with `content=0 mtime=0`,
+  converging churn → CHURN, non-converging → DOES NOT CONVERGE, two collector warnings → REGRESSION, a file
+  rewritten during build 2 → REWRITTEN with `content=1 mtime=1`, and a failed build 1 → INVALID with build 2
+  never started. That harness proves the **tool's** logic and nothing about the real build. Procedure,
+  interpretation and limits: `docs/qa/build-up-to-date-stability-check.md`. **The measurement is still not
+  taken**; no box moved, no source or build-logic file changed, and the boundary above stands.
 - **Publication:** commit and push recorded in Git history.
 
 ## 2026-11-09 — AUDIT-073: P06-002 additive attachment-object registry written under the owner's narrow exception
