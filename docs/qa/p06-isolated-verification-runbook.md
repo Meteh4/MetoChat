@@ -730,6 +730,18 @@ Then the client half, on the owner's build machine (no JDK exists in the agent s
 
 ### 2f.3 What to report back, and what happens next
 
+**Observed (2026-11-09, owner-run):** the dry run listed exactly `20270118121600_retention_run_log_lifecycle_counts.sql`,
+the push applied it, the ledger went **89 → 90**, and `git status --porcelain supabase/migrations/` printed nothing.
+`:core:network:allTests :core:data:allTests` ended **BUILD FAILED**, and `:core:data:jvmTest` then ended
+**BUILD SUCCESSFUL in 39s**. Read that pair as guidance for the next box, not as a contradiction: `core:data`'s
+`commonTest` cannot compile for Kotlin/Native targets at all (a JVM-only `toSortedMap()` in
+`FakeLocalDatabase.kt:189`, plus commas in backtick test names that K/N rejects), so **`allTests` on `core:data`
+can never pass today** — use `:core:data:jvmTest` when the evidence you need is a common test suite, and see
+AUDIT-102 for the three pre-existing defects and AUDIT-103 for why a green `jvmTest` is sufficient evidence.
+`core:network`'s failure is likewise pre-existing and unrelated (`SendGroupEncryptedMessageRequestDtoTest`).
+
+
+
 Send the dry-run listing, the push output, `select count(*) from supabase_migrations.schema_migrations;`
 (expected **90**), and the Gradle result. The agent then re-reads the live database **read-only** against a
 fresh BASE-L (§6h.0/§6h.1) and pre-registers probe L (§6h) with every expected value before running it.
