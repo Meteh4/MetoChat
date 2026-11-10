@@ -1,8 +1,9 @@
 # SQL static parse check — method, result, and limits
 
 **Date:** 2026-11-09
-**Scope:** all 79 files in `supabase/migrations/` — the 78 originally checked plus
-`20270118120500_attachment_object_registry.sql` (P06-002), added under the owner's narrow P06
+**Scope:** all 80 files in `supabase/migrations/` — the 78 originally checked plus
+`20270118120500_attachment_object_registry.sql` (P06-002) and
+`20270118120600_attachment_object_references.sql` (P06-003), both added under the owner's narrow P06
 implementation exception and re-swept with the same method on the same date.
 **Related:** P00-098 (journal artifact), P00-099 (owner test-environment validation), P06-002
 (additive attachment-object registry), ADR 0070 (proposed).
@@ -48,19 +49,22 @@ syntax error inside plpgsql passes it silently. `parse_plpgsql` uses the separat
 
 | Pass | Result |
 | --- | --- |
-| `parse_sql`, all 79 files | **1201 statements, 0 failures** |
+| `parse_sql`, all 80 files | **1211 statements, 0 failures** |
 | `parse_plpgsql`, files containing function bodies | **61 parsed clean** |
-| Files with no function body | 12 (not applicable) |
-| `parse_plpgsql` reported errors | **6 — all proven false positives (§4)**, unchanged by the P06-002 file |
+| Files with no function body | 13 (not applicable) |
+| `parse_plpgsql` reported errors | **6 — all proven false positives (§4)**, unchanged by the P06-002/P06-003 files |
 
-Counts before the P06-002 file was added were 78 files / 1189 statements / 11 bodyless files. The new
-file contributes 12 statements, contains no function body, and reports no error on either pass.
+Counts before the P06 files were added: 78 files / 1189 statements / 11 bodyless. P06-002 contributes 12
+statements and P06-003 contributes 10; neither contains a function body and neither reports an error on
+either pass.
 
-The three files that matter most right now all parse clean on both passes:
+The four files that matter most right now all parse clean on both passes:
 
 - `20270118120300_retention_storage_safety_guard.sql` (deployed 2026-11-09)
 - `20270118120400_storage_deletion_journal.sql` (**not deployed**)
 - `20270118120500_attachment_object_registry.sql` (**not deployed**, P06-002 — additive registry only)
+- `20270118120600_attachment_object_references.sql` (**not deployed**, P06-003 — additive reference table
+  only, created empty)
 
 ## 4. The six reported errors are a parser limitation, not a defect
 
@@ -115,10 +119,13 @@ A clean parse means the grammar accepts the text. It does **not** check:
 Every one of those remains **P00-099**, an owner action in an isolated test environment. The journal
 migration is still **not executed anywhere**. This check narrows the risk; it does not close the task.
 
-The same limits apply unchanged to `20270118120500_attachment_object_registry.sql` (P06-002): a clean
-parse does not establish that the constraints, partial indexes and grants behave as intended on
-PostgreSQL 17, and that file has not been executed anywhere either. Applying it is a separate owner
-action requiring its own explicit approval.
+The same limits apply unchanged to `20270118120500_attachment_object_registry.sql` (P06-002) and
+`20270118120600_attachment_object_references.sql` (P06-003): a clean parse does not establish that the
+constraints, indexes, foreign keys and grants behave as intended on PostgreSQL 17, and neither file has
+been executed anywhere. Applying either is a separate owner action requiring its own explicit approval.
+Note in particular that P06-003's `on delete restrict` foreign key targets a table that P06-002 creates,
+so **the two files are order-dependent**: applying P06-003 without P06-002 fails on an unresolved
+relation. A parser cannot see that, because it has no catalog.
 
 ## 5a. Companion gate: semantic anti-pattern ratchet
 

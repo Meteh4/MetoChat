@@ -3115,3 +3115,81 @@ predates a post-containment cron execution; it is not proof of the current live 
   enablement) are untouched by this file. No production read, write, deployment or destructive step was
   performed to produce it; the agent touched no client code.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-074: P06-003 reference table, and why references cannot share one key type
+
+- **Authorization:** the same narrow P06 implementation exception (code only). No migration applied,
+  nothing deployed, no production contact.
+- **Why P06-003 next:** P06-002's registry makes object identity durable, but on its own it cannot answer
+  the only question that must be settled before any deletion — *does anything still legitimately use this
+  object?* A reference table is the precondition for deletion eligibility, and P06-009's
+  same-server-transaction requirement needs a table to commit references into. Writing it before the
+  consumers exist is exactly what the owner's exception permits.
+- **Read-only research first (repository only, no database):** every relational holder of an object path
+  was read from its defining migration before the table was designed. The finding that shaped the schema is
+  that **the references are not homogeneous**, so no single key type can represent them:
+
+  | Holder | Identity | Object reference |
+  | --- | --- | --- |
+  | `message_attachments` | **composite** PK `(message_id, position)` | `storage_path` NOT NULL and unique, **plus** nullable `thumbnail_path` — two references per row |
+  | `conversations` | `id` | `group_photo_path` (added by `20261015120700`) |
+  | `profiles` | user id | `avatar_url` — a **URL**, not a path |
+  | `sticker_pack_items` | `id uuid` | `storage_path` with a derived-path CHECK, **and `is_deleted`** — a soft-deleted row still holds its reference |
+  | `dsar_export_jobs` | job id | nullable `storage_path` |
+  | `link_preview_cache` | **`url_hash text`** (64 hex chars, not a uuid) | **no path column at all** — the object name is derived by `regexp_replace` stripping the public URL prefix from `preview->>'image_url'` |
+  | `messages.link_preview` | message id | **JSONB**; message rows reference `link-previews` objects by URL substring, with no relational path column anywhere |
+
+  `purge_expired_link_previews` currently re-derives those last two with `regexp_replace` and `like`
+  matching at purge time — the same fragile per-caller reconstruction that INC-002 showed cannot be
+  trusted. That is the concrete defect a reference table removes.
+- **Artifact produced:** `supabase/migrations/20270118120600_attachment_object_references.sql` — one
+  additive `public.attachment_object_references` table (`uuid` id, `object_id` FK, `reference_class` from a
+  fixed ten-value list, `reference_id text`, timestamps, `created_by_role`), a unique constraint on
+  `(object_id, reference_class, reference_id)`, a length check on `reference_id`, two indexes (by object for
+  the remaining-reference count, by class+id for finding what a doomed row references), comments, RLS
+  enabled, all privileges revoked from public/anon/authenticated, and `select, insert, update, delete` to
+  service_role. **Physical ownership is not duplicated**: the table stores no bucket, path, content type,
+  size or lifecycle state — those stay in P06-002's registry, reached only through `object_id`.
+- **Two deliberate design choices worth the owner's attention:**
+  1. **`delete` IS granted here, unlike the registry.** References legitimately end (a message is deleted, a
+     group photo replaced, an export expires), so reference rows must be removable. That is also the
+     dangerous direction — removing the last reference is what makes an object a deletion candidate — which
+     is why P06-009 must commit reference writes and removals in the same server transaction as the
+     relational change that caused them, and why the eligibility transition is left to a later task rather
+     than implied here. No client role receives any privilege.
+  2. **All key columns are NOT NULL, so `UNIQUE NULLS NOT DISTINCT` is not needed.** A nullable key column
+     would let duplicate references slip in silently, because NULLs are distinct in a unique index; the
+     fix would depend on PostgreSQL 15+ semantics that cannot be verified in this environment. `on delete
+     restrict` on `object_id` means a registered object cannot be removed while anything references it.
+- **Validation actually performed (agent, sandbox, no database):** `pglast` v8.7 / `libpg_query` both
+  passes over all **80** migration files: **1211 statements, 0 real failures**; the new file contributes 10
+  statements, has no function body, and reports no error; the same **6** documented false positives are
+  unchanged. `verify-storage-erasure.py` OK (148 functions, 3 baselined); `verify-migration-schemas.py` OK;
+  `verify-product-claims.py` OK; 76 tool unit tests OK; `bash -n` clean on both Stage A scripts.
+- **The Stage A rule recorded in AUDIT-073 was followed, not just written.** Adding a third unapplied
+  migration breaks the same guards, so in this same commit both scripts moved to `EXPECTED_TOTAL=80` with
+  `…120600` added to `UNAPPLIED` and `UNAPPLIED_VERSIONS`, a presence check for the new file, and updated
+  result text; `isolated-test-environment-runbook` §0b/§0c/§2, the P00-021 ledger note and
+  `sql-static-parse-check.md` were corrected to 80 files. Re-proven with the stub CLI: **apply happy path
+  exit 0 with exactly 1 push call of 77 migrations and all three files restored**; journal-leak,
+  registry-leak, **references-leak** and production-link each exit 1 with **0 push calls** and all three
+  files restored; references-missing and wrong-count (81) each exit 1 **before linking**.
+- **What is NOT established:** the file has **never been executed anywhere**. Unverified on PostgreSQL 17:
+  the `on delete restrict` foreign key, the check and unique constraints, both indexes, and the grants.
+  **Order dependence is a real trap a parser cannot see** — P06-003's FK targets the table P06-002 creates,
+  so applying P06-003 alone fails on an unresolved relation. The table is created **empty**, and an empty
+  reference table must never be read as "nothing is referenced": until the P06-004 backfill runs, the
+  absence of a row carries no meaning at all. `reference_id` is text precisely because the identities are
+  not one type, so **no foreign key can tie a reference row to the row it describes** — a reference can
+  outlive its subject or be written malformed, and the only enforcement point is the reviewed functions
+  that write these rows (P06-009). Nothing here computes eligibility, leases, queues, worker steps or
+  reconciliation, and no expiry/grace/retry value exists in it.
+- **Boundary:** this closes **P06-003 as an artifact** and nothing else. No existing table, column,
+  function, trigger or policy was modified — `conversations.group_photo_path` in particular is untouched,
+  because restructuring it is P06-005. No backfill (P06-004), no reservation flow (P06-007/008), no
+  same-transaction commit (P06-009), no other-class coverage (P06-006). The three INC-002 erasure paths are
+  unfixed (P06-036/P06-038/P06-061), SR-21 stays unmet, ADR 0070 remains **Proposed** with its open
+  decisions untouched, and no product claim changed. Applying either P06 file is a separate owner action
+  requiring its own explicit approval, and per P00-099 should be exercised in an isolated test project
+  first. No client code was touched and no OWNER box was checked.
+- **Publication:** commit and push recorded in Git history.

@@ -225,12 +225,18 @@ the owner does not have to re-derive the justification.
 78 files when this was read; the only unapplied one was `20270118120400_storage_deletion_journal.sql` —
 consistent with the journal being written but never deployed (P00-099/P00-100 still open).
 
-**Update, later the same day:** the tree now has **79** files and **two** unapplied ones, because P06-002
-added `20270118120500_attachment_object_registry.sql` (additive `public.attachment_objects`, written under
-the owner's narrow P06 implementation exception, never executed anywhere). The **production ledger above
-is unchanged** — still 77 applied, head `20270118120300` — because neither unapplied file was deployed.
-Stage A of `docs/qa/isolated-test-environment-runbook.md` now expects 79 present and holds both files out
-of the dry run so it still ends at production's head (AUDIT-073).
+**Update, later the same day:** the tree now has **80** files and **three** unapplied ones, because P06-002
+added `20270118120500_attachment_object_registry.sql` (additive `public.attachment_objects`) and P06-003
+added `20270118120600_attachment_object_references.sql` (additive `public.attachment_object_references`,
+created **empty**). Both were written under the owner's narrow P06 implementation exception and neither has
+ever been executed anywhere. The **production ledger above is unchanged** — still 77 applied, head
+`20270118120300` — because no unapplied file was deployed. Stage A of
+`docs/qa/isolated-test-environment-runbook.md` now expects 80 present and holds all three files out of the
+dry run so it still ends at production's head (AUDIT-073, AUDIT-074).
+
+The two P06 files are **order-dependent**: P06-003's `on delete restrict` foreign key references the table
+P06-002 creates, so applying P06-003 alone fails on an unresolved relation. A syntax parse cannot detect
+that; see `docs/qa/sql-static-parse-check.md` §5.
 
 The full ordered ledger was returned by the connector. Filing it verbatim is the owner's P00-021 step,
 because that task requires export into the **private** evidence register, which never enters this

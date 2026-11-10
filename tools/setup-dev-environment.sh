@@ -14,15 +14,16 @@ PROD_REF="wflcfgmqwymgqnuuxwqc"
 GUARD="supabase/migrations/20270118120300_retention_storage_safety_guard.sql"
 JOURNAL="supabase/migrations/20270118120400_storage_deletion_journal.sql"
 REGISTRY="supabase/migrations/20270118120500_attachment_object_registry.sql"
+REFERENCES="supabase/migrations/20270118120600_attachment_object_references.sql"
 BRANCH="arena/39eca1a8-metochat"
 
 # Migrations present in this tree but NOT applied to production. Stage A reproduces
 # production exactly, so each one is held out of the tree for the dry run and restored
 # afterwards. Adding a new unapplied migration to the repository REQUIRES adding it here
 # and to EXPECTED_TOTAL, or Stage A silently changes what it would apply.
-UNAPPLIED="$JOURNAL $REGISTRY"
-UNAPPLIED_VERSIONS="20270118120400 20270118120500"
-EXPECTED_TOTAL=79      # production's 77 + journal + P06-002 registry
+UNAPPLIED="$JOURNAL $REGISTRY $REFERENCES"
+UNAPPLIED_VERSIONS="20270118120400 20270118120500 20270118120600"
+EXPECTED_TOTAL=80      # production's 77 + journal + P06-002 registry + P06-003 references
 EXPECTED_PENDING=77    # exactly production's applied set, ending at the guard
 HOLD_DIR=""
 HELD=""                # space-separated temp paths currently held
@@ -62,9 +63,11 @@ fi
 [[ -f "$JOURNAL" ]]  || stop "journal migration missing; expected it at $JOURNAL."
 [[ -f "$REGISTRY" ]] || stop "P06-002 registry migration missing; expected it at $REGISTRY.
 It is unapplied, but Stage A still needs it present so it can be held out of the dry run."
+[[ -f "$REFERENCES" ]] || stop "P06-003 reference migration missing; expected it at $REFERENCES.
+It is unapplied, but Stage A still needs it present so it can be held out of the dry run."
 
 TOTAL=$(find supabase/migrations -name '*.sql' -type f | wc -l | tr -d ' ')
-say "migrations present: $TOTAL (expected $EXPECTED_TOTAL = production's 77 + 2 unapplied)"
+say "migrations present: $TOTAL (expected $EXPECTED_TOTAL = production's 77 + 3 unapplied)"
 [[ "$TOTAL" == "$EXPECTED_TOTAL" ]] || stop "expected $EXPECTED_TOTAL migration files, found $TOTAL. Report this number; do not proceed."
 say "branch: $(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
 
@@ -116,6 +119,6 @@ fi
 
 say ""
 say "== RESULT =="
-say "Dry run is correct: $EXPECTED_PENDING pending, ending at the guard, with the journal and the"
-say "P06-002 registry both excluded. NOTHING was applied to any database."
-say "Send this output back before the push."
+say "Dry run is correct: $EXPECTED_PENDING pending, ending at the guard, with all three unapplied"
+say "migrations excluded (journal, P06-002 registry, P06-003 references)."
+say "NOTHING was applied to any database. Send this output back before the push."

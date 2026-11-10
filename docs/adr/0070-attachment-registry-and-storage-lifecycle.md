@@ -5,12 +5,16 @@
 - **Task:** P06-001; implementation and acceptance remain P06-002…P06-064
 - **Related:** ADR 0078 §3, ADR 0081, INC-001 and INC-002
 - **Implementation note (2026-11-09, does not change the status above):** under the owner's narrow P06
-  implementation exception, exactly one additive artifact now exists — P06-002's
+  implementation exception, exactly two additive artifacts now exist — P06-002's
   `supabase/migrations/20270118120500_attachment_object_registry.sql`, which creates
-  `public.attachment_objects` and nothing else. It has **never been executed anywhere** and is not
-  deployed; applying it is a separate owner approval. It implements no lifecycle transition, no
-  reference table, no backfill, no queue, lease or worker, and no expiry/grace/retry value, so every
-  decision in §Open decisions remains open and unapproved. The Status line stays *Proposed*.
+  `public.attachment_objects`, and P06-003's
+  `supabase/migrations/20270118120600_attachment_object_references.sql`, which creates
+  `public.attachment_object_references` **empty**. Neither has ever been executed anywhere and neither is
+  deployed; applying each is a separate owner approval, and P06-003 depends on P06-002 because its
+  `on delete restrict` foreign key targets the registry table. Together they implement no lifecycle
+  transition, no backfill, no reservation flow, no same-transaction reference commit, no queue, lease or
+  worker, and no expiry/grace/retry value, so every decision in §Open decisions remains open and
+  unapproved. The Status line stays *Proposed*.
 
 ## Context and boundary
 
