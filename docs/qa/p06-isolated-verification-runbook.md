@@ -1032,12 +1032,24 @@ begin
     -- (profiles.avatar_url), so it targets profiles whose avatar_url is currently NULL. The single project
     -- had 3 such profiles on 2026-11-10, and restoring them means writing NULL back — no real avatar is
     -- overwritten and nothing can be lost even if cleanup never runs.
-    select id into v_a from public.profiles
-     where avatar_url is null order by created_at limit 1;
-    select id into v_b from public.profiles
-     where avatar_url is null and id <> v_a order by created_at limit 1;
+    -- COLLISION-SAFE, like 5.2: picking the two oldest NULL-avatar profiles is not enough, because the
+    -- fixture below also creates a direct conversation between them and conversations_direct_key_key is
+    -- UNIQUE. Probe C already consumed the oldest such pair, and the 2026-11-10 run reproduced the failure
+    -- verbatim: 23505, DETAIL 'Key (direct_key)=(6e80c3c9-49f0-4964-8de1-58c44f528e01:c00236e8-8cfb-49b7-
+    -- a55c-ab8b8f2c9542) already exists.' So select the oldest pair that has NO direct conversation yet.
+    -- Never invent a direct_key: the canonical form is least:greatest, as the client writes it.
+    select p1.id, p2.id into v_a, v_b
+      from public.profiles p1
+      join public.profiles p2 on p2.id <> p1.id
+     where p1.avatar_url is null and p2.avatar_url is null
+       and not exists (select 1 from public.conversations c
+                        where c.kind = 'direct'
+                          and c.direct_key = least(p1.id, p2.id)::text || ':'
+                                             || greatest(p1.id, p2.id)::text)
+     order by p1.created_at, p2.created_at
+     limit 1;
     if v_a is null or v_b is null then
-        raise exception 'probe F needs two profiles whose avatar_url IS NULL; if none is left, create a throwaway user (section 5.1 option B) instead of overwriting a real avatar';
+        raise exception 'probe F needs two profiles whose avatar_url IS NULL and no direct conversation between them; if none is left, create a throwaway user (section 5.1 option B) instead of overwriting a real avatar';
     end if;
     insert into public.p06_probe_f (k, v) values ('a', v_a::text), ('b', v_b::text)
     on conflict (k) do update set v = excluded.v;
@@ -1212,7 +1224,7 @@ select o.object_class, o.bucket_id, o.object_path, o.content_type, o.size_bytes,
        o.lifecycle_state, o.physical_state,
        (o.uploaded_at is not null) as has_uploaded_at,
        o.owner_uuid is not null as object_has_owner,
-       r.reference_class, r.reference_id, r.owner_uuid is not null as ref_has_owner
+       r.reference_class, r.reference_id, r.created_by_role
 from public.attachment_objects o
 left join public.attachment_object_references r on r.object_id = o.id
 where o.object_class = 'avatar' and o.object_path like '%p06-probe-f-avatar-2.jpg';
@@ -1224,7 +1236,8 @@ where o.object_class = 'avatar' and o.object_path like '%p06-probe-f-avatar-2.jp
 | `bucket_id` / `object_path` | `avatars` / `<user id>/p06-probe-f-avatar-2.jpg` — **no `?v=2`**, no leading `/`, folder prefix kept |
 | `content_type` / `size_bytes` | `image/jpeg` / `1200` if the catalog row exists, else NULL/NULL (see F1's fallback) |
 | `lifecycle_state` / `physical_state` | `uploaded` / `unknown` — **never** `present`; P06-008, which would set that, is unapplied |
-| `object_has_owner` / `ref_has_owner` | `t` / `t`, both the same user id (`profiles.id` **is** the `auth.users` id — a relational fact, not a guess) |
+| `object_has_owner` | `t`, and `o.owner_uuid` equals that user's id (`profiles.id` **is** the `auth.users` id — a relational fact, not a guess). Ownership lives **only** on `attachment_objects`: `attachment_object_references` has exactly `id, object_id, reference_class, reference_id, created_at, created_by_role`, so `r.owner_uuid` does not exist and selecting it fails with `42703` (observed 2026-11-10) |
+| `created_by_role` | `postgres` through the connector; `authenticated` for a real PostgREST write |
 | `reference_class` / `reference_id` | `profile_avatar` / `<user id>` |
 
 Then the cleanup rule for this class, observed: the **previous** avatar's reference must be gone while its
@@ -1241,13 +1254,24 @@ select (select count(*) from public.attachment_object_references r
        (select lifecycle_state from public.attachment_objects
          where object_class = 'avatar' and object_path like '%p06-probe-f-avatar-1.jpg')
                                                                  as state_of_avatar_1;
-                                                                 -- F6: expected 0 / 1 / 'uploaded'
+                                              -- F6: expected 0 / 0 / NULL as this section is ordered
 ```
 
 **F6 reads as: dropping a reference is not deleting an object.** P06-006 never marks anything eligible and
 never deletes; the client already deletes the previous avatar object itself
 (`20261019120000_profile_details.sql:52-55`), which is exactly why `physical_state` stays `unknown` — a
 registry row may legitimately outlive its bytes.
+
+**Corrected expectation (2026-11-10, AUDIT-083): `0 / 0 / NULL`, not `0 / 1 / 'uploaded'`.** Avatar 1 is
+written in 6b.2 with the gate **closed**, so nothing registers it; and `capture_profile_avatar_reference()`
+never registers the URL it is replacing — `20270118121000_remaining_media_class_registration.sql:306-315` reads
+`v_previous` only to detect a no-op update (`:306`), then calls `drop_object_references('profile_avatar', v_subject)` (`:315`)
+("dropping is not deletion permission"). So when avatar 2 is captured there is no avatar-1 object row to
+survive. The observed `0 / 0 / NULL` is itself a live instance of 6b.10's gap (a path replaced before the
+gate opened is invisible). The property F6 meant to prove — *an object row survives losing its last
+reference* — is proven twice elsewhere and both observations are real: **E6** (the replaced group photo kept
+its row with `reference_count 0`) and **F11** (the thumbnail kept its row at 0 references). To observe it
+for the avatar class specifically, register avatar 1 first, exactly as 6b.8(a) now does.
 
 ### 6b.5 Sticker and DSAR capture: metadata from the row, and `expired` is not the end
 
@@ -1308,13 +1332,21 @@ select o.object_path, o.lifecycle_state, o.physical_state, r.reference_class, r.
 from public.attachment_objects o
 join public.attachment_object_references r on r.object_id = o.id
 where o.object_class = 'dsar_export'
-order by o.uploaded_at;                                          -- F8: expected TWO rows
+order by o.uploaded_at;                             -- F8: expected ONE row here, TWO after 6b.9
 ```
 
-**F8 expected: two rows, both `uploaded` / `unknown`, both `dsar_export_job`.** Expiring them removed
-nothing. `uploaded_at` is derived from `coalesce(completed_at, requested_at)`, so a job completed before
+**F8 corrected expectation (2026-11-10, AUDIT-083): ONE row here, both `uploaded` / `unknown`,
+`dsar_export_job`.** Job 1 was written in 6b.2 with the gate **closed** and the DSAR capture fires only on
+the holder row's INSERT/UPDATE, so at this point only job 2 (inserted with the gate open) is registered;
+job 1 arrives with 6b.9's backfill, which is precisely what that section exists to show. Expiring both
+removed nothing: both holder rows kept `storage_path` and the registered job kept its reference.
+
+`uploaded_at` is derived from `coalesce(completed_at, requested_at)`, so a job completed before
 registration still gets a real floor rather than "now" — worth recording, because a false `now()` would make
-every backfilled object look freshly uploaded.
+every backfilled object look freshly uploaded. **Job 2 alone cannot show this** (its `completed_at` *is*
+`now()`), so read the discriminating row after 6b.9: on 2026-11-10 the backfilled job 1 came out with
+`uploaded_at = 2026-11-10 11:35:28.335418+00` (its `completed_at`, one hour earlier) while
+`state_changed_at = 12:43:46.401725+00` (when the backfill ran) — a real floor, not `now()`.
 
 ### 6b.6 Two holders, one thumbnail, and the order in which they let go
 
@@ -1337,8 +1369,38 @@ begin
             'https://example.com/p06-probe-f-2', 'ready', v_preview, now() + interval '7 days');
 end $$;
 
+-- The message side needs a LIVE write too, or F9's "two holders at once" is unreachable: 6b.2 wrote the
+-- message preview with the gate closed, so it registered nothing. It must be an INSERT, not an UPDATE —
+-- enforce_message_security_on_update() refuses a new non-NULL link_preview on an encrypted row with
+-- EE008 'invalid_message' (20261130120000_message_security_write_guard.sql:86-95; reproduced live on
+-- 2026-11-10). Setting the column to NULL is allowed, which is what F10 relies on.
+do $$
+declare v_base text; v_conv uuid; v_thumb text; v_msg uuid;
+begin
+    select v into v_base from public.p06_probe_f where k = 'base';
+    select conversation_id into v_conv from public.messages
+     where ciphertext = 'p06-probe-f-fake-ciphertext' limit 1;
+    v_thumb := 'p06-probe-f-thumb-1.png';
+    insert into public.messages
+        (id, conversation_id, sender_id, client_id, kind, is_encrypted,
+         ciphertext, nonce, sender_key_id, link_preview)
+    values (gen_random_uuid(), v_conv,
+            (select v::uuid from public.p06_probe_f where k = 'a'),
+            gen_random_uuid(), 'text', true,
+            'p06-probe-f-second-holder-ciphertext', 'p06-probe-f-second-holder-nonce',
+            'p06-probe-f-second-holder-key',
+            jsonb_build_object('url', 'https://example.com/p06-probe-f',
+                               'domain', 'example.com',
+                               'title', 'p06 probe f (second holder, written with the gate open)',
+                               'image_url', v_base ||
+                                   '/storage/v1/object/public/link-previews/' || v_thumb))
+    returning id into v_msg;
+    insert into public.p06_probe_f (k, v) values ('msg_second_holder', v_msg::text)
+    on conflict (k) do update set v = excluded.v;
+end $$;
+
 select r.reference_class, count(*) as reference_count,
-       bool_and(r.owner_uuid is null) as owner_is_null
+       bool_and(o.owner_uuid is null) as owner_is_null
 from public.attachment_object_references r
 join public.attachment_objects o on o.id = r.object_id
 where o.object_class = 'link_preview' and o.object_path = 'p06-probe-f-thumb-1.png'
@@ -1348,8 +1410,9 @@ order by r.reference_class;
 ```
 
 **F9 has two claims in it.** One object, two holders, both references live at once — which is exactly the
-situation `purge_expired_link_previews` guards with two `not exists` subqueries today. And `owner_uuid` is
-**NULL on both sides**: a cached thumbnail belongs to no user, `link_preview_cache` has no user column, and
+situation `purge_expired_link_previews` guards with two `not exists` subqueries today. And
+`attachment_objects.owner_uuid` is **NULL on both sides** (the references table has no owner column — see
+F5): a cached thumbnail belongs to no user, `link_preview_cache` has no user column, and
 the message-side thumbnail is not the sender's property either. If you see an owner id here, the trigger is
 attributing someone else's bytes to a user, and that is a finding.
 
@@ -1379,7 +1442,7 @@ select (select count(*) from public.attachment_object_references r
          where object_class = 'link_preview' and object_path = 'p06-probe-f-thumb-1.png')
        as objects_left,
        (select count(*) from public.storage_deletion_journal
-         where object_path = 'p06-probe-f-thumb-1.png')
+         where object_name = 'p06-probe-f-thumb-1.png')
        as journal_rows;                        -- F11: expected 0 / 1 / 0
 ```
 
@@ -1426,10 +1489,27 @@ Prove both halves by putting one object of each into a state the triggers treat 
 owner can do this (`attachment_objects` has no UPDATE or DELETE grant for any application role), which is
 itself worth recording.
 
+Avatar 1 was never registered (see F6's corrected expectation), so an UPDATE keyed on its path would match
+**zero rows** and the capture below would have nothing to refuse. Register it explicitly first — which also
+demonstrates two facts worth having: `register_attachment_object()` leaves the row `reserved` with
+`uploaded_at` NULL (it does not read the catalog), and `attachment_objects_uploaded_at_check`
+(`20270118120500_attachment_object_registry.sql:138-140`) then forbids moving it to any non-`reserved`
+state until `uploaded_at` is supplied. Reproduced 2026-11-10: SQLSTATE **23514** on the bare UPDATE.
+
 ```sql
-update public.attachment_objects
-   set lifecycle_state = 'deletion_eligible'
- where object_class = 'avatar' and object_path like '%p06-probe-f-avatar-1.jpg';
+do $$
+declare v_a uuid; v_path text; v_oid uuid; v_up timestamptz;
+begin
+    select v::uuid into v_a from public.p06_probe_f where k = 'a';
+    v_path := v_a::text || '/p06-probe-f-avatar-1.jpg';
+    v_oid  := public.register_attachment_object('avatars', v_path, 'avatar', v_a, 'image/jpeg', 1100);
+    insert into public.p06_probe_f (k, v) values ('avatar1_object', v_oid::text)
+    on conflict (k) do update set v = excluded.v;
+    select created_at into v_up from storage.objects where bucket_id = 'avatars' and name = v_path;
+    update public.attachment_objects
+       set uploaded_at = coalesce(v_up, now()), lifecycle_state = 'deletion_eligible'
+     where id = v_oid;
+end $$;
 
 -- (a) hard: the avatar capture must REFUSE the row
 do $$
@@ -1525,7 +1605,7 @@ select public.remaining_media_class_backfill_status();          -- F22: RECORD T
 | F19 vs BASE-F | the classes touched live in 6b.4–6b.6 show `rows_complete` up; the rows written with the gate closed in 6b.2 (sticker item 1, DSAR job 1, the deleted cache row) are still **incomplete** |
 | F20 (`p_batch_limit = 2`) | `batch_limit_per_class` = **2**, and **per class** at most 2 rows `processed` — one call touches at most 5 × 2 rows, which is the point of a per-class limit |
 | F21 (default 200) | everything left is now covered; `rows_still_incomplete` = **0**, `completed` = **true**, `physical_state_written` = **`unknown`**, `catalog_read_for_content_metadata` = **false**, `catalog_read_for_uploaded_at` = **true** |
-| F22 vs BASE-F | `avatar.holder_rows_with_external_url` and `link_preview_message.holder_rows_with_external_url` **unchanged from BASE-F**, and still no registry rows for them — the backfill must exclude external URLs forever, not just on the first pass |
+| F22 vs **F19** | `avatar.holder_rows_with_external_url` **unchanged between F19 and F22**, and still no registry rows for external paths — the backfill must exclude external URLs forever, not just on the first pass. Comparing against BASE-F is wrong: 6b.2 *creates* the external controls, so the count is BASE-F + 1 by construction (0 -> 1 on 2026-11-10). Note also that `remaining_media_class_backfill_status()` has **no** `link_preview_message.holder_rows_with_external_url` field — its keys per class are `rows_complete`, `registry_objects`, `registry_references` and the class-specific `holder_rows_*`; the external-preview control is counted by F12 instead |
 
 Two honest caveats to write into the reply rather than let a PASS imply:
 
@@ -1560,6 +1640,28 @@ Two honest caveats to write into the reply rather than let a PASS imply:
   (`20261108120000_retention_job.sql:165-177`), so `avatars`, `sticker-library`, `dsar-exports` and
   `link-previews` are outside the sweep entirely. That mismatch is recorded in the migration header and is
   P06-036/038/061's work; this probe does not test it and does not fix it.
+
+**Recorded run, 2026-11-10 — agent, through the Supabase connector (AUDIT-083): F0–F22 all PASS**, with the
+nine corrections above applied to this section as a result. The gate was open for **414.6 s**
+(`12:36:51.781272+00` -> `12:43:46.401725+00`, read at F18 because closing the gate destroys the opening
+timestamp) and was verified closed afterwards; `storage_deletion_journal` stayed at **0** rows throughout.
+Headline observations: F2/F3 = 0/0 with the gate closed across six holder rows on five triggers; F5 stripped
+`?v=2` and kept the folder prefix, taking `image/jpeg`/`1200` from the catalog; F7 took `image/webp`/`8192`
+from the **holder row**, not the catalog; F9 held one thumbnail with two live references and
+`owner_uuid` NULL; F10 -> F11 walked 2 -> 1 -> 0 references with the object row surviving and the journal
+empty; F12 registered **0** external paths while both external holder rows existed; F13 raised
+`P0001: avatar capture: deletable_state (profile_avatar)` and F14 showed the profile row still pointing at
+avatar 2 (the subtransaction rolled back cleanly), while F15/F16 showed the preview capture **skipping
+silently** (message inserted, 0 references) — the asymmetry is real and it is intentional; F20 honoured
+`batch_limit_per_class = 2` (at most 2 `processed` per class, 19 sticker rows left), F21 finished them
+(`rows_still_incomplete = 0`, `completed = true`) with `physical_state_written = 'unknown'`,
+`catalog_read_for_uploaded_at = true`, `catalog_read_for_content_metadata = false`. The backfill also closed
+6a.9's gap for the avatar class additively: all **3** profiles holding a first-party avatar URL now have a
+registry row and a reference (registry 39 objects / 38 references at the end of the run, every
+`physical_state` still `unknown`). Two residue facts to carry into §7: the explicitly registered avatar-1
+object has **0** references, and 8 registry rows have `content_type` NULL — including the two *real*
+avatars, whose catalog rows exist, which is the direct evidence for
+`catalog_read_for_content_metadata = false`.
 
 ## 7. Cleanup (single project — destructive, and it needs its own approval)
 

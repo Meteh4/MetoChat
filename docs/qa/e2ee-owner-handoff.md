@@ -4359,3 +4359,161 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Next step:** probe F (§6b, F0–F22) into AUDIT-083; then §7/§7a cleanup presented as a plan for its own
   approval; only then the box flips for P06-004/005/006 in a commit citing all of it.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-10 — AUDIT-083: probe F PASS — the five remaining media classes register, discriminate and let go exactly as written, and nine defects in §6b were found by running it
+
+- **Scope.** Probe F (§6b) only, run by the agent through the connector as `postgres` on PostgreSQL 17.11,
+  every call starting with `reset role;`. Probes A–D are in AUDIT-081, probe E in AUDIT-082. **All six probes
+  are now run; nothing in P06 remains unexecuted on the live project.** No DELETE was issued anywhere in this
+  run except the two `link_preview_cache` rows the probe itself created (F11, which is the observation).
+- **F0 BASE, recorded before any fixture (gate `false`).** `remaining_media_class_backfill_status()`:
+  avatar `holder_rows_with_our_object 2` / `holder_rows_with_external_url 0`; sticker `holder_rows_total 20` /
+  `holder_rows_soft_deleted 4`; dsar_export `holder_rows_with_path 1` / `holder_rows_expired_with_path 1`;
+  `link_preview_cache` and `link_preview_message` all zero; `link_preview_objects 0`;
+  `registered_objects_physical_unknown 0`; `link_preview_objects_with_both_holders 0`. Registry **9** objects /
+  **8** references (probes B–E). Every expectation below is a delta against this.
+- **§6b.2's fixture failed as written, and the failure is the same defect §5.2 had.** Picking the two oldest
+  NULL-avatar profiles and creating a direct conversation between them hit `conversations_direct_key_key`:
+  SQLSTATE **23505**, DETAIL `Key (direct_key)=(6e80c3c9-49f0-4964-8de1-58c44f528e01:c00236e8-8cfb-49b7-a55c-
+  ab8b8f2c9542) already exists.` — that pair was consumed by probe C. Re-run with §5.2's collision-safe
+  `not exists` join, restricted to `avatar_url is null`: **a = `6e80c3c9-49f0-4964-8de1-58c44f528e01`**,
+  **b = `cfe04b49-2b01-4d99-b68b-d62d6028d6db`**. Both had `avatar_old_a`/`avatar_old_b` **empty**, i.e. NULL,
+  so restoring them means writing NULL back — no real avatar was overwritten at any point.
+- **Fixtures (ids needed by §7).** Conversation `0866c1eb-0439-4c4e-b05d-4bb0f1fbc7df`; messages
+  `4ccb18f7-b941-41fc-bed4-7a7fb8946590` (`p06-probe-f-fake-ciphertext`), `55b1ef3b-c2c3-4f92-b784-0d43b7542143`
+  (`…-external-ciphertext`), `ff944b00-f90b-4ff5-b9d4-5393f89a1ec5` (`…-fake-ciphertext-2`, the second holder,
+  later edited away), `19e4f5d4-c59e-48b0-acc2-1f617dfb9452` (`…-soft-ciphertext`); sticker pack
+  `26f3f830-7b69-4e56-ac13-70888e976d25` with items `2df5ac52-15d8-4244-a01c-71d60807b571` (gate closed) and
+  `5c221b48-814a-4c19-aa2c-46a12121e3f5` (gate open); DSAR jobs `cdbd1d9c-bba8-4aff-a2fa-373f63c4b54a` (gate
+  closed) and `3ac2d0ef-5747-4851-a2d8-ad88e094aa8b` (gate open); explicitly registered avatar-1 object
+  `afcfcf78-c151-40eb-9461-53c7380cd997`; four `storage.objects` rows (two avatars, one `link-previews`
+  thumbnail, one `sticker-library` item whose path carries **no** marker); two `link_preview_cache` rows, both
+  deleted at F11. Scratch table `public.p06_probe_f` now holds **15** keys.
+- **F2 = 0 and F3 = 0 — the closed gate is a closed gate, across five triggers.** Six holder rows written on
+  five live tables (`profiles.avatar_url` UPDATE, `sticker_pack_items` INSERT, `dsar_export_jobs` INSERT, two
+  `messages` INSERTs, `link_preview_cache` INSERT) produced **no** registry row and **no** reference; the
+  registry stayed at 9/8.
+- **F4 PASS, and the opening timestamp was read in the same call** — the fix for probe E's unmeasurable window:
+  gate `'true'` at **`2026-11-10 12:36:51.781272+00`**.
+- **F5 PASS — avatar capture, live.** Exactly one row: `avatars` /
+  `6e80c3c9-49f0-4964-8de1-58c44f528e01/p06-probe-f-avatar-2.jpg` — **`?v=2` stripped, no leading `/`, folder
+  prefix kept**, while the holder row still carries `?v=2` — `image/jpeg` / **1200** (copied from the catalog
+  row), `uploaded` / `unknown`, `has_uploaded_at true`, `owner_uuid` = the user, `profile_avatar` /
+  `reference_id` = the same user id, `created_by_role postgres`.
+- **F6 observed `0 / 0 / NULL` against a documented expectation of `0 / 1 / 'uploaded'` — a runbook defect, not
+  a product defect.** Avatar 1 was written with the gate closed, so nothing registered it, and
+  `capture_profile_avatar_reference()` never registers the URL it replaces:
+  `20270118121000_remaining_media_class_registration.sql:306-315` reads `v_previous` only to detect a no-op
+  update, then calls `drop_object_references('profile_avatar', v_subject)` ("dropping is not deletion
+  permission — the object row and its state are untouched"). The property F6 aimed at is proven twice by real
+  observations instead: **E6** (replaced group photo kept its row at `reference_count 0`) and **F11** below.
+- **F7 PASS — sticker metadata came from the holder row, not the catalog.**
+  `6e80c3c9…/26f3f830…/5c221b48….webp`, `image/webp` / **8192**, `uploaded` / `unknown`, owner set,
+  `sticker_pack_item` with `reference_id` = the item's uuid.
+- **F8 observed ONE row, not two — same root cause as F6, and the claim that mattered still holds.** Job 1 was
+  written with the gate closed and the DSAR capture fires only on the holder row's INSERT/UPDATE; job 2 (gate
+  open) registered `uploaded` / `unknown` / `dsar_export_job`. Setting **both** jobs to `status = 'expired'`
+  removed nothing: both kept `storage_path`, and the registered job kept its reference. The
+  `coalesce(completed_at, requested_at)` floor is proven by the row that *can* discriminate — job 1, backfilled
+  at F20, came out with `uploaded_at = 2026-11-10 11:35:28.335418+00` (its `completed_at`, one hour earlier)
+  while `state_changed_at = 12:43:46.401725+00` (when the backfill ran). Job 2 cannot show this because its
+  `completed_at` *is* `now()`.
+- **A pre-existing guard refused one of my own steps, and that refusal is a finding worth keeping.** Trying to
+  give the probe message a *new* non-NULL `link_preview` failed with `EE008: invalid_message`, CONTEXT
+  `enforce_message_security_on_update() line 35 at RAISE` (`20261130120000_message_security_write_guard.sql:86-95`:
+  on an encrypted row, `new.link_preview is distinct from old.link_preview and new.link_preview is not null`).
+  The call rolled back cleanly (verified: gate still `'true'`, 1 cache row, registry 12, references 11).
+  **Deviation, recorded:** the second holder was created by an **INSERT** instead — and setting the column to
+  NULL *is* allowed, which is what F10 relies on. §6b.6 as written could never reach F9's "two holders at
+  once", because its only live write was the cache row.
+- **F9 PASS — one thumbnail, two holders, no owner.** `link_preview_cache 1` + `link_preview_message 1` on the
+  same object, and `attachment_objects.owner_uuid` **NULL** for both (the references table has no owner column
+  at all — see the F5/F9 `42703` defects). Object row: `link-previews` / `image/png` / **900** / `uploaded` /
+  `unknown`.
+- **F10 PASS — edit-away.** `2 → 1` reference, remaining class `link_preview_cache` only, object still
+  `uploaded`, holder row `link_preview IS NULL` and `link_preview_suppressed = true`.
+- **F11 PASS — losing every reference is not a deletion decision.** `1 → 0` references, **1** object row
+  surviving, `uploaded`, and `storage_deletion_journal` at **0** rows both for this path and in total. The
+  journal's path column is `object_name`, not `object_path` — the runbook's query raised `42703`.
+- **F12 PASS — the discriminator's negative control.** `external_paths_registered = 0` while
+  `external_avatar_rows = 1` (an OAuth `lh3.googleusercontent.com` avatar) and `external_preview_rows = 1`
+  (`https://example.org/…`), and the external-preview message exists, so the trigger returned without raising:
+  a URL this project cannot delete produces a holder row and **no** registry row.
+- **F13 PASS after its precondition had to be built — and building it exposed two more facts.** §6b.8(a)'s
+  UPDATE keyed on avatar-1's path matches **zero rows** (F6), so the capture would have had nothing to refuse.
+  Registering it with `register_attachment_object()` left the row `lifecycle_state = 'reserved'` and
+  `uploaded_at` NULL — the primitive does **not** read the catalog — and the bare UPDATE to
+  `deletion_eligible` was then refused by `attachment_objects_uploaded_at_check`
+  (`20270118120500_attachment_object_registry.sql:138-140`) with SQLSTATE **23514**. Supplying `uploaded_at`
+  from the catalog row made it work, and the capture then raised exactly
+  **`P0001: avatar capture: deletable_state (profile_avatar)`** — reason token and class only, no path.
+- **F14 PASS.** The profile row still ends `…e01/p06-probe-f-avatar-2.jpg?v=2`: the subtransaction rolled back
+  without corrupting the holder, so "the trigger raised" and "the trigger raised cleanly" are both evidenced.
+- **F15/F16 PASS — the soft side skips silently.** With the thumbnail in `deletion_eligible`, the message
+  INSERT succeeded with **no exception** (`message_inserted 1`) and attached **no** reference
+  (`references_attached 0`). The hard/soft asymmetry is real, and it is the file's stated intent.
+- **F17 PASS.** After restoring, **0** probe objects were in any state other than `uploaded`.
+- **F18 PASS — the gate is closed and stays closed.** `attachment_reference_guard_enabled = 'false'` at
+  `2026-11-10 12:43:46.401725+00`, an open window of **414.6 s**; the config table holds exactly one key.
+- **F19/F20/F21/F22 PASS — the backfill covered what the closed gate missed, per class and in bounded
+  batches.** F19 showed the live-captured rows complete (avatar 1, sticker 1, dsar 1) and everything written
+  in §6b.2 incomplete, with `link_preview_message.holder_rows_with_our_thumbnail = 2`. F20 with
+  `p_batch_limit = 2` reported `batch_limit_per_class = 2` and **at most 2 `processed` per class** (avatar 2,
+  sticker 2 with **19 still incomplete**, dsar 2, message-side 2 references and 0 new objects because the
+  thumbnail already existed), `completed false`, `rows_still_incomplete 19`. F21 at the default limit finished
+  the stickers (`processed 19`, `still_incomplete 0`) and reported **`rows_still_incomplete 0`,
+  `completed true`, `physical_state_written 'unknown'`, `catalog_read_for_uploaded_at true`,
+  `catalog_read_for_content_metadata false`** — both flags exactly as the box text claims. F22: avatar
+  `rows_complete 3`, sticker `22/22/22` (all holder rows, including the **4 soft-deleted tombstones**, which
+  stay referenced by design), dsar `3/3/3`, `link_preview_message` `rows_complete 2`,
+  `registered_objects_physical_unknown 30`, `link_preview_objects_with_both_holders 0` (both cache rows were
+  already deleted at F11, so that count can no longer be 1 — the two-holder state was observed live at F9).
+- **F22's written expectation was also wrong.** It compares `avatar.holder_rows_with_external_url` against
+  BASE-F, but §6b.2 *creates* that control, so the count is BASE-F + 1 by construction (0 → 1); the honest
+  comparison is F19 → F22 (**1 → 1**, unchanged by the backfill). It also names
+  `link_preview_message.holder_rows_with_external_url`, which is **not a field** of
+  `remaining_media_class_backfill_status()` — the external-preview control is counted by F12.
+- **The backfill touched real rows, additively, and that is the point of P06-006.** It registered the **2**
+  real avatars, **19** real sticker items and **1** real DSAR job. All **3** profiles holding a first-party
+  avatar URL now have a registry row and a reference, so §6a.9's avatar half of the orphan gap is closed; the
+  **13** unclaimed `chat-media` objects are untouched by this class and remain P06-004/P06-005 scope.
+- **Final read-only census.** Registry **39** objects / **38** references; by class avatar 4, dsar_export 3,
+  group_photo 4, link_preview 1, message_attachment 5, sticker 22; references `sticker_pack_item 22`,
+  `message_attachment 4`, `conversation_group_photo 3`, `dsar_export_job 3`, `profile_avatar 3`,
+  `link_preview_message 2`, `message_attachment_thumbnail 1`. **Every** `physical_state` is `unknown` (39).
+  `lifecycle_state`: `uploaded 37`, `reserved 2` — both pre-existing probe B/D rows
+  (`p06-probe/b/object.bin`, `p06-probe/d/registered.bin`, one reference each, `uploaded_at` NULL).
+  `content_type` NULL on **8** rows, including the **two real avatars whose catalog rows exist** — direct
+  evidence for `catalog_read_for_content_metadata = false`; `size_bytes` NULL on 5; `uploaded_at` NULL on 2.
+  `storage.objects` **45** rows (37 baseline + 4 from probe E + 4 from probe F). Journal **0**.
+- **§6b.10's gap statement is unchanged and now has a second live instance.** A path replaced before the gate
+  opened is registered nowhere: probe F's own avatar 1 was in exactly that position until it was registered by
+  hand at F13, and the two controls (external avatar, external preview) are permanently outside the registry by
+  design. `retention_run()` still does not see any of these classes (SR-21 unmet, ADR 0070 **Proposed**,
+  INC-002's three erasure paths unfixed). Volume remains **unmeasured**: on this database the message-side loop
+  had 2 rows and the whole default-limit pass returned inside one connector call.
+- **Synthetic residue from probe F, awaiting §7's own approval — nothing was deleted.** Table
+  `public.p06_probe_f` (15 rows), 1 conversation, 4 messages, 1 sticker pack + 2 items, 2 DSAR jobs,
+  0 `link_preview_cache` rows (deleted at F11), 4 `storage.objects` rows — one of which, the sticker item, has
+  **no marker in its path** and must be matched through its holder row — and **7** registry objects with **7**
+  references (the loose `%p06-probe-f%` pattern finds only 5; both sticker paths lack the marker).
+  Avatar-1's object row has **0** references. Two real `profiles.avatar_url` rows were overwritten and both
+  were NULL, so restoration is writing NULL back to `6e80c3c9…` and `cfe04b49…`. Cumulative residue across
+  probes A–F is inventoried in §7 of the runbook; the only pre-existing row modified in any probe remains
+  `attachment_lifecycle_config`.
+- **Documentation delta from this run: nine defects corrected in §6b, plus a recorded-run note.** (1) §6b.2's
+  profile pair is now selected collision-safely with `not exists` on `conversations.direct_key`; (2) F5's
+  `r.owner_uuid` → the references table has no such column (`42703`), replaced with `r.created_by_role` and a
+  corrected expectation row; (3) F6's expectation corrected to `0 / 0 / NULL` with the reason and pointers to
+  E6/F11; (4) F8's "expected TWO rows" corrected to one, with the job-1 discriminator added; (5) §6b.6 gained
+  the live message-side INSERT its F9 claim needs, with the EE008 constraint documented; (6) F9's
+  `bool_and(r.owner_uuid is null)` → `o.owner_uuid`; (7) F11's `storage_deletion_journal.object_path` →
+  `object_name`; (8) §6b.8(a) now registers avatar 1 and supplies `uploaded_at` before flipping the state,
+  with the `23514` and the primitive's `reserved`/NULL behaviour recorded; (9) F22's expectation re-based on
+  F19 and the non-existent field removed. A "Recorded run, 2026-11-10 (AUDIT-083)" note was added at the end
+  of §6b, matching §3/§4/§5.3/§6. Gates after the edits: **51** SQL blocks re-parsed with **0** errors, **3**
+  shell blocks with **0** commented lines.
+- **Next step:** §7/§7a cleanup presented as a plan for its own approval — no DELETE runs without it; the three
+  P06 boxes are flipped in the same commit citing probes A–F. P00-099's observations #2 and #3 still need a
+  real `storage.objects` delete, which is its own approval.
+- **Publication:** commit and push recorded in Git history.
