@@ -3331,6 +3331,49 @@ select (select count(*) from public.attachment_objects
 | I11 | gate closed | `'false'`; the open window = `gate_closed_at − gate_opened_at` (I5.open), a real number of seconds across the calls, reported |
 | I12 | the pre-existing rows | `real_registry_rows 23`, `real_not_uploaded 0`, `real_max_state_changed '2026-11-10 12:43:46.401725+00'`, `real_catalog_rows 37` — nothing the probe did not create was touched |
 
+**Recorded run, 2026-11-10 — agent, through the connector (AUDIT-094; gate closed for the fixtures, opened for one
+measured window of 216.035 s, then closed). All of I0–I12 and §7e PASSED; the acceptance I5 was observed live.**
+Fixtures (gate closed): a direct conversation (direct_key from two profiles with no prior direct conversation), one
+`is_encrypted=true` image message (fake ciphertext/nonce/sender_key), four chat-media catalog rows, one `quarantined`
+registry fixture, and the stand-in `SECURITY DEFINER` writer `p06_probe_i_writer` (EXECUTE to `authenticated` only).
+Sender/owner A = `6e80c3c9-49f0-4964-8de1-58c44f528e01`, message = `52b9349c-11e6-451e-a3bb-ccab542a8bdc`.
+
+| # | Observed |
+| --- | --- |
+| I0 | **BASE-I** exactly: ledger 87 head `20270118121300`, gate `'false'`, registry 23 (reserved 0), references 23, catalog 37, journal 20, message_attachments 0, conversations 5, messages 370, scratch 0, `max_state_changed` 12:43:46.401725 |
+| I1 | capture definer / `v` / plpgsql / `{search_path=""}` / owner postgres, EXECUTE false×3, all five tokens true; triggers `…reference_capture[before=false,def=false/false,en=O]`, `…reference_cleanup[before=false,def=false/false,en=O]`, `…registration_guard[before=false,def=true/true,en=O]` |
+| I2 | registry 24 (quarantined 1, reserved 0), references 23, catalog 41 (probe 4), journal 20, message_attachments 0, conversations 6, messages 371, scratch 1; writer definer, EXECUTE authenticated=true / anon=false / service_role=false |
+| I3 | gate `'false'`, writer(inert.bin, pos 0) as postgres → committed; ma 1, registry 24, references 23, inert_registered 0 — the closed gate silences the capture |
+| I4 | delete → ma 0, references 23 (cleanup no-op, gate closed) |
+| **I5** | **THE ACCEPTANCE** — writer as `authenticated` (jwt sub=A), evidenced primary.bin, pos 0, **default deferred**: the call **committed** (no error); ma_row 1, obj_state `uploaded`, has_uploaded_at true, owner_is_sender true, ref_row 1 (`message_attachment` at `<msg>/0`), registry 24→25, references 23→24. Proves (a) capture-before-guard, (b) a definer RPC's insert fires the capture despite revoked EXECUTE, (c) in-transaction promotion to `uploaded`. Observed detail: `content_type` stayed `application/octet-stream` (register passed the row's `mime_type`; promotion's coalesce does not overwrite a set value), size 2048 |
+| I6 | writer as authenticated, primary2.bin pos 1 + thumbnail poster.bin → committed; both objects `uploaded`, primary_ref 1 (`message_attachment`) + thumb_ref 1 (`message_attachment_thumbnail`) at `<msg>/1`, registry 25→27, references 24→26 |
+| I7 | writer noevidence.bin pos 2 → `P0001 attach_object_reference: upload_not_confirmed (message_attachment)`, CONTEXT attach line 36, rolled back |
+| I8 | writer primary3.bin pos 3 + thumbnail poster-noev.bin → `P0001 attach_object_reference: upload_not_confirmed (message_attachment_thumbnail)`, rolled back |
+| I9 | writer quarantined.bin pos 4 → `P0001 register_attachment_object: path is in a deletion or held state`, CONTEXT register line 21 + `capture_message_attachment_reference`, rolled back |
+| I7–I9 verify | ma_rows 2 (pos 0 primary.bin, pos 1 primary2.bin only), probe_registry_rows 4, aborted_paths_registered 0 — the three refusals committed nothing |
+| I10 | delete pos 0,1 (gate open) → ma 0, probe_refs_left 0 (both classes dropped), probe_objs_left 3 (registry survives), references 26→23 |
+| I11 | gate closed `'false'` at 21:02:47.13949; window **216.035 s** (20:59:11.104441 → 21:02:47.13949) |
+| I12 | real_registry_rows 23, real_not_uploaded 0, real_max_state_changed 12:43:46.401725 **unchanged**, real_catalog_rows 37 — no regression |
+| 7e | references 0 (I10 already dropped them), registry 4, message_attachments 0, participants 0, messages 1, conversations 1, catalog 4 deleted, writer dropped, scratch dropped → restoration **BASE-I**: registry 23/23, reserved 0, references 23, catalog 37, journal **24** (20 + the 4 fixture catalog rows, append-only P00-099 evidence, not deleted), conversations 5, messages 370, message_attachments 0, scratch 0, probe paths 0, writer fn 0, gate `'false'`, ledger 87, `max_state_changed` 12:43:46.401725, status **BASE-I** |
+
+**Deviations recorded (the SQL above is the pre-registration; these are what the run actually needed — none changes
+an expected value):**
+1. **The generated ids had to be resolved as `postgres`, not read inside the `authenticated` call.** The writer-call
+   arguments and the jwt `sub` were first written as `(select v from public.p06_probe_i where k = …)`; evaluated after
+   `set role authenticated` those subqueries returned **NULL** (the scratch table is not visible to `authenticated`), so
+   the first I5 attempt failed `23502 null value in column "message_id"`. The run passed the literal uuids from §6e.2's
+   scratch output instead. A re-run must resolve `msg`/`a` as `postgres` first (literals, or txn-local GUCs via
+   `set_config` read back with `current_setting`) before `set role authenticated`.
+2. **`position`/`size` needed explicit casts.** Bare integer literals (`0`, `2048`) inferred as `integer` and did not
+   resolve against the writer's `(uuid, smallint, text, text, bigint, text)` signature with a defaulted 6th parameter →
+   `42883`. The run used `0::smallint`, `2048::bigint`, etc.
+3. **§7e added a `conversation_participants` delete (7e.3b)** before the conversation delete, defensively; it removed
+   **0** rows (the fixture direct conversation had no participants — none were created and none were auto-added).
+
+Every I0–I12 expectation matched and §7e restored BASE-I, so the capture is verified as the live producer the deferred
+guard depends on — **for a SECURITY DEFINER writer**. It remains pre-positioned: `message_attachments` still has no
+production writer (§6e.8), and the gate is closed again.
+
 ### 6e.8 The gap probe I will NOT show, and you should still record
 
 * **No live writer.** `message_attachments` still has no production writer: `send_message` is qr-blocked and the E2EE
@@ -3755,6 +3798,11 @@ begin
     get diagnostics v_rows = row_count;
     v_lines := array_append(v_lines, '7e.3_message_attachments_deleted=' || v_rows);
 
+    delete from public.conversation_participants
+     where conversation_id = (select v::uuid from public.p06_probe_i where k = 'conv');
+    get diagnostics v_rows = row_count;
+    v_lines := array_append(v_lines, '7e.3b_participants_deleted=' || v_rows);
+
     delete from public.messages
      where id = (select v::uuid from public.p06_probe_i where k = 'msg');
     get diagnostics v_rows = row_count;
@@ -3903,18 +3951,18 @@ G39, G40, G45, G46 and G49 pasted verbatim underneath it.
 | H29–H36 | The narrowed guard, gate OPEN | `not_uploaded`; **`upload_not_confirmed` — the acceptance**; commit succeeds with evidence; both thumbnail refusals; `deletable_state`, `missing_registry` and `missing_reference` unchanged | H29 not_uploaded; **H30 upload_not_confirmed — the acceptance, the row did not commit**; H31 evidenced+referenced row commits and persists; H32 not_uploaded (thumbnail); H33 upload_not_confirmed (thumbnail); H34 deletable_state; H35 missing_registry; H36 missing_reference | PASS |
 | H37–H40 | No regression | the 23 real rows untouched including both timestamps, catalog 37 + fixtures only, gate `'false'` with a real window, status back to BASE-H | H37 the 23 real rows still 23, all uploaded, max(state_changed_at) 12:43:46 unchanged; H38 catalog 37 untouched; H39 gate false, window 0.209 s by clock_timestamp(); H40 status = BASE-H exactly after §7d | PASS |
 | 7d | Cleanup counts | references / registry rows / attachments / messages / catalog rows / conversations deleted, scratch dropped, journal = 9 + fixtures (append-only), restoration read-back at 23-23-37 | references 5, registry 18, attachments 1, messages 1, catalog 11, conversations 1 deleted, scratch dropped; restoration 23/23 uploaded, reserved 0, references 23, catalog 37, conversations 5, participants 10, messages 370, attachments 0, ledger 86, journal 20 (9 + 11 append-only), gate false, status BASE-H | PASS |
-| I0 | Preconditions (BASE-I) | ledger 87 head `20270118121300`, gate `'false'`, registry 23 all `uploaded` (reserved 0), references 23, catalog 37, journal 20, message_attachments 0, conversations 5, messages 370, scratch 0, `max_state_changed` 12:43:46.401725 | | |
-| I1 | The capture, read-only | definer / volatile / plpgsql / `search_path=""` / owner postgres, all five tokens, EXECUTE false x3; three triggers (capture immediate AFTER INSERT ROW, guard DEFERRABLE INITIALLY DEFERRED, cleanup AFTER DELETE ROW) | | |
-| I2 | Fixtures, gate closed | registry 24 (one `quarantined` fixture), references 23, catalog 41, journal 20, message_attachments 0, conversations 6, messages 371, scratch 1; `p06_probe_i_writer` definer, EXECUTE to `authenticated` only | | |
-| I3/I4 | Closed gate is inert | gate `'false'`: a writer insert commits with **no** registration (registry 24, references 23, ma 1); deleting it is a cleanup no-op (references 23, ma 0) | | |
-| I5 | **The acceptance** (gate open, deferred, as `authenticated`) | row **commits**; object `uploaded` with `uploaded_at`, owner = sender; **1** `message_attachment` reference at `<msg>/0` — proves assumptions (a)/(b)/(c) | | |
-| I6 | Thumbnail branch | row commits; **2** objects `uploaded` (primary2 + poster); **2** references at `<msg>/1` (`message_attachment` + `message_attachment_thumbnail`) | | |
-| I7 | Fail-closed, no evidence | `P0001 attach_object_reference: upload_not_confirmed (message_attachment)`; 0 rows; registry unchanged | | |
-| I8 | Fail-closed, thumbnail no evidence | `P0001 attach_object_reference: upload_not_confirmed (message_attachment_thumbnail)`; 0 rows | | |
-| I9 | Fail-closed, deletable path | `P0001 register_attachment_object: path is in a deletion or held state`; 0 rows | | |
-| I10 | AFTER DELETE cleanup (gate open) | references for `<msg>/0` and `<msg>/1` dropped (both classes); the 3 registry rows **survive** | | |
-| I11/I12 | Close gate, no regression | gate `'false'`, window reported; the 23 real registry rows untouched (all `uploaded`, `max_state_changed` 12:43:46.401725), catalog 37 unmodified | | |
-| 7e | Cleanup counts | references / registry / attachments / message / conversation / catalog deleted, writer fn dropped, scratch dropped; journal **24** (20 + 4 append-only); restoration 23-23-37, gate `'false'`, ledger 87, status **BASE-I** | | |
+| I0 | Preconditions (BASE-I) | ledger 87 head `20270118121300`, gate `'false'`, registry 23 all `uploaded` (reserved 0), references 23, catalog 37, journal 20, message_attachments 0, conversations 5, messages 370, scratch 0, `max_state_changed` 12:43:46.401725 | BASE-I exactly (ledger 87 head `20270118121300`, gate `'false'`, 23/23, reserved 0, catalog 37, journal 20, ma 0, conv 5, msg 370, scratch 0, max_state_changed 12:43:46.401725) | PASS |
+| I1 | The capture, read-only | definer / volatile / plpgsql / `search_path=""` / owner postgres, all five tokens, EXECUTE false x3; three triggers (capture immediate AFTER INSERT ROW, guard DEFERRABLE INITIALLY DEFERRED, cleanup AFTER DELETE ROW) | definer/v/plpgsql/`search_path=""`/postgres, EXECUTE false×3, 5 tokens true; 3 triggers (capture immediate, guard DEFERRABLE, cleanup) | PASS |
+| I2 | Fixtures, gate closed | registry 24 (one `quarantined` fixture), references 23, catalog 41, journal 20, message_attachments 0, conversations 6, messages 371, scratch 1; `p06_probe_i_writer` definer, EXECUTE to `authenticated` only | registry 24 (quarantined 1), references 23, catalog 41, journal 20, ma 0, conv 6, msg 371, scratch 1; writer definer, EXECUTE `authenticated` only | PASS |
+| I3/I4 | Closed gate is inert | gate `'false'`: a writer insert commits with **no** registration (registry 24, references 23, ma 1); deleting it is a cleanup no-op (references 23, ma 0) | I3 committed unregistered (ma 1, registry 24, references 23, inert_registered 0); I4 delete cleanup no-op (ma 0, references 23) | PASS |
+| I5 | **The acceptance** (gate open, deferred, as `authenticated`) | row **commits**; object `uploaded` with `uploaded_at`, owner = sender; **1** `message_attachment` reference at `<msg>/0` — proves assumptions (a)/(b)/(c) | **COMMITTED** (no error); obj `uploaded` + uploaded_at, owner=sender, 1 `message_attachment` ref at `<msg>/0`; registry 25, references 24 — proves (a)/(b)/(c) | PASS |
+| I6 | Thumbnail branch | row commits; **2** objects `uploaded` (primary2 + poster); **2** references at `<msg>/1` (`message_attachment` + `message_attachment_thumbnail`) | committed; primary2+poster both `uploaded`; primary_ref 1 + thumb_ref 1 at `<msg>/1`; registry 27, references 26 | PASS |
+| I7 | Fail-closed, no evidence | `P0001 attach_object_reference: upload_not_confirmed (message_attachment)`; 0 rows; registry unchanged | `P0001 attach_object_reference: upload_not_confirmed (message_attachment)`, rolled back | PASS |
+| I8 | Fail-closed, thumbnail no evidence | `P0001 attach_object_reference: upload_not_confirmed (message_attachment_thumbnail)`; 0 rows | `P0001 attach_object_reference: upload_not_confirmed (message_attachment_thumbnail)`, rolled back | PASS |
+| I9 | Fail-closed, deletable path | `P0001 register_attachment_object: path is in a deletion or held state`; 0 rows | `P0001 register_attachment_object: path is in a deletion or held state`, rolled back | PASS |
+| I10 | AFTER DELETE cleanup (gate open) | references for `<msg>/0` and `<msg>/1` dropped (both classes); the 3 registry rows **survive** | ma 0, probe_refs_left 0 (both classes), probe_objs_left 3 (registry survives), references 26→23 | PASS |
+| I11/I12 | Close gate, no regression | gate `'false'`, window reported; the 23 real registry rows untouched (all `uploaded`, `max_state_changed` 12:43:46.401725), catalog 37 unmodified | gate `'false'`, window 216.035 s; real registry 23 all `uploaded`, max_state_changed 12:43:46.401725 unchanged, catalog 37 | PASS |
+| 7e | Cleanup counts | references / registry / attachments / message / conversation / catalog deleted, writer fn dropped, scratch dropped; journal **24** (20 + 4 append-only); restoration 23-23-37, gate `'false'`, ledger 87, status **BASE-I** | references 0, registry 4, ma 0, participants 0, messages 1, conv 1, catalog 4 deleted, writer+scratch dropped; restoration BASE-I, journal 24 (20+4), ledger 87 | PASS |
 
 ## 9. What a full PASS does and does not establish
 
