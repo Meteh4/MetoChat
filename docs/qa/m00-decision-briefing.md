@@ -7,7 +7,7 @@ sitting. No box is checked here, and no production change is implied.
 
 ---
 
-## Current operating update — 2026-11-09 (supersedes conflicting historical text below)
+## Current operating update — 2026-11-09, extended with the P00-117 and P00-062 closures (supersedes conflicting historical text below)
 
 The remainder of this briefing is the earlier P00-110 snapshot. Its counts, environment
 instructions, inventory statuses and priorities are historical; consult the roadmap task lines and
@@ -38,6 +38,28 @@ this update rather than treating them as current instructions. In particular:
   exact resolved-version declaration check: owner supplied locked Cargo metadata and accepted its
   comparison to tagged manifests (§2.1b of the dependency inventory). Package checksums, the full
   transitive distribution review and license compatibility are not established by this result.
+- **Client build guard (P00-117, closed 2026-11-09):** the owner re-ran the detached worktree at
+  `510789c` after freeing disk space: 17 synthetic key-guard cases PASS and `:androidApp:assembleDebug`
+  completed (`BUILD SUCCESSFUL in 16m 5s`), artifact SHA-256 `33c8c8ff…f3ad9`, built with invented
+  credentials and never installed. Header/payload **shape** checks never authenticate a JWT signature
+  or prove a publishable-looking string is genuine, the real project key and backend authentication are
+  unverified, runtime is untested, and the negative configuration-time rejection was last owner-observed
+  at `fc1b6cf` (the `check(...)` wiring is unchanged at `510789c` by diff). AUDIT-069 separately records
+  that the earlier disk exhaustion left stale `build-logic` outputs which masqueraded as a missing
+  convention plugin; only regenerable outputs were deleted.
+- **Client credential inspection (P00-062, closed 2026-11-09):** the owner rebuilt at `4728f7f` with the
+  real `local.properties` and scanned the debug APK by hash (`a4e1f07c…915a`; 1,813 entries all read, 0
+  errors, 25 dex). The single `sb_secret_` hit is upstream supabase-kt 3.8.0's `checkIsNewApiKey` format
+  constant (`SupabaseClient.kt:89`), verified against the downloaded tag archive; the single `AIza…` hit
+  is byte-identical to the configured `FIREBASE_API_KEY` and the only such token; `service_role` does not
+  appear in the artifact. Limits: debug artifact only, so nothing is established about release or
+  installed builds; pattern scanning is not an exhaustive credential review; the publishable and Firebase
+  keys are embedded by design. No credential value was shared or recorded.
+- **Census for the gate:** P00 now counts **124 tasks, 94 done, 28 applicable remaining** (total across
+  the roadmap: 797/101/694), and the remaining P00 items are overwhelmingly owner actions or owner
+  decisions. The assessment below is unchanged by these two closures: containment of the three erasure
+  paths, runtime retention tests, physical blob reconciliation and the open decisions are still the
+  blocking evidence families, and implementation count is not gate evidence.
 - **Decision:** M00 and P00-065 remain owner decisions, not agent approvals. P01 requires M00;
   P06 lists M00 containment among its prerequisites, while the permanent P06 work is needed for the
   erasure lifecycle. This circularity is visible for the owner to resolve; this update neither
