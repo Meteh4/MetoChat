@@ -2919,3 +2919,54 @@ predates a post-containment cron execution; it is not proof of the current live 
   uncounted. P00-062 is closed on these limits; P00-117's residual (the negative
   configuration-time run was last observed at `fc1b6cf`) is unchanged.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-071: build-logic renamed Compose resource collectors (P00-118)
+
+- **How it surfaced:** AUDIT-068 recorded the Compose warnings as unexamined noise. They repeat in
+  every build of every module that has resources, so they were traced instead of being logged again.
+- **Mechanism, read from upstream Compose Multiplatform v1.12.2 (the pinned version):**
+  `gradle-plugins/compose/src/main/kotlin/org/jetbrains/compose/resources/GenerateResourceCollectorsTask.kt:84-100`
+  derives the expected name `_collect${suffix.uppercaseFirstChar()}${fileName}Resources` from each
+  accessor file name (`String0.commonMain.kt` → `_collectCommonMainString0Resources`), and when
+  `!inputFile.readText().contains(name)` it logs `A function '$name' is not found in the '$inputFile'
+  file!` and returns `null`, which `mapNotNull` **drops from the collector list**. The generator side
+  (`GeneratedResClassSpec.kt:267` `ITEMS_PER_FILE_LIMIT = 100`, `:283-295` chunk and class naming,
+  `:366-380`) adds `_collect${chunkClassName}Resources` to **every** chunk file unconditionally. The
+  same underscored naming is present at v1.12.0 and v1.13.0-alpha01, so this is not upstream version
+  drift.
+- **Root cause in this repository:**
+  `build-logic/convention/src/main/kotlin/KmpComposeConventionPlugin.kt` post-processes generated
+  Compose sources and rewrote `_collectX(` to `collectX(` via `collectFunctionRegex`. The rename runs
+  both as a `doLast` on the generator tasks and once over
+  `build/generated/compose/resourceGenerator/kotlin` at configuration time, so the collector task
+  always reads files whose underscored name is already gone.
+- **Owner-run evidence (read-only, `macos-arm64-1`, main checkout at `4728f7f`):**
+  `shared/.../String0.commonMain.kt` is 7,776 B dated 2026-11-10 02:33:10 local — freshly generated,
+  not stale or truncated — and its only function definition is
+  `internal fun collectCommonMainString0Resources(map: MutableMap<String, StringResource>)`. A search
+  for `fun _collect` across the `shared` and `core/designsystem` generated sources returned nothing.
+  An earlier count of 4 `_collect` lines in `core/designsystem/.../Drawable0.commonMain.kt` was a
+  **false positive of the agent's own loose grep**: it matched the resource name `ic_collections`. The
+  file still imports `kotlin.collections.MutableMap`, the collector's parameter type, while no
+  collector function with the upstream name exists.
+- **Consequence:** each target's generated `ActualResourceCollectors.kt` omits the affected chunks, so
+  `Res.allStrings`/`allDrawables`/`allFonts`/`allPlurals` are empty for those targets, and the
+  permanent warnings can hide a real one.
+- **Impact assessment, explicitly not a runtime test:** both collector tasks extend `IdeaImportTask`,
+  i.e. they exist for IDE import; a grep of the v1.12.2 `components/resources/library` sources finds no
+  reference to `allStrings`/`allDrawables`/`allFonts`/`allPlurals`; and no source in this repository
+  uses them. Ordinary `Res.string.x` access resolves through the lazy accessor declared in the chunk
+  file itself, which is unaffected. **No runtime failure is therefore demonstrated**, and none is
+  claimed to be impossible.
+- **Change made (agent, build-logic only):** removed `collectFunctionRegex` and its `.let { }` step and
+  recorded the constraint in the plugin's comment. The backtick-`impl`, `map.put` → index-assignment
+  and path-concatenation rewrites, and the file-level `@file:Suppress(...)` list (which already
+  contains `FunctionName` and `PrivatePropertyName`, covering the underscore naming inspection), are
+  unchanged. No detekt, ktlint or spotless gate exists in this repository, so the rename was not
+  satisfying a lint rule.
+- **Boundary:** the agent has no JDK and could not compile build-logic or run any build; the change is
+  unvalidated. Files already generated keep the stripped names until the accessor tasks re-run, so
+  validation requires deleting the regenerable
+  `*/build/generated/compose/resourceGenerator/kotlin` directories and rebuilding. No product source,
+  resource, credential or evidence file was modified, and nothing was deployed.
+- **Publication:** commit and push recorded in Git history.

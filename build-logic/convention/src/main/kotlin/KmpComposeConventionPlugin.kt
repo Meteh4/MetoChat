@@ -64,6 +64,13 @@ class KmpComposeConventionPlugin : Plugin<Project> {
             // Compose Resource Generator (KotlinPoet) wraps `impl` in backticks in package headers
             // and emits `map.put(...)` calls in resource collectors; rewrite those patterns in the
             // generated sources and add file-level suppressions for remaining generator artifacts.
+            // The generated collector functions must keep their upstream `_collect<SourceSet><Chunk>Resources`
+            // names: `GenerateActualResourceCollectorsTask` decides which collectors exist by searching the
+            // accessor file's *text* for that exact underscored name, so renaming them makes every actual
+            // collector task warn "A function '...' is not found" and silently drop the chunk, leaving
+            // `Res.allStrings`/`allDrawables`/`allFonts`/`allPlurals` empty on that target. The leading
+            // underscore is an IDE naming inspection only and is already covered by the file-level
+            // `FunctionName`/`PrivatePropertyName` suppressions below.
             postProcessComposeResourceFiles(
                 listOf(layout.buildDirectory.get().asFile.resolve("generated/compose/resourceGenerator/kotlin")),
             )
@@ -95,7 +102,6 @@ private class PostProcessComposeResourcesAction : Action<Task> {
 
 private fun postProcessComposeResourceFiles(roots: Iterable<File>) {
     val putCallRegex = Regex("""^(\s+)([A-Za-z0-9_]+)\.put\(([^,\n]+),\s*([^)\n]+)\)$""", RegexOption.MULTILINE)
-    val collectFunctionRegex = Regex("""\b_collect([A-Za-z0-9]+Resources)\(""")
     val composeResourcePathConcatRegex = Regex(""""(composeResources/[^"]+)" \+ path\b""")
     val existingSuppressRegex = Regex("""@file:Suppress\([\s\S]*?\)[ \t]*\r?\n*""")
     val suppression =
@@ -111,7 +117,6 @@ private fun postProcessComposeResourceFiles(roots: Iterable<File>) {
                     val transformed = original
                         .replace(".`impl`.", ".impl.")
                         .let { putCallRegex.replace(it, "$1$2[$3] = $4") }
-                        .let { collectFunctionRegex.replace(it, "collect$1(") }
                         .let { text ->
                             composeResourcePathConcatRegex.replace(text) { match ->
                                 "\"${match.groupValues[1]}\$path\""
