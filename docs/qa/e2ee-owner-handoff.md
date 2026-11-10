@@ -3046,6 +3046,67 @@ predates a post-containment cron execution; it is not proof of the current live 
   never started. That harness proves the **tool's** logic and nothing about the real build. Procedure,
   interpretation and limits: `docs/qa/build-up-to-date-stability-check.md`. **The measurement is still not
   taken**; no box moved, no source or build-logic file changed, and the boundary above stands.
+  - **Update (2026-11-10): the measurement was taken, and it answers the question — with a non-PASS verdict
+    whose cause turned out to be upstream.** The owner ran `bash tools/verify-build-up-to-date-stability.sh`
+    on their Mac at HEAD `e228b5c5` (OpenJDK 26, Gradle wrapper 9.8.1, Darwin arm64, 31 GB free,
+    configuration cache off, dirty paths 15 → 15) and sent the report block back verbatim:
+    build 1 `426 actionable tasks: 25 executed, 401 up-to-date`, build 2 identical, build 3 identical,
+    `generated files changed during build2: content=0 mtime=0`, `collector warnings: build1=0 build2=0`,
+    **`RESULT: DOES NOT CONVERGE`**. It is recorded in full in
+    `docs/qa/build-up-to-date-stability-check.md` §8.
+    **This audit's own hypothesis is refuted by the run.** The open item was whether rewriting generated
+    Compose sources at configuration time and again in a `doLast` keeps the generator tasks from ever being
+    up-to-date. Three independent observations say no: not one generated `.kt` under any of the **ten**
+    discovered resource-generator roots changed content or mtime during build 2; the P00-118 collector
+    warning count is 0 in both builds; and no generator or compile task appears among the executed tasks —
+    401 of 426 were up-to-date. So §2's static reading of the `if (updated != original)` guard
+    (`KmpComposeConventionPlugin.kt:127-128`) is now corroborated by measurement, and **the item AUDIT-072
+    named is measured and closed** — the verdict is not PASS for an unrelated reason, below.
+    **The residual floor is the Kotlin Gradle Plugin's, not this repository's.** All 25 executed tasks in all
+    three builds are `kmpPartiallyResolvedDependenciesChecker`, one per KMP module — exactly the 25 modules
+    that apply a `metochat.kmp.*` convention plugin (the other two includes in `settings.gradle.kts` are
+    `:androidApp` and `:desktopApp`). Read from KGP **v2.4.21** (`gradle/libs.versions.toml:32`),
+    `…/gradle/plugin/diagnostics/checkers/KmpPartiallyResolvedDependenciesChecker.kt`: the task class at
+    **:38-48** is `@DisableCachingByDefault(because = "This task is not intended for execution")`, extends
+    `DefaultTask`, declares **no inputs and no outputs**, and its only action is
+    `fun noop() { throw StopExecutionException() }`; every `KotlinCompileTool` is wired `dependsOn` it at
+    **:110-112**, which is why it is in `:androidApp:assembleDebug`'s graph; with an Android plugin applied
+    the diagnostic itself runs in `task.doFirst` (**:95-105**) because AGP forbids resolving configurations
+    before `taskGraph.whenReady`; and the checker is enabled by **:280-281** (early return at **:53**) from
+    `unresolvedDependenciesDiagnostic`, with the task-based shape chosen at **:67-68** by
+    `eagerUnresolvedDependenciesDiagnostic`. A task with no declared outputs has nothing to compare against,
+    so it can never be up-to-date — the annotation says it is not intended for execution — and the run
+    corroborates that empirically: three consecutive no-change builds each executed exactly those 25.
+    **The floor's height is the KMP module count, not an amount of repeated work.**
+    Two levers exist and **neither was applied**; both are the owner's decision and both are build hygiene,
+    not security: `kotlin.kmp.unresolvedDependenciesDiagnostic=false` (default `true`,
+    `PropertiesProvider.kt:653-654`, key at **:853**) stops the task being registered at all and turns the
+    partially-resolved-KMP-dependency diagnostic off for the build;
+    `kotlin.kmp.eagerUnresolvedDependenciesDiagnostic=false` (default `true`, **:659-660**, key at **:854**)
+    also removes the task but hangs validation off `MetadataDependencyTransformationTask` and skips it
+    entirely for modules with an Android plugin applied (**:118-121**), which in this project is every KMP
+    module. Upstream `master` (checked the same day) still declares no inputs or outputs for the task, so a
+    Kotlin upgrade would **not** remove the floor; it adds `MAX_KMP_PROJECTS = 20`, a heuristic that skips
+    the validation *body* when a build applies the multiplatform plugin to more than 20 projects, with a
+    comment citing KT-89900 and, behind it, KT-80117 and KT-89574. At 25 KMP modules this build would get
+    cheaper instances and the same count of 25.
+    **The tool changed afterwards, additively, and its verdicts did not.** Its `DOES NOT CONVERGE`
+    interpretation used to assert "that is a real defect" unconditionally, which this run exposed as an
+    overstatement, so it now groups executed tasks by name (module path stripped) and classifies the group
+    as `NONE`, `KGP_KMP_DEPENDENCIES_CHECKER_ONLY` or `MIXED`, printing the upstream finding with citations
+    and the two levers in the first case and the original wording otherwise. Verified against the owner's
+    actual 25-line list: it collapses to `25 kmpPartiallyResolvedDependenciesChecker` and classifies
+    hook-only. The verdict name, its precedence and the exit code are unchanged — a floor is still not a
+    PASS, because "0 executed" is the property the tool measures and this build does not have it — and the
+    tool still sets no Gradle property and edits nothing. `--self-test` grew from 28 to **35** assertions,
+    all passing without a JDK.
+    **Boundary of this measurement:** one machine, one JDK, one task (`:androidApp:assembleDebug`),
+    configuration cache off (the project default is on, so a `--config-cache` comparison run is still worth
+    having), 15 dirty paths that stayed at 15. It says nothing about release builds, iOS linking, CI, or the
+    contents or signing of any artifact, and it is not a claim that the diagnostic is right or wrong for
+    this project's dependencies — it reported nothing, which means no partially-resolved KMP dependency
+    today, not that none can appear. No census change, no box moved, no `build-logic`, module or Gradle
+    property file was touched: the changed files are the QA tool and its procedure document.
 - **Publication:** commit and push recorded in Git history.
 
 ## 2026-11-09 — AUDIT-073: P06-002 additive attachment-object registry written under the owner's narrow exception

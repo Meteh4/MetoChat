@@ -55,8 +55,13 @@
 #   CONVERGES             -> build 2 executed tasks but build 3 did not: one-time churn, worth recording
 #                            with the task names, usually an input that changed once (e.g. a bumped
 #                            `inputs.property("suppressGeneratedIdeWarnings", …)`).
-#   DOES NOT CONVERGE     -> every build re-executes those tasks: a real defect, and the listed task names
-#                            say where to look. Do not patch build-logic in the same breath; record it.
+#   DOES NOT CONVERGE     -> every build re-executes those tasks. The script also groups them by task name
+#                            and classifies the group: if every executed task is the Kotlin plugin's
+#                            per-module `kmpPartiallyResolvedDependenciesChecker` diagnostics hook, the floor
+#                            is upstream and by design (that task declares no outputs, so it can never be
+#                            up-to-date) and is NOT evidence of repeated compilation or resource generation.
+#                            Anything else is a real defect to localise from the listed names. Either way:
+#                            do not patch build-logic or gradle.properties in the same breath — record first.
 #   P00-118 REGRESSION    -> the collector warning is back, which is a different and worse finding.
 #
 # NOTE ON EVIDENCE: this script prints numbers; it does not file them. The measurement becomes evidence
@@ -119,6 +124,32 @@ executed_task_names() {
         | sed 's/^> Task //' | sort -u
 }
 
+# executed_task_families <log> -> "<count> <task name with the module path stripped>", most frequent first.
+# Grouping is what tells "the build redoes work in 25 places" apart from "one plugin-registered task exists
+# per module": 25 modules running the same task collapse into a single line with count 25.
+executed_task_families() {
+    executed_task_names "$1" | awk -F: '{print $NF}' | sort | uniq -c | sort -rn -k1,1 \
+        | awk '{printf "%s %s\n", $1, $2}'
+}
+
+# The Kotlin Gradle Plugin registers one of these per multiplatform module as a tooling-diagnostics hook.
+# Read from KGP v2.4.21, .../plugin/diagnostics/checkers/KmpPartiallyResolvedDependenciesChecker.kt:38-48:
+# @DisableCachingByDefault(because = "This task is not intended for execution"), DefaultTask with NO declared
+# inputs or outputs, and a @TaskAction that throws StopExecutionException. Every KotlinCompileTool dependsOn
+# it, so it is in every compile task graph — and a task with no declared outputs cannot be up-to-date.
+KGP_DIAGNOSTIC_TASK="kmpPartiallyResolvedDependenciesChecker"
+
+# executed_floor_class <log> -> NONE | KGP_KMP_DEPENDENCIES_CHECKER_ONLY | MIXED
+executed_floor_class() {
+    local names
+    names="$(executed_task_families "$1" | awk '{print $2}' | sort -u)"
+    if [[ -z "$names" ]]; then printf 'NONE\n'; return 0; fi
+    if [[ "$names" == "$KGP_DIAGNOSTIC_TASK" ]]; then
+        printf 'KGP_KMP_DEPENDENCIES_CHECKER_ONLY\n'; return 0
+    fi
+    printf 'MIXED\n'
+}
+
 # The P00-118 defect signature: upstream dropped a resource chunk because the generated text no
 # longer contained the underscored collector name.
 collector_warning_count() {
@@ -168,6 +199,20 @@ self_test() {
         printf '%s\n' "BUILD SUCCESSFUL in 20s"
         printf '%s\n' "426 actionable tasks: 426 up-to-date"
     } > "$tmp/h.log"
+    {
+        printf '%s\n' "> Task :core:common:kmpPartiallyResolvedDependenciesChecker"
+        printf '%s\n' "> Task :core:crypto:kmpPartiallyResolvedDependenciesChecker"
+        printf '%s\n' "> Task :shared:kmpPartiallyResolvedDependenciesChecker"
+        printf '%s\n' "> Task :shared:compileKotlinAndroid UP-TO-DATE"
+        printf '%s\n' "BUILD SUCCESSFUL in 30s"
+        printf '%s\n' "426 actionable tasks: 3 executed, 423 up-to-date"
+    } > "$tmp/i.log"
+    {
+        printf '%s\n' "> Task :core:common:kmpPartiallyResolvedDependenciesChecker"
+        printf '%s\n' "> Task :shared:generateResourceAccessorsForCommonMain"
+        printf '%s\n' "BUILD SUCCESSFUL in 30s"
+        printf '%s\n' "426 actionable tasks: 2 executed, 424 up-to-date"
+    } > "$tmp/j.log"
     : > "$tmp/empty.log"
 
     check "a executed"          "102" "$(count_of "$tmp/a.log" executed)"
@@ -193,6 +238,14 @@ self_test() {
     check "empty log total"     "0"   "$(total_of "$tmp/empty.log")"
     check "empty log warnings"  "0"   "$(collector_warning_count "$tmp/empty.log")"
     check "empty names"         ""    "$(executed_task_names "$tmp/empty.log")"
+    check "i families"          "3 kmpPartiallyResolvedDependenciesChecker" \
+                                "$(executed_task_families "$tmp/i.log" | tr '\n' ' ' | sed 's/ $//')"
+    check "i count"             "3"   "$(count_of "$tmp/i.log" executed)"
+    check "i class hook-only"   "KGP_KMP_DEPENDENCIES_CHECKER_ONLY" "$(executed_floor_class "$tmp/i.log")"
+    check "j class mixed"       "MIXED" "$(executed_floor_class "$tmp/j.log")"
+    check "j families"          "2"   "$(executed_task_families "$tmp/j.log" | wc -l | tr -d ' ')"
+    check "d class none"        "NONE" "$(executed_floor_class "$tmp/d.log")"
+    check "empty class none"    "NONE" "$(executed_floor_class "$tmp/empty.log")"
 
     # Verdict logic, exercised on the same fixtures. The precedence order matters: churn is
     # reported before a warning count or a rewrite count, because it is the finding that decides
@@ -414,6 +467,7 @@ paths), so 'no source change' may not hold. An IDE writing to the checkout would
     fi
 
     result="$(verdict "$exec2" "$((changed_content + changed_mtime))" "$warns2" "$exec3")"
+    floor_class="$(executed_floor_class "$log2")"
 
     say ""
     say "================ RESULT: $result ================"
@@ -433,6 +487,10 @@ paths), so 'no source change' may not hold. An IDE writing to the checkout would
         say ""
         say "Tasks build 2 executed (first 25):"
         executed_task_names "$log2" | head -25 | sed 's/^/  /'
+        say ""
+        say "Same tasks grouped by task name, module path stripped (count name):"
+        executed_task_families "$log2" | head -15 | sed 's/^/  /'
+        say "Classification: $floor_class"
     fi
 
     case "$result" in
@@ -451,9 +509,35 @@ paths), so 'no source change' may not hold. An IDE writing to the checkout would
             ;;
         "DOES NOT CONVERGE")
             say ""
-            say "Interpretation: builds 2 AND 3 executed tasks, so the task graph never settles. That is a"
-            say "real defect and the task names above localise it. Do not patch build-logic in the same"
-            say "breath: record the measurement first, then fix it as its own reviewed change."
+            if [[ "$floor_class" == "KGP_KMP_DEPENDENCIES_CHECKER_ONLY" ]]; then
+                say "Interpretation: builds 2 AND 3 executed tasks, so the graph never settles — but every"
+                say "executed task is '$KGP_DIAGNOSTIC_TASK', one instance per KMP module. That task comes"
+                say "from the Kotlin Gradle Plugin's tooling diagnostics, not from this repository: it declares"
+                say "no inputs and no outputs, is annotated @DisableCachingByDefault(because = \"This task is"
+                say "not intended for execution\") and its action throws StopExecutionException, and every"
+                say "KotlinCompileTool dependsOn it (KGP v2.4.21,"
+                say "plugin/diagnostics/checkers/KmpPartiallyResolvedDependenciesChecker.kt:38-48,110-112)."
+                say "A task with no declared outputs can never be up-to-date, so this floor is upstream by"
+                say "design and its height is the number of KMP modules. It is NOT evidence that compilation"
+                say "or Compose resource generation repeats: this run measured content=$changed_content"
+                say "mtime=$changed_mtime and $upd2 of $tot2 tasks up-to-date."
+                say "Two verified levers, both default true, both an owner decision — this script sets neither:"
+                say "  kotlin.kmp.unresolvedDependenciesDiagnostic=false  -> the checker returns before"
+                say "     registering the task, so the diagnostic is off entirely"
+                say "     (PropertiesProvider.kt:653-654, key at :853)."
+                say "  kotlin.kmp.eagerUnresolvedDependenciesDiagnostic=false -> no such task; validation hangs"
+                say "     off MetadataDependencyTransformationTask instead and is skipped for modules with an"
+                say "     Android plugin applied (PropertiesProvider.kt:659-660, key at :854)."
+                say "Upstream master still declares no outputs, so a KGP upgrade does not remove the floor; it"
+                say "adds a heuristic that skips the validation BODY when a build applies the multiplatform"
+                say "plugin to more than 20 projects (KT-89900, MAX_KMP_PROJECTS = 20). This build has 25 KMP"
+                say "modules, so it would get cheaper instances and the same count."
+                say "Record the measurement. Moving it with a Gradle property is its own reviewed change."
+            else
+                say "Interpretation: builds 2 AND 3 executed tasks, so the task graph never settles. That is a"
+                say "real defect and the task names above localise it. Do not patch build-logic in the same"
+                say "breath: record the measurement first, then fix it as its own reviewed change."
+            fi
             ;;
         REGRESSION)
             say ""
@@ -481,6 +565,10 @@ paths), so 'no source change' may not hold. An IDE writing to the checkout would
         say "build3: $(summary_line "$log3")"
     fi
     say "build2 executed task names: $(executed_task_names "$log2" | wc -l | tr -d ' ') distinct"
+    if (( exec2 > 0 )); then
+        say "build2 executed families: $(executed_task_families "$log2" | awk '{printf "%s=%s ", $2, $1}' | sed 's/ $//')"
+        say "build2 floor class: $floor_class"
+    fi
     say "generated files changed during build2: content=$changed_content mtime=$changed_mtime"
     say "collector warnings: build1=$warns1 build2=$warns2"
     say "RESULT: $result"

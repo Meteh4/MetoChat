@@ -58,7 +58,7 @@ this rewrite touches indirectly.
 | --- | --- | --- |
 | **PASS** | build 2 executed **0** tasks, no generated file changed content or mtime, 0 collector warnings | up-to-date stability measured; AUDIT-072's open item closes on this |
 | **CHURN** | build 2 executed tasks, build 3 executed **0** | one-time churn that converges — usually an input that changed once (a bumped `inputs.property`, a regenerated `build-logic` jar). Record the task names |
-| **DOES NOT CONVERGE** | builds 2 **and** 3 executed tasks | the task graph never settles: a real defect, and the listed names localise it. Record first, fix as its own reviewed change |
+| **DOES NOT CONVERGE** | builds 2 **and** 3 executed tasks | the task graph never settles. The tool then groups the executed tasks by name and classifies them (§8): a floor made only of the Kotlin plugin's per-module diagnostics hook is upstream and by design; anything else is a real defect localised by the listed names. Record first either way |
 | **REGRESSION** | `is not found in the` appears in build 2 | P00-118 is back — upstream is dropping resource chunks again. Different and worse than churn |
 | **REWRITTEN** | Gradle reported nothing executed, yet generated files changed | outputs are being rewritten behind Gradle's back, which can invalidate the next build's check or hide a change from it |
 | **INVALID** | a build failed | says nothing about stability. Build 2 is not even started if build 1 fails |
@@ -139,6 +139,124 @@ the report comes back, it is recorded as a new audit entry in `docs/qa/e2ee-owne
 AUDIT-072's boundary paragraph gets an update line pointing at it — including the verdict if it is not
 PASS, since a non-PASS is a finding worth more than a PASS.
 
-If the verdict is **DOES NOT CONVERGE**, the fix is a separate reviewed change to `build-logic`, not an
-edit made in the same breath as the measurement; migrations and build logic in this repository are changed
-as their own atomic commits with their own evidence.
+If the verdict is **DOES NOT CONVERGE**, the fix is a separate reviewed change, not an edit made in the
+same breath as the measurement; migrations and build logic in this repository are changed as their own
+atomic commits with their own evidence. Note that "the fix" is not necessarily in `build-logic` at all —
+the first real measurement (§8) localised the floor in the Kotlin Gradle Plugin, where the available levers
+are two Gradle properties rather than a code change.
+
+---
+
+## 8. First real measurement (owner-run, 2026-11-10): DOES NOT CONVERGE — and what it turned out to mean
+
+The owner ran the tool on their Mac at HEAD `e228b5c5` (the commit that added it). Verbatim report block:
+
+```
+AUDIT-072 up-to-date stability, 2026-11-10 10:04 UTC
+HEAD e228b5c5 | dirty 15->15 | Darwin arm64 | java openjdk version "26" 2026-03-17
+task :androidApp:assembleDebug | config-cache off | free 31 GB
+build1: 426 actionable tasks: 25 executed, 401 up-to-date
+build2: 426 actionable tasks: 25 executed, 401 up-to-date
+build3: 426 actionable tasks: 25 executed, 401 up-to-date
+build2 executed task names: 25 distinct
+generated files changed during build2: content=0 mtime=0
+collector warnings: build1=0 build2=0
+RESULT: DOES NOT CONVERGE
+```
+
+The 25 executed tasks, in all three builds, were **all** `kmpPartiallyResolvedDependenciesChecker` — one per
+KMP module: `:shared`, the ten `:core:*` modules and the fourteen `:feature:*:api`/`:impl` modules. That is
+exactly the 25 modules which apply a `metochat.kmp.*` convention plugin (the other two includes in
+`settings.gradle.kts` are `:androidApp` and `:desktopApp`, which do not).
+
+### 8.1 AUDIT-072's own hypothesis is refuted by this measurement
+
+The item AUDIT-072 left open was whether rewriting generated Compose sources at configuration time and
+again in a `doLast` makes the generator tasks never up-to-date. The measurement says no, three ways:
+
+- **`content=0 mtime=0`** — across build 2, not one generated `.kt` file under any discovered Compose
+  resource-generator root changed content or mtime. Ten roots were discovered and hashed.
+- **`collector warnings: 0` in both builds** — the P00-118 signature (`is not found in the`) did not
+  reappear, so the renamed-collector repair is still holding.
+- **No generator or compile task is in the executed list.** The 25 names are all one diagnostics task;
+  `generateResourceAccessors*`, `generateComposeResClass*`, `copy*ResourcesTo*` and every `compile*` task
+  were up-to-date (401 of 426).
+
+So the configuration-time rewrite pass is content-idempotent in practice, not merely in argument, and §2's
+static reading of the `if (updated != original)` guard is now corroborated by a run. **This closes the item
+AUDIT-072 named.** The verdict is not PASS only because the tool defines convergence as "zero executed
+tasks", and there is a permanent floor of 25 — which is a different subject, and the next section is about
+it.
+
+### 8.2 The floor is upstream, and it cannot be up-to-date by construction
+
+Read from Kotlin Gradle Plugin **v2.4.21** (this repository's `kotlin = "2.4.21"`,
+`gradle/libs.versions.toml:32`), `libraries/tools/kotlin-gradle-plugin/src/common/kotlin/org/jetbrains/kotlin/gradle/plugin/diagnostics/checkers/KmpPartiallyResolvedDependenciesChecker.kt`:
+
+- **:38-48** the task class: `@DisableCachingByDefault(because = "This task is not intended for execution")`,
+  an `abstract class … : DefaultTask()` with **no `@Input`, no `@Output`, no declared properties at all**,
+  whose only `@TaskAction` is `fun noop() { throw StopExecutionException() }`; `TASK_NAME =
+  "kmpPartiallyResolvedDependenciesChecker"`.
+- **:110-112** every `KotlinCompileTool` task is wired `dependsOn` it, which is why it appears in
+  `:androidApp:assembleDebug`'s graph at all.
+- **:95-105** when an Android plugin is applied (it is, in every KMP module here) the actual diagnostic work
+  runs in `task.doFirst { validationProvider.get() }`, i.e. at execution time on every build, because AGP
+  forbids resolving configurations before `taskGraph.whenReady`.
+- **:280-281** (with the early return at **:53**) the whole checker is enabled by
+  `isPartiallyResolvedDependenciesCheckerEnabled` = multiplatform extension present **and**
+  `kotlinPropertiesProvider.unresolvedDependenciesDiagnostic`; the task-based ("eager") shape is chosen at
+  **:67-68** by `eagerUnresolvedDependenciesDiagnostic`.
+
+A Gradle task that declares no outputs has nothing to compare against, so it is never up-to-date and runs
+every build — and this measurement corroborates that empirically rather than only doctrinally: three
+consecutive no-change builds each executed exactly those 25 instances, and Gradle's own summary counted
+them as `executed`, not `up-to-date`. The annotation states the intent plainly: this task *is not intended for execution* — it exists
+as a graph node whose `doFirst` carries a diagnostic. **25 executed tasks per build is therefore the number
+of KMP modules, not a measure of repeated work.** Nothing in `build-logic`, any module build script or this
+repository's Gradle configuration produces it.
+
+### 8.3 The two verified levers — both default `true`, neither applied here
+
+From the same tag, `…/gradle/plugin/PropertiesProvider.kt`:
+
+| Property (key at :853-854) | Default (:653-660) | Setting it `false` does | What it costs |
+| --- | --- | --- | --- |
+| `kotlin.kmp.unresolvedDependenciesDiagnostic` | `true` | `runChecks` returns before registering anything, so the task never exists | the "KMP dependency resolved only partially" diagnostic is off for the whole build — the warning that a consumed KMP library offers a subset of the targets this project compiles for |
+| `kotlin.kmp.eagerUnresolvedDependenciesDiagnostic` | `true` | the task is not registered; validation is hung off `MetadataDependencyTransformationTask` instead, and is **skipped entirely for modules with an Android plugin applied** (`:118-121`) | for this project that means effectively no validation either (every KMP module has an Android target), plus reliance on metadata-transformation tasks running at all |
+
+Either one removes the 25-task floor; neither changes what the APK contains. **This is a build-hygiene
+trade-off, not a security or E2EE one**, and it is the owner's decision — nothing in this repository sets
+either property, and the tool deliberately does not.
+
+Upstream `master` (checked 2026-11-10) still declares no inputs or outputs for this task, so **a Kotlin
+upgrade does not remove the floor**. What master adds is a heuristic mitigation for the eager resolution's
+cost — `MAX_KMP_PROJECTS = 20`, skipping the validation *body* when a build applies the multiplatform plugin
+to more than 20 projects, with a comment citing KT-89900 and, as the performance reports behind it,
+KT-80117 and KT-89574. This build has 25 KMP modules, so on a future Kotlin it would get cheaper instances
+and the same count of 25.
+
+### 8.4 What the tool changed after this measurement, and what it did not
+
+The tool's `DOES NOT CONVERGE` interpretation used to assert "that is a real defect" unconditionally. That
+was an overstatement the measurement exposed, so the tool now groups executed tasks by name (module path
+stripped) and classifies the group: `NONE`, `KGP_KMP_DEPENDENCIES_CHECKER_ONLY` or `MIXED`. When the class
+is hook-only it prints §8.2's finding with its citations, the two levers, and an explicit statement that the
+floor is not evidence of repeated compilation or resource generation; otherwise it prints the original
+"real defect" wording. The classification was verified against the owner's actual 25-line task list: it
+collapses to `25 kmpPartiallyResolvedDependenciesChecker` and classifies as
+`KGP_KMP_DEPENDENCIES_CHECKER_ONLY`.
+
+**Unchanged, deliberately:** the verdict name, its precedence, and the exit code. A floor is still not a
+PASS, because "0 executed" is the property the tool was written to measure and this build does not have it.
+The tool also still sets no Gradle property and edits nothing; `--self-test` grew from 28 to 35 assertions
+covering the grouping and all three classifications.
+
+### 8.5 What this measurement does not establish
+
+It is one machine, one JDK (OpenJDK 26), one task (`:androidApp:assembleDebug`), configuration cache off,
+with 15 dirty paths in the checkout that stayed at 15 across the run. It says nothing about release builds,
+about iOS linking, about the configuration-cache path (the project default — worth a second run with
+`--config-cache` to compare), about CI, or about the contents or signing of any artifact. It does not make
+the diagnostic correct or incorrect for this project's dependencies: with the checker running on every
+build and reporting nothing, there is no partially-resolved KMP dependency to warn about today, which is a
+result in itself but not a guarantee about a future dependency change.
