@@ -4517,3 +4517,68 @@ predates a post-containment cron execution; it is not proof of the current live 
   P06 boxes are flipped in the same commit citing probes A–F. P00-099's observations #2 and #3 still need a
   real `storage.objects` delete, which is its own approval.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-10 — AUDIT-084: §7/§7a cleanup EXECUTED under its own approval — every count matched the dry run, the database is back to its pre-probe shape, and the journal finally has rows
+
+- **Approval.** The owner approved the full corrected §7/§7a plan on 2026-11-10 after the dry-run counts, the
+  affected-row list, the consequences and the recovery limits were stated ("Tamamını onaylıyorum"). This is the
+  first and only DELETE the agent has issued in this project. Nothing was deleted before this approval, and
+  nothing outside the plan was touched.
+- **Order used, and why.** §7a steps 1–4 (restore the two avatars with the gate closed, then the marker-less
+  sticker registry rows via their holder rows, then the marker-F rows, references before objects because the FK
+  is `on delete restrict`) → the `storage.objects` transaction for probe F's four catalog rows (before the holder
+  rows go, or the sticker subquery finds nothing) → §7a step 5 (holder rows) → §7 (probe A's table and function,
+  probe C/D/E registry rows, `message_attachments`, probe C's message and conversation, probe E's three group
+  conversations) → probe E's `storage.objects` transaction → §7a step 6 (scratch table last, because steps 1 and
+  5 read it). A read-only FK/trigger map was taken first: `attachment_objects` has exactly **one** referencing FK
+  (`attachment_object_references.object_id`, RESTRICT) and `message_attachments.message_id → messages.id` is
+  CASCADE, which is what makes this order safe.
+- **Every count matched the dry run exactly.** Avatars restored: **2** profiles, both to **NULL** (their stashed
+  `avatar_old_a`/`avatar_old_b` were empty, i.e. they were NULL before probe F — no real avatar was ever
+  overwritten). Registry: **2 + 5** references and **2 + 5** objects for probe F, then **8** references and **9**
+  objects for probes C/D/E — **16 objects and 15 references** removed in total. Holder rows: `link_preview_cache`
+  **0** (already deleted at F11), probe F conversation **1** cascading **4** messages, `dsar_export_jobs` **2**,
+  `sticker_pack_items` **2**, `sticker_packs` **1**, `message_attachments` **3**, probe C message **1**, probe C
+  conversation **1** (the id `13a88222-c5b5-418f-b34a-2cf1221d2caf`, re-read before running), probe E group
+  conversations **3** cascading **6** `conversation_participants`. Catalog: **4 + 4 = 8** `storage.objects` rows.
+  Probe A: table, function, constraint trigger and policy all gone (verified `0` in `information_schema`,
+  `pg_proc`, `pg_trigger`, `pg_policies`). Scratch tables: both dropped, no table matching `p06%` remains.
+- **The database is back to its pre-probe shape, table by table.** profiles **5** (avatar NULL **3**, first-party
+  **2**), conversations **5**, messages **370**, `message_attachments` **0**, `sticker_pack_items` **20** (4
+  tombstones), `dsar_export_jobs` **1**, `link_preview_cache` **0**, `auth.users` **5**, `storage.objects` **37**
+  = avatars 4 + chat-media 13 + link-previews 4 + sticker-library 16 — every one of those numbers equals the
+  census recorded before probe B ran. Eight `p06-probe%` patterns were each re-counted at **0**.
+- **What deliberately stays: the registry's 23 rows for real data.** `attachment_objects` **23** /
+  `attachment_object_references` **23** — avatar 2, sticker 20, dsar_export 1, with references `profile_avatar 2`,
+  `sticker_pack_item 20`, `dsar_export_job 1`; every row `lifecycle_state = 'uploaded'`,
+  `physical_state = 'unknown'`, and **0 objects with zero references**. These are the rows the three backfills
+  created for pre-existing media, i.e. the product outcome of P06-004/005/006, not probe litter. All three status
+  functions agree with that state: `remaining_media_class_backfill_status()` reports avatar `rows_complete 2`,
+  sticker `20` (of `holder_rows_total 20`, 4 soft-deleted), dsar `1`, both link-preview classes `0`;
+  `group_photo_backfill_status()` is all-zero; `attachment_backfill_status()` reports `attachment_rows_total 0`
+  with `registry_objects_total 23`. The ledger is untouched at **84** rows, head `20270118121000`, and the gate is
+  `'false'`.
+- **The journal is no longer empty, and that is new evidence.** The eight catalog deletes were recorded by
+  `journal_objects_delete`: **8 rows** (chat-media 4, avatars 2, link-previews 1, sticker-library 1), each with
+  `size_bytes`, `mime_type` and `object_created_at` copied from the catalog row, `deleted_at` = the delete
+  instant, `deleted_by_role = 'postgres'`, **`physical_state = 'unknown'` on all 8** and
+  **`physical_checked_at` NULL on all 8** — a catalog deletion is recorded as an observation, never as a physical
+  claim, which is exactly the interim design. Attribution detail worth keeping: **`owner_uuid` is NULL on all 8**
+  while **`owner_id_text` is populated on 7** (the eighth is the link-preview thumbnail, which has no owner) — so
+  the text column carries the catalog's owner and the uuid column reflects the *acting* identity, which a
+  non-PostgREST role does not have.
+- **P00-099 is NOT closed by this, and the reason is precise.** Its three uncertainties are: (1) can the trigger
+  be created on the platform-owned table — answered **YES** earlier by reading `pg_trigger` (AUDIT-082); (2) does
+  it fire for **client-role** deletions despite revoked `EXECUTE` — **still unobserved**, because every delete here
+  ran as `postgres` (the connector's role), and all 8 journal rows say `deleted_by_role = 'postgres'`; (3) does a
+  **forced journal failure** abort the delete — **still unobserved**, no failure was forced. Observing (2) and (3)
+  needs a delete committed under a client role and a deliberately failing journal write, which is its own approval
+  and was not part of this cleanup. The box stays open with this partial evidence recorded in the task text.
+- **One thing this cleanup did not do, on purpose.** It did not remove the registry rows for real data, did not
+  delete any real media, did not touch `retention_run()` or any of the three unfixed INC-002 erasure paths, and
+  did not change SR-21's status or ADR 0070 (**Proposed**). The 13 unclaimed `chat-media` objects are still
+  unclaimed — they are outside every backfill predicate by design (§6a.9/§6b.10).
+- **Next step:** P06-007 (upload reservation with expiry and an owner-bound object path), chosen by the owner as
+  the next artifact under the same narrow implementation exception. Writing it is code only; applying it remains a
+  separate owner-approved deploy step.
+- **Publication:** commit and push recorded in Git history.

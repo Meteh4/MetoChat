@@ -1843,6 +1843,22 @@ for **real** data — the 2 first-party avatars, all 20 sticker items including 
 `expired` DSAR job whose bytes are already gone. Those rows are the point of P06-004/005/006, not probe
 litter, so §7 does not remove them; the probe-path deletes are pattern-matched to exclude them.
 
+**Recorded cleanup run, 2026-11-10 — agent, through the connector, under the owner's explicit approval
+(AUDIT-084): executed, every count equal to the dry run.** Two profiles restored to **NULL**; **16** registry
+objects and **15** references deleted (probe F 7+7 by path/pack, probes C/D/E 9+8); holder rows — 1 probe F
+conversation cascading 4 messages, 2 DSAR jobs, 2 sticker items, 1 pack, 3 `message_attachments`, probe C's
+message and conversation `13a88222-c5b5-418f-b34a-2cf1221d2caf`, 3 probe E group conversations cascading 6
+participants, 0 cache rows; **8** `storage.objects` rows (4 + 4) inside the GUC transaction; probe A's table,
+function, trigger and policy dropped; both scratch tables dropped. Result: profiles 5 (3 NULL avatars, 2
+first-party), conversations 5, messages 370, `message_attachments` 0, sticker items 20 (4 tombstones), DSAR jobs
+1, cache 0, `auth.users` 5, `storage.objects` **37** (avatars 4 / chat-media 13 / link-previews 4 /
+sticker-library 16) — the pre-probe census exactly, with all eight `p06-probe%` patterns at **0**. The registry
+holds **23 objects / 23 references** for real data (avatar 2, sticker 20, dsar 1), all `uploaded` / `unknown`,
+**0 orphans**; ledger still 84 / `20270118121000`; gate `'false'`. The journal now has **8 rows** — every one
+`physical_state 'unknown'`, `physical_checked_at` NULL, `deleted_by_role 'postgres'`, `owner_uuid` NULL while
+`owner_id_text` is filled on 7 of 8 — so P00-099's uncertainty #2 (client-role deletes) and #3 (a forced journal
+failure aborting the delete) are **still unobserved** and its box stays open.
+
 ## 8. Send this back
 
 Copy the table below into the reply, with the observed column filled in and the JSON documents from C2,
