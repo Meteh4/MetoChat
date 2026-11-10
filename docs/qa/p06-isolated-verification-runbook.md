@@ -481,6 +481,81 @@ itself and needs its own separate approval, as does its cleanup. Deploying this 
 behaviour while the gate stays closed: there are no `message_attachments` rows for the capture to act on, and no
 client send is refused by a mechanism that returns null.
 
+## 2d. Apply the eleventh file — P06-022 candidate predicate (owner-run)
+
+> **RECORDED 2026-11-10 (AUDIT-097): this push is DONE and every expectation below matched.** The owner ran
+> `supabase db push` for `20270118121400_attachment_deletion_candidates.sql` and reported success ("pushladım
+> başarıyla"); the agent then verified the result **read-only** (§6f.0/§6f.1, BASE-J): the ledger went **87 → 88**
+> (head `20270118121400 attachment_deletion_candidates`), `pg_get_functiondef` matches the file (`LANGUAGE sql
+> STABLE SECURITY DEFINER`, `SET search_path TO ''`, the `uploaded` / `<> 'unknown'` / `NOT EXISTS` reference body),
+> `prosecdef=true`, `provolatile='s'`, owner `postgres`, ACL `{postgres=X/postgres,service_role=X/postgres}`
+> (EXECUTE for owner + service_role only; `has_function_privilege` false for anon and authenticated), running it
+> returns **0** candidates, and it changed **no data** (registry 23, references 23, catalog 37, journal 24, gate
+> still `'true'`). §2d is history now. **Probe J (§6f) is designed and pre-registered but UNRUN, and needs its own
+> explicit approval** because it writes registry/reference fixtures and cleans them up (§7f) — though it opens no
+> gate, touches no `storage.objects` and grows no journal.
+
+**This section is the owner's, not the agent's.** It applies exactly one file,
+`supabase/migrations/20270118121400_attachment_deletion_candidates.sql`, under its own approval. §2, §2b and §2c
+above are history: their ten files are already applied and the live ledger was **87** before this push.
+
+This is the smallest of the P06 artifacts: one `create or replace function` (idempotent), one `comment`, a
+`revoke`/`grant` pair and a `notify`. It creates **no table, no trigger, no constraint** and modifies **no existing
+object**, so it is re-runnable and — because the contained `retention_run()` (20270118120300) has no sweep left to
+call it — deploying it changes **no observable behaviour at all**. There is no §0 gate check: the function is
+read-only and inert until P06-023 wires it into a marking step.
+
+### 2d.1 Pre-apply check (read-only, agent or owner)
+
+Expected before the push: ledger **87**, the function **absent** (0).
+
+```sql
+reset role;
+select count(*) from supabase_migrations.schema_migrations;
+select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+ where n.nspname = 'public' and p.proname = 'attachment_deletion_candidates';
+```
+
+If the second count is **1**, this file was already applied; do not push, report it instead.
+
+### 2d.2 The push
+
+```bash
+pwd
+git remote
+git log --oneline -1
+ls supabase/migrations/*.sql | wc -l
+supabase link --project-ref wflcfgmqwymgqnuuxwqc
+cat supabase/.temp/project-ref
+supabase db push --linked --dry-run
+```
+
+**Stop here and send the dry-run output.** Only after it matches, run the push:
+
+```bash
+supabase db push --linked
+git status --porcelain supabase/migrations/
+```
+
+| Step | Expected | If it differs |
+| --- | --- | --- |
+| `git log --oneline -1` | the AUDIT-096 commit, subject starting `feat(p06): P06-022 artifact` | **a stale checkout.** `git fetch <remote> arena/39eca1a8-metochat`, then `git merge --ff-only <remote>/arena/39eca1a8-metochat`; re-check |
+| `ls supabase/migrations/*.sql \| wc -l` | **88** | a file is missing or extra; do not push |
+| `cat supabase/.temp/project-ref` | **`wflcfgmqwymgqnuuxwqc`** | re-link; never push to an unknown ref |
+| `supabase db push --linked --dry-run` | the `DRY RUN` banner, then **exactly one** file: `20270118121400_attachment_deletion_candidates.sql` | more than one file means the checkout is ahead of the live ledger; stop and report |
+| `supabase db push --linked` | applies that one file, ledger **87 → 88** | send the output verbatim; do not retry blindly |
+| `git status --porcelain supabase/migrations/` | **prints nothing** | a file was moved or edited; restore it before any re-push |
+
+### 2d.3 What to report back, and what happens next
+
+Send the dry-run listing, the push output, and `select count(*) from supabase_migrations.schema_migrations;`
+(expected **88**). The agent then re-reads the live database **read-only** against a fresh BASE-J (§6f.0/§6f.1) and
+pre-registers probe J (§6f) with every expected value before running it, because probe J writes fixtures and needs
+its own separate approval, as does its cleanup (§7f). Deploying this file changes no observable behaviour: nothing
+calls `attachment_deletion_candidates()` yet, and it returns 0 on the live data (all 23 registry objects are
+referenced).
+
+
 ## 3. Probe A — deferred constraint trigger, definer rollback, revoked EXECUTE
 
 The cheapest and most decisive test, and it needs **no** message data. It builds a throwaway table that
@@ -3390,6 +3465,163 @@ production writer (§6e.8), and the gate is closed again.
   be enabled on the strength of this probe.
 
 
+## 6f. Probe J — the deletion-candidate predicate returns exactly the unreferenced uploaded objects (P06-022)
+
+> Probe J verifies `public.attachment_deletion_candidates()` (20270118121400), the registry-backed replacement for
+> the old retention orphan predicate. It is **read-only plus throwaway registry/reference fixtures**: it opens **no
+> gate** (the predicate reads `attachment_objects` / `attachment_object_references` directly; the captures are not
+> involved), inserts **no `storage.objects` row** (so the journal does **not** grow), and fires **no trigger**
+> (`attachment_objects` has 0 triggers). It is destructive only in that it creates and then deletes fixture rows in
+> the registry and reference tables, **so it needs its own explicit approval**. On live data the predicate already
+> returns 0 (all 23 registry objects are referenced), so the positive case — an unreferenced uploaded object IS a
+> candidate — can only be shown with a fixture.
+
+### 6f.0 Preconditions (read-only) — J0
+
+BASE-J, before any fixture. Expected: ledger **88** head `20270118121400`, gate `'true'` (left open by the P06-009
+go-live, AUDIT-095), registry **23** all `uploaded` (reserved **0**, unreferenced **0**), references **23**, catalog
+**37**, journal **24**, predicate **0**.
+
+```sql
+reset role;
+select (select count(*) from supabase_migrations.schema_migrations) as ledger_rows,
+       (select value from public.attachment_lifecycle_config
+         where key = 'attachment_reference_guard_enabled') as gate,
+       (select count(*) from public.attachment_objects) as registry_rows,
+       (select count(*) from public.attachment_objects where lifecycle_state = 'uploaded') as uploaded_rows,
+       (select count(*) from public.attachment_objects where lifecycle_state = 'reserved') as reserved_rows,
+       (select count(*) from public.attachment_objects o
+         where not exists (select 1 from public.attachment_object_references r
+                            where r.object_id = o.id)) as unreferenced_rows,
+       (select count(*) from public.attachment_object_references) as reference_rows,
+       (select count(*) from storage.objects) as catalog_rows,
+       (select count(*) from public.storage_deletion_journal) as journal_rows,
+       (select count(*) from public.attachment_deletion_candidates()) as predicate_candidates;
+```
+
+### 6f.1 The function, read-only (no fixture, no write) — J1
+
+Expected: `security_definer=true`, `volatility='s'` (STABLE), `language='sql'`, `proconfig='search_path=""'`, owner
+`postgres`, ACL `{postgres=X/postgres,service_role=X/postgres}`, EXECUTE **false** for anon and authenticated and
+**true** for service_role, and the deployed body carrying all three predicates.
+
+```sql
+reset role;
+select p.prosecdef as security_definer,
+       p.provolatile as volatility,
+       l.lanname as language,
+       array_to_string(p.proconfig, ',') as proconfig,
+       r.rolname as owner,
+       p.proacl::text as acl,
+       has_function_privilege('service_role', 'public.attachment_deletion_candidates()', 'execute') as exec_service_role,
+       has_function_privilege('anon', 'public.attachment_deletion_candidates()', 'execute') as exec_anon,
+       has_function_privilege('authenticated', 'public.attachment_deletion_candidates()', 'execute') as exec_authenticated,
+       (pg_get_functiondef(p.oid) like '%lifecycle_state = ''uploaded''%') as body_has_uploaded,
+       (pg_get_functiondef(p.oid) like '%object_class <> ''unknown''%') as body_has_not_unknown,
+       (pg_get_functiondef(p.oid) like '%not exists%') as body_has_not_exists
+from pg_proc p
+join pg_language l on l.oid = p.prolang
+join pg_roles r on r.oid = p.proowner
+where p.oid = 'public.attachment_deletion_candidates()'::regprocedure;
+```
+
+### 6f.2 Fixtures — six registry rows and three references, created as `postgres` — J2
+
+Six throwaway registry rows under the `p06-probe-j/` path marker, each differing in exactly the one property its case
+tests, plus three references. No `storage.objects` row is created (the predicate never consults the catalog), so the
+journal stays **24**. The `reserved` fixture carries `reservation_expires_at` because
+`attachment_objects_reservation_expiry_check` forbids a reservation with no window; the `uploaded` fixtures carry
+`uploaded_at` because `attachment_objects_uploaded_at_check` forbids an uploaded row without one.
+
+| Fixture | class | state | reference | must the predicate return it? |
+| --- | --- | --- | --- | --- |
+| `cand.bin` | message_attachment | uploaded | none | **YES** — the positive case |
+| `ma-ref.bin` | message_attachment | uploaded | message_attachment | no — the acceptance (active attachment) |
+| `gp-ref.bin` | group_photo | uploaded | conversation_group_photo | no — the acceptance (group photo) |
+| `thumb-ref.bin` | message_attachment | uploaded | message_attachment_thumbnail | no — a thumbnail reference also protects |
+| `unknown.bin` | unknown | uploaded | none | no — quarantined, never a candidate |
+| `reserved.bin` | message_attachment | reserved | none | no — incomplete fails closed (the sweep's domain) |
+
+`cand.bin` and `ma-ref.bin` are identical except for the reference, so their pair is the controlled experiment proving
+that reference presence — not class, state or bucket — is the discriminator.
+
+```sql
+reset role;
+insert into public.attachment_objects
+    (bucket_id, object_path, object_class, lifecycle_state, uploaded_at)
+values
+    ('chat-media', 'p06-probe-j/cand.bin',      'message_attachment', 'uploaded', now()),
+    ('chat-media', 'p06-probe-j/ma-ref.bin',    'message_attachment', 'uploaded', now()),
+    ('chat-media', 'p06-probe-j/gp-ref.bin',    'group_photo',        'uploaded', now()),
+    ('chat-media', 'p06-probe-j/thumb-ref.bin', 'message_attachment', 'uploaded', now()),
+    ('chat-media', 'p06-probe-j/unknown.bin',   'unknown',            'uploaded', now());
+insert into public.attachment_objects
+    (bucket_id, object_path, object_class, lifecycle_state, reservation_expires_at)
+values
+    ('chat-media', 'p06-probe-j/reserved.bin',  'message_attachment', 'reserved', now() + interval '1 day');
+insert into public.attachment_object_references (object_id, reference_class, reference_id)
+select o.id, v.reference_class, v.reference_id
+from public.attachment_objects o
+join (values
+    ('p06-probe-j/ma-ref.bin',    'message_attachment',           'p06-probe-j/ma-ref/0'),
+    ('p06-probe-j/gp-ref.bin',    'conversation_group_photo',     'p06-probe-j/gp-ref'),
+    ('p06-probe-j/thumb-ref.bin', 'message_attachment_thumbnail', 'p06-probe-j/thumb-ref/0')
+) as v(object_path, reference_class, reference_id) on v.object_path = o.object_path;
+select (select count(*) from public.attachment_objects where object_path like 'p06-probe-j/%') as probe_registry_rows,
+       (select count(*) from public.attachment_object_references r
+         where r.object_id in (select id from public.attachment_objects
+                                where object_path like 'p06-probe-j/%')) as probe_reference_rows,
+       (select count(*) from public.attachment_objects) as registry_rows,
+       (select count(*) from public.attachment_object_references) as reference_rows,
+       (select count(*) from public.storage_deletion_journal) as journal_rows;
+```
+
+Expected after J2: `probe_registry_rows` **6**, `probe_reference_rows` **3**, `registry_rows` **29** (23 + 6),
+`reference_rows` **26** (23 + 3), `journal_rows` **24** (unchanged — no catalog row was touched).
+
+### 6f.3 The predicate — the acceptance — J3
+
+```sql
+reset role;
+select (select count(*) from public.attachment_deletion_candidates()) as total_candidates,
+       (select count(*) from public.attachment_deletion_candidates()
+         where object_path = 'p06-probe-j/cand.bin') as cand_is_candidate,
+       (select count(*) from public.attachment_deletion_candidates()
+         where object_path = 'p06-probe-j/ma-ref.bin') as ma_ref_is_candidate,
+       (select count(*) from public.attachment_deletion_candidates()
+         where object_path = 'p06-probe-j/gp-ref.bin') as gp_ref_is_candidate,
+       (select count(*) from public.attachment_deletion_candidates()
+         where object_path = 'p06-probe-j/thumb-ref.bin') as thumb_ref_is_candidate,
+       (select count(*) from public.attachment_deletion_candidates()
+         where object_path = 'p06-probe-j/unknown.bin') as unknown_is_candidate,
+       (select count(*) from public.attachment_deletion_candidates()
+         where object_path = 'p06-probe-j/reserved.bin') as reserved_is_candidate;
+```
+
+| # | Expected | What a PASS proves |
+| --- | --- | --- |
+| J3 `total_candidates` | **1** | the live 23 referenced objects contribute 0; only the one unreferenced fixture is a candidate |
+| J3 `cand_is_candidate` | **1** | an uploaded, known-class object with NO reference IS a candidate (the positive case, untestable on live data) |
+| J3 `ma_ref_is_candidate` | **0** | **the acceptance** — an active message attachment is never a candidate while referenced |
+| J3 `gp_ref_is_candidate` | **0** | **the acceptance** — an active group photo is never a candidate while referenced |
+| J3 `thumb_ref_is_candidate` | **0** | a thumbnail reference protects the object too |
+| J3 `unknown_is_candidate` | **0** | an `unknown`-class object is quarantined, never a candidate |
+| J3 `reserved_is_candidate` | **0** | an incomplete (`reserved`) object fails closed; it belongs to `sweep_expired_upload_reservations`, not here |
+
+`cand_is_candidate = 1` against `ma_ref_is_candidate = 0` — two rows identical except for the reference — is the
+controlled proof that reference presence is the discriminator.
+
+### 6f.4 The gap probe J will NOT show, and you should still record
+
+Probe J verifies the PREDICATE only. It does **not** mark anything `deletion_eligible` (P06-023), does **not** queue,
+lease or delete a byte (P06-024 / P06-029), and does **not** apply a grace/expiry policy (an open ADR 0070 decision,
+and not derivable from this schema because reference rows are deleted, not tombstoned). It does not see the 13
+unregistered chat-media orphans (no registry row → P06-035) and does not reconcile a registry row whose bytes are
+already gone (P06-034). A candidate here means "an uploaded, known-class object nothing references" — **not** "an
+object that may be deleted": turning candidacy into a physical deletion is the rest of the P06 lifecycle, still gated
+behind the closed `retention_storage_reference_model_verified` flag and the P00 safety guard.
+
+
 ## 7. Cleanup (single project — destructive, and it needs its own approval)
 
 > **Every statement in §7 and §7a is a DELETE.** The owner's 2026-11-10 decision to have the agent run the
@@ -3858,6 +4090,62 @@ fixture catalog rows, append-only), conversations **5**, messages **370**, messa
 probe paths **0**, writer fn **0**, gate `'false'`, ledger **87**, `final_status` = **BASE-I**.
 
 
+### 7f. Probe J cleanup
+
+> **Destructive, and it needs its own explicit approval.** Everything deleted here was created by probe J minutes
+> earlier (six registry rows and three references under the `p06-probe-j/` marker); no real row is modified. Order:
+> references first, then registry rows — `attachment_object_references.object_id` is `on delete restrict`, so a
+> referenced fixture cannot be removed until its reference is. **The journal does NOT grow:** probe J created no
+> `storage.objects` row, so there is nothing for the append-only P00-099 trigger to record.
+
+```sql
+reset role;
+do $do$
+declare
+    v_rows  integer;
+    v_lines text[] := array[]::text[];
+begin
+    delete from public.attachment_object_references
+     where object_id in (select id from public.attachment_objects
+                          where object_path like 'p06-probe-j/%');
+    get diagnostics v_rows = row_count;
+    v_lines := array_append(v_lines, '7f.1_references_deleted=' || v_rows);
+
+    delete from public.attachment_objects
+     where object_path like 'p06-probe-j/%';
+    get diagnostics v_rows = row_count;
+    v_lines := array_append(v_lines, '7f.2_registry_rows_deleted=' || v_rows);
+
+    perform set_config('p06.j7f', array_to_string(v_lines, ' ~~ '), true);
+end $do$;
+select current_setting('p06.j7f', true) as cleanup_results;
+```
+
+Expected: `7f.1_references_deleted=3`, `7f.2_registry_rows_deleted=6`.
+
+Read-only proof of restoration, run **after** the block above and reported verbatim:
+
+```sql
+reset role;
+select (select count(*) from public.attachment_objects) as registry_objects,
+       (select count(*) from public.attachment_object_references) as registry_references,
+       (select count(*) from public.attachment_objects where lifecycle_state = 'reserved') as reserved_rows,
+       (select count(*) from public.attachment_objects o
+         where not exists (select 1 from public.attachment_object_references r
+                            where r.object_id = o.id)) as unreferenced_rows,
+       (select count(*) from storage.objects) as catalog_rows,
+       (select count(*) from public.storage_deletion_journal) as journal_rows,
+       (select count(*) from public.attachment_objects where object_path like 'p06-probe-j%') as probe_paths,
+       (select value from public.attachment_lifecycle_config
+         where key = 'attachment_reference_guard_enabled') as gate,
+       (select count(*) from supabase_migrations.schema_migrations) as ledger_rows,
+       (select count(*) from public.attachment_deletion_candidates()) as predicate_candidates;
+```
+
+Expected: registry **23**, references **23**, `reserved` **0**, `unreferenced` **0**, catalog **37**, journal **24**
+(unchanged), probe paths **0**, gate `'true'`, ledger **88**, predicate **0** — BASE-J restored.
+
+
 ## 8. Send this back
 
 Copy the table below into the reply, with the observed column filled in and the JSON documents from C2,
@@ -3963,6 +4251,11 @@ G39, G40, G45, G46 and G49 pasted verbatim underneath it.
 | I10 | AFTER DELETE cleanup (gate open) | references for `<msg>/0` and `<msg>/1` dropped (both classes); the 3 registry rows **survive** | ma 0, probe_refs_left 0 (both classes), probe_objs_left 3 (registry survives), references 26→23 | PASS |
 | I11/I12 | Close gate, no regression | gate `'false'`, window reported; the 23 real registry rows untouched (all `uploaded`, `max_state_changed` 12:43:46.401725), catalog 37 unmodified | gate `'false'`, window 216.035 s; real registry 23 all `uploaded`, max_state_changed 12:43:46.401725 unchanged, catalog 37 | PASS |
 | 7e | Cleanup counts | references / registry / attachments / message / conversation / catalog deleted, writer fn dropped, scratch dropped; journal **24** (20 + 4 append-only); restoration 23-23-37, gate `'false'`, ledger 87, status **BASE-I** | references 0, registry 4, ma 0, participants 0, messages 1, conv 1, catalog 4 deleted, writer+scratch dropped; restoration BASE-I, journal 24 (20+4), ledger 87 | PASS |
+| J0 | Preconditions (BASE-J) | ledger 88 head `20270118121400`, gate `'true'`, registry 23 all `uploaded` (reserved 0, unreferenced 0), references 23, catalog 37, journal 24, predicate 0 | | |
+| J1 | The function, read-only | definer / STABLE (`s`) / sql / `search_path=""` / owner postgres, ACL `{postgres,service_role}`, EXECUTE false for anon+authenticated and true for service_role, body carries `uploaded` / `<> 'unknown'` / `not exists` | | |
+| J2 | Fixtures (as postgres, no gate, no catalog row) | probe registry 6, probe references 3, registry 29, references 26, journal **24 unchanged** | | |
+| J3 | **The acceptance** — the predicate | `total_candidates 1`; `cand 1` (unreferenced uploaded IS a candidate); `ma_ref 0`, `gp_ref 0`, `thumb_ref 0` (referenced → never a candidate); `unknown 0`, `reserved 0` (quarantined / incomplete fail closed) | | |
+| 7f | Cleanup counts | references 3, registry 6 deleted; restoration registry 23, references 23, reserved 0, unreferenced 0, catalog 37, journal **24 unchanged**, probe paths 0, gate `'true'`, ledger 88, predicate 0 = BASE-J | | |
 
 ## 9. What a full PASS does and does not establish
 
