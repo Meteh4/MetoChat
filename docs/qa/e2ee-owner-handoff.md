@@ -2865,3 +2865,57 @@ predates a post-containment cron execution; it is not proof of the current live 
   It is recorded because a corrupted generated-output tree can masquerade as a
   missing plugin after any disk-exhaustion failure.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-070: real-configuration APK credential scan (P00-062 closed)
+
+- **Operator:** owner on `macos-arm64-1` in the main checkout
+  `~/AndroidStudioProjects/MetoChat` at revision `4728f7f`, building with the
+  real `local.properties` (no environment override). `:androidApp:assembleDebug`
+  reported `BUILD SUCCESSFUL in 31s` (426 tasks: 91 executed, 4 from cache, 331
+  up-to-date) with the same Compose resource-collector and Gradle deprecation
+  warnings seen at `510789c`. No install, device, emulator, production write or
+  deployment. The agent ran no build and saw no credential value; every scan
+  output was masked at source.
+- **Artifact:** `androidApp/build/outputs/apk/debug/androidApp-debug.apk`,
+  SHA-256 `a4e1f07ceeaa8a5dc6a81ff6f3e3e2e1c9a4b9273f321d974a50bd5f2161915a`,
+  1,813 entries — all read, 0 empty, 0 read errors — 25 dex files, 0 nested
+  archives.
+- **First candidate, explained not dismissed:** a two-pattern scan reported one
+  hit, a bare **10-character** `sb_secret_` prefix in `classes24.dex`. The agent
+  located the only occurrence of that literal in this repository
+  (`core/network/build.gradle.kts:146`, a Gradle fixture that is never compiled
+  into an APK), then downloaded the upstream `supabase-kt` **3.8.0** tag archive
+  from `codeload.github.com` and found the source:
+  `Supabase/src/commonMain/kotlin/io/github/jan/supabase/SupabaseClient.kt:89`,
+  `checkIsNewApiKey(key) = key.startsWith("sb_publishable_") ||
+  key.startsWith("sb_secret_")`. It is a library **format constant** compiled
+  from `commonMain` into the Android target — not credential material, and not
+  the owner's key.
+- **Wider scan:** ten patterns (secret prefix with key body, `service_role`
+  literal, JWT carrying a `service_role` payload, PEM private key, AWS access key
+  ID, GitHub/Slack/OpenAI-style tokens, Google API key, database connection URI)
+  produced exactly one candidate: a 39-character `AIza…` Google API key in
+  `classes2.dex`. A local byte comparison proved it identical to the configured
+  `FIREBASE_API_KEY` and the only such token in the APK. `service_role` does not
+  appear anywhere in the artifact. Attribution was proven rather than assumed.
+- **Artifact identity:** revision `4728f7f` with **15 dirty paths recorded** —
+  `.idea/dictionaries/metochat.dic`, `.idea/dictionaries/project.xml`, a staged
+  deletion of `iosApp/Configuration/Local.xcconfig.example`, modified
+  `iosApp/iosApp.xcodeproj/project.pbxproj`, and untracked `.cursor/`,
+  `build-logic/convention/bin/`, `compiler-warnings.txt`,
+  `core-data-jvmtest-reports.zip`, `core/data/bin/`,
+  `core/data/src/androidMain/jniLibs/`, `core/data/src/jvmMain/resources/`,
+  `core/mls-native/`, `desktopApp/bin/`, the Xcode `xcshareddata/` directory and
+  `tools/openmls-feasibility/`. Compiled Kotlin/Java corresponds to `4728f7f`;
+  untracked native libraries and resources may also be packaged, so the artifact
+  is not a pristine-revision build. The staged deletion was reported to the
+  owner and the agent took no action on it.
+- **Boundary:** a **debug** artifact only — nothing is established about the
+  release or installed application. Pattern scanning cannot prove the absence of
+  every credential form, encoding or split representation. The real publishable
+  key and the Firebase API key are embedded by design; their protection is
+  platform restriction, not secrecy. No runtime, backend or signature check was
+  performed, and the earlier source keyword scan's traversal errors remain
+  uncounted. P00-062 is closed on these limits; P00-117's residual (the negative
+  configuration-time run was last observed at `fc1b6cf`) is unchanged.
+- **Publication:** commit and push recorded in Git history.
