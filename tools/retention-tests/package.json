@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node retention-hidden.test.mjs && node retention-lifecycle-counts.test.mjs"
+    "test": "node retention-hidden.test.mjs && node retention-lifecycle-counts.test.mjs && node rehearse-probe-l.mjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.4.4"

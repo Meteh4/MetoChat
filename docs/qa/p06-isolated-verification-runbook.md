@@ -4437,8 +4437,10 @@ begin
     order by started_at desc, id desc
     limit 1;
 
+    -- ::text on the boolean is load-bearing: raise formats a boolean as t/f, so without the cast the
+    -- payload reads `enabled=t` and looks nothing like the expected value below.
     raise exception 'PROBE-L3-ROLLBACK enabled=% marked=% exam=% skip=% queued=% erased=% failed=% legacy=% tomb=% state=% cat=% jrnl=% msgs=%',
-        v_row.attachments_marking_enabled,
+        v_row.attachments_marking_enabled::text,
         v_row.attachments_marked_eligible,
         v_row.attachments_marking_examined,
         v_row.attachments_marking_skipped,
@@ -4495,6 +4497,36 @@ not happen and a marked row or an enabled knob survived: go to §7h.2.
 * **The counters are aggregate only.** No path, object id, owner id or content is recorded, which is
   required because every authenticated account can SELECT this table. A per-object audit trail belongs in
   the registry and the journal.
+
+
+### 6h.6 The probe SQL was rehearsed locally before it was ever sent to production
+
+Every block in §6h and §7h is executed by `tools/retention-tests/rehearse-probe-l.mjs`, which lifts the
+SQL **verbatim out of this file** (no copy-paste drift), applies the real twelve-file migration chain to
+PGlite and runs it: **56 checks, 0 failures**. Structural expectations are asserted; live-data values
+(ledger, registry 23, catalog 37, journal 24, messages 370, runlog 18/19) are printed only, because
+PGlite holds none of them. Run it with `npm test` in `tools/retention-tests`, or directly with
+`node rehearse-probe-l.mjs`.
+
+The rehearsal caught three defects that would otherwise have been discovered against production:
+
+1. **`enabled=t`, not `enabled=true`.** `raise exception` formats a boolean through `boolout`, so §6h.3's
+   payload came back as `enabled=t marked=1 …` and did not match the documented expected value. The probe
+   would have *passed* and looked like it *failed*. Fixed at the source with `::text`; the payload is now
+   140 characters, inside the ~250-character envelope truncation that probe K hit.
+2. **`42601 cannot insert multiple commands into a prepared statement`.** Each probe block is
+   multi-statement (`reset role;` then the query). That is fine for the connector, which uses the simple
+   query protocol, but it means the blocks must be sent as one payload — which is also exactly why
+   §7h.2's transaction-local GUC survives to the following `select`. The rehearsal now uses `exec` and
+   keeps only the **last** result set, mirroring the connector.
+3. **`supabase_migrations.schema_migrations` and `storage_deletion_journal` must exist** for L0/L3 to run.
+   The rehearsal emulates the ledger and applies `20270118120400`; production has both, and L0's
+   `ledger`/`head` assertions are the check that §2f actually landed.
+
+What the rehearsal deliberately does **not** prove: the ACL string (PGlite resolves grants against locally
+created roles, so it is not comparable — L1 asserts the real `{postgres=X/postgres,service_role=X/postgres}`
+live), any production row count, and anything about pg_cron. **Rehearsal is not acceptance.** It exists so
+that the first time these statements touch the live project, the only surprises left are about the data.
 
 
 ## 7. Cleanup (single project — destructive, and it needs its own approval)

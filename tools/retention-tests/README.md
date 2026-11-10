@@ -46,3 +46,21 @@ the SQL compiles and behaves, and nothing more. Acceptance for P06-033 is verifi
 project by probe L in `docs/qa/p06-isolated-verification-runbook.md` §6h, and no test here erases
 anything — there is no Storage API, no worker and no byte deletion in the chain.
 
+## `rehearse-probe-l.mjs` (probe L dry run, 56 checks)
+
+Probe L's SQL is written in the runbook before it is ever executed, so this lifts the blocks
+**verbatim out of `docs/qa/p06-isolated-verification-runbook.md`** — §6h.0 through §6h.3 plus §7h.1
+and §7h.2, with no copy-paste drift — applies the real twelve-file chain to PGlite and runs them,
+asserting the structural expectations and printing the live-data values it cannot know.
+
+It exists because pre-registered probes are where wrong expected values hide. Its first run caught
+three defects that would otherwise have been discovered against production, the important one being
+that `raise exception` formats a boolean as `t`/`f`, so §6h.3's payload read `enabled=t` and did not
+match the documented `enabled=true` — the probe would have passed and looked like a failure. See
+runbook §6h.6 for all three.
+
+It does **not** validate the ACL string (PGlite resolves grants against locally created roles), any
+production row count, or pg_cron. Rehearsal is not acceptance; it only means the first time these
+statements touch the live project, the remaining surprises are about the data.
+
+
