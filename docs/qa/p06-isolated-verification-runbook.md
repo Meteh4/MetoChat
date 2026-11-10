@@ -751,6 +751,87 @@ observable behaviour: the knob is closed, the predicate returns **0** rows on li
 worker counters are hard zeros that no code path can make non-zero.
 
 
+## 2g. Apply the P06-031 dry-run report (owner-run, its own approval)
+
+> **Owner-only, one file, one function.** It creates a read-only reporting function. It changes no
+> table, no column, no config row and no existing function.
+
+**This section is the owner's, not the agent's.** It applies exactly one file,
+`supabase/migrations/20270118121700_attachment_deletion_dry_run_report.sql`, under its own approval.
+§2–§2f are history: their files are applied and the live ledger was **90** before this push.
+
+| Change | Blast radius | Why it is safe |
+| --- | --- | --- |
+| `create or replace function attachment_deletion_dry_run_report()` | a new catalog entry, nothing else | `LANGUAGE sql STABLE`, no `insert`/`update`/`delete` anywhere in the body, no `storage.objects` reference, no config read that it can write |
+| `revoke`/`grant execute` | the new function only | same shape as the predicate and the marking step: revoked from `public`, `anon`, `authenticated`; granted to `service_role` |
+
+**Nothing calls this function.** It is not wired into `retention_run()`, not scheduled by pg_cron, and
+not reachable from any client (`rpc()` as `authenticated` fails with `42501`). Deploying it therefore
+changes no behaviour at all — it adds a read the owner can choose to make. There is **no client half
+to this box**: the repository has no admin surface, so the owner reviews the report by calling the
+function directly.
+
+Re-pushing the file is harmless (`create or replace`), and it writes no config row, so it cannot
+disturb the marking knob.
+
+### 2g.1 Pre-apply check (read-only)
+
+Expected before the push: ledger **90** head `20270118121600`, and **no** report function yet.
+
+```sql
+reset role;
+select (select count(*) from supabase_migrations.schema_migrations)             as ledger,
+       (select version from supabase_migrations.schema_migrations
+          order by version desc limit 1)                                        as head,
+       (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname = 'public'
+           and p.proname = 'attachment_deletion_dry_run_report')                 as report_fn,
+       (select count(*) from public.attachment_objects)                          as registry,
+       (select count(*) from public.retention_run_log)                           as runlog;
+```
+
+If `report_fn` is **1**, this file was already applied; do not push, report it instead.
+
+### 2g.2 The push
+
+```bash
+pwd
+git log --oneline -1
+ls supabase/migrations/*.sql | wc -l
+supabase link --project-ref wflcfgmqwymgqnuuxwqc
+cat supabase/.temp/project-ref
+supabase db push --linked --dry-run
+```
+
+**Stop here and send the dry-run output.** Only after it matches, run the push:
+
+```bash
+supabase db push --linked
+git status --porcelain supabase/migrations/
+```
+
+| Step | Expected | If it differs |
+| --- | --- | --- |
+| `git log --oneline -1` | the AUDIT-104 commit, subject starting `feat(p06): P06-031 artifact` | **a stale checkout.** `git fetch <remote> arena/39eca1a8-metochat`, then `git merge --ff-only <remote>/arena/39eca1a8-metochat`; re-check |
+| `ls supabase/migrations/*.sql \| wc -l` | **91** | a file is missing or extra; do not push |
+| `cat supabase/.temp/project-ref` | **`wflcfgmqwymgqnuuxwqc`** | re-link; never push to an unknown ref |
+| `supabase db push --linked --dry-run` | the `DRY RUN` banner, then **exactly one** file: `20270118121700_attachment_deletion_dry_run_report.sql` | more than one file means the checkout is ahead of the live ledger; stop and report |
+| `supabase db push --linked` | applies that one file, ledger **90 → 91** | send the output verbatim; do not retry blindly |
+| `git status --porcelain supabase/migrations/` | **prints nothing** | a file was moved or edited; restore it before any re-push |
+
+There is no Gradle step for this box — it touches no Kotlin. `tools/retention-tests` covers it with
+PGlite (`npm test`, four suites).
+
+### 2g.3 What to report back, and what happens next
+
+Send the dry-run listing, the push output and `select count(*) from supabase_migrations.schema_migrations;`
+(expected **91**). The agent then re-reads the live database **read-only** against a fresh BASE-M
+(§6i.0/§6i.1) and runs probe M. **M0, M1, M2 and M4 are read-only** — M2 calls the report, which
+writes nothing. **M3 is a write** (one throwaway registry fixture inside a self-rolling-back
+transaction) and needs its own explicit approval, because live data has zero candidates and the
+report's candidate branch cannot otherwise be exercised.
+
+
 ## 3. Probe A — deferred constraint trigger, definer rollback, revoked EXECUTE
 
 The cheapest and most decisive test, and it needs **no** message data. It builds a throwaway table that
@@ -4541,6 +4622,272 @@ live), any production row count, and anything about pg_cron. **Rehearsal is not 
 that the first time these statements touch the live project, the only surprises left are about the data.
 
 
+## 6i. Probe M — the owner can review what would be deleted, redacted, before enabling anything (P06-031)
+
+Probe M verifies `public.attachment_deletion_dry_run_report()` (20270118121700, deployed at ledger 91).
+The box's acceptance is that **the owner can review what would be deleted before enabling it**, and ADR
+0070 step 5 asks for **redacted** dry-run counts. So the probe asks three questions, not one:
+
+* **Is it right?** Does the classification agree with the P06-022 predicate it describes?
+* **Is it redacted?** Does the output leak a path, an owner id, or any uuid?
+* **Is it honest?** Does it claim erasure that cannot happen, or a grace policy that was never decided?
+
+M0/M1/M2/M4 are read-only. **M3 writes** one throwaway registry row inside a self-rolling-back `do`
+block, because live data has **0** candidates — every one of the 23 registry rows is referenced — so the
+report's candidate branch is otherwise unexercised. As with probes K2 and L3, **an error return from M3
+is the expected result, not a failure**: the block ends in an intentional `raise` whose message carries
+the observations, and the fixture is discarded with the transaction. The payload is kept near 115
+characters because the client's error envelope truncates at roughly 250 (probe K's lesson), and booleans
+are cast `::text` because `raise` renders them as `t`/`f` (probe L's lesson, caught in rehearsal).
+
+### 6i.0 Preconditions (read-only) — M0
+
+```sql
+reset role;
+select (select count(*) from supabase_migrations.schema_migrations)             as ledger,
+       (select version from supabase_migrations.schema_migrations
+          order by version desc limit 1)                                        as head,
+       (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname = 'public'
+           and p.proname = 'attachment_deletion_dry_run_report')                 as report_fn,
+       (select count(*) from public.attachment_objects)                          as registry,
+       (select count(*) from public.attachment_deletion_candidates())             as predicate,
+       (select count(*) from public.attachment_object_references)                 as refs,
+       (select count(*) from public.attachment_objects
+          where lifecycle_state = 'deletion_eligible')                           as eligible,
+       (select count(*) from public.retention_run_log)                           as runlog,
+       (select string_agg(key || '=' || value, ', ' order by key)
+          from public.retention_config)                                          as retention_cfg,
+       (select count(*) from storage.objects)                                    as catalog,
+       (select count(*) from public.storage_deletion_journal)                    as journal,
+       (select count(*) from public.messages)                                    as messages,
+       (select count(*) from public.message_tombstones)                          as tombstones,
+       (select count(*) from public.attachment_objects
+          where object_path like 'p06-probe-m/%')                                as probe_paths;
+```
+
+Expected **BASE-M**: ledger **91** head `20270118121700`; `report_fn` **1**; registry **23**;
+predicate **0**; refs **23**; eligible **0**; runlog **19**; `retention_cfg` = the four keys with
+`retention_attachment_marking_enabled=false`; catalog **37**; journal **24**; messages **370**;
+tombstones **0**; probe_paths **0**.
+
+If `report_fn` is 0, §2g was not applied — stop and report.
+
+### 6i.1 The definition, read-only — M1
+
+```sql
+reset role;
+select p.prosecdef                                                              as definer,
+       p.provolatile                                                            as volatility,
+       l.lanname                                                                as language,
+       p.proconfig                                                              as search_path_cfg,
+       p.proacl::text                                                           as acl,
+       has_function_privilege('anon',
+           'public.attachment_deletion_dry_run_report()', 'execute')             as anon_exec,
+       has_function_privilege('authenticated',
+           'public.attachment_deletion_dry_run_report()', 'execute')             as auth_exec,
+       has_function_privilege('service_role',
+           'public.attachment_deletion_dry_run_report()', 'execute')             as svc_exec,
+       (p.prosrc ~* '(insert|update|delete)[[:space:]]+(into|from)?[[:space:]]*public\.') as body_writes,
+       (p.prosrc ~* '(from|join|into|update)[[:space:]]+storage\.objects')        as body_reads_catalog,
+       (p.prosrc like '%public.attachment_deletion_candidates()%')                as calls_predicate,
+       (p.prosrc like '%classification_agrees_with_predicate%')                   as self_checks,
+       (p.prosrc like '%object_path%')                                            as selects_path_column,
+       (p.prosrc like '%reference_id%')                                           as selects_reference_id
+from pg_proc p
+join pg_namespace n on n.oid = p.pronamespace
+join pg_language l on l.oid = p.prolang
+where n.nspname = 'public' and p.proname = 'attachment_deletion_dry_run_report';
+```
+
+Expected: `definer` **true**; `volatility` **`s`** (STABLE); `language` **`sql`**; `search_path_cfg`
+**`{search_path=""}`**; `acl` **`{postgres=X/postgres,service_role=X/postgres}`**; `anon_exec` **false**;
+`auth_exec` **false**; `svc_exec` **true**; **`body_writes` false** (no DML at all — the words
+`rows_deleted` and `deleted_confirmed` appear only as jsonb key names and never as a statement);
+**`body_reads_catalog` false**; `calls_predicate` **true**; `self_checks` **true**;
+**`selects_path_column` false** and **`selects_reference_id` false** — redaction enforced at the source
+level, because a column the body never names cannot reach the output.
+
+### 6i.2 The report on live data, read-only — M2
+
+This is the owner's actual review document, produced against real data. It writes nothing.
+
+```sql
+reset role;
+select r.report ->> 'scope'                                                     as scope,
+       r.report ->> 'writes_performed'                                          as writes_performed,
+       (r.report -> 'storage_objects_read')::text                               as storage_objects_read,
+       r.report ->> 'registry_total'                                            as registry_total,
+       r.report -> 'classification' ->> 'candidate'                             as c_candidate,
+       r.report -> 'classification' ->> 'excluded_not_uploaded'                 as c_not_uploaded,
+       r.report -> 'classification' ->> 'excluded_unknown_class'                as c_unknown_class,
+       r.report -> 'classification' ->> 'excluded_referenced'                   as c_referenced,
+       r.report -> 'candidates' ->> 'count'                                     as cand_count,
+       r.report -> 'candidates' ->> 'predicate_count'                           as cand_predicate,
+       r.report -> 'candidates' ->> 'classification_agrees_with_predicate'      as agrees,
+       (r.report -> 'candidates' -> 'by_bucket')::text                          as cand_by_bucket,
+       (r.report -> 'candidates' ->> 'distinct_owners')                         as cand_owners,
+       (r.report -> 'candidates' ->> 'null_owner')                              as cand_null_owner,
+       r.report -> 'candidates' ->> 'total_size_bytes'                          as cand_bytes,
+       (r.report -> 'by_lifecycle_state')::text                                 as by_state,
+       (r.report -> 'by_object_class')::text                                    as by_class,
+       (r.report -> 'references')::text                                         as refs_block,
+       r.report -> 'already_marked' ->> 'deletion_eligible'                     as marked_eligible,
+       r.report -> 'already_marked' ->> 'deletion_queued'                       as marked_queued,
+       r.report -> 'knobs' ->> 'retention_attachment_marking_enabled'            as knob_marking,
+       r.report -> 'knobs' ->> 'retention_storage_orphan_cleanup_enabled'        as knob_orphan,
+       r.report -> 'knobs' ->> 'retention_storage_reference_model_verified'      as knob_refmodel,
+       r.report -> 'if_marking_were_enabled_now' ->> 'rows_transitioned_to_deletion_eligible' as would_mark,
+       r.report -> 'if_marking_were_enabled_now' ->> 'rows_deleted'              as would_delete_rows,
+       r.report -> 'if_marking_were_enabled_now' ->> 'objects_queued_for_worker' as would_queue,
+       r.report -> 'if_marking_were_enabled_now' ->> 'objects_physically_deleted' as would_erase,
+       r.report -> 'if_marking_were_enabled_now' ->> 'bytes_erased'              as would_erase_bytes,
+       r.report -> 'if_marking_were_enabled_now' ->> 'storage_api_called'        as would_call_api,
+       r.report -> 'if_marking_were_enabled_now' ->> 'grace_or_expiry_applied'   as grace_applied,
+       r.report -> 'if_marking_were_enabled_now' ->> 'grace_policy_status'       as grace_status,
+       r.report -> 'if_marking_were_enabled_now' ->> 'physical_deletion_reason'  as erase_reason,
+       r.report -> 'not_visible_to_this_report' ->> 'unregistered_catalog_objects' as blind_orphans,
+       r.report -> 'not_visible_to_this_report' ->> 'physical_state_reconciliation' as blind_recon,
+       r.report -> 'not_visible_to_this_report' ->> 'storage_objects_catalog'    as blind_catalog,
+       (select count(*) from public.attachment_objects o
+          where position(o.object_path in r.report::text) > 0)                   as leaked_paths,
+       (select count(*) from public.attachment_objects o
+          where o.owner_uuid is not null
+            and position(o.owner_uuid::text in r.report::text) > 0)               as leaked_owner_uuids,
+       (select count(*) from public.attachment_object_references ref
+          where position(ref.reference_id in r.report::text) > 0)                 as leaked_reference_ids,
+       (r.report::text ~ '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}') as contains_a_uuid,
+       length(r.report::text)                                                    as report_chars
+from (select public.attachment_deletion_dry_run_report() as report) r;
+```
+
+Expected, from the live distribution read during reconnaissance: `scope` **`registry_only`**;
+`writes_performed` **0**; `storage_objects_read` **false**; `registry_total` **23**; classification
+`candidate` **0**, `excluded_not_uploaded` **0**, `excluded_unknown_class` **0**, `excluded_referenced`
+**23** (all four keys always present, so a zero is visibly a zero); `cand_count` **0**; `cand_predicate`
+**0**; **`agrees` true**; `cand_by_bucket` **`{}`** (an empty object, never `null`); `cand_owners` **0**;
+`cand_null_owner` **0**; `cand_bytes` **0**; `by_state` **`{"uploaded": 23}`**; `by_class` = avatar **2**,
+dsar_export **1**, sticker **20**; `refs_block` = total **23**, distinct_objects **23**;
+`marked_eligible` **0**; `marked_queued` **0**; all three knobs **`false`**; `would_mark` **0**;
+`would_delete_rows` **0**; `would_queue` **0**; **`would_erase` 0**; `would_erase_bytes` **0**;
+`would_call_api` **false**; `grace_applied` **false**; `grace_status`
+**`open_adr_0070_decision_not_implemented`**; `erase_reason`
+**`no_worker_exists_see_p06_024_and_p06_029`**; `blind_orphans` **`not_counted_see_p06_035`**;
+`blind_recon` **`not_consulted_see_p06_034`**; `blind_catalog` **`not_read`**; and the redaction trio
+**`leaked_paths` 0**, **`leaked_owner_uuids` 0**, **`leaked_reference_ids` 0**, with
+**`contains_a_uuid` false**.
+
+The three `leaked_*` columns are the strongest form of this check: they test the report against **every
+real path, owner id and reference id in the registry**, not against a list the probe chose. jsonb orders
+its own keys, so compare `by_state`/`by_class`/`refs_block` by value, not by key order.
+
+Read the honest answer this produces: **if marking were enabled today, zero rows would move and zero
+bytes would be erased** — the first because every registry object is still referenced, the second
+because no worker exists. That is the review the owner needs before opening anything.
+
+### 6i.3 The candidate branch, exercised — M3 (WRITE, self-rolling-back, its own approval)
+
+One unreferenced `uploaded` fixture, so the report has something to describe. Everything happens inside
+one `do` block that ends in an intentional `raise`, so the fixture and every observation are discarded.
+
+```sql
+do $$
+declare
+    v_report jsonb;
+    v_text   text;
+begin
+    insert into public.attachment_objects
+        (bucket_id, object_path, object_class, owner_uuid, content_type, size_bytes,
+         lifecycle_state, uploaded_at, state_changed_at)
+    values ('chat-media', 'p06-probe-m/cand.bin', 'message_attachment',
+            '33333333-3333-3333-3333-333333333333', 'image/png', 2048,
+            'uploaded', now() - interval '5 days', now() - interval '5 days');
+
+    v_report := public.attachment_deletion_dry_run_report();
+    v_text   := v_report::text;
+
+    raise exception 'PROBE-M3-ROLLBACK tot=% cand=% nu=% uk=% rf=% pred=% ag=% own=% byt=% bkt=% ers=% gr=% lp=% lo=% rl=%',
+        (v_report ->> 'registry_total'),
+        (v_report -> 'classification' ->> 'candidate'),
+        (v_report -> 'classification' ->> 'excluded_not_uploaded'),
+        (v_report -> 'classification' ->> 'excluded_unknown_class'),
+        (v_report -> 'classification' ->> 'excluded_referenced'),
+        (v_report -> 'candidates' ->> 'predicate_count'),
+        (v_report -> 'candidates' ->> 'classification_agrees_with_predicate')::text,
+        (v_report -> 'candidates' ->> 'distinct_owners'),
+        (v_report -> 'candidates' ->> 'total_size_bytes'),
+        (select count(*) from jsonb_object_keys(v_report -> 'candidates' -> 'by_bucket')),
+        (v_report -> 'if_marking_were_enabled_now' ->> 'objects_physically_deleted'),
+        (v_report -> 'if_marking_were_enabled_now' ->> 'grace_or_expiry_applied')::text,
+        (select count(*) from public.attachment_objects o
+          where position(o.object_path in v_text) > 0),
+        (select count(*) from public.attachment_objects o
+          where o.owner_uuid is not null and position(o.owner_uuid::text in v_text) > 0),
+        (select count(*) from public.retention_run_log);
+end;
+$$;
+```
+
+Expected in the error text:
+`PROBE-M3-ROLLBACK tot=24 cand=1 nu=0 uk=0 rf=23 pred=1 ag=true own=1 byt=2048 bkt=1 ers=0 gr=false lp=0 lo=0 rl=19`.
+
+Read that as the acceptance: with one unreferenced object present, the report says **one candidate**,
+in **one bucket**, spanning **one account** and **2048 bytes**, the classification still **agrees** with
+the predicate, and — unchanged — **`ers=0`** objects physically deleted and **`gr=false`** grace applied.
+**`lp=0 lo=0`** is the redaction holding on a fixture whose path and owner id are known to the probe:
+the report describes the candidate without naming it. **`rl=19`** proves the report appended no audit
+row. `state_changed_at` is set five days back deliberately, so the report's oldest/newest candidate
+timestamps are meaningful rather than two identical `now()` defaults.
+
+### 6i.4 Restoration — M4 (read-only)
+
+Re-run the §6i.0 query with a discriminator column so it is a distinct payload:
+
+```sql
+reset role;
+select 'M4-restoration'                                                         as step,
+       (select count(*) from supabase_migrations.schema_migrations)              as ledger,
+       (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname = 'public'
+           and p.proname = 'attachment_deletion_dry_run_report')                 as report_fn,
+       (select count(*) from public.attachment_objects)                          as registry,
+       (select count(*) from public.attachment_deletion_candidates())             as predicate,
+       (select count(*) from public.attachment_object_references)                 as refs,
+       (select count(*) from public.attachment_objects
+          where lifecycle_state = 'deletion_eligible')                           as eligible,
+       (select count(*) from public.retention_run_log)                           as runlog,
+       (select value from public.retention_config
+          where key = 'retention_attachment_marking_enabled')                     as marking_knob,
+       (select count(*) from storage.objects)                                    as catalog,
+       (select count(*) from public.storage_deletion_journal)                    as journal,
+       (select count(*) from public.messages)                                    as messages,
+       (select count(*) from public.attachment_objects
+          where object_path like 'p06-probe-m/%')                                as probe_paths;
+```
+
+Expected: **BASE-M exactly** — ledger 91, report_fn 1, registry **23**, predicate **0**, refs **23**,
+eligible **0**, runlog **19** (probe M appends nothing; L2's kept row is still the newest), knob
+`false`, catalog **37**, journal **24**, messages **370**, probe_paths **0**.
+
+### 6i.5 The gap probe M will NOT show, and you should still record
+
+* **The owner's "review" is a SQL result set, not a screen.** There is no admin surface in this
+  repository, so satisfying "the owner can review" means the owner can obtain and read a redacted
+  document on demand. Building a UI for it is not this box.
+* **Nothing would be deleted.** `objects_physically_deleted` is 0 because no worker exists
+  (P06-024/P06-029), and `rows_transitioned_to_deletion_eligible` is 0 on live data because all 23
+  registry objects are still referenced. A dry run reporting zero is a true answer, not an empty test.
+* **No grace or expiry judgement is offered.** Whether a candidate must also be expired is an open
+  ADR 0070 decision; the report says so instead of guessing.
+* **The 13 unregistered `chat-media` catalog orphans are invisible to it.** They have no registry row,
+  so a registry-only report cannot count them; that is P06-035, and the report names the blind spot
+  rather than implying full coverage.
+* **`physical_state` is not consulted** (P06-034), so the report cannot say whether a candidate's bytes
+  are actually still present.
+* **Enabling marking is still not this box.** The knob stays `'false'`; opening it remains gated on the
+  ADR 0070 grace/expiry decision and the enablement boxes (P06-030/P06-032/P06-056/P06-058).
+
+
 ## 7. Cleanup (single project — destructive, and it needs its own approval)
 
 > **Every statement in §7 and §7a is a DELETE.** The owner's 2026-11-10 decision to have the agent run the
@@ -5220,6 +5567,72 @@ look clean falsifies the log this box exists to make trustworthy. Record its `st
 §7h.2.
 
 
+### 7i. Probe M cleanup — verification first, deletion only as a contingency
+
+M3 is **self-rolling-back** (§6i.3 ends in an intentional `raise`), so in the expected case there is
+nothing to clean, and M0/M1/M2/M4 write nothing at all. Run §7i.1 always; §7i.2 only on residue.
+
+#### 7i.1 Verify (read-only)
+
+```sql
+reset role;
+select (select count(*) from public.attachment_objects
+          where object_path like 'p06-probe-m/%')                               as probe_paths,
+       (select count(*) from public.attachment_objects)                          as registry,
+       (select count(*) from public.attachment_object_references)                 as refs,
+       (select count(*) from public.attachment_objects
+          where lifecycle_state = 'deletion_eligible')                           as eligible,
+       (select count(*) from public.retention_run_log)                           as runlog,
+       (select value from public.retention_config
+          where key = 'retention_attachment_marking_enabled')                     as marking_knob,
+       (select count(*) from storage.objects)                                    as catalog,
+       (select count(*) from public.storage_deletion_journal)                    as journal,
+       (select count(*) from public.messages)                                    as messages;
+```
+
+Expected: probe_paths **0**, registry **23**, refs **23**, eligible **0**, runlog **19**, marking_knob
+**`false`**, catalog **37**, journal **24**, messages **370**.
+
+#### 7i.2 Contingency — only on residue (destructive, its own approval)
+
+A residue means the client did not run the `do` block as one transaction. Clean as `postgres`; the
+fixture carries no reference row, so no `attachment_object_references` delete is needed, but the
+reference delete is kept first anyway because that table's `object_id` is `on delete restrict` and a
+future variant of this probe may add one. Results are stashed to a transaction-local GUC because only
+the last result set returns.
+
+```sql
+do $$
+declare
+    v_refs integer;
+    v_rows integer;
+begin
+    delete from public.attachment_object_references
+     where object_id in (select id from public.attachment_objects
+                          where object_path like 'p06-probe-m/%');
+    get diagnostics v_refs = row_count;
+
+    delete from public.attachment_objects
+     where object_path like 'p06-probe-m/%';
+    get diagnostics v_rows = row_count;
+
+    perform set_config('p06.m7i',
+        format('7i.2_references_deleted=%s ~~ 7i.2_registry_rows_deleted=%s', v_refs, v_rows),
+        true);
+end;
+$$;
+
+select current_setting('p06.m7i', true) as cleanup_result;
+```
+
+Both statements must be sent as **one payload**: a multi-statement simple query is a single implicit
+transaction, which is the only reason an `is_local` GUC survives to the following `select` (rehearsed in
+§6h.6). Then re-run §7i.1 and require BASE-M.
+
+**No audit row is ever deleted by this probe** — M2 and M3 append none, so if `runlog` is not 19
+something outside probe M wrote to the log, and that is a finding to report rather than clean.
+
+
 ## 8. Send this back
 
 Copy the table below into the reply, with the observed column filled in and the JSON documents from C2,
@@ -5339,6 +5752,11 @@ G39, G40, G45, G46 and G49 pasted verbatim underneath it.
 | L2 | A real run, knob CLOSED (appends 1 audit row; pre-check tombstones 0 first) | runlog **19**, status `completed`, error null, `marking_enabled` false, `marked_eligible` 0, `examined` 0, `skipped` 0, `queued` 0, `physically_deleted` 0, `deletion_failed` 0, `legacy_orphans` 0, `tombstones_deleted` 0; eligible 0, messages 370, catalog 37, journal 24 — read in a **separate statement** (K4's snapshot lesson) | pre-check `tombstones 0`, `expired_tombstones 0`, `messages 370`, knob `false`. `retention_run()` returned `status completed`, `storage_cleanup_contained true`, `tombstones_deleted 0`, `hidden_deleted 0`, `storage_orphans_deleted 0`, `attachment_marking` = the closed-knob document (`marked 0`, `reason knob_closed`, `marking_enabled false`, `rows_deleted 0`, `storage_api_called false`, `queued_for_worker 0`, `batch_limit 200`) **plus the three new jsonb keys** `attachments_queued_for_worker 0`, `attachments_physically_deleted 0`, `attachments_deletion_failed 0`. Separate-statement read: runlog **19**, `last_status completed`, `last_error` null, all seven new counters **0/false**, `legacy_orphans 0`, `tombstones_deleted 0`, eligible 0, messages **370**, catalog **37**, journal **24**. The audit row is **kept** (§7h.3) | PASS |
 | L3 | **The acceptance** — a run that MARKS (self-rolling-back; the error text IS the evidence) | `enabled=true marked=1 exam=1 skip=0 queued=0 erased=0 failed=0 legacy=0 tomb=0 state=deletion_eligible cat=37 jrnl=24 msgs=370` — one mark recorded, and **zero** queued / physically deleted / failed / legacy orphans, so a mark was never reported as a deletion | **the error return IS the evidence**, verbatim: `PROBE-L3-ROLLBACK enabled=true marked=1 exam=1 skip=0 queued=0 erased=0 failed=0 legacy=0 tomb=0 state=deletion_eligible cat=37 jrnl=24 msgs=370` — an exact match to the pre-registered payload. **One object marked, and every erasure counter zero: a mark was not reported as a deletion.** `enabled=true` rather than `t` confirms the `::text` fix the §6h.6 rehearsal caught. Catalog **37** and journal **24** unmoved, messages **370**, tombstones **0**; the fixture, the knob flip, the marking and the audit row were all discarded by the intentional `raise` | PASS |
 | L4 | Restoration | BASE-L except runlog **19** (L2's row is kept): probe_paths 0, knob `false`, registry 23, eligible 0, predicate 0, catalog 37, journal 24, messages 370, `history_nonzero` 0 | BASE-L exactly except runlog **19**: ledger 90, head `20270118121600`, `log_columns` 15, `commented_columns` 15, **`history_nonzero` 0** — the sharpest residue detector, proving L3's rollback discarded both the marked fixture and the knob flip — knob `false`, registry **23**, eligible **0**, predicate **0**, catalog **37**, journal **24**, messages **370**, tombstones **0**, probe_paths **0**. §7h.1 confirmed independently: refs **23**, runlog **19**, **`nonzero_counters` 0**, probe_paths 0, knob `false`. **No residue, so §7h.2 was not needed** | PASS |
+| M0 | Preconditions (BASE-M) | ledger **91** head `20270118121700`, `report_fn` **1**, registry 23, predicate 0, refs 23, eligible 0, runlog **19**, config 4 keys with the marking knob `false`, catalog 37, journal 24, messages 370, tombstones 0, probe_paths 0 | | |
+| M1 | The definition, read-only | `definer` true, `volatility` `s`, `language` `sql`, `search_path_cfg` `{search_path=""}`, ACL `{postgres,service_role}`, `anon_exec`/`auth_exec` **false**, `svc_exec` true, **`body_writes` false**, **`body_reads_catalog` false**, `calls_predicate` true, `self_checks` true, **`selects_path_column` false**, **`selects_reference_id` false** | | |
+| M2 | The report on live data (read-only; the owner's review document) | `scope` `registry_only`, `writes_performed` 0, `storage_objects_read` false, `registry_total` **23**, classification 0/0/0/**23** (candidate/not_uploaded/unknown/referenced), `cand_count` 0, `cand_predicate` 0, **`agrees` true**, `cand_by_bucket` `{}`, owners 0, bytes 0, `by_state` `{"uploaded": 23}`, `by_class` avatar 2 + dsar_export 1 + sticker 20, refs 23/23, marked 0/0, three knobs `false`, `would_mark` **0**, **`would_erase` 0**, `would_erase_bytes` 0, `would_call_api` false, `grace_applied` false, `grace_status` `open_adr_0070_decision_not_implemented`, `erase_reason` `no_worker_exists_see_p06_024_and_p06_029`, three blind-spot strings, and **`leaked_paths` 0 / `leaked_owner_uuids` 0 / `leaked_reference_ids` 0 / `contains_a_uuid` false** | | |
+| M3 | **The candidate branch** (WRITE, self-rolling-back; the error text IS the evidence) | `PROBE-M3-ROLLBACK tot=24 cand=1 nu=0 uk=0 rf=23 pred=1 ag=true own=1 byt=2048 bkt=1 ers=0 gr=false lp=0 lo=0 rl=19` — one candidate described by count, bucket, account and bytes, still agreeing with the predicate, **still zero erased and no grace claimed**, and **not named** (lp=0, lo=0) | | |
+| M4 | Restoration | BASE-M exactly: registry **23**, predicate 0, refs 23, eligible 0, runlog **19** (probe M appends nothing), knob `false`, catalog 37, journal 24, messages 370, probe_paths **0** | | |
 | 7f | Cleanup counts | references 3, registry 6 deleted; restoration registry 23, references 23, reserved 0, unreferenced 0, catalog 37, journal **24 unchanged**, probe paths 0, gate `'true'`, ledger 88, predicate 0 = BASE-J | references 3 + registry 6 deleted; restoration registry 23, references 23, reserved 0, unreferenced 0, catalog 37, journal 24 unchanged, probe paths 0, gate 'true', ledger 88, predicate 0 = BASE-J | PASS |
 
 ## 9. What a full PASS does and does not establish
