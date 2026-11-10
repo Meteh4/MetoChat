@@ -60,6 +60,14 @@ least-impact rules in §5.1 and §6b.2 are requirements and not preferences.
 | 5 | The retention guard `20270118120300` is applied and the cron `0 3 * * *` still calls `retention_run()` | §1 |
 | 6 | The baseline JSONs (F0/E0/C2 and §1's data census) were captured **before** any write | §1, §5, §6a, §6b |
 
+> **Dated note, 2026-11-10 (AUDIT-085): there is now an eighth unapplied file.** Rows 2 and 4 above describe
+> the state the recorded run started from (ledger 77, tree 84) and are kept as history, not edited. Since then
+> §2's seven files were applied and cleaned up, so the live ledger is **84** with head `20270118121000`, and the
+> tree holds **85** migration files. The new one is `20270118121100_upload_reservation.sql` (P06-007). It is
+> **not** part of §2 and must not be pushed with the seven: it is applied separately, under its own owner
+> approval, immediately before §6c, and its own pre-apply check (6c.0(a)) must return 0 rows first. It is
+> additive and inert while the gate is closed, so probes A–F's recorded results stay valid at ledger 85.
+
 `docs/qa/isolated-test-environment-runbook.md` is **retired** (N/A banner): it builds a second project that no
 longer exists, and its Stage A/B split, its `EXPECTED_TOTAL`/held-file machinery and its
 "never link production" guard all describe a world with two projects. What survives from it is one fact that
@@ -1663,6 +1671,591 @@ object has **0** references, and 8 registry rows have `content_type` NULL — in
 avatars, whose catalog rows exist, which is the direct evidence for
 `catalog_read_for_content_metadata = false`.
 
+## 6c. Probe G — upload reservation with expiry and owner-bound paths (P06-007)
+
+> **WRITTEN 2026-11-10, NOT RUN.** Nothing in this section has been executed against any database, so every
+> "expected" below is a **prediction from the file's text**, not an observation. It is the probe for
+> `supabase/migrations/20270118121100_upload_reservation.sql`, the eighth unapplied file, and it is the only
+> probe in this runbook that **needs two client identities**: roadmap :859's acceptance is "another account
+> cannot claim or reference the reservation", which one identity cannot express. Running it needs its own
+> explicit owner approval, both because it applies a migration and because §7c deletes rows afterwards.
+
+**What it would establish if it passes:** that the TTL is a single owner-ratified value and the new CHECK is
+one-directional; that a reservation's authoritative path segments are built server-side and would satisfy the
+**deployed** Storage policy for the same account; that a second account can neither name the first account's
+folder, nor move its ownership, nor reference its `reserved` object while the gate is open; that release is
+owner-bound and not an existence oracle; and that expiry is real (a row reserved for 60 seconds is expired 61
+seconds later) and that the sweeper deletes registry rows only, keeping anything a reference or a catalog row
+still points at.
+
+**What it cannot establish** is listed in 6c.7 — read that before running anything, because two of its items
+change what a PASS is worth.
+
+### 6c.0 Preconditions
+
+| # | Precondition | How to check |
+| --- | --- | --- |
+| 1 | §1–§6b have run and been cleaned up (§7/§7a executed): registry **23** objects / **23** references, `storage.objects` **37**, gate `'false'` | §1, §7 |
+| 2 | The migration ledger is **84** with head `20270118121000`, i.e. `20270118121100` is still unapplied | §1 |
+| 3 | The **pre-apply check** in the file's header returned **0** rows — no `reserved` row lacks an expiry | 6c.0(a) |
+| 4 | The two identities from §5.1 still exist, and both are in `auth.users` (`profiles.id` **is** the `auth.users` id) | 6c.0(b) |
+| 5 | Applying the file is an owner-approved deploy step (owner-run `supabase db push --linked`, never the SQL Editor, never `create_migration`) | §2's rules |
+
+**(a) The pre-apply check, read-only, and it must return 0 before the file is applied** — the CHECK added in
+§1 of the migration validates every existing row:
+
+```sql
+select count(*) as reserved_without_expiry
+from public.attachment_objects
+where lifecycle_state = 'reserved' and reservation_expires_at is null;   -- G1: expected 0
+```
+
+If it returns anything but 0, **stop**: applying the file would fail part-way, and `create trigger` and
+`add constraint` have no `IF NOT EXISTS`, so a push that fails half-way must not simply be re-run. On
+2026-11-10 the value was 0 (after the AUDIT-084 cleanup there were no `reserved` rows at all).
+
+**(b) Apply the file** the same way §2 applied the seven: `supabase db push --linked`, owner-run, then re-read
+the ledger — expected **85**, head `20270118121100`. Record both. Probes A–F's results were obtained at 84 and
+stay valid: this file is additive, replaces one function body without changing its behaviour, and its only new
+trigger is gated **closed**.
+
+**(c) The catalog facts, read-only** — these are the shapes the file claims, and the probe should not take them
+on faith:
+
+```sql
+select p.proname, p.prosecdef, p.proconfig, p.provolatile,
+       has_function_privilege('authenticated', p.oid, 'EXECUTE') as authenticated_execute,
+       has_function_privilege('service_role',  p.oid, 'EXECUTE') as service_execute
+from pg_proc p
+join pg_namespace n on n.oid = p.pronamespace
+where n.nspname = 'public'
+  and p.proname in ('upload_reservation_ttl', 'register_attachment_object', 'reserve_upload_path',
+                    'release_upload_reservation', 'enforce_reservation_reference_owner',
+                    'upload_reservation_status', 'sweep_expired_upload_reservations')
+order by p.proname;                                                     -- G2: expected 7 rows
+
+select tgname, tgenabled, tgdeferrable, tginitdeferred, tgconstraint
+from pg_trigger
+where tgname = 'attachment_object_references_reservation_owner_guard';  -- G3: expected 1 row
+
+select indexname, indexdef from pg_indexes
+where indexname in ('attachment_objects_reserved_expiry_idx');          -- G4: expected 1 partial index
+
+select conname, pg_get_constraintdef(oid)
+from pg_constraint
+where conname = 'attachment_objects_reservation_expiry_check';          -- G5: expected the one-directional CHECK
+```
+
+| # | Expected | What a PASS proves |
+| --- | --- | --- |
+| G2 `reserve_upload_path` / `release_upload_reservation` | `prosecdef = true`, `proconfig = {search_path=""}`, `authenticated_execute = true`, `service_execute = true` | the two client entry points are definer with an empty path and reachable by a signed-in client |
+| G2 `upload_reservation_status` / `sweep_expired_upload_reservations` | `authenticated_execute = false`, `service_execute = true` | operator calls are not client-callable |
+| G2 `upload_reservation_ttl` / `enforce_reservation_reference_owner` | `authenticated_execute = false`, `service_execute = false`; the TTL is `provolatile = 'i'` (immutable) | the policy value and the trigger body are callable from inside definer bodies only, and the TTL is folded by the planner rather than re-evaluated |
+| G2 `register_attachment_object` | `prosecdef = true`, `authenticated_execute = false` | unchanged from P06-009 — the replacement did not widen the primitive's reach |
+| G3 | `tgenabled = 'O'`, `tgdeferrable = false`, `tginitdeferred = false`, `tgconstraint = 0` | an ordinary `AFTER INSERT` trigger: it fires on the row that was just written, with no COMMIT-time attribution problem (compare probe A's deferrable trigger and probe D1) |
+| G4 | `create index … on public.attachment_objects using btree (reservation_expires_at) where ((lifecycle_state = 'reserved'::text))` | the sweep and the status read are indexed over `reserved` rows only, not over the whole registry |
+| G5 | `CHECK (((lifecycle_state <> 'reserved'::text) OR (reservation_expires_at IS NOT NULL)))` | **one-directional**: a reservation cannot outlive its window, while a promoted row may keep the record of when it was reserved — this is what keeps P06-008 free to promote without clearing the column |
+
+### 6c.1 Baseline, before any fixture (read-only)
+
+```sql
+select public.upload_reservation_status();                              -- G6: paste the JSON (BASE-G)
+select count(*) as catalog_rows from storage.objects;                   -- G7: expected 37 (BASE)
+select key, value from public.attachment_lifecycle_config
+ where key = 'attachment_reference_guard_enabled';                      -- G8: expected 'false'
+```
+
+**G6 BASE-G must show `reserved_rows_total = 0`, `active = 0`, `expired = 0`, `missing_expiry = 0`,
+`registry_rows_total = 23`, and `expired_with_reference = expired_with_catalog_row = expired_sweepable = 0`.**
+`missing_expiry = 0` is the interesting one: it is the same fact G1 checked, now read through the file's own
+reporting function. Every later count in this probe is BASE-G plus a number.
+
+### 6c.2 Fixtures, created with the gate CLOSED
+
+Two conversations: one that A is in (so a chat-media reservation is legal) and one that A is **not** in (the
+`not_a_participant` control). Nothing else is created here — reservation paths contain a fresh uuid, so no
+fixture can know them in advance, which is why every reservation this probe makes is recorded into the scratch
+table the moment it is made.
+
+```sql
+create table if not exists public.p06_probe_g (k text primary key, v text);
+
+do $$
+declare v_a uuid; v_b uuid; v_conv uuid; v_out uuid;
+begin
+    select id into v_a from public.profiles order by created_at limit 1;
+    select id into v_b from public.profiles order by created_at offset 1 limit 1;
+    if v_a is null or v_b is null then
+        raise exception 'probe G needs the two identities from section 5.1';
+    end if;
+    insert into public.p06_probe_g (k, v) values ('a', v_a::text), ('b', v_b::text)
+    on conflict (k) do update set v = excluded.v;
+
+    insert into public.conversations (kind, title, created_by)
+    values ('group', 'p06-probe-g-conv', v_a) returning id into v_conv;
+    insert into public.conversation_participants (conversation_id, user_id, role)
+    values (v_conv, v_a, 'admin'), (v_conv, v_b, 'member');
+
+    insert into public.conversations (kind, title, created_by)
+    values ('group', 'p06-probe-g-out', v_b) returning id into v_out;
+    insert into public.conversation_participants (conversation_id, user_id, role)
+    values (v_out, v_b, 'admin');
+
+    insert into public.p06_probe_g (k, v)
+    values ('conv', v_conv::text), ('out', v_out::text)
+    on conflict (k) do update set v = excluded.v;
+end $$;
+
+select k, v from public.p06_probe_g order by k;                         -- G9: a, b, conv, out
+select public.is_conversation_participant((select v::uuid from public.p06_probe_g where k='conv')) as a_in_conv,
+       public.is_conversation_participant((select v::uuid from public.p06_probe_g where k='out'))  as a_in_out;
+                                                                        -- G10: expected t / f
+```
+
+**G10 is the precondition for the whole `not_a_participant` control**: the second query runs as the dashboard
+role, whose `auth.uid()` is NULL, so both columns being `t`/`f` also confirms the helper reads the JWT claim and
+not the SQL role. If G10 comes back `f`/`f`, the fixture did not land and nothing below means anything.
+
+### 6c.3 The TTL is one value in one place
+
+```sql
+select public.upload_reservation_ttl();                                 -- G11: expected 01:00:00
+
+begin;
+set role authenticated;
+select set_config('request.jwt.claims', json_build_object(
+    'sub', (select v from public.p06_probe_g where k = 'a'),
+    'role', 'authenticated')::text, true);
+select public.upload_reservation_ttl();
+commit;                                                                 -- G12: expected 42501 permission denied
+```
+
+**G11/G12 together are the owner decision made executable.** One hour is the owner's value (ADR 0070:168 makes
+expiry an owner decision), it is readable by the definer bodies that need it, and no client can call it, change
+it or read a second copy — because there is no second copy. If G11 returns anything other than `01:00:00`,
+somebody changed the decision without recording it; stop and say so.
+
+### 6c.4 A reserves: the path is server-built and the deployed policy would accept it
+
+Each call is its own transaction, because a refused call aborts it. **A is `authenticated` with A's claim in
+every one of them.**
+
+```sql
+begin;
+set role authenticated;
+select set_config('request.jwt.claims', json_build_object(
+    'sub', (select v from public.p06_probe_g where k = 'a'),
+    'role', 'authenticated')::text, true);
+select public.reserve_upload_path('avatar', null, null, 'image/png', 1024, null);
+commit;                                                                 -- G13: paste the JSON
+```
+
+| Field | Expected | What a PASS proves |
+| --- | --- | --- |
+| `bucket_id` | `avatars` | the class decided the bucket; no parameter chose it |
+| `object_path` | `<A uuid>/<a fresh uuid>.png` — segment 1 **is** A, and the extension follows the content type (`image/png` → `.png`, `image/webp` → `.webp`, anything else → `.jpg`) | the authoritative segments are server-built and match `20261019120000:69-78`, so the same account may already write there |
+| `owner_uuid` | A | the owner came from `auth.uid()`, never from a parameter |
+| `ttl_seconds` / `reservation_expires_at` | `3600` / between `now() + 59 minutes` and `now() + 61 minutes` | the TTL default is the function's value, and the window is stamped at reserve time |
+| `allowed_content_types` / `max_size_bytes` | `["image/jpeg","image/png","image/webp"]` / `2097152` | **read from `storage.buckets` at call time**, not copied into the file |
+| `object_class` | `avatar` — the class the object **will** have, not `'upload_reservation'` | every capture trigger and status function groups by `object_class`, so a reservation filed under its own class would be referenced as a foreign class |
+
+**Record this row's `object_id` and `object_path` into the scratch table immediately** — an avatar path has no
+marker in it (its leaf is a generated uuid), so §7c can only find it through the scratch table:
+
+```sql
+insert into public.p06_probe_g (k, v)
+values ('g13_id',   '<paste object_id>'),
+       ('g13_path', '<paste object_path>')
+on conflict (k) do update set v = excluded.v;
+```
+
+Then the chat-media shape, whose leaf *can* carry the marker:
+
+```sql
+begin;
+set role authenticated;
+select set_config('request.jwt.claims', json_build_object(
+    'sub', (select v from public.p06_probe_g where k = 'a'),
+    'role', 'authenticated')::text, true);
+select public.reserve_upload_path('group_photo', null,
+                                  (select v::uuid from public.p06_probe_g where k = 'conv'),
+                                  'image/png', 1003, null);
+commit;                                                                 -- G14: paste the JSON
+```
+
+**G14 expects `bucket_id = 'chat-media'`, `object_path = '<conv uuid>/<A uuid>/<a fresh uuid>/group-photo.jpg'`**
+(the leaf defaults to `group-photo.jpg` for a `group_photo` with no file name, which is the name
+`OfflineFirstGroupRepository.kt:273` really writes), `allowed_content_types` = the five **wildcards**
+`["image/*","video/*","audio/*","application/*","text/*"]`, and `max_size_bytes = 52428800`.
+
+**Record `g14_id` and `g14_path` in the scratch table too.** Its leaf is the default `group-photo.jpg`, so
+§7c cannot find this row by marker — only through the id recorded here.
+
+**G15 — the strongest single assertion in this probe.** Take G14's path and put it through the predicates of the
+*deployed* Storage policy (`20270118120000:606-613`), unchanged:
+
+```sql
+select array_length(storage.foldername(v_path), 1) = 3                     as three_folder_segments,
+       (storage.foldername(v_path))[2] =
+           (select v from public.p06_probe_g where k = 'a')                as uploader_is_segment_two,
+       public.is_conversation_participant(
+           public.chat_media_conversation_id(v_path))                      as participant_check_passes
+from (select '<paste G14 object_path>' as v_path) as t;
+                                                                            -- G15: expected t / t / t
+```
+
+A PASS here means a reservation is not a parallel idea about paths: it hands back exactly what the live bucket
+policy will accept from this account. A FAIL means the file invents paths clients cannot write, and P06-008
+would inherit that.
+
+**G16 — the wildcard branch, the most likely place the file is wrong.** `chat-media`'s list is wildcarded, so a
+naive `= any(allowed_mime_types)` would refuse every real upload to it:
+
+```sql
+begin;
+set role authenticated;
+select set_config('request.jwt.claims', json_build_object(
+    'sub', (select v from public.p06_probe_g where k = 'a'),
+    'role', 'authenticated')::text, true);
+select public.reserve_upload_path('message_attachment', 'p06-probe-g-1.mp4',
+                                  (select v::uuid from public.p06_probe_g where k = 'conv'),
+                                  'video/mp4', 1048576, null);
+commit;                                                                 -- G16: expected a JSON document, NOT a refusal
+```
+
+`video/mp4` is in no bucket list literally; it is accepted only because `video/*` matches it. Record the
+`object_id` as `g16_id` in the scratch table.
+
+### 6c.5 The refusals, each in its own call as A
+
+Run each as one transaction (`begin; set role authenticated; set_config(…); select …; commit;`) and record the
+**SQLSTATE and the message text verbatim**. Every message must carry a reason token and at most a bucket id or
+object class — never a path, object id, conversation id or user id — because a definer function's `raise`
+reaches the client verbatim through PostgREST (the rule `20270118120700:355` states, which probe D1 confirmed:
+there was no DETAIL).
+
+| # | Call | Expected | What a PASS proves |
+| --- | --- | --- | --- |
+| G17 | `reserve_upload_path('sticker', 'x.png', null, 'image/png', 10, null)` | `reserve_upload_path: class_not_reservable` | the owner's scope decision (chat-media + avatars) is **enforced**, not merely documented in a comment |
+| G18 | `reserve_upload_path('avatar', null, null, 'application/x-msdownload', 10, null)` | `reserve_upload_path: content_type_not_allowed (avatars)` | the bucket's own MIME list is the authority, and the token names the bucket but nothing about the caller |
+| G19 | `reserve_upload_path('avatar', null, null, 'image/png', 2097153, null)` | `reserve_upload_path: size_exceeds_bucket_limit (avatars)` | the size limit is the bucket's, read at call time — 2097152 + 1 is refused |
+| G20 | `reserve_upload_path('avatar', null, null, 'image/png', -1, null)` | `reserve_upload_path: size_negative` | a negative size is not a limit question |
+| G21 | `reserve_upload_path('message_attachment', null, <conv>, 'image/png', 10, null)` | `reserve_upload_path: file_name_invalid (message_attachment)` | a chat-media leaf is required (only `group_photo` has a default) |
+| G22 | `reserve_upload_path('message_attachment', '../escape.png', <conv>, 'image/png', 10, null)` | `reserve_upload_path: file_name_invalid (message_attachment)` | the leaf regex `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$` refuses a traversal attempt and a leading dot |
+| G23 | `reserve_upload_path('message_attachment', 'p06-probe-g-2.png', <out>, 'image/png', 10, null)` | `reserve_upload_path: not_a_participant (message_attachment)` | the same participant rule the Storage policy enforces is enforced before a path is handed out |
+| G24 | `reserve_upload_path('message_attachment', 'p06-probe-g-2.png', null, 'image/png', 10, null)` | `reserve_upload_path: conversation_required (message_attachment)` | a chat-media path cannot be built without a conversation |
+| G25 | `reserve_upload_path('avatar', null, null, 'image/png', 10, 59)` and again with `86401` | `reserve_upload_path: ttl_out_of_range` twice | the bounds are 60..86400 s; the owner's hour is the default, not the only value |
+| G26 | the same call as G13 but with **no** `set_config` line | `reserve_upload_path: not_authenticated`, SQLSTATE **MC401** | the project-wide idiom for "no identity", and the reason an anonymous caller cannot reserve |
+| G27 | `reserve_upload_path('avatar', null, null, 'image/png', 10, 60)` | a JSON document with `ttl_seconds = 60` — **record it as `r0_id` / `r0_path`** | the short-window row 6c.7 lets expire naturally |
+
+**`path_too_long` is deliberately not tested: it is unreachable.** The leaf regex caps a file name at 128
+characters and the other segments are uuids, so the longest path this function can build is
+36 + 1 + 36 + 1 + 36 + 1 + 128 = **239** characters against a 1024 bound. Say that in the reply rather than
+inventing a call that cannot fail — the bound exists because `object_path` is declared bare `text not null`
+(`20270118120500:79`) with no length CHECK anywhere.
+
+### 6c.6 B cannot claim A's reservation
+
+This is the first half of roadmap :859's acceptance, and it needs both identities.
+
+```sql
+begin;
+set role authenticated;
+select set_config('request.jwt.claims', json_build_object(
+    'sub', (select v from public.p06_probe_g where k = 'b'),
+    'role', 'authenticated')::text, true);
+select public.reserve_upload_path('avatar', null, null, 'image/png', 1024, null);
+commit;                                                                 -- G28: paste the JSON
+```
+
+**G28 expects a valid reservation whose `object_path` starts with B's uuid and whose `owner_uuid` is B.** The
+point is not that the call fails — it is that **there is no parameter through which B could name A's folder**:
+`reserve_upload_path` takes a class, a file name, a conversation, a content type, a size and a TTL, and builds
+the authoritative segments itself. Record `g28_id` in the scratch table.
+
+```sql
+begin;
+set role authenticated;
+select set_config('request.jwt.claims', json_build_object(
+    'sub', (select v from public.p06_probe_g where k = 'b'),
+    'role', 'authenticated')::text, true);
+select public.register_attachment_object('avatars',
+       (select v from public.p06_probe_g where k = 'g13_path'), 'avatar',
+       (select v::uuid from public.p06_probe_g where k = 'b'), null, null);
+commit;                                                                 -- G29: expected 42501 permission denied
+```
+
+G29 is the grant boundary: P06-009's primitive is not client-callable, so a client cannot even attempt a
+takeover through it (the same shape probe B7 observed).
+
+**G30 — what happens if an operator tries anyway, and this is the corrected expectation.** As `service_role`
+with B's claim, call the primitive on **A's** reserved path. The first draft of this probe expected `23505`;
+re-reading `register_attachment_object`'s idempotent branch (`20270118121100:190-201`) shows it returns the
+**existing row's id without raising**, provided the row is not in a deletion or held state:
+
+```sql
+do $$
+declare v_id uuid;
+begin
+    set_config('request.jwt.claims', json_build_object(
+        'sub', (select v from public.p06_probe_g where k = 'b'),
+        'role', 'authenticated')::text, true);
+    v_id := public.register_attachment_object('avatars',
+        (select v from public.p06_probe_g where k = 'g13_path'), 'avatar',
+        (select v::uuid from public.p06_probe_g where k = 'b'), null, null);
+    insert into public.p06_probe_g (k, v) values ('g30_returned_id', v_id::text)
+    on conflict (k) do update set v = excluded.v;
+    execute 'reset role';
+end $$;
+
+select (select v from public.p06_probe_g where k = 'g30_returned_id')
+     = (select v from public.p06_probe_g where k = 'g13_id')             as returned_a_row_not_b,
+       (select owner_uuid::text from public.attachment_objects
+         where id = (select v::uuid from public.p06_probe_g where k = 'g13_id'))
+     = (select v from public.p06_probe_g where k = 'a')                  as owner_is_still_a,
+       (select count(*) from public.attachment_objects
+         where object_path = (select v from public.p06_probe_g where k = 'g13_path'))
+                                                                         as rows_for_that_path;
+                                                                        -- G30: expected t / t / 1
+```
+
+**G30 reads as: the claim attempt returns somebody else's row, moves nothing, and creates nothing.** Ownership
+is never a writable parameter of the primitive, and `attachment_objects_bucket_path_key` (`20270118120500:111`)
+makes a second row for that path impossible. **G31** proves that second half directly — a raw INSERT must fail
+where the function declined to:
+
+```sql
+do $$
+declare v_state text; v_con text; v_msg text;
+begin
+    begin
+        insert into public.attachment_objects
+            (bucket_id, object_path, object_class, owner_uuid, lifecycle_state, reservation_expires_at)
+        values ('avatars', (select v from public.p06_probe_g where k = 'g13_path'), 'avatar',
+                (select v::uuid from public.p06_probe_g where k = 'b'), 'reserved', now() + interval '1 hour');
+        v_msg := 'NO EXCEPTION';
+    exception when unique_violation then
+        get stacked diagnostics v_state = returned_sqlstate, v_con = constraint_name;
+        v_msg := v_state || ' ' || coalesce(v_con, '(none)');
+    end;
+    insert into public.p06_probe_g (k, v) values ('g31', v_msg)
+    on conflict (k) do update set v = excluded.v;
+end $$;
+select v from public.p06_probe_g where k = 'g31';
+                                    -- G31: expected '23505 attachment_objects_bucket_path_key'
+```
+
+**G32 — and if `reserve_upload_path` itself ever got back a row it did not own**, it would refuse rather than
+adopt it: the post-insert re-read raises `reserve_upload_path: path_not_reservable (<class>)`. That branch
+cannot be reached through a client call (a fresh uuid segment makes the collision practically impossible), so
+record it as **read from the file, not observed**, and do not invent a way to force it.
+
+### 6c.7 The reference guard — the acceptance's second half (gate OPEN)
+
+> The gate must be open for the new trigger to fire at all, and **`updated_at` has to be read in the same call
+> that opens it**: §6a.8's lesson is that the step which closes the gate destroys the timestamp that would
+> measure the window.
+
+```sql
+update public.attachment_lifecycle_config
+   set value = 'true', updated_at = now()
+ where key = 'attachment_reference_guard_enabled';
+select key, value, updated_at from public.attachment_lifecycle_config
+ where key = 'attachment_reference_guard_enabled';      -- G33: expected 'true' + PASTE the timestamp
+```
+
+**G34 — a client cannot write a reference at all**, whatever the guard does:
+
+```sql
+begin;
+set role authenticated;
+select set_config('request.jwt.claims', json_build_object(
+    'sub', (select v from public.p06_probe_g where k = 'a'),
+    'role', 'authenticated')::text, true);
+select public.attach_object_reference(
+    (select v::uuid from public.p06_probe_g where k = 'g13_id'), 'manual',
+    (select v from public.p06_probe_g where k = 'a'));
+commit;                                                 -- G34: expected 42501 permission denied
+```
+
+The reference functions are `service_role`-only (P06-009), so the guard is a second wall behind the grant, not
+the only one. Everything below therefore drives the reference through `service_role` and varies **the claim**,
+which is exactly what the trigger reads: `auth.uid()`, not the SQL role.
+
+| # | Claim on the call | Reference target | Expected | What a PASS proves |
+| --- | --- | --- | --- | --- |
+| G35 | A | A's `reserved` object (`g13_id`), class `manual` | allowed — 1 reference | the owner may reference its own reservation |
+| G36 | **B** | A's `reserved` object (`g13_id`), class `manual` | **refused**: `reservation guard: owner_mismatch (manual)`, SQLSTATE **P0001**, and the reference count stays **1** | **roadmap :859's acceptance: another account cannot reference the reservation** |
+| G37 | none (`auth.uid()` NULL) | A's `reserved` object, class `manual` | allowed — count becomes 2 | server-side writes (capture triggers, backfills, operators) are not blocked by a guard that only knows about accounts |
+| G38 | **B** | an **`uploaded`** object owned by A, class `manual` | allowed | the guard skips anything past `reserved`, so **no existing capture path changes behaviour** — this is the compatibility claim, and it is the reason the file is inert until a client calls it |
+
+For G38 use a probe row, not one of the 23 real registry objects — 6c.2's positive control is created here so
+that G38 has an `uploaded` object owned by A:
+
+```sql
+insert into public.attachment_objects
+    (bucket_id, object_path, object_class, owner_uuid, lifecycle_state, uploaded_at, reservation_expires_at)
+values ('avatars', 'p06-probe-g/uploaded-with-expiry.jpg', 'avatar',
+        (select v::uuid from public.p06_probe_g where k = 'a'), 'uploaded', now(), now() - interval '1 hour');
+                                                                        -- G38a: expected 1 row inserted
+```
+
+**G38a is also the CHECK's one-directional proof:** an `uploaded` row that *keeps* an expiry is accepted, so
+P06-008's promotion will not have to clear the column, and the record of when a path was reserved survives
+promotion. Its counterpart, the negative control, is G38b:
+
+```sql
+do $$
+declare v_state text; v_con text; v_msg text;
+begin
+    begin
+        insert into public.attachment_objects
+            (bucket_id, object_path, object_class, owner_uuid, lifecycle_state)
+        values ('avatars', 'p06-probe-g/reserved-without-expiry.jpg', 'avatar',
+                (select v::uuid from public.p06_probe_g where k = 'a'), 'reserved');
+        v_msg := 'NO EXCEPTION';
+    exception when check_violation then
+        get stacked diagnostics v_state = returned_sqlstate, v_con = constraint_name;
+        v_msg := v_state || ' ' || coalesce(v_con, '(none)');
+    end;
+    insert into public.p06_probe_g (k, v) values ('g38b', v_msg)
+    on conflict (k) do update set v = excluded.v;
+end $$;
+select v from public.p06_probe_g where k = 'g38b';
+        -- G38b: expected '23514 attachment_objects_reservation_expiry_check'
+```
+
+Together G38a/G38b say: **a reservation always has a window, and a promoted row may keep it.** After G35–G38,
+drop the two `manual` references G35/G37 created (they are probe rows on a probe object, and §7c deletes them
+anyway — but if you keep them, say so, because the sweep's `kept_with_reference` count depends on it).
+
+### 6c.8 Expiry is real, release is owner-bound, and the sweeper deletes rows — never bytes
+
+Three more rows with the shortest legal window (`ttl_seconds = 60`), so expiry can be observed rather than
+asserted. Create them as A, then let them age.
+
+| Row | Class | Fixture | Purpose |
+| --- | --- | --- | --- |
+| `r0` | `avatar` | G27's row, `ttl_seconds = 60`, untouched | expires naturally, unreferenced, no catalog row → **sweepable** |
+| `r1` | `message_attachment` in `conv` | leaf `p06-probe-g-3.png`, `ttl_seconds = 60`, then a `manual` reference attached with **A's** claim while the gate is open | expires naturally but is referenced → **kept** |
+| `r2` | `avatar` | `ttl_seconds = 60`, then one `storage.objects` catalog row inserted at its exact path | expires naturally but bytes may exist behind it → **kept** |
+| `r3` | `avatar` | `ttl_seconds = 3600`, then **released by A** | release is not deletion; it shortens the window to `now()` → **sweepable** |
+
+**Record every id this step creates — `r0_id` (G27's row), `r1_id`, `r1_path`, `r2_id`, `r2_path`, `r3_id`,
+`r3_path` — into the scratch table the moment each call returns**, and insert `r2`'s catalog row using the exact
+path from `r2_path`. §7c can only delete an **avatar** reservation through the scratch table: its leaf is a
+generated uuid and carries no marker, so there is no pattern that finds it afterwards.
+
+```sql
+select public.upload_reservation_status();                  -- G39: active = BASE-G.active + 4, expired = 0
+select pg_sleep(61);
+select public.upload_reservation_status();                  -- G40: expired = 3 (r0, r1, r2), active = BASE + 1 (r3)
+```
+
+**G40 is the step that makes "with expiry" an observation instead of a claim:** three rows reserved for 60
+seconds are expired 61 seconds later, with nothing done to them, and no state value changed — there is no
+`'expired'` lifecycle state, because `'expired'` is not in `attachment_objects_state_check`
+(`20270118120500:122-131`) and adding a value would mean operating a constraint another migration created. An
+expired reservation is still `reserved`, and only the timestamp says otherwise.
+
+Then release, as A and as B:
+
+```sql
+begin;
+set role authenticated;
+select set_config('request.jwt.claims', json_build_object(
+    'sub', (select v from public.p06_probe_g where k = 'a'),
+    'role', 'authenticated')::text, true);
+select public.release_upload_reservation(
+    (select v::uuid from public.p06_probe_g where k = 'r3_id'));
+commit;                                                     -- G41: expected {"released": true, "object_id": …}
+
+begin;
+set role authenticated;
+select set_config('request.jwt.claims', json_build_object(
+    'sub', (select v from public.p06_probe_g where k = 'b'),
+    'role', 'authenticated')::text, true);
+select public.release_upload_reservation(
+    (select v::uuid from public.p06_probe_g where k = 'r3_id'));
+commit;                                                     -- G42: expected refusal, token below
+
+begin;
+set role authenticated;
+select set_config('request.jwt.claims', json_build_object(
+    'sub', (select v from public.p06_probe_g where k = 'b'),
+    'role', 'authenticated')::text, true);
+select public.release_upload_reservation(gen_random_uuid());
+commit;                                                     -- G43: expected the SAME refusal
+```
+
+| # | Expected | What a PASS proves |
+| --- | --- | --- |
+| G41 | `released = true`, and the row **survives** with `lifecycle_state = 'reserved'` and `reservation_expires_at <= now()` | release shortens the window instead of deleting, so the record that a path was handed out survives — and it does not change state, because this file owns no transition |
+| G42 | `release_upload_reservation: unknown_or_not_yours` | B cannot release A's reservation |
+| G43 | **byte-identical text to G42** | the function is not an existence oracle: "does not exist", "is not yours" and "is no longer a reservation" are one answer, so a caller cannot enumerate registry ids |
+| G44 | the same call as G42 with **no** `set_config` line → `release_upload_reservation: not_authenticated`, **MC401** | no identity, no reservation API |
+
+Finally the sweep, as `service_role` (it is revoked from `authenticated`, which G2 already showed):
+
+```sql
+select public.sweep_expired_upload_reservations(200);       -- G45: paste the JSON
+select public.sweep_expired_upload_reservations(200);       -- G46: paste the JSON
+select public.sweep_expired_upload_reservations(1);         -- G47: batch limit honoured
+select public.sweep_expired_upload_reservations(0);         -- G48: refusal
+select public.upload_reservation_status();                  -- G49: paste the JSON
+select count(*) as catalog_rows from storage.objects;       -- G50: expected BASE + 1 (r2's row only)
+```
+
+| Field | G45 expected | What a PASS proves |
+| --- | --- | --- |
+| `rows_deleted` | **2** (`r0` and `r3`) | only expired rows go, and only when nothing points at them |
+| `kept_with_reference` | **1** (`r1`) | a referenced row is kept — a reference means some holder row may still name it |
+| `kept_with_catalog_row` | **1** (`r2`) | a row with a `storage.objects` row is kept, because bytes may exist behind it and **only the P06 worker may act on bytes** |
+| `expired_remaining` | **2** | the two kept rows are still expired and still present — the sweep does not pretend to have cleared them |
+| `physical_state_written` / `storage_api_called` | `'none'` / `false` | no physical state was written and no Storage API was called; `storage.objects` was only **read** |
+| `examined` | ≥ 4 | the cursor really looked at the rows |
+| G46 | `rows_deleted = 0`, `kept_with_reference = 1`, `kept_with_catalog_row = 1` | idempotent: a second sweep finds nothing new to take |
+| G47 | `examined <= 1` | the batch limit is a limit, not a hint |
+| G48 | `sweep_expired_upload_reservations: p_batch_limit must be between 1 and 5000` | the bounds are enforced, so an operator cannot pass 0 or a number that stalls the call |
+| G49 | `reserved_rows_total` down by 2 from G40, `expired = 2`, `missing_expiry = 0`, `registry_rows_total = BASE-G + 2` (G38a's row and whatever survives) | the report agrees with the sweep |
+| G50 | BASE + 1 | **not one byte and not one catalog row was deleted by anything in this probe** except the two registry rows the sweep took |
+
+### 6c.9 Close the gate
+
+```sql
+update public.attachment_lifecycle_config
+   set value = 'false', updated_at = now()
+ where key = 'attachment_reference_guard_enabled';
+select key, value, updated_at from public.attachment_lifecycle_config
+ where key = 'attachment_reference_guard_enabled';      -- G51: expected 'false' + PASTE the timestamp
+```
+
+Subtract G33's timestamp from G51's and record the window. Probe D's was 57.5 s and probe F's 414.6 s; probe E's
+is unmeasurable because the run read `updated_at` after the closing step had overwritten it. Do not repeat that.
+
+### 6c.10 The gap this probe will NOT show, and you should still record
+
+1. **No byte is ever uploaded.** Nothing here proves a client can PUT ciphertext to the reserved path — that is
+   the deployed bucket policy's job, unchanged by this file. G15 proves the path *would* be accepted; it does not
+   perform an upload.
+2. **No promotion.** There is no `reserved → uploaded` transition in this file (P06-008 owns it, and
+   `20270118120700:299-301` already assigns the narrowing), so the probe cannot show an attachment committing
+   against a reservation, nor the guard's behaviour at that moment.
+3. **No client calls any of this.** Until an app build calls `reserve_upload_path`, the file is inert: this is the
+   expand step of expand → compatible clients → controlled new writes → contract. A full PASS says the server
+   side is correct, not that the product changed.
+4. **Nothing is scheduled.** `sweep_expired_upload_reservations` is an operator call; a PASS does not mean expired
+   rows disappear on their own, and no cron was added.
+5. **Concurrency is untested.** Two simultaneous reserves for one account produce different uuid paths, so the
+   primitive's `unique_violation` race branch is not exercised by a single-threaded probe.
+6. **The identities are simulated.** `request.jwt.claims` plus a role switch through the connector is not two
+   signed-in devices. If `set role authenticated` is refused (as §3 warns it may be), run 6c.4–6c.8 as
+   `service_role` with the claim set and **record the weaker form**: that proves the definer logic and the trigger,
+   but not the grant boundary at G12/G26/G29/G34/G44.
+7. **The retention mismatch is untouched.** `retention_run()` still does not consult the registry, SR-21 is still
+   unmet, ADR 0070 is still **Proposed**, and INC-002's three erasure paths are still unfixed. This probe is not
+   evidence about any of them.
+
 ## 7. Cleanup (single project — destructive, and it needs its own approval)
 
 > **Every statement in §7 and §7a is a DELETE.** The owner's 2026-11-10 decision to have the agent run the
@@ -1859,10 +2452,93 @@ holds **23 objects / 23 references** for real data (avatar 2, sticker 20, dsar 1
 `owner_id_text` is filled on 7 of 8 — so P00-099's uncertainty #2 (client-role deletes) and #3 (a forced journal
 failure aborting the delete) are **still unobserved** and its box stays open.
 
+### 7c. Probe G cleanup
+
+> **Destructive, and it needs its own explicit approval — it has not been run.** Every statement here is a
+> DELETE. Probe G is the safest probe in this runbook to clean up and the safest to leave behind: it modifies
+> **no existing row** (unlike probe F, which overwrote two `profiles.avatar_url` values and needed a restore
+> step), it creates no message, and it uploads no byte. What it leaves if cleanup never runs is a handful of
+> `reserved`/`uploaded` registry rows whose paths no client can write, two empty group conversations, one
+> `storage.objects` catalog row with no bytes behind it, and the scratch table.
+>
+> **The sweep already deleted two of them.** G45 takes `r0` and `r3`, so the counts below are lower than the
+> number of reservations the probe made. Paste the real counts; do not expect the arithmetic of the fixture
+> table to come out even.
+
+```sql
+-- 7c.1 References first: the foreign key into attachment_objects is `on delete restrict` (20270118120600).
+-- Three ways to find a probe object, because an avatar path has NO marker in it (its leaf is a generated
+-- uuid) and can only be found through the ids the probe recorded in the scratch table.
+delete from public.attachment_object_references
+ where object_id in (
+       select id from public.attachment_objects
+        where object_path like 'p06-probe-g/%'
+           or object_path like '%/p06-probe-g-%'
+           or id in (select v::uuid from public.p06_probe_g
+                      where k in ('g13_id','g14_id','g16_id','g28_id','r1_id','r2_id')
+                        and v ~ '^[0-9a-f]{8}-'));
+                                                        -- expected 3 or 4 (see the note above the block)
+
+-- 7c.2 The registry rows. attachment_objects has NO delete grant for any role by design, so this only works
+-- as the dashboard's postgres role (the table owner) — the same asymmetry §7 records: no application role can
+-- clean the registry.
+delete from public.attachment_objects
+ where object_path like 'p06-probe-g/%'
+    or object_path like '%/p06-probe-g-%'
+    or id in (select v::uuid from public.p06_probe_g
+               where k in ('g13_id','g14_id','g16_id','g28_id','r1_id','r2_id')
+                 and v ~ '^[0-9a-f]{8}-');
+                     -- expected 5 or 6: g13, g14, g16, g28, r1, r2, plus the G38a control row if its path
+                     -- still matches 'p06-probe-g/%' (it does) — and NOT r0/r3, which the sweep took
+
+-- 7c.3 The one catalog row this probe created, by its exact recorded name, inside the delete-permit
+-- transaction. r2's path came from a reservation, so it is only knowable from the scratch table.
+begin;
+select set_config('storage.allow_delete_query', 'true', true);
+delete from storage.objects
+ where bucket_id = 'avatars'
+   and name = (select v from public.p06_probe_g where k = 'r2_path');
+commit;                                                                 -- expected 1
+
+-- 7c.4 The two fixture conversations. conversation_participants cascades; no message was ever written into
+-- either, so nothing else follows.
+delete from public.conversations
+ where title in ('p06-probe-g-conv', 'p06-probe-g-out');                -- expected 2, cascading 3 participants
+
+-- 7c.5 The scratch table goes LAST: 7c.1 to 7c.3 read the ids it holds.
+drop table if exists public.p06_probe_g;
+```
+
+Then the read-only proof that the database is back to the shape §7 left it in:
+
+```sql
+select count(*) as registry_objects   from public.attachment_objects;                 -- expected 23
+select count(*) as registry_references from public.attachment_object_references;      -- expected 23
+select count(*) as reserved_rows from public.attachment_objects
+ where lifecycle_state = 'reserved';                                                  -- expected 0
+select count(*) as catalog_rows from storage.objects;                                 -- expected 37
+select count(*) as probe_leftovers from public.attachment_objects
+ where object_path like 'p06-probe-g%';                                               -- expected 0
+select count(*) as probe_conversations from public.conversations
+ where title like 'p06-probe-g%';                                                     -- expected 0
+select count(*) as scratch_tables from information_schema.tables
+ where table_schema = 'public' and table_name like 'p06%';                            -- expected 0
+select public.upload_reservation_status();                                  -- paste: every counter 0 except
+                                                                            -- registry_rows_total = 23
+select key, value from public.attachment_lifecycle_config
+ where key = 'attachment_reference_guard_enabled';                                    -- expected 'false'
+```
+
+**Two things this cleanup does not do, on purpose.** It never touches `storage_deletion_journal`: probe G writes
+no journal row, because nothing in `20270118121100` deletes a byte or marks anything deletion-eligible. And it
+never restores a profile: probe G does not write `profiles.avatar_url`, so there is nothing to restore — the
+reservations it made are registry rows about paths, not changes to anybody's account.
+
 ## 8. Send this back
 
 Copy the table below into the reply, with the observed column filled in and the JSON documents from C2,
-C3, C4, C5, C6, E0, E8, E9, E10, E11, E12 and F0, F19, F20, F21, F22 pasted verbatim underneath it.
+C3, C4, C5, C6, E0, E8, E9, E10, E11, E12, F0, F19, F20, F21, F22 and — if §6c was run — G6, G13, G14, G28,
+G39, G40, G45, G46 and G49 pasted verbatim underneath it.
 
 | # | Question | Expected | Observed | PASS/FAIL |
 | --- | --- | --- | --- | --- |
@@ -1909,7 +2585,7 @@ C3, C4, C5, C6, E0, E8, E9, E10, E11, E12 and F0, F19, F20, F21, F22 pasted verb
 | F0 | Baseline status for the four classes | JSON pasted (BASE-F) | | |
 | F2/F3 | Gate closed: nothing registered on five triggers | 0 and 0 | | |
 | F5 | Avatar capture row | `avatars` / path **without** `?v=2`, `uploaded`, `unknown`, owner = profile id | | |
-| F6 | Previous avatar | 0 references, 1 object, `uploaded` | | |
+| F6 | Previous avatar | **0 references, 0 objects, NULL state** — corrected 2026-11-10 (AUDIT-083), see §6b.4 | | |
 | F7 | Sticker capture row | metadata from the **row** (`image/webp`, 8192), owner set | | |
 | F8 | DSAR capture after `status = 'expired'` | **2** rows, both still referenced | | |
 | F9 | One thumbnail, two holders | `link_preview_cache` 1 / `link_preview_message` 1, owner NULL on both | | |
@@ -1920,7 +2596,29 @@ C3, C4, C5, C6, E0, E8, E9, E10, E11, E12 and F0, F19, F20, F21, F22 pasted verb
 | F17 | States restored | 0 rows not `uploaded` | | |
 | F18 | Gate closed again | `false` | | |
 | F19–F22 | Per-class backfill | F20 `batch_limit_per_class = 2`; F21 `rows_still_incomplete = 0`, `completed = true`, `catalog_read_for_content_metadata = false`, `catalog_read_for_uploaded_at = true`; F22 external counts unchanged from BASE-F | | |
-| 7 | Cleanup counts | all zero / gate `false` / both avatars restored | | |
+| G1 | Pre-apply check, before the eighth file | 0 rows | | |
+| G2–G5 | Catalog shapes of the new objects | 7 functions, 1 non-deferrable trigger, 1 partial index, the one-directional CHECK | | |
+| G6 | Baseline `upload_reservation_status()` | JSON pasted (BASE-G), `reserved_rows_total = 0` | | |
+| G10 | Participant fixture | `t` / `f` | | |
+| G11/G12 | The TTL | `01:00:00` as owner; **42501** as `authenticated` | | |
+| G13 | Avatar reservation | `avatars`, `<A uuid>/<uuid>.png`, owner A, ttl 3600, limits from `storage.buckets` | | |
+| G14 | Chat-media reservation | `chat-media`, `<conv>/<A>/<uuid>/group-photo.jpg`, five **wildcard** MIME patterns | | |
+| G15 | Reserved path vs the **deployed** policy | `t` / `t` / `t` | | |
+| G16 | Wildcard branch | `video/mp4` **accepted**, not refused | | |
+| G17–G26 | The refusals | tokens exactly as tabulated, each with its SQLSTATE, none naming a path or an id | | |
+| G28 | B reserves | a valid reservation inside **B's** own folder — there is no parameter for A's | | |
+| G29 | Client calls the primitive | **42501** | | |
+| G30 | Operator calls the primitive on A's path | returns **A's** id, owner still A, still **1** row | | |
+| G31 | Raw INSERT on the same path | `23505 attachment_objects_bucket_path_key` | | |
+| G33/G51 | Gate window | both timestamps pasted; window = G51 − G33 | | |
+| G34 | Client writes a reference | **42501** | | |
+| G35–G38 | The reference guard | A allowed; **B refused** `reservation guard: owner_mismatch (manual)` P0001; NULL claim allowed; `uploaded` target allowed | | |
+| G38a/G38b | The CHECK, both directions | `uploaded` with an expiry **accepted**; `reserved` without one **23514** | | |
+| G39/G40 | Natural expiry | `active` +4 then `expired` = 3 after `pg_sleep(61)`, with no state value changed | | |
+| G41–G44 | Release | `released = true` and the row survives; B refused; a random uuid refused with **identical text**; no claim → **MC401** | | |
+| G45–G49 | The sweep | `rows_deleted = 2`, `kept_with_reference = 1`, `kept_with_catalog_row = 1`, `physical_state_written = 'none'`, `storage_api_called = false`; second sweep 0 | | |
+| G50 | Bytes | `storage.objects` = BASE + 1, and nothing else touched | | |
+| 7 | Cleanup counts | all zero / gate `false` / both avatars restored (§7a) / §7c's read-only proof at 23-23-37 | | |
 
 ## 9. What a full PASS does and does not establish
 

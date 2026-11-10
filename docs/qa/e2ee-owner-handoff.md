@@ -4582,3 +4582,162 @@ predates a post-containment cron execution; it is not proof of the current live 
   the next artifact under the same narrow implementation exception. Writing it is code only; applying it remains a
   separate owner-approved deploy step.
 - **Publication:** commit and push recorded in Git history.
+## 2026-11-10 — AUDIT-085: P06-007 upload reservation written (TTL 1 h, chat-media + avatars) — box deliberately left open, and writing it exposed a real defect in the erasure gate that had hidden five definitions since 2026-10
+
+- **Approval and scope.** The owner chose P06-007 as the next artifact under the same narrow implementation
+  exception used for P06-005/006/009, and answered two design questions that the file cannot answer for itself:
+  the **classes in this first artifact are `chat-media` (`message_attachment`, `group_photo`) and `avatars`
+  (`avatar`) only**, and the **reservation TTL default is 1 hour**. Both were recorded on 2026-11-10. Nothing
+  outside `supabase/migrations/20270118121100_upload_reservation.sql` was created, and **no database write was
+  attempted**: applying this file is its own owner-approved deploy step, and the live ledger is still **84** rows
+  with head `20270118121000` — this is the 85th migration and it is unapplied.
+- **Why those two owner decisions mattered.** Sticker and export paths are already fully determined by their holder
+  rows and link-preview thumbnails are produced server-side by `unfurl-link`, so a reservation there would be a
+  second opinion about a path that is not negotiable; deferring them keeps this artifact honest about what it
+  covers. The TTL is an owner value rather than a tuned constant because **ADR 0070:168 makes expiry and grace
+  values an owner decision** — an agent-invented duration would have been exactly the kind of silent policy the
+  ADR exists to prevent. It lives in one place, `public.upload_reservation_ttl()` (`:143`, `language sql`,
+  `interval '1 hour'`, immutable), so there is no second copy able to drift.
+- **What the file adds (all additive).** §1 `attachment_objects.reservation_expires_at timestamptz` (`:113`), the
+  **one-directional** CHECK `attachment_objects_reservation_expiry_check (lifecycle_state <> 'reserved' or
+  reservation_expires_at is not null)` (`:129`) — a reservation can never outlive its window, while a promoted row
+  may keep the record of when it was reserved — and the partial index `attachment_objects_reserved_expiry_idx`
+  (`:135`); §2 the TTL function; §3 a **replacement** of P06-009's `register_attachment_object` (`:168`) that is
+  identical except for one additive column in its INSERT; §4 `public.reserve_upload_path(p_object_class,
+  p_file_name, p_conversation_id, p_content_type, p_size_bytes, p_ttl_seconds) returns jsonb` (`:255`); §5
+  `public.release_upload_reservation(p_object_id uuid)` (`:449`); §6 `public.enforce_reservation_reference_owner()`
+  (`:505`) plus the plain `AFTER INSERT` trigger `attachment_object_references_reservation_owner_guard` (`:567`);
+  §7 `public.upload_reservation_status()` (`:576`, `language sql`, read-only); §8
+  `public.sweep_expired_upload_reservations(p_batch_limit integer default 200)` (`:646`); §9 privileges — the two
+  client functions to `authenticated, service_role`, the two operator functions to `service_role` only, and the TTL
+  and trigger functions to nobody (they are called from inside definer bodies). Bodies: **5 plpgsql + 2 sql**.
+- **Why `register_attachment_object` had to be replaced, not left alone.** The new CHECK requires every `reserved`
+  row to carry an expiry, and that primitive is the only code path that creates `reserved` rows — so leaving it
+  untouched would have made every call fail with `23514`. It is reproduced faithfully (same signature, same
+  idempotency, same two refusals, same `unique_violation` race handling) with `reservation_expires_at = now() +
+  upload_reservation_ttl()` added to its INSERT, so the primitive stays usable for P06-008 instead of being able to
+  mint an immortal reservation. This changes **no deployed behaviour**: no migration calls it — every capture and
+  backfill inserts `'uploaded'` rows directly, which `20270118120900:43` and `20270118121000:109` both state as
+  their own reason, so replacing it is behaviour-neutral by construction.
+- **How the acceptance is enforced — four independent layers.** Roadmap :859 asks that "another account cannot claim
+  or reference the reservation": (1) the owner is never a parameter — `auth.uid()` only — and the authoritative path
+  segments are built server-side, so a caller can name neither somebody else's folder nor its own; (2) the
+  identifying segment is a fresh `gen_random_uuid()`, so a caller cannot manufacture a path another account already
+  holds — and if one were tried anyway it is still not a takeover: the primitive's idempotent branch (`:190-201`)
+  returns the **existing** row untouched (`owner_uuid` intact), `reserve_upload_path`'s post-insert re-read then
+  refuses with `path_not_reservable` because that owner is not the caller, and a raw INSERT on the same
+  `(bucket_id, object_path)` raises `23505` against `attachment_objects_bucket_path_key` (`20270118120500:111`); (3) the new trigger refuses a reference to a `reserved` object when the acting `auth.uid()` differs from
+  the object's `owner_uuid` (it skips non-reserved rows, ownerless rows and a NULL `auth.uid()`, i.e. server-side
+  calls); (4) release and re-reserve are owner-bound and answer "does not exist", "is not yours" and "is no longer a
+  reservation" with **one token** (`unknown_or_not_yours`), so neither function is an existence oracle for registry
+  ids. Layer 3 is the only one gated, and the gate is closed.
+- **Every input fact was read, not assumed.** Bucket limits and MIME lists come from `storage.buckets` **at call
+  time**, never from constants: avatars are public with a 2 MiB limit and jpeg/png/webp; chat-media is private with
+  a 50 MiB limit and a **wildcarded** list (`image/*`, `video/*`, `audio/*`, `application/*`, `text/*`), so the
+  check matches exactly or by the wildcard's prefix — a naive `= any(allowed_mime_types)` would have refused every
+  real upload to that bucket. Path shapes are the ones the deployed policies already require:
+  `20270118120000:606-613` demands exactly three folder segments with the uploader second and
+  `is_conversation_participant(chat_media_conversation_id(name))`, and `20261019120000:69-78` demands the first
+  segment be the caller. They match the clients' own builders — `OfflineFirstGroupRepository.kt:273` writes
+  `<conversation>/<user>/<photo id>/group-photo.jpg`, `AvatarPathTest.kt:12-21` `<user id>/<photo id>.jpg`,
+  `MessagePreparer.kt:570-575` the leaf conventions `0_thumb.jpg` / `0.mp4` — so a reservation is always a path the
+  same account may already write, and the file changes no client upload path. `is_conversation_participant(uuid)`
+  (`20261008120000:336-352`), both CHECK vocabularies and the TTL bounds (60..86400 s, clamped) were read from their
+  definitions. `object_path`'s 1..1024 bound is imposed here because the column is bare `text not null`
+  (`20270118120500:79`) with no length CHECK — the same rule P06-006's URL helper uses.
+- **Three design decisions and their reasons.** Rows carry the class the object **will** have
+  (`avatar`/`message_attachment`/`group_photo`), not `'upload_reservation'`, even though
+  `attachment_objects_class_check` already admits that value: every capture trigger and status function looks objects
+  up by `(bucket_id, object_path)` and groups by `object_class`, so a reservation filed under its own class would be
+  referenced as a foreign class and P06-008 would have to rewrite it. **No new lifecycle state**: `'expired'` is not
+  in `attachment_objects_state_check` (`20270118120500:122-131`) and adding a value would mean operating a constraint
+  another migration created — the reason P06-005 refused a second config key — so expiry is a timestamp comparison
+  and an expired reservation is still `reserved`. The new trigger is an ordinary `AFTER INSERT` trigger, not a
+  deferrable constraint trigger: it depends only on the new row and the object it names, both final when it fires,
+  so deferral would add the COMMIT-time attribution problem probe D1 demonstrated and buy no coverage.
+- **What it deliberately does not do.** No `reserved -> uploaded` transition — that is P06-008, and
+  `20270118120700:299-301` already assigns the narrowing to it. No eligibility rule, queue, lease, worker, Storage
+  API call or cron. **No byte is ever deleted**: the sweeper deletes registry rows only, and keeps (and reports) any
+  expired row that a reference names or that has a `storage.objects` row, because bytes may exist behind it and only
+  the P06 worker may act on bytes. Release shortens the window to `now()` instead of deleting, so the record that a
+  path was handed out survives. No change to how clients upload today: until a client calls `reserve_upload_path`
+  this file is inert — the expand step of expand → compatible clients → controlled new writes → contract.
+  `retention_run()` untouched, **SR-21 still unmet**, ADR 0070 still **Proposed**, INC-002's three erasure paths
+  still unfixed. Error texts carry a reason token and at most a bucket id or object class — never a path, object id,
+  conversation id or user id — because a definer function's `raise` reaches the client verbatim through PostgREST
+  (the rule `20270118120700:355` states, confirmed by probe D1: no DETAIL was present).
+- **⚠ Writing this file found a real defect in a verification gate, and it is older than P06.**
+  `tools/verify-storage-erasure.py`'s `strip_comments` did not skip single-quoted string literals, so the literal
+  `'%/*'` — which this file legitimately needs to match a wildcard MIME pattern — opened a block comment that never
+  closed and swallowed the rest of the migration. The gate then reported "could not locate a dollar-quoted body for
+  `public.reserve_upload_path`; review manually" and had scanned only **3 of the file's 7 definitions**; the tool unit
+  test `test_repository_matches_the_recorded_inc002_inventory` failed for the same reason. The failure mode was
+  correct and the message was honest (an unlocatable body is reported, never assumed safe) — but the cause was the
+  gate, not the migration. **The same literal has existed since 2026-10 at
+  `20261009120000_media_messages.sql:166`** (`array['image/*', 'video/*', 'audio/*', 'application/*', 'text/*']`),
+  where it hid **`verified_chat_media`, `chat_media_conversation_id` and that file's redefinitions of `send_message`,
+  `get_messages` and `get_my_conversations`** from the ratchet entirely. Fix: string literals are now copied verbatim
+  (with `''` escape handling), so a comment marker inside a literal is treated as data; two new tests pin the
+  behaviour (a wildcard-aware function body survives, and a doubled quote does not end a literal), taking the suite to
+  **78**. The ratchet now scans **174** function names instead of 166 and is still **OK with 3 baselined** — the newly
+  visible bodies contain no Storage delete, so **no verdict changed**; what changed is that the pre-fix number was an
+  understatement of coverage by 8 names, i.e. the gate had been reporting a clean bill of health over a set that
+  silently excluded five definitions.
+- **One claim in this entry was corrected before commit, and the correction matters.** The first draft of layer (2)
+  said a claim attempt "raises a uniqueness violation". Re-reading `register_attachment_object` while writing the
+  probe showed its idempotent branch returns the existing row's id **without** raising, provided the row is not in a
+  deletion or held state. The layer holds, but through a different mechanism: ownership is never moved, and
+  `reserve_upload_path` refuses the row it got back. `23505` is reachable only on a raw INSERT or a true race.
+  Recorded because a probe written from the first draft would have expected the wrong SQLSTATE and reported a false
+  FAIL.
+- **Why the box stays open.** The acceptance is about two accounts, which a parse cannot show. It needs a live run
+  with two client identities proving that account B cannot reserve inside A's folder, cannot reference A's
+  reservation once the gate is open, and cannot release it — plus the expiry and sweeper behaviour on rows that do
+  and do not have a catalog row. Roadmap :859 was therefore left `- [ ]` with the artifact facts recorded in the box.
+- **The probe is now written, and it is labelled NOT RUN.** §6c of `docs/qa/p06-isolated-verification-runbook.md`
+  is Probe G: ten subsections and **51 numbered checks (G1–G51)** covering the pre-apply check, the catalog shapes
+  of the seven new or replaced objects (definer flags, `proconfig`, volatility, EXECUTE grants, the trigger's
+  non-deferrability, the partial index, the CHECK's exact definition), the baseline `upload_reservation_status()`
+  JSON, the two-identity fixtures, the owner-ratified TTL read as owner (**`01:00:00`**) and refused to a client
+  (**42501**), reservations for both classes with their returned fields tabulated, **G15 — the reserved path put
+  through the deployed Storage policy's own three predicates** (three segments, uploader second, participant
+  check), **G16 — the wildcard branch** (`video/mp4` accepted via `video/*`, the single most likely place the
+  file is wrong), the ten refusals with their exact tokens and SQLSTATEs, B's inability to name A's folder or to
+  move A's ownership (G28–G31, carrying the corrected expectation), the reference guard with the gate open (A
+  allowed, **B refused** `reservation guard: owner_mismatch (manual)` P0001, a NULL claim allowed so server-side
+  writes still work, an `uploaded` target allowed so no existing capture path changes), the CHECK in **both**
+  directions, natural expiry via `ttl_seconds = 60` and `pg_sleep(61)`, release by owner and by a non-owner plus
+  the non-oracle assertion (two different inputs must produce **byte-identical** text), the sweep's five
+  counters, and the gate window read in the same call that opens it. §7c is its destructive cleanup (references
+  first for the RESTRICT FK, then registry rows, then the one catalog row inside the
+  `storage.allow_delete_query` transaction, then the two fixture conversations, then the scratch table last),
+  with the honest notes that the sweep has already taken two rows and that an avatar reservation can only be
+  found through the scratch table because its leaf is a generated uuid carrying no marker. §6c.10 lists seven
+  things the probe cannot establish: no byte is uploaded, no promotion, no client calls any of it, nothing is
+  scheduled, concurrency is untested, the identities are simulated, and SR-21/ADR 0070/INC-002 are untouched.
+  Two runbook-wide fixes came with it: a dated note in §0 that this is the **eighth** unapplied file and must
+  **not** be pushed with §2's seven (its own approval, its own pre-apply check, applied immediately before §6c),
+  and §8's F6 row, which still carried the pre-correction expectation `0 references, 1 object, uploaded` that
+  §6b.4 had already corrected to `0 / 0 / NULL`. The runbook's own static check is green: **75** SQL blocks (was
+  51) parse with **0** libpg_query errors, and its **3** bash blocks still contain no commented lines.
+- **Pre-apply check recorded in the file.** The new CHECK validates every existing row, so the header carries a
+  read-only query that must return 0 rows before applying (`reserved` rows lacking an expiry); that was true on
+  2026-11-10 after the AUDIT-084 cleanup, which left **0 `reserved` rows** among the 23 registry objects. The header
+  also records that `create trigger` and `add constraint` have no `IF NOT EXISTS`, so a push that fails part-way must
+  not simply be re-run.
+- **Stage A scripts updated, with the limit stated.** `tools/apply-dev-stage-a.sh` and `tools/setup-dev-environment.sh`
+  now hold the new file (`EXPECTED_TOTAL=85`, `RESERVATION=…121100…` in `UNAPPLIED`, `20270118121100` in
+  `UNAPPLIED_VERSIONS`) and record the order dependence as **seven-way**: 121100 needs 120500's table and state
+  vocabulary, replaces 120700's primitive, reads 120700's gate table, and adds a trigger to 120600's references
+  table. Both are retired and still stop with **exit 2**, so — as in previous turns — **no stub-CLI re-proof is
+  claimed**: they exit before any of those constants is used.
+- **Static gates at this commit.** libpg_query **both passes** clean on the new file (29 statements; all 85 files,
+  1332 statements, with the same **6** pre-existing plpgsql-parser false positives elsewhere and none in this file);
+  storage-erasure ratchet **OK (174 functions, 3 baselined)**; tool unit tests **78 OK**; `verify-migration-schemas.py`
+  OK (13 ALTER-only, 29 columns, 5 SKIPPED, 2 BLOCKED); `verify-product-claims.py` OK; build-stability self-test
+  **44 PASS**; `bash -n` clean on all three shell tools; task census unchanged at **798 / 109 closed / 689 open
+  (687 applicable)**. `verify-room-schemas.py` still fails on the missing `…MetoDatabase/15.json` export — the
+  owner-blocked P00-107/108 item, not touched here.
+- **Next step:** apply/deploy `20270118121100` under its own explicit owner approval (ledger 84 → 85), then run
+  §6c and send back G1–G51. Until then P06-007's acceptance is unproven and roadmap :859 stays open.
+- **Publication:** commit and push recorded in Git history.

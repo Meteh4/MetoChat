@@ -126,14 +126,40 @@ def strip_comments(sql: str) -> str:
     """Remove -- and nested /* */ comments, preserving newlines and dollar-quoted bodies.
 
     A `--` inside a dollar-quoted body is still a plpgsql comment, so it is stripped too.
-    String literals are preserved: a literal containing the pattern would be a real finding
-    only if executed, and none exists today.
+    String literals are preserved **and skipped as comment candidates**: a literal containing
+    `--` or `/*` is data, so it neither hides nor fakes a finding. A literal that really does
+    contain an executable `delete from storage.objects` would be missed by this gate, and none
+    exists; the scan is a ratchet over real statements, not a SQL interpreter.
     """
     out: list[str] = []
     i = 0
     n = len(sql)
     while i < n:
-        if sql.startswith("--", i):
+        if sql.startswith("'", i):
+            # A single-quoted literal is copied verbatim: a comment marker INSIDE a string is data, not
+            # a comment. Without this, a legitimate literal such as '%/*' (matching a wildcard MIME
+            # pattern like 'image/*') opens a block comment that never closes and silently swallows the
+            # rest of the file, so every function after it goes unscanned. Found 2026-11-10 by
+            # 20270118121100_upload_reservation.sql, whose wildcard-aware content-type check needs
+            # exactly that literal. '' is the escaped quote inside a literal. A backslash is copied as
+            # data, which is correct while standard_conforming_strings is on -- as it is by default and in
+            # every migration here (20261018120000:80 builds '\' , '\\', '\%' literals and depends on
+            # that). E-strings, which would give a backslash meaning, are not modelled and none exists in
+            # this repository (checked 2026-11-10).
+            out.append("'")
+            i += 1
+            while i < n:
+                if sql[i] == "'":
+                    if i + 1 < n and sql[i + 1] == "'":
+                        out.append("''")
+                        i += 2
+                        continue
+                    out.append("'")
+                    i += 1
+                    break
+                out.append(sql[i])
+                i += 1
+        elif sql.startswith("--", i):
             end = sql.find("\n", i)
             i = n if end < 0 else end
         elif sql.startswith("/*", i):

@@ -32,6 +32,31 @@ class CommentStrippingTest(unittest.TestCase):
         sql = "-- heading\ndelete from storage.objects o where o.id = 1;"
         self.assertEqual(len(gate.STORAGE_DELETE.findall(gate.strip_comments(sql))), 1)
 
+    def test_comment_marker_inside_a_string_literal_is_data_not_a_comment(self):
+        # 20270118121100 needs the literal '%/*' to match a wildcard MIME pattern ('image/*'). Before
+        # this was handled, that literal opened a block comment that never closed and swallowed the rest
+        # of the file, so every function after it went unscanned and the gate reported a body it could
+        # not find instead of the truth.
+        sql = (
+            "create function public.f() returns boolean language plpgsql as $$\n"
+            "begin\n"
+            "    return exists (select 1 from unnest(array['image/*']) as pattern\n"
+            "                    where 'image/png' like replace(pattern, '*', '%'));\n"
+            "end;\n"
+            "$$;\n"
+        )
+        stripped = gate.strip_comments(sql)
+        self.assertIn("replace(pattern, '*', '%')", stripped)
+        self.assertIn("end;", stripped)
+        self.assertEqual(gate.function_bodies(sql)[0][0], "public.f")
+        self.assertTrue(gate.function_bodies(sql)[0][1].strip())
+
+    def test_doubled_quote_inside_a_literal_does_not_end_it(self):
+        sql = "select 'it''s -- still the literal' as x;\nselect 1;\n"
+        stripped = gate.strip_comments(sql)
+        self.assertIn("select 1;", stripped)
+        self.assertIn("-- still the literal", stripped)
+
     def test_newlines_preserved_for_readable_diagnostics(self):
         sql = "a\n-- comment\nb"
         self.assertEqual(gate.strip_comments(sql).count("\n"), 2)

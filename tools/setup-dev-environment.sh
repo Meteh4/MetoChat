@@ -50,21 +50,25 @@ CAPTURE="supabase/migrations/20270118120700_attachment_reference_capture.sql"
 BACKFILL="supabase/migrations/20270118120800_attachment_registry_backfill.sql"
 GROUP_PHOTO="supabase/migrations/20270118120900_group_photo_registration.sql"
 REMAINING="supabase/migrations/20270118121000_remaining_media_class_registration.sql"
+RESERVATION="supabase/migrations/20270118121100_upload_reservation.sql"
 BRANCH="arena/39eca1a8-metochat"
 
 # Migrations present in this tree but NOT applied to production. Stage A reproduces
 # production exactly, so each one is held out of the tree for the dry run and restored
 # afterwards. Adding a new unapplied migration to the repository REQUIRES adding it here
 # and to EXPECTED_TOTAL, or Stage A silently changes what it would apply.
-# The six P06 files are also ORDER-DEPENDENT: 120600 references a table created by
+# The seven P06 files are also ORDER-DEPENDENT: 120600 references a table created by
 # 120500, 120700/120800 reference both, and 120900 depends on all four (it inserts into
 # both tables, calls two of 120700's primitives, reads its gate table and writes the
 # physical_state column 120800 adds), and 121000 depends on the same four (both tables,
-# 120700's primitives and gate table, 120800's physical_state column), so a partial
-# application fails on unresolved relations, functions or columns.
-UNAPPLIED="$JOURNAL $REGISTRY $REFERENCES $CAPTURE $BACKFILL $GROUP_PHOTO $REMAINING"
-UNAPPLIED_VERSIONS="20270118120400 20270118120500 20270118120600 20270118120700 20270118120800 20270118120900 20270118121000"
-EXPECTED_TOTAL=84      # production's 77 + journal + P06-002/003/009/004/005/006
+# 120700's primitives and gate table, 120800's physical_state column), and 121100
+# (P06-007) depends on 120500's table and state vocabulary, replaces 120700's
+# register_attachment_object, reads 120700's gate table and adds a trigger to 120600's
+# references table, so a partial application fails on unresolved relations, functions
+# or columns.
+UNAPPLIED="$JOURNAL $REGISTRY $REFERENCES $CAPTURE $BACKFILL $GROUP_PHOTO $REMAINING $RESERVATION"
+UNAPPLIED_VERSIONS="20270118120400 20270118120500 20270118120600 20270118120700 20270118120800 20270118120900 20270118121000 20270118121100"
+EXPECTED_TOTAL=85      # production's 77 + journal + P06-002/003/009/004/005/006/007
 EXPECTED_PENDING=77    # exactly production's applied set, ending at the guard
 HOLD_DIR=""
 HELD=""                # space-separated temp paths currently held
