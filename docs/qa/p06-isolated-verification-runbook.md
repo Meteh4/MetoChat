@@ -646,6 +646,99 @@ live data: the knob is closed, the predicate returns **0** rows anyway (all 23 r
 nothing is queued for a worker because no worker exists yet.
 
 
+## 2f. Apply the P06-033 run-log counters (owner-run, its own approval)
+
+> **Owner-only, one file, ALTER-only.** It adds seven columns to `retention_run_log`, comments all
+> fifteen of them, and replaces `retention_run()` so the marking counters are persisted instead of
+> returned into jsonb that pg_cron discards.
+
+**This section is the owner's, not the agent's.** It applies exactly one file,
+`supabase/migrations/20270118121600_retention_run_log_lifecycle_counts.sql`, under its own approval.
+§2–§2e are history: their files are applied and the live ledger was **89** before this push.
+
+| Change | Blast radius | Why it is safe |
+| --- | --- | --- |
+| 7 × `add column if not exists … not null default <constant>` | `retention_run_log` (18 rows) | PostgreSQL 11+ records a constant default in the catalog **without rewriting the table**; the 18 historical rows keep their values and read as 0/false, which is true — no run before this one marked anything |
+| 15 column comments + table comment | catalog only | documentation; the point of the box is that no reader has to guess which number means what |
+| `create or replace function retention_run()` | **replaces the daily cron body** | the diff against 20270118121500 is 4 variables, the counter extraction, 7 columns in the existing UPDATE and 3 jsonb keys; the tombstone TTL cleanup, the absent Storage sweep, MC031 and owner-only EXECUTE are untouched |
+
+Unlike §2e, re-pushing this file is harmless: every `add column` is `if not exists`, and it writes **no
+config row**, so it cannot reset the marking knob. The knob stays exactly as P06-023 shipped it —
+`'false'` — and this file does not open it.
+
+There is a **client half to this box** in the same commit (DTO, mapper, domain model, the repository's
+explicit column list, and the two `commonTest` suites). **This sandbox has no JDK**, so the Kotlin is
+not compiled or unit-tested here; the owner's build is the evidence for that half, and the box must not
+be closed on the SQL alone.
+
+### 2f.1 Pre-apply check (read-only, agent or owner)
+
+Expected before the push: ledger **89** head `20270118121500`, `retention_run_log` **8** columns,
+**18** rows, and the live `retention_run()` **not** yet persisting the counters.
+
+```sql
+reset role;
+select (select count(*) from supabase_migrations.schema_migrations)             as ledger,
+       (select version from supabase_migrations.schema_migrations
+          order by version desc limit 1)                                        as head,
+       (select count(*) from information_schema.columns
+          where table_schema = 'public' and table_name = 'retention_run_log')    as log_columns,
+       (select count(*) from public.retention_run_log)                          as runlog,
+       (select count(*) from information_schema.columns
+          where table_schema = 'public' and table_name = 'retention_run_log'
+            and column_name = 'attachments_physically_deleted')                  as erasure_column,
+       (select prosrc like '%attachments_physically_deleted%'
+          from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname = 'public' and p.proname = 'retention_run')             as run_persists_counters;
+```
+
+If `erasure_column` is **1**, this file was already applied; do not push, report it instead.
+
+### 2f.2 The push
+
+```bash
+pwd
+git remote
+git log --oneline -1
+ls supabase/migrations/*.sql | wc -l
+supabase link --project-ref wflcfgmqwymgqnuuxwqc
+cat supabase/.temp/project-ref
+supabase db push --linked --dry-run
+```
+
+**Stop here and send the dry-run output.** Only after it matches, run the push:
+
+```bash
+supabase db push --linked
+git status --porcelain supabase/migrations/
+```
+
+| Step | Expected | If it differs |
+| --- | --- | --- |
+| `git log --oneline -1` | the AUDIT-101 commit, subject starting `feat(p06): P06-033 artifact` | **a stale checkout.** `git fetch <remote> arena/39eca1a8-metochat`, then `git merge --ff-only <remote>/arena/39eca1a8-metochat`; re-check |
+| `ls supabase/migrations/*.sql \| wc -l` | **90** | a file is missing or extra; do not push |
+| `cat supabase/.temp/project-ref` | **`wflcfgmqwymgqnuuxwqc`** | re-link; never push to an unknown ref |
+| `supabase db push --linked --dry-run` | the `DRY RUN` banner, then **exactly one** file: `20270118121600_retention_run_log_lifecycle_counts.sql` | more than one file means the checkout is ahead of the live ledger; stop and report |
+| `supabase db push --linked` | applies that one file, ledger **89 → 90** | send the output verbatim; do not retry blindly |
+| `git status --porcelain supabase/migrations/` | **prints nothing** | a file was moved or edited; restore it before any re-push |
+
+Then the client half, on the owner's build machine (no JDK exists in the agent sandbox):
+
+```bash
+./gradlew :core:network:allTests :core:data:allTests --console=plain
+```
+
+### 2f.3 What to report back, and what happens next
+
+Send the dry-run listing, the push output, `select count(*) from supabase_migrations.schema_migrations;`
+(expected **90**), and the Gradle result. The agent then re-reads the live database **read-only** against a
+fresh BASE-L (§6h.0/§6h.1) and pre-registers probe L (§6h) with every expected value before running it.
+Probe L's L2 and L3 steps invoke `retention_run()`, which appends audit rows, so each needs its own
+explicit approval; L3 is self-rolling-back and leaves nothing behind. Deploying this file changes no
+observable behaviour: the knob is closed, the predicate returns **0** rows on live data, and the three
+worker counters are hard zeros that no code path can make non-zero.
+
+
 ## 3. Probe A — deferred constraint trigger, definer rollback, revoked EXECUTE
 
 The cheapest and most decisive test, and it needs **no** message data. It builds a throwaway table that
@@ -4135,6 +4228,275 @@ worker, **no byte erased**, no persisted marking record (P06-033), and productio
 live knob is `'false'` and stays `'false'`.
 
 
+## 6h. Probe L — the run log distinguishes marking from erasure, and never conflates them (P06-033)
+
+Probe L verifies `retention_run_log`'s seven new columns and the `retention_run()` that writes them
+(20270118121600, deployed at ledger 90). The question it answers is narrow and deliberate: **when a run
+marks something, does the log say "marked" — or does it say "deleted"?** A SQL row count presented as
+physical erasure is the defect this box exists to end.
+
+Like probes J and K it needs **no gate** and creates **no `storage.objects` row**. Unlike them it invokes
+`retention_run()`, which appends a row to an audit log, so L2 and L3 are writes and each needs approval.
+L3 is **self-rolling-back**: everything happens inside one `do` block that ends in an intentional `raise`,
+so the fixture, the knob flip, the marking and the audit row are all discarded and the observations come
+back as the error text. **An error return from L3 is the expected result, not a failure.** Two lessons
+from probe K are baked in below: a `reserved` fixture carries its expiry inline (the CHECK is evaluated
+per row at insert time), and a `raise` payload must be compact because the client's error envelope
+truncates at roughly 250 characters.
+
+### 6h.0 Preconditions (read-only) — L0
+
+```sql
+reset role;
+select (select count(*) from supabase_migrations.schema_migrations)             as ledger,
+       (select version from supabase_migrations.schema_migrations
+          order by version desc limit 1)                                        as head,
+       (select count(*) from information_schema.columns
+          where table_schema = 'public' and table_name = 'retention_run_log')    as log_columns,
+       (select count(*) from pg_description d
+          join pg_class c on c.oid = d.objoid
+          join pg_namespace n on n.oid = c.relnamespace
+         where n.nspname = 'public' and c.relname = 'retention_run_log'
+           and d.objsubid > 0)                                                  as commented_columns,
+       (select count(*) from public.retention_run_log)                          as runlog,
+       (select count(*) from public.retention_run_log
+          where attachments_marking_enabled
+             or attachments_marked_eligible <> 0
+             or attachments_marking_examined <> 0
+             or attachments_marking_skipped <> 0
+             or attachments_queued_for_worker <> 0
+             or attachments_physically_deleted <> 0
+             or attachments_deletion_failed <> 0)                               as history_nonzero,
+       (select string_agg(key || '=' || value, ', ' order by key)
+          from public.retention_config)                                         as retention_cfg,
+       (select count(*) from public.attachment_objects)                         as registry,
+       (select count(*) from public.attachment_objects
+          where lifecycle_state = 'deletion_eligible')                          as eligible,
+       (select count(*) from public.attachment_deletion_candidates())           as predicate,
+       (select count(*) from storage.objects)                                   as catalog,
+       (select count(*) from public.storage_deletion_journal)                   as journal,
+       (select count(*) from public.messages)                                   as messages,
+       (select count(*) from public.message_tombstones)                         as tombstones,
+       (select count(*) from public.attachment_objects
+          where object_path like 'p06-probe-l/%')                               as probe_paths;
+```
+
+Expected **BASE-L**: ledger **90** head `20270118121600`; `log_columns` **15**; `commented_columns`
+**15**; `runlog` **18**; **`history_nonzero` 0** (every pre-existing audit row reads 0/false for the new
+counters — correctly, because no earlier run marked anything); `retention_cfg` = the four keys with
+`retention_attachment_marking_enabled=false`; registry **23**; eligible **0**; predicate **0**; catalog
+**37**; journal **24**; messages **370**; tombstones **0**; probe_paths **0**.
+
+If `log_columns` is 8, §2f was not applied — stop and report.
+
+### 6h.1 The definition, read-only (no fixture, no write) — L1
+
+```sql
+reset role;
+select (p.prosrc like '%attachments_marking_enabled = v_marking_enabled%')      as persists_enabled,
+       (p.prosrc like '%attachments_marked_eligible = v_marked%')               as persists_marked,
+       (p.prosrc like '%attachments_marking_examined = v_examined%')            as persists_examined,
+       (p.prosrc like '%attachments_marking_skipped = v_skipped%')              as persists_skipped,
+       (p.prosrc like '%attachments_queued_for_worker = 0%')                    as queued_hard_zero,
+       (p.prosrc like '%attachments_physically_deleted = 0%')                   as erased_hard_zero,
+       (p.prosrc like '%attachments_deletion_failed = 0%')                      as failed_hard_zero,
+       (p.prosrc like '%storage_orphans_deleted = v_storage_orphans_deleted%')  as legacy_still_own_var,
+       (p.prosrc like '%attachments_physically_deleted = v_storage_orphans_deleted%') as conflated,
+       (p.prosrc ~* '(from|join|into|update)[[:space:]]+storage\.objects')       as touches_catalog,
+       (length(p.prosrc) - length(replace(p.prosrc, 'get diagnostics', '')))
+           / length('get diagnostics')                                          as row_count_captures,
+       (p.prosrc like '%MC031%')                                                as keeps_error_code,
+       (p.prosrc like '%public.mark_attachment_deletion_candidates()%')          as still_calls_marking,
+       p.proacl::text                                                           as acl
+from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+where n.nspname = 'public' and p.proname = 'retention_run';
+```
+
+Expected: the four `persists_*` all `true`; the three `*_hard_zero` all `true`;
+`legacy_still_own_var` `true`; **`conflated` `false`** — the legacy row count is never written into the
+erasure column, which is the acceptance at the source level; **`touches_catalog` `false`**;
+`row_count_captures` **1** (only the tombstone count comes from `get diagnostics`; the marking counters
+come from the marking function's jsonb, never from a row count); `keeps_error_code` `true`;
+`still_calls_marking` `true`; `acl` `{postgres=X/postgres,service_role=X/postgres}`.
+
+Then the comments, which are the human-readable half of the box:
+
+```sql
+reset role;
+select a.attname                                                                as column_name,
+       col_description(a.attrelid, a.attnum) is not null                        as has_comment,
+       (col_description(a.attrelid, a.attnum) like '%SQL ROW COUNT%'
+        or col_description(a.attrelid, a.attnum) like '%LEGACY%')               as says_row_count_or_legacy,
+       (col_description(a.attrelid, a.attnum) like '%STORAGE API%')              as says_storage_api
+from pg_attribute a
+join pg_class c on c.oid = a.attrelid
+join pg_namespace n on n.oid = c.relnamespace
+where n.nspname = 'public' and c.relname = 'retention_run_log' and a.attnum > 0
+  and not a.attisdropped
+order by a.attnum;
+```
+
+Expected: `has_comment` `true` for all **15** rows; `says_row_count_or_legacy` `true` for
+`storage_orphans_deleted`, `tombstones_deleted` and `hidden_deleted` (the three SQL row counts, each
+labelled as such); `says_storage_api` `true` for `attachments_physically_deleted` and for nothing else.
+
+### 6h.2 A real run with the knob CLOSED — L2 (WRITE, its own approval)
+
+This appends exactly one audit row. Mandatory pre-check immediately before, because `retention_run()`
+hard-deletes messages whose tombstone passed the TTL:
+
+```sql
+reset role;
+select (select count(*) from public.message_tombstones)                         as tombstones,
+       (select count(*) from public.message_tombstones
+          where deleted_at <= now() - ((select value::text
+                from public.retention_config
+                 where key = 'retention_tombstone_ttl_days')::integer
+                 || ' days')::interval)                                         as expired_tombstones,
+       (select count(*) from public.messages)                                   as messages,
+       (select value from public.retention_config
+          where key = 'retention_attachment_marking_enabled')                    as marking_knob;
+```
+
+**Only proceed if `tombstones` is 0, `expired_tombstones` is 0 and `marking_knob` is `false`.**
+
+```sql
+reset role;
+select public.retention_run() as run_result;
+```
+
+Then read the persisted row in a **separate statement** — probe K proved that a single `SELECT`'s READ
+COMMITTED snapshot predates the row the called function inserts, so post-call counts in the same
+statement silently read the pre-call value:
+
+```sql
+reset role;
+select (select count(*) from public.retention_run_log)                          as runlog_now,
+       (select status from public.retention_run_log
+          order by started_at desc, id desc limit 1)                            as last_status,
+       (select error_message from public.retention_run_log
+          order by started_at desc, id desc limit 1)                            as last_error,
+       (select attachments_marking_enabled from public.retention_run_log
+          order by started_at desc, id desc limit 1)                            as marking_enabled,
+       (select attachments_marked_eligible from public.retention_run_log
+          order by started_at desc, id desc limit 1)                            as marked_eligible,
+       (select attachments_marking_examined from public.retention_run_log
+          order by started_at desc, id desc limit 1)                            as examined,
+       (select attachments_marking_skipped from public.retention_run_log
+          order by started_at desc, id desc limit 1)                            as skipped,
+       (select attachments_queued_for_worker from public.retention_run_log
+          order by started_at desc, id desc limit 1)                            as queued,
+       (select attachments_physically_deleted from public.retention_run_log
+          order by started_at desc, id desc limit 1)                            as physically_deleted,
+       (select attachments_deletion_failed from public.retention_run_log
+          order by started_at desc, id desc limit 1)                            as deletion_failed,
+       (select storage_orphans_deleted from public.retention_run_log
+          order by started_at desc, id desc limit 1)                            as legacy_orphans,
+       (select tombstones_deleted from public.retention_run_log
+          order by started_at desc, id desc limit 1)                            as tombstones_deleted,
+       (select count(*) from public.attachment_objects
+          where lifecycle_state = 'deletion_eligible')                          as eligible,
+       (select count(*) from public.messages)                                   as messages,
+       (select count(*) from storage.objects)                                   as catalog,
+       (select count(*) from public.storage_deletion_journal)                   as journal;
+```
+
+Expected: `runlog_now` **19** (18+1); `last_status` `completed`; `last_error` **null**;
+`marking_enabled` **false**; `marked_eligible` **0**; `examined` **0**; `skipped` **0**; `queued` **0**;
+`physically_deleted` **0**; `deletion_failed` **0**; `legacy_orphans` **0**; `tombstones_deleted` **0**;
+eligible **0**; messages **370 unchanged**; catalog **37**; journal **24**. That row is an intentional
+audit record and must **never** be deleted (§7h.3).
+
+### 6h.3 A run that MARKS, and what the log says about it — L3 (WRITE, self-rolling-back, its own approval)
+
+This is the discriminating test. One unreferenced uploaded fixture, the knob opened inside the
+transaction, one real `retention_run()`, then an intentional `raise` that discards all of it and returns
+the observations. If the log conflates states, `physically_deleted` or `legacy_orphans` comes back
+non-zero here; if it distinguishes them, `marked_eligible` is **1** and every erasure counter is **0**.
+
+```sql
+do $$
+declare
+    v_result jsonb;
+    v_row    record;
+begin
+    insert into public.attachment_objects
+        (bucket_id, object_path, object_class, owner_uuid, content_type, size_bytes,
+         lifecycle_state, uploaded_at)
+    values ('chat-media', 'p06-probe-l/mark.bin', 'message_attachment', null, 'image/png', 1024,
+            'uploaded', now());
+
+    update public.retention_config
+       set value = 'true', updated_at = now()
+     where key = 'retention_attachment_marking_enabled';
+
+    v_result := public.retention_run();
+
+    select * into v_row
+    from public.retention_run_log
+    order by started_at desc, id desc
+    limit 1;
+
+    raise exception 'PROBE-L3-ROLLBACK enabled=% marked=% exam=% skip=% queued=% erased=% failed=% legacy=% tomb=% state=% cat=% jrnl=% msgs=%',
+        v_row.attachments_marking_enabled,
+        v_row.attachments_marked_eligible,
+        v_row.attachments_marking_examined,
+        v_row.attachments_marking_skipped,
+        v_row.attachments_queued_for_worker,
+        v_row.attachments_physically_deleted,
+        v_row.attachments_deletion_failed,
+        v_row.storage_orphans_deleted,
+        v_row.tombstones_deleted,
+        (select lifecycle_state from public.attachment_objects
+          where object_path = 'p06-probe-l/mark.bin'),
+        (select count(*) from storage.objects),
+        (select count(*) from public.storage_deletion_journal),
+        (select count(*) from public.messages);
+end;
+$$;
+```
+
+Expected in the error text: `enabled=true marked=1 exam=1 skip=0 queued=0 erased=0 failed=0 legacy=0
+tomb=0 state=deletion_eligible cat=37 jrnl=24 msgs=370`. Read that as the acceptance: **the run marked
+one object and the log recorded one mark — and recorded zero queued, zero physically deleted, zero
+failed and zero legacy orphans.** A mark was never reported as a deletion.
+
+Pre-check `message_tombstones = 0` immediately before L3 as well: the call runs the TTL delete inside
+the transaction. It would be rolled back, but a probe should not rely on its own rollback to avoid
+touching live messages.
+
+### 6h.4 Restoration — L4 (read-only)
+
+Re-run the §6h.0 query verbatim. Expected: **BASE-L, except `runlog` is 19** because L2's audit row is
+kept on purpose. Specifically probe_paths **0**, `retention_cfg` still showing the knob `false`, registry
+**23**, eligible **0**, predicate **0**, catalog **37**, journal **24**, messages **370**, tombstones
+**0**, `log_columns` **15**, `commented_columns` **15**, and **`history_nonzero` 0**.
+
+`history_nonzero` stays **0** even though L2 added a row: that query counts only rows with a non-zero
+counter or a true `marking_enabled`, and L2 ran with the knob closed, so its row is all zeros and false.
+It is the sharpest residue detector in this probe — if it reads **1** or more after L3, the rollback did
+not happen and a marked row or an enabled knob survived: go to §7h.2.
+
+### 6h.5 The gap probe L will NOT show, and you should still record
+
+* **No UI was exercised.** The acceptance names the UI, and no UI consumes these columns: `ProfileRetentionSheet`
+  renders three static tiles and no counts, `ObserveRetentionRunsUseCase` has no caller, and
+  `RunRetentionJobUseCase` is fail-closed on the client. What probe L proves is the server half — that the
+  log *can* distinguish the states and *does*. The client half (DTO, mapper, domain model, column list)
+  is verified by the owner's Gradle run and by `tools/retention-tests`, not by this probe.
+* **Nothing was erased.** `attachments_physically_deleted` is 0 because no worker exists, not because a
+  worker succeeded. A zero here is not evidence that erasure works, and INC-002/SR-21 stay unmet
+  (P06-024/P06-029).
+* **No failed-deletion path was exercised.** `attachments_deletion_failed` is a column, not a mechanism;
+  retry, backoff and dead-letter are P06-027, and partial bulk results are P06-025.
+* **Marking is still disabled in production.** L3 opens the knob inside a transaction that rolls back; the
+  live value is `'false'` before and after. Opening it for real is an owner action gated on P06-031, the
+  ADR 0070 grace/expiry decision and the enablement boxes (P06-030/P06-056/P06-058).
+* **The counters are aggregate only.** No path, object id, owner id or content is recorded, which is
+  required because every authenticated account can SELECT this table. A per-object audit trail belongs in
+  the registry and the journal.
+
+
 ## 7. Cleanup (single project — destructive, and it needs its own approval)
 
 > **Every statement in §7 and §7a is a DELETE.** The owner's 2026-11-10 decision to have the agent run the
@@ -4736,6 +5098,84 @@ Record the row's `started_at`, `status` (`completed`), `tombstones_deleted` (**0
 with zero tombstones it deleted no message.
 
 
+### 7h. Probe L cleanup — verification first, deletion only as a contingency
+
+L3 is **self-rolling-back** (§6h.3 ends in an intentional `raise`), so in the expected case there is
+nothing to clean. L2 appends one audit row that must be **kept**. Run §7h.1 always; §7h.2 only on residue.
+
+#### 7h.1 Verify (read-only)
+
+```sql
+reset role;
+select (select count(*) from public.attachment_objects
+          where object_path like 'p06-probe-l/%')                               as probe_paths,
+       (select value from public.retention_config
+          where key = 'retention_attachment_marking_enabled')                   as marking_knob,
+       (select count(*) from public.attachment_objects
+          where lifecycle_state = 'deletion_eligible')                          as eligible,
+       (select count(*) from public.attachment_objects)                         as registry,
+       (select count(*) from public.attachment_object_references)               as refs,
+       (select count(*) from public.retention_run_log)                          as runlog,
+       (select count(*) from public.retention_run_log
+          where attachments_marked_eligible <> 0
+             or attachments_physically_deleted <> 0
+             or attachments_queued_for_worker <> 0
+             or attachments_deletion_failed <> 0)                               as nonzero_counters,
+       (select count(*) from storage.objects)                                   as catalog,
+       (select count(*) from public.storage_deletion_journal)                   as journal,
+       (select count(*) from public.messages)                                   as messages;
+```
+
+Expected: probe_paths **0**, marking_knob **`false`**, eligible **0**, registry **23**, refs **23**,
+runlog **19** (L2's kept row), **nonzero_counters 0**, catalog **37**, journal **24**, messages **370**.
+
+#### 7h.2 Contingency — only on residue (destructive, its own approval)
+
+A residue means the client did not run the `do` block as one transaction. Clean as `postgres`, references
+first (`attachment_object_references.object_id` is `on delete restrict`), and close the knob again — the
+fail-safe direction. Results are stashed to a transaction-local GUC because only the last result set
+comes back.
+
+```sql
+do $$
+declare
+    v_refs integer;
+    v_rows integer;
+begin
+    delete from public.attachment_object_references
+     where object_id in (select id from public.attachment_objects
+                          where object_path like 'p06-probe-l/%');
+    get diagnostics v_refs = row_count;
+
+    delete from public.attachment_objects
+     where object_path like 'p06-probe-l/%';
+    get diagnostics v_rows = row_count;
+
+    update public.retention_config
+       set value = 'false', updated_at = now()
+     where key = 'retention_attachment_marking_enabled'
+       and value is distinct from 'false';
+
+    perform set_config('p06.l7h',
+        format('7h.2_references_deleted=%s ~~ 7h.2_registry_rows_deleted=%s', v_refs, v_rows),
+        true);
+end;
+$$;
+
+select current_setting('p06.l7h', true) as cleanup_result;
+```
+
+Then re-run §7h.1 and require BASE-L (with runlog at whatever §7h.3 explains).
+
+#### 7h.3 Audit rows written by L2 and L3 are records — do not delete them
+
+L2's row is a real retention invocation and stays. If L3's rollback failed and its row survived, that row
+is also now part of the audit history: **do not delete it**, because deleting audit rows to make a probe
+look clean falsifies the log this box exists to make trustworthy. Record its `started_at` and counters in
+§8 instead, note the rollback failure as a deviation, and clean only the fixture rows and the knob per
+§7h.2.
+
+
 ## 8. Send this back
 
 Copy the table below into the reply, with the observed column filled in and the JSON documents from C2,
@@ -4850,6 +5290,11 @@ G39, G40, G45, G46 and G49 pasted verbatim underneath it.
 | K2 | **The marking** (self-rolling-back; the error text IS the evidence) | `examined 1`, `marked 1`, `rows_deleted 0`, `storage_objects_written 0`, `storage_api_called false`, `queued_for_worker 0`, `eligible_now 1`; `mark_state deletion_eligible`; `ref_state uploaded`; `unknown_state uploaded`; `reserved_state reserved`; `probe_eligible 1`; `live_eligible 0`; catalog 37; journal 24; runlog 17; `confirmed_at_set 0` | `marked=1 exam=1 elignow=1 del=0 api=false q=0 sref=0 sstate=0 smiss=0 knob=true mark=deletion_eligible ref=uploaded unk=uploaded res=reserved pelig=1 lelig=0 cat=37 jrnl=24 rlog=17 conf=0` — only the unreferenced uploaded fixture was marked; the referenced, `unknown` and `reserved` fixtures were not; no live object moved; nothing deleted, queued or erased. **Two deviations recorded:** the first attempt aborted with `23514` because the `reserved` fixture needs its expiry inline (per-row CHECK) and rolled back with zero residue; the payload had to be compacted because the connector truncates error text at ~250 chars (§6g.6 items 1–2) | PASS |
 | K3 | Restoration | **BASE-K exactly** — probe_paths 0, knob `false`, registry 23, eligible 0, queued 0, references 23, predicate 0, catalog 37, journal 24, runlog 17 | **BASE-K exactly** — probe_paths 0, probe_refs 0, knob `false`, config 4, registry 23, uploaded 23, eligible 0, queued 0, refs 23, predicate 0, catalog 37, journal 24, runlog 17, messages 370, tombstones 0 | PASS |
 | K4 | The transactional wiring (optional, own approval; pre-check tombstones 0 and expired 0 first) | `status completed`, `tombstones_deleted 0`, `hidden_deleted 0`, `storage_orphans_deleted 0`, `storage_cleanup_contained true`, `attachment_marking.marked 0` / `reason knob_closed`; runlog **18**, last status `completed`, eligible 0, messages 370 unchanged, catalog 37, journal 24 | pre-check `tombstones 0` / `expired_tombstones 0` / knob `false` / orphan knob `false` / guard `false`; `retention_run()` returned `status completed`, `tombstones_deleted 0`, `hidden_deleted 0`, `storage_orphans_deleted 0`, `storage_cleanup_contained true`, `attachment_marking` = closed-knob document (`marked 0`, `reason knob_closed`); eligible 0, messages **370 unchanged**, catalog 37, journal 24, registry 23. **Deviation recorded:** `runlog_after` read **17** in the same statement because a READ COMMITTED snapshot predates the function's own insert; a separate statement read **18**, last status `completed`, started `2026-11-10 22:19:00.985114+00`, tombstones/hidden/orphans 0, error null, failed_runs 0 (§6g.6 item 4). That one audit row is kept (§7g.3) | PASS |
+| L0 | Preconditions (BASE-L) | ledger 90 head `20270118121600`, `log_columns` **15**, `commented_columns` **15**, runlog 18, **`history_nonzero` 0**, config 4 keys with the knob `false`, registry 23, eligible 0, predicate 0, catalog 37, journal 24, messages 370, tombstones 0, probe_paths 0 | | |
+| L1 | The definition, read-only | four `persists_*` true; three `*_hard_zero` true; `legacy_still_own_var` true; **`conflated` false**; **`touches_catalog` false**; `row_count_captures` **1**; `keeps_error_code` true; `still_calls_marking` true; ACL `{postgres,service_role}`; comments on all **15** columns, the three SQL row counts labelled as such, and `says_storage_api` true only for `attachments_physically_deleted` | | |
+| L2 | A real run, knob CLOSED (appends 1 audit row; pre-check tombstones 0 first) | runlog **19**, status `completed`, error null, `marking_enabled` false, `marked_eligible` 0, `examined` 0, `skipped` 0, `queued` 0, `physically_deleted` 0, `deletion_failed` 0, `legacy_orphans` 0, `tombstones_deleted` 0; eligible 0, messages 370, catalog 37, journal 24 — read in a **separate statement** (K4's snapshot lesson) | | |
+| L3 | **The acceptance** — a run that MARKS (self-rolling-back; the error text IS the evidence) | `enabled=true marked=1 exam=1 skip=0 queued=0 erased=0 failed=0 legacy=0 tomb=0 state=deletion_eligible cat=37 jrnl=24 msgs=370` — one mark recorded, and **zero** queued / physically deleted / failed / legacy orphans, so a mark was never reported as a deletion | | |
+| L4 | Restoration | BASE-L except runlog **19** (L2's row is kept): probe_paths 0, knob `false`, registry 23, eligible 0, predicate 0, catalog 37, journal 24, messages 370, `history_nonzero` 0 | | |
 | 7f | Cleanup counts | references 3, registry 6 deleted; restoration registry 23, references 23, reserved 0, unreferenced 0, catalog 37, journal **24 unchanged**, probe paths 0, gate `'true'`, ledger 88, predicate 0 = BASE-J | references 3 + registry 6 deleted; restoration registry 23, references 23, reserved 0, unreferenced 0, catalog 37, journal 24 unchanged, probe paths 0, gate 'true', ledger 88, predicate 0 = BASE-J | PASS |
 
 ## 9. What a full PASS does and does not establish

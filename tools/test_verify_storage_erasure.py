@@ -163,6 +163,19 @@ class RatchetTest(unittest.TestCase):
 
 
 class LiveRepositoryTest(unittest.TestCase):
+    # Every file that has ever held the live `retention_run()` definition, in order. Adding to this
+    # list is a deliberate review act: a new file redefining retention_run must be read against the
+    # containment it inherits, because the (deletes, bypasses) assertion below is what stops the
+    # removed direct-SQL Storage sweep from coming back.
+    REVIEWED_RETENTION_RUN_FILES = (
+        "20261108120000_retention_job.sql",
+        "20261110120000_restrict_retention_job.sql",
+        "20261129120000_preserve_message_hidden.sql",
+        "20270118120300_retention_storage_safety_guard.sql",
+        "20270118121500_retention_mark_deletion_candidates.sql",
+        "20270118121600_retention_run_log_lifecycle_counts.sql",
+    )
+
     def test_repository_matches_the_recorded_inc002_inventory(self):
         latest, errors = gate.scan(gate.MIGRATIONS)
         self.assertEqual(errors, [])
@@ -176,14 +189,43 @@ class LiveRepositoryTest(unittest.TestCase):
         # The security property is unconditional: whichever file holds the live definition, it performs
         # no storage.objects delete and no RLS bypass.
         self.assertEqual((deletes, bypasses), (0, 0))
-        # Provenance: the live body is P00-032's containment until P06-023 supersedes it, and P06-023
-        # must preserve that containment verbatim (it adds only the registry marking step). Any other
-        # file redefining retention_run is an unreviewed re-introduction of the sweep and fails here.
-        self.assertTrue(
-            "retention_storage_safety_guard" in filename
-            or "retention_mark_deletion_candidates" in filename,
-            filename,
+        # Provenance: only a file that has been read against the containment it inherits may hold the
+        # live definition. Anything else is an unreviewed re-introduction of the direct-SQL sweep.
+        self.assertIn(filename, self.REVIEWED_RETENTION_RUN_FILES)
+
+    def test_p06_033_worker_counters_are_hard_zero(self):
+        """No worker exists, so the queued/erased/failed counters must be literals, never row counts."""
+        path = gate.MIGRATIONS / "20270118121600_retention_run_log_lifecycle_counts.sql"
+        text = gate.strip_comments(path.read_text(encoding="utf-8"))
+        for col in (
+            "attachments_queued_for_worker",
+            "attachments_physically_deleted",
+            "attachments_deletion_failed",
+        ):
+            assigned = [line.strip().rstrip(",") for line in text.splitlines() if f"{col} =" in line]
+            self.assertTrue(assigned, f"{col} is never assigned")
+            for line in assigned:
+                # The P06-033 acceptance at the source level: a confirmed-erasure column is written
+                # from nothing but a literal 0 until P06-024 can write a real Storage API outcome.
+                self.assertEqual(line, f"{col} = 0", f"{col} must be a hard zero, got: {line}")
+            self.assertIn(f"'{col}', 0", text, f"{col} missing from the returned jsonb")
+
+    def test_p06_033_keeps_the_legacy_row_count_out_of_the_erasure_column(self):
+        """The legacy SQL row count and the confirmed-erasure counter stay separate all the way down."""
+        sql = gate.strip_comments(
+            (gate.MIGRATIONS / "20270118121600_retention_run_log_lifecycle_counts.sql").read_text(
+                encoding="utf-8"
+            )
         )
+        # storage_orphans_deleted is still written from its own variable, and that variable is never
+        # reused for the erasure counter.
+        self.assertIn("storage_orphans_deleted = v_storage_orphans_deleted", sql)
+        self.assertIn("v_storage_orphans_deleted integer := 0", sql)
+        self.assertNotIn("attachments_physically_deleted = v_storage_orphans_deleted", sql)
+        # Exactly one row count is captured in the whole file, and it feeds tombstones_deleted: the
+        # marking counters are read from the marking function's jsonb, never from `get diagnostics`.
+        self.assertEqual(sql.count("get diagnostics"), 1)
+        self.assertIn("get diagnostics v_tombstones_deleted = row_count", sql)
 
     def test_p06_023_marking_function_is_mark_only(self):
         """P06-023 marks registry lifecycle state; it must not erase, delete or bypass anything."""
