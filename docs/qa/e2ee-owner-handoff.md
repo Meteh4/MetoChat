@@ -3094,8 +3094,19 @@ predates a post-containment cron execution; it is not proof of the current live 
   only** — a superuser or the table owner can still delete rows, and no tamper-proofing claim is made.
   The registry also stores no `object_generation` value yet: its format must be verified against the
   deployed Storage API before any worker is enabled, per ADR 0070.
+- **Correction (found after the first push of this change, `71d32f6`):** the migration header, this audit
+  and the P06-002 roadmap entry all cited the three INC-002 erasure paths as
+  "P06-036/P06-038/**P06-040**". The third id was wrong. The retiring task for
+  `purge_expired_link_previews` is **P06-061**, as the ratchet baseline in
+  `tools/verify-storage-erasure.py` (`KNOWN_UNSAFE`) records and as the roadmap's own task line reads
+  ("Add link-preview temporary object/cache cleanup to the approved lifecycle if such objects exist").
+  P06-040 is a different task — "Route attachment removal/expiration through registry reference
+  transitions" — so the wrong id pointed a reader at unrelated work. Corrected in all three places, and
+  the migration now names the mapping explicitly next to the ids. Nothing else in the artifact changed and
+  no code behaviour depended on the comment. The commit was already pushed, so this is a forward
+  correction in a new commit, not a rewrite of history.
 - **Boundary:** this closes **P06-002 as an artifact** and nothing else. It does not fix the three
-  INC-002 erasure paths (P06-036/P06-038/P06-040), does not make account deletion an erasure, does not
+  INC-002 erasure paths (P06-036/P06-038/P06-061), does not make account deletion an erasure, does not
   change any product claim, and SR-21 stays unmet. It is additive, so applying it later cannot orphan
   data and reverting code cannot either; but **applying it is a separate owner action requiring its own
   explicit approval**, and per the P00-099 lesson the owner should exercise it in an isolated test

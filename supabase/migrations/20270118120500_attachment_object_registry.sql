@@ -24,7 +24,10 @@
 --   * It deletes, restores, moves and reconciles NOTHING. No physical object is touched.
 --   * It does not fix the INC-002 erasure paths. `delete_account`,
 --     `reconcile_user_data_export_jobs` and `purge_expired_link_previews` keep their direct-SQL
---     catalog deletions until P06-036/P06-038/P06-040 replace them. SR-21 stays unmet.
+--     catalog deletions until P06-036/P06-038/P06-061 replace them. SR-21 stays unmet.
+--     (Task ids per the ratchet baseline in tools/verify-storage-erasure.py: delete_account ->
+--     P06-036, reconcile_user_data_export_jobs -> P06-038, purge_expired_link_previews -> P06-061.
+--     This line first said P06-040 for the third; that was wrong and is corrected here.)
 --   * It contains no reference table (P06-003), no backfill (P06-004), no reservation flow
 --     (P06-007/P06-008), no transactional reference commit (P06-009), no deletion queue, lease,
 --     worker or Storage API call. Nothing here can erase a byte.
