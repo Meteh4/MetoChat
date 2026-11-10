@@ -4967,3 +4967,162 @@ predates a post-containment cron execution; it is not proof of the current live 
   INC-002's three erasure paths are still unfixed, and `verify-room-schemas.py` still fails on the missing
   `…MetoDatabase/15.json` export (P00-107/108).
 - **Publication:** commit and push recorded in Git history.
+## 2026-11-10 — AUDIT-089: P06-008 artifact written, NOT deployed — the reserved→uploaded transition, evidence-gated at the two places publication actually happens, plus the guard narrowing 120700:299-301 assigned to this task
+
+- **Status in one line.** `supabase/migrations/20270118121200_promote_reserved_uploads.sql` is written
+  and passes every static gate, but **applying it is a separate owner-approved `supabase db push`**, so
+  nothing is live, nothing is observed and roadmap P06-008 stays `- [ ]`. A migration file in this
+  repository is not evidence of live state — that rule is why this entry exists before the push rather
+  than after it.
+- **Reading the deployed code first found two holes, not the one the task names.** (1) A `reserved` row
+  **can never become `uploaded`** today: `register_attachment_object` says so in its own comment
+  ("This function cannot mark anything `uploaded`"), and every class capture inserts a *new* row as
+  `'uploaded'` but leaves an *existing* `reserved` row untouched through
+  `on conflict ... do nothing` — `20270118120900:280` records the deferral explicitly. So the moment a
+  client reserves a path, uploads to it and triggers a capture, the registry row stays `reserved`
+  forever: it pollutes `upload_reservation_status()` as a fake reservation, and once the guard is
+  narrowed — which this same task requires — it would refuse the very message whose bytes are already in
+  Storage. (2) **`uploaded` is written with no completion evidence at all**: every capture derives
+  mime/size/time from `storage.objects` and then writes `'uploaded'` with `coalesce(v_uploaded, now())`,
+  so a path with no catalog row behind it is still registered as a complete upload with NULL metadata.
+  That is the acceptance's forbidden case verbatim — "a partial upload is not published as a complete
+  attachment" — and it exists today, gate closed, waiting to be switched on.
+- **What "completion is confirmed" means, and what it deliberately does not.** Confirmed = a live
+  `storage.objects` row for that exact `(bucket_id, object_path)`, `archived_at is null`, not a delete
+  marker, with a numeric `metadata->>'size'` strictly greater than zero, and equal to a stated expected
+  size when the caller gives one. The metadata shape is not invented: it is the one every deployed
+  capture already reads (`20270118120900:229-238`). **No digest, no chunk count, no finalization tag** —
+  those are P06-011 and P06-012, and nothing here adds a column, a table or a vocabulary they own; the
+  optional expected-size parameter is the only forward-compatible hook and it is additive.
+- **The predicate was measured against live data before it was written.** On 2026-11-10, read-only, 37
+  catalog rows: 37/37 have `metadata`, 37/37 a numeric size, **37/37 size > 0**, 0 rows with size = 0,
+  37/37 a mimetype, 37/37 a `created_at`, `archived_at` NULL on all 37, `is_delete_marker` false on all
+  37, and **0** duplicate `(bucket_id, name)` groups — per bucket avatars 4/4, chat-media 13/13,
+  link-previews 4/4, sticker-library 16/16. So this rule would not have refused or downgraded a single
+  object that exists in this database. Two columns this deployment has but no deployed code reads
+  (`archived_at`, `is_delete_marker`) were included because both mean "not a live object"; both were
+  verified inert rather than assumed.
+- **Four definitions, each with a reason.** `upload_completion_confirmed(text,text,bigint)` — read-only
+  SQL, `STABLE`, the single home of the predicate so there is no second copy to drift, which is the same
+  reason P06-007 put the TTL in `upload_reservation_ttl()`. `promote_reserved_upload(uuid,bigint)` —
+  owner-bound by the **same three-way rule** as the deployed P06-007 reference guard
+  (`20270118121100:530-556`, so the two functions can never disagree about a row), one token for "not
+  yours" and "does not exist" because probe G's G42=G43 established that a release function must not be
+  an existence oracle, evidence-gated, idempotent (`already_uploaded`), race-safe through
+  `where lifecycle_state = 'reserved'`, and writing only `lifecycle_state`, `uploaded_at`, `size_bytes`,
+  `content_type` and `state_changed_at`. `attach_object_reference` **replaced** — same signature, same
+  idempotency, same fail-closed foreign key, one new step: a `reserved` object is promoted before its
+  reference is attached and refused with `upload_not_confirmed` when evidence is absent.
+  `enforce_message_attachment_registration` **replaced and narrowed** — object and thumbnail must both be
+  `uploaded` (new token `not_uploaded`, raised only *after* `deletable_state` so every previously
+  published token keeps its meaning) and both be backed by a committed catalog row (new token
+  `upload_not_confirmed`), with the gate read, subject-key format, reference checks and DEFERRABLE
+  INITIALLY DEFERRED semantics preserved verbatim.
+- **Why attach, and not the six captures.** `attach_object_reference` is the only function all six live
+  captures call (`20270118120900:267`, `20270118121000:359/:458/:560/:670/:780`), and **no backfill
+  calls it** — `20270118120800:245/:268`, `20270118120900:360` and `20270118121000:873-1054` insert
+  references directly. Attaching a reference is what makes an object reachable, so that is where
+  "published" happens, and putting the rule there covers all six classes with one function instead of
+  rewriting ~600 lines of deployed definer bodies to move one literal.
+- **⚠ A blanket evidence trigger was designed and then rejected — the reasoning matters more than the
+  decision.** The obvious implementation is a BEFORE INSERT/UPDATE trigger on `attachment_objects` that
+  downgrades any `uploaded` write lacking catalog evidence. Two concrete facts kill it:
+  `20270118120800:255-262` registers **backfilled thumbnails** as `uploaded` with NULL mime and NULL
+  size *by design* ("the poster frame's MIME type and size are not recorded anywhere"), and registry and
+  catalog genuinely diverge in this database — 19 of 37 catalog rows have no registry row while 5
+  registry rows have no catalog row. Worse, downgrading such a row to `reserved` would hand it to
+  `sweep_expired_upload_reservations`, which deletes expired `reserved` rows having neither a reference
+  nor a catalog row — i.e. it would **delete registry rows**, against `20270118120500:143-149`'s "Rows
+  are never deleted by design". So the evidence rule is applied only where publication happens, and only
+  to rows still `reserved`; a row already `uploaded` is never touched, which is also what keeps those 5
+  catalog-less registry rows publishable and undeleted. Probe H's H13 and H27 exist to prove both halves
+  of that choice stayed true.
+- **Every CHECK on `attachment_objects` was read before the UPDATE was written**, because a constraint
+  another migration owns is exactly how a new primitive breaks an existing one — P06-007 hit this when
+  its own new CHECK would have made every `register_attachment_object` insert fail. All eight live
+  constraints were checked against the promotion: `state_check` (no value added), `uploaded_at_check`
+  (`uploaded_at` is always written, `now()` as the last coalesce arm — this is what makes the transition
+  a two-column write), `reservation_expiry_check` (one-directional, so keeping the expiry is legal —
+  observed as G38a), `confirmed_at_check` (both sides stay false), `physical_state_check` (constrains
+  the value set only, not its relation to `lifecycle_state`, so leaving it `'unknown'` is legal and
+  honest — a catalog row is not a physical confirmation), `size_check` (evidence requires > 0), and
+  `class`/`max_size` (not written). `attachment_objects` also carries **0 non-internal triggers**
+  (measured live), so §2's UPDATE cannot re-enter §3.
+- **`reservation_expires_at` is kept on promotion, not cleared.** The CHECK permits it, the sweeper
+  iterates `reserved` rows only (`20270118121100:676/:706`) and every counter in
+  `upload_reservation_status()` filters on `reserved` (`:589-631`), so a promoted row leaves the
+  reservation report the instant it is promoted while the window it was granted stays as history.
+  `object_generation` is deliberately left NULL even though `storage.objects.version` is populated on all
+  37 live rows: `20270118120500:151-153` forbids enabling a worker on a guessed format, and copying a
+  column whose semantics are unverified into an "immutable Storage version identity" field would be
+  exactly that guess.
+- **No client surface was added.** `authenticated` keeps EXECUTE on exactly `reserve_upload_path` and
+  `release_upload_reservation`; both new functions are revoked from `public`/`anon`/`authenticated` and
+  granted to `service_role`, mirroring `20270118120700:412-420`. Promotion happens inside the
+  server-side capture that publishes, so no client needs to call it. Whether a client should be able to
+  promote eagerly — to stop the TTL clock before sending — is P06-011's design question, not a grant
+  added silently here. `create or replace function` preserves an existing ACL, so the deployed grants on
+  attach and on the guard are untouched; probe H's H6/H7 verify that rather than assume it.
+- **Nothing changes on apply, and §0 fails closed if that is not true.** The file is gated by the same
+  single key as P06-005/006/007/009, and the narrowing lives inside the already-gated guard, so it is
+  inert while the gate reads `'false'`. §3 is not gated, but it can only act on a `reserved` row, and
+  live there are **0** of them (registry 23 rows, all `uploaded`; `message_attachments` 0 rows). §0 is a
+  `do` block that refuses to apply at all if `attachment_reference_guard_enabled` is `'true'`, because
+  narrowing a live guard would start refusing message commits the instant the migration lands with no
+  observation in between. The file contains **no `create trigger` and no `add constraint`** — only four
+  `create or replace function`, one `do` and six `revoke`/`grant` — so unlike `20270118121100` every
+  statement is idempotent and a push that fails part-way can be re-run after reading the error.
+- **A consequence recorded for P06-009 rather than solved here.** Because promotion is owner-bound, an
+  admin publishing **somebody else's** still-reserved upload — setting a group photo another member
+  reserved and uploaded — is refused by P06-007's `owner_mismatch` trigger. That is the deployed
+  acceptance working, not a regression, but a "one member uploads, another publishes" flow needs either
+  the uploader to publish or a server-side promotion first. No such policy is invented in this file, and
+  §3 deliberately does **not** raise for a cross-account caller: it leaves the row `reserved` so the
+  existing trigger produces its own token, which keeps "not yours" and "not confirmed" from becoming a
+  new distinguishing oracle.
+- **Probe H is designed and waiting, not run.** `docs/qa/p06-isolated-verification-runbook.md` §6d now
+  carries H0a–H40 across eight subsections — preconditions, structure and grants (including the negative
+  check that `attachment_objects` still has 0 triggers and still 19 columns and 8 CHECKs), the predicate
+  exercised write-free against the 37 real rows, promotion and all six of its refusals, publishing
+  through attach, the narrowed guard with the gate open in one transaction, and the no-regression
+  census — plus §7d's cleanup and §8's report rows. It inherits probe G's two hard-won traps as standing
+  rules: a **distinct `reference_id`** for every cross-account reference test, because
+  `attach_object_reference` is `on conflict do nothing` and a colliding id would swallow the INSERT
+  before any trigger fires (a false PASS on the acceptance itself), and `clock_timestamp()` for a gate
+  window, because `now()` is the transaction timestamp and reports `0.000`. `promoted_concurrently` is
+  declared unobservable single-threaded and read from the file instead, the same class of gap as G32.
+  **Running it writes fixtures, so it needs its own approval**, and it can only start after the push.
+- **Static gates after writing.** pglast parses **86 files / 1347 statements**, the new file is 15
+  statements (1 `do`, 4 functions, 4 comments, 6 grants) and all five plpgsql bodies pass
+  `parse_plpgsql` — including §0's `raise exception` with adjacent-literal concatenation, which SQL
+  parsing alone would not have validated. Storage erasure ratchet **OK, 176 functions** (up from 174),
+  3 known-unsafe baselined, and **client/Edge catalog access still none** — the two new functions read
+  `storage.objects` and are not client-callable, which is why the ratchet did not move. unittest **78
+  OK**, migration-schemas OK, product-claims OK, build-stability self-test 44, `bash -n` clean, runbook
+  **79 SQL blocks / 0 parse errors** and 3 bash blocks with no commented lines. `verify-room-schemas.py`
+  is still the only RED gate and is still the owner's: `15.json` was searched for in **every reachable
+  revision** and never existed, so it was never committed rather than deleted, and it cannot be
+  fabricated — copying `16.json` would green a gate with invented evidence and Room's identity hashes
+  cannot be reproduced by hand.
+- **Also repaired this session, with no loss.** The sandbox checkout's HEAD had fallen back to
+  `d532c8d`, the branch point, so all committed work appeared as uncommitted modifications. Files were
+  intact on disk and the remote still held `048f7ea`; `git fetch origin <branch>` plus
+  `git reset --mixed FETCH_HEAD` re-attached the branch, verified by HEAD = remote = `048f7ea`,
+  worktree = HEAD, clean status and the migration present in the tree. No force-push, nothing lost. This
+  is the fifth time the sandbox repository has needed that repair, and it is the same failure shape as
+  the owner's own `git fetch` failing while `--ff-only` reports "Already up to date" — which is still
+  unresolved and still worth fixing with `gh auth login` or an SSH remote.
+- **What the owner has to decide, and nothing else is blocking.** (1) Approve the `supabase db push` of
+  `20270118121200` — the paste-safe procedure, the pre-apply check and every expected value are in runbook
+  **§2b**, which also records that the dry run must list **exactly one** file and that a checkout not
+  showing the AUDIT-089 commit is stale and must not push. Expected result: ledger 85 → **86**, four
+  functions created or replaced, no behaviour change while the gate stays closed. (2) Approve running Probe H afterwards, which writes
+  fixtures and then deletes exactly those in §7d. (3) The Room `15.json` question — regenerate at
+  version 15 or record it as never released. (4) Still pending from before: P00-028 closure, the staged
+  `iosApp/Configuration/Local.xcconfig.example` deletion, and the P00-099 observation #2/#3 experiments.
+- **Unchanged by all of this, and still the real risk.** No client calls `reserve_upload_path`, so the
+  whole reserve→upload→promote→publish chain has no producer; nothing schedules
+  `sweep_expired_upload_reservations`, so unreferenced reservations accumulate until an operator acts;
+  `retention_run()` still does not consult the registry, **SR-21 is unmet**, ADR 0070 is still
+  **Proposed**, INC-002's three erasure paths are still unfixed, and **no byte has ever been deleted**.
+- **Publication:** commit and push recorded in Git history.

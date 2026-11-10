@@ -60,6 +60,14 @@ least-impact rules in §5.1 and §6b.2 are requirements and not preferences.
 | 5 | The retention guard `20270118120300` is applied and the cron `0 3 * * *` still calls `retention_run()` | §1 |
 | 6 | The baseline JSONs (F0/E0/C2 and §1's data census) were captured **before** any write | §1, §5, §6a, §6b |
 
+> **Dated note, 2026-11-10 (AUDIT-089): there is now a NINTH unapplied file.** The live ledger is **85**
+> with head `20270118121100` and the tree holds **86** migration files. The new one is
+> `20270118121200_promote_reserved_uploads.sql` (P06-008, the `reserved` → `uploaded` transition and the
+> narrowing `20270118120700:299-301` assigned to it). It is **not** part of §2 — that section is history —
+> and is applied separately, under its own owner approval, by **§2b**, immediately before §6d. Rows 2 and 4
+> of the table above stay as they were written (ledger 77, tree 84): they describe the state the recorded
+> run started from, not the current one.
+
 > **Dated note, 2026-11-10 (AUDIT-086): the eighth file is now APPLIED.** The owner ran the pre-checks, the dry
 > run listed exactly one file, and `supabase db push --linked` applied `20270118121100_upload_reservation.sql`.
 > The live ledger is therefore **85** with head `20270118121100`, the tree holds **85** files, and **nothing is
@@ -292,6 +300,80 @@ The retention cron `0 3 * * *` keeps calling `retention_run()` throughout, and t
 still what stops its sweep — none of the seven files changes `retention_run()`. So the next 03:00 UTC run
 after this push is also **P00-088's observation window**: with the journal installed, `storage_orphans_deleted`
 should be **0** and the 13 unclaimed `chat-media` objects should still be there.
+
+## 2b. Apply the ninth file — P06-008 (owner-run)
+
+**This section is the owner's, not the agent's.** It applies exactly one file,
+`supabase/migrations/20270118121200_promote_reserved_uploads.sql`, under its own approval. §2 above is
+history: its seven files and the eighth (`20270118121100`) are already applied and the live ledger is
+**85**.
+
+Two properties make this push safer than the P06-007 one, and both are worth stating before the commands
+rather than after a failure. The file contains **no `create trigger` and no `add constraint`** — only four
+`create or replace function` statements, one `do` assertion and six `revoke`/`grant` statements — so every
+statement is idempotent and a push that fails part-way may be re-run after reading the error. And its §0
+**fails closed**: if `attachment_reference_guard_enabled` reads `'true'` the file refuses to apply at all,
+because narrowing a live guard would start refusing message commits the instant the migration lands.
+
+### 2b.1 Pre-apply check (read-only, agent or owner)
+
+All three name only objects that already exist. Expected on 2026-11-10: `'false'`, **0**, **0**.
+
+```sql
+reset role;
+select value from public.attachment_lifecycle_config
+ where key = 'attachment_reference_guard_enabled';
+select count(*) from public.attachment_objects where lifecycle_state = 'reserved';
+select count(*) from public.message_attachments;
+```
+
+A `'true'` gate means the guard is live: do not push, and report it instead. A non-zero `reserved` count
+does not block the push — nothing in the file touches an existing row — but it must be reported, because it
+means something created a reservation since probe G's cleanup restored the count to zero.
+
+### 2b.2 The push
+
+Run these one at a time, or paste the whole block — it contains no comments, so it is safe in zsh:
+
+```bash
+pwd
+git remote
+git log --oneline -1
+ls supabase/migrations/*.sql | wc -l
+supabase link --project-ref wflcfgmqwymgqnuuxwqc
+cat supabase/.temp/project-ref
+supabase db push --linked --dry-run
+```
+
+**Stop here and send the dry-run output.** Only after it matches, run the push:
+
+```bash
+supabase db push --linked
+git status --porcelain supabase/migrations/
+```
+
+| Step | Expected | If it differs |
+| --- | --- | --- |
+| `pwd` | the repository root — the directory that holds `supabase/`. No `cd` line is given on purpose: a placeholder path aborts the whole paste | `cd` there yourself, then re-paste |
+| `git remote` | the fetch remote's name. On the owner's Mac it is **`main`**, not `origin` | use the printed name in any fetch — `git fetch origin …` fails there |
+| `git log --oneline -1` | the AUDIT-089 commit, subject starting `feat(db): P06-008` | **a stale checkout.** `git fetch` has been failing on GitHub authentication since AUDIT-086; fix that first (`gh auth login`, or move the remote to SSH) and never push from a checkout that does not show this commit |
+| `ls supabase/migrations/*.sql \| wc -l` | **86** | a file is missing or extra; do not push |
+| `cat supabase/.temp/project-ref` | **`wflcfgmqwymgqnuuxwqc`** | re-link; never push to an unknown ref |
+| `supabase db push --linked --dry-run` | the `DRY RUN` banner, then **exactly one** file: `20270118121200_promote_reserved_uploads.sql` | **zero** means the ledger already holds a row the repository does not explain; **more than one** means a file nobody reviewed. Stop in both cases and send the output |
+| `supabase db push --linked` | applies that one file and records it, ledger **85 → 86** | send the output verbatim, including any error; the file is idempotent, so a re-run is safe **after** the error is read |
+| `git status --porcelain supabase/migrations/` | **prints nothing** | a file was moved or edited; restore it before anything else |
+
+### 2b.3 What to report back, and what happens next
+
+Send: the dry-run listing, the push output, and `select count(*) from supabase_migrations.schema_migrations;`
+(expected **86**). The agent then re-reads the live database **read-only** — the four definitions, their
+`prosecdef`/`proconfig`/`provolatile`, the two new ACLs, the deployed bodies of the narrowed guard and of
+`attach_object_reference`, the absence of any new trigger on `attachment_objects`, the unchanged 19 columns
+and 8 CHECKs, and the full census against BASE-H — before anything is written. That read-only pass is §6d.1.
+
+**Probe H itself (§6d.3 onward) writes fixtures and needs its own separate approval**, as does §7d's
+cleanup. Deploying this file changes no observable behaviour: the gate stays closed, there are no
+`reserved` rows for §3 to act on, and no client calls `reserve_upload_path` yet.
 
 ## 3. Probe A — deferred constraint trigger, definer rollback, revoked EXECUTE
 
@@ -2395,6 +2477,229 @@ is unmeasurable because the run read `updated_at` after the closing step had ove
    unmet, ADR 0070 is still **Proposed**, and INC-002's three erasure paths are still unfixed. This probe is not
    evidence about any of them.
 
+## 6d. Probe H — reserved to uploaded on confirmed completion, and the narrowed commit guard (P06-008)
+
+Probe H verifies `supabase/migrations/20270118121200_promote_reserved_uploads.sql`, whose acceptance is
+**a partial upload is not published as a complete attachment**. It cannot run before that file is
+deployed by an owner-approved `supabase db push`, because a migration file in the repository is never
+evidence of live state. Probe G's lessons are inherited wholesale and are not repeated here: one
+transaction per connector call, `reset role;` first, results carried out through transaction-local
+GUCs because only the last result set returns, `array_append` rather than `||` for text arrays, a
+**distinct `reference_id`** for every cross-account reference test because `attach_object_reference`
+is `on conflict do nothing` and a colliding id would swallow the INSERT before any trigger fires, and
+`clock_timestamp()` — never `now()` — for a gate window, because `now()` is the transaction timestamp
+and measuring inside one transaction reports `0.000`.
+
+Two facts make this probe smaller than Probe G and must be re-verified, not assumed:
+
+* **The file adds no trigger and no constraint.** It is 4 `create or replace function` statements, one
+  `do` assertion and 6 `revoke`/`grant` statements, so H13 below is a *negative* structural check: the
+  number of triggers on `public.attachment_objects` must still be **0**. A blanket evidence trigger was
+  designed and rejected (it would have downgraded backfilled thumbnails to `reserved` and handed them
+  to the sweeper, deleting registry rows against `20270118120500:143-149`), and H13 is what proves the
+  rejected design did not slip in.
+* **Nothing creates message-attachment registry rows yet.** There is no `message_attachment` capture —
+  `20270118121000`'s five captures are avatar, sticker, DSAR export and the two link-preview classes,
+  and `20270118120900` is the group photo — so the narrowed guard in §4 has no live producer. That is
+  why the guard half of this probe needs fixtures written by hand, exactly as probe D did, and why a
+  refusal observed here is not yet a refusal any client can hit. Building the capture is P06-009.
+
+### 6d.0 Preconditions
+
+| # | Check | Expected |
+| --- | --- | --- |
+| H0a | `select count(*) from supabase_migrations.schema_migrations;` | **86**, head `20270118121200` |
+| H0b | `select value from public.attachment_lifecycle_config where key = 'attachment_reference_guard_enabled';` | `'false'` — §0 of the file refuses to apply otherwise |
+| H0c | registry census | **23** rows, all `uploaded`, `reserved` **0** |
+| H0d | `select count(*) from storage.objects;` | **37** |
+| H0e | `select count(*) from public.storage_deletion_journal;` | **9** (the 9th is probe G's §7c.3 delete, append-only and expected) |
+| H0f | `select count(*) from public.message_attachments;` | **0** |
+| H0g | `select public.upload_reservation_status();` | all zeros, `registry_rows_total = 23` — this is **BASE-H** |
+
+### 6d.1 Structure and grants, read-only (no fixture, no write)
+
+| # | Check | Expected |
+| --- | --- | --- |
+| H1 | the four definitions exist and are hardened | `upload_completion_confirmed`, `promote_reserved_upload`, `attach_object_reference`, `enforce_message_attachment_registration` — all `prosecdef = true`, `proconfig = {search_path=""}` |
+| H2 | `upload_completion_confirmed` is `STABLE` and SQL-language | `provolatile = 's'`, `prolang` = sql |
+| H3 | the deployed guard body carries the narrowing | `pg_get_functiondef` contains `not_uploaded (message_attachment)` and `upload_not_confirmed (message_attachment)` **and** still contains `deletable_state` and `missing_reference` |
+| H4 | the deployed attach body carries the publish gate | contains `upload_not_confirmed (%)` and `promote_reserved_upload` |
+| H5 | token order is preserved | in the guard body, `deletable_state` appears **before** `not_uploaded` (so a deletion state still reports as itself) |
+| H6 | grants: no client surface added | `authenticated` has EXECUTE on exactly `reserve_upload_path` and `release_upload_reservation`; **not** on `upload_completion_confirmed`, **not** on `promote_reserved_upload`; `service_role` has EXECUTE on both new functions and still on `attach_object_reference` |
+| H7 | ACL survived `create or replace` | `attach_object_reference`'s grant set is unchanged from `20270118120700:412-420` |
+| H13 | **negative** structural check | `select count(*) from pg_trigger tr join pg_class c on c.oid = tr.tgrelid where c.relname = 'attachment_objects' and not tr.tgisinternal;` = **0** (already 0 before the file is applied — measured live 2026-11-10 — so this check proves the rejected blanket-evidence trigger did not slip in, and that §2's UPDATE cannot re-enter §3) |
+| H14 | no new column, no new state, no new CHECK | `attachment_objects` still has **19** columns ending in `reservation_expires_at`; `attachment_objects_state_check` still admits exactly the 7 published values and no `'expired'`; the constraint set is still the same **8** CHECKs (`class`, `confirmed_at`, `max_size`, `physical_state`, `reservation_expiry`, `size`, `state`, `uploaded_at`) |
+
+```sql
+reset role;
+select p.proname,
+       p.prosecdef,
+       p.proconfig::text,
+       p.provolatile,
+       l.lanname,
+       (select string_agg(r.rolname, ',' order by r.rolname)
+          from pg_proc f
+          join aclexplode(f.proacl) a on true
+          join pg_roles r on r.oid = a.grantee
+         where f.oid = p.oid and a.privilege_type = 'EXECUTE') as execute_grants
+from pg_proc p
+join pg_namespace n on n.oid = p.pronamespace
+join pg_language l on l.oid = p.prolang
+where n.nspname = 'public'
+  and p.proname in ('upload_completion_confirmed', 'promote_reserved_upload',
+                    'attach_object_reference', 'enforce_message_attachment_registration')
+order by p.proname;
+```
+
+### 6d.2 The predicate, write-free — H8 to H12
+
+`upload_completion_confirmed` is read-only, so it can be exercised against the 37 rows that already
+exist before any fixture is created. Every one of them carries a numeric size > 0, a mimetype and a
+`created_at`, none is archived or a delete marker, and there are no duplicate `(bucket_id, name)`
+groups — measured 2026-11-10 — so each expectation below is a statement about real data.
+
+| # | Call | Expected |
+| --- | --- | --- |
+| H8 | a real `chat-media` path, no expected size | `true` |
+| H9 | the same path with its own observed size as the expected size | `true` |
+| H10 | the same path with expected size = observed + 1 | `false` — a stated size the catalog contradicts is a partial upload |
+| H11 | a path that does not exist | `false`, and no row is created anywhere |
+| H12 | called as `anon` and as `authenticated` | `42501` both times, and `pg_exception_detail`/`hint` empty (privacy rule `20270118120700:355`) |
+
+```sql
+reset role;
+do $do$
+declare
+    v_path text;
+    v_size bigint;
+    v_lines text[] := array[]::text[];
+    v_state text;
+    v_msg text;
+begin
+    select o.name, (o.metadata ->> 'size')::bigint into v_path, v_size
+    from storage.objects o
+    where o.bucket_id = 'chat-media'
+      and coalesce(o.metadata ->> 'size', '') ~ '^[0-9]+$'
+      and (o.metadata ->> 'size')::bigint > 0
+    order by o.name
+    limit 1;
+
+    v_lines := array_append(v_lines, 'H8_real_path|' ||
+        public.upload_completion_confirmed('chat-media', v_path)::text);
+    v_lines := array_append(v_lines, 'H9_expected_matches|' ||
+        public.upload_completion_confirmed('chat-media', v_path, v_size)::text);
+    v_lines := array_append(v_lines, 'H10_expected_off_by_one|' ||
+        public.upload_completion_confirmed('chat-media', v_path, v_size + 1)::text);
+    v_lines := array_append(v_lines, 'H11_missing_path|' ||
+        public.upload_completion_confirmed('chat-media', 'p06-probe-h/does-not-exist.bin')::text);
+
+    begin
+        perform public.upload_completion_confirmed('chat-media', v_path);
+        v_msg := 'NO EXCEPTION';
+    exception when others then
+        get stacked diagnostics v_state = returned_sqlstate, v_msg = message_text;
+        v_msg := v_state || '|' || v_msg;
+    end;
+    v_lines := array_append(v_lines, 'H12_service_role_may_call|' || v_msg);
+
+    perform set_config('p06.h2', array_to_string(v_lines, ' ~~ '), true);
+end $do$;
+select current_setting('p06.h2', true) as results;
+```
+
+### 6d.3 Fixtures, created with the gate CLOSED
+
+Same shape as probe G's §6c.2, new ids, new marker `p06-probe-h`. Scratch table
+`public.p06_probe_h(k text primary key, v text)` holds every id and path, because avatar leaves carry
+no marker and cleanup must key off the scratch table rather than off a path pattern.
+
+| Fixture | Why |
+| --- | --- |
+| users A and B, already in `auth.users` | A owns the reservations; B is the other account |
+| conversation `p06-probe-h-conv` with A and B, and `p06-probe-h-out` with B only | a reservable chat-media path needs a conversation A is in, and H24 needs one A is not in |
+| one message in `p06-probe-h-conv` sent by A | the guard is `AFTER INSERT` on `message_attachments` and needs a real `message_id`/`position` subject key |
+| reservations `h_no_ev` (no catalog row), `h_ev` (catalog row added later), `h_bad_size`, `h_quarantined`, `h_b` (reserved by B) | one per refusal branch, so a failure names its own branch |
+
+### 6d.4 Promotion, and every way it must refuse — H15 to H23
+
+| # | Act | Expected |
+| --- | --- | --- |
+| H15 | reserve `h_no_ev` as A, then `promote_reserved_upload` with no catalog row | `P0001 promote_reserved_upload: upload_not_confirmed`; the row is **still** `reserved`, `uploaded_at` still NULL |
+| H16 | insert a `storage.objects` row for `h_ev`'s path (size 2048, mimetype `image/png`), then promote | `{"promoted": true, "lifecycle_state": "uploaded", "evidence_size_bytes": 2048, ...}`; `uploaded_at` is **the catalog's `created_at`**, not the promotion time; `size_bytes` 2048; `content_type` `image/png`; `physical_state` untouched at `'unknown'`; `object_generation` still NULL |
+| H17 | `reservation_expires_at` after promotion | **kept**, and `reservation_expires_at_kept` in the result is that same value — the CHECK is one-directional (probe G's G38a) and the sweeper ignores non-`reserved` rows |
+| H18 | promote `h_ev` again | `{"promoted": false, "reason": "already_uploaded"}` — idempotent, and `state_changed_at` does **not** move |
+| H19 | promote with expected size 4096 against the 2048 catalog row | `P0001 promote_reserved_upload: size_mismatch`; the row stays `reserved` |
+| H20 | promote as **B** on A's `h_ev2` reservation, and promote a random uuid | both `P0001 promote_reserved_upload: unknown_or_not_yours`, **byte-identical** — no existence oracle, the property G42=G43 established for release |
+| H21 | promote a row flipped to `quarantined` | `P0001 promote_reserved_upload: deletable_state` |
+| H22 | promote with `auth.uid()` NULL (empty claims) | succeeds — a server-side write is not an account action, the same three-way rule as `20270118121100:530-556` |
+| H23 | `upload_reservation_status()` after H16/H18 | the promoted row is **gone** from `active`/`expired` and from `reserved_rows_total`, while `registry_rows_total` is unchanged — promotion leaves the reservation report without leaving the registry |
+
+Unobservable by design, recorded rather than tested: `reason = 'promoted_concurrently'` needs two
+transactions racing on the same row, which a single-threaded probe cannot produce. The mechanism is
+read from the file instead — the UPDATE carries `and lifecycle_state = 'reserved'`, so the loser
+updates zero rows and reports what it finds. This is the same class of gap as probe G's G32.
+
+### 6d.5 Publishing: attach is the chokepoint — H24 to H28
+
+| # | Act | Expected |
+| --- | --- | --- |
+| H24 | `attach_object_reference` on a `reserved` row **with** catalog evidence, as A | the reference exists **and** the row is now `uploaded` — promotion happened inside the publish step |
+| H25 | the same on `h_no_ev` (no evidence) | `P0001 attach_object_reference: upload_not_confirmed (manual)`; **no** reference row was created |
+| H26 | the same as **B** on A's `reserved` row, with a **distinct `reference_id`** | `P0001 reservation guard: owner_mismatch (manual)` — P06-007's own token, **not** `upload_not_confirmed`, so the two refusals stay distinguishable only in the way the deployed guard already allows and no new oracle appears |
+| H27 | attach on an already-`uploaded` row that has **no** catalog row (one of the 5 such live rows, or a fixture) | **allowed** — §3 acts on `reserved` rows only, which is what keeps backfilled thumbnails publishable and undeleted |
+| H28 | attach the same `(object_id, class, reference_id)` twice | one row, no error — idempotency preserved from `20270118120700:201-221` |
+
+### 6d.6 The narrowed guard, gate OPEN — H29 to H36
+
+One transaction: open the gate, run the whole block, close it, and measure the window with
+`clock_timestamp()`. Every case needs a registry row and, where the guard is expected to pass, a
+reference row written by `attach_object_reference` with the exact `<message_id>/<position>` subject key.
+
+| # | Fixture state at commit | Expected |
+| --- | --- | --- |
+| H29 | attachment points at a `reserved` row | `P0001 attachment guard: not_uploaded (message_attachment)` — the narrowing `20270118120700:299-301` asked for |
+| H30 | attachment points at an `uploaded` row with **no** catalog row | `P0001 attachment guard: upload_not_confirmed (message_attachment)` — **this is the acceptance**: a partial upload is not published |
+| H31 | `uploaded` **with** a catalog row (size > 0) and a reference | the message and its attachment **commit** |
+| H32 | as H31 but the thumbnail is `reserved` | `not_uploaded (message_attachment_thumbnail)` |
+| H33 | as H31 but the thumbnail has no catalog row | `upload_not_confirmed (message_attachment_thumbnail)` |
+| H34 | attachment row whose object is `quarantined` | `deletable_state (message_attachment)` — the older token still fires first, so no previously published message changes meaning |
+| H35 | attachment with no registry row at all | `missing_registry (message_attachment)`, exactly as probe D observed |
+| H36 | registry + object fine, reference missing | `missing_reference (message_attachment)` |
+
+Because the guard is a DEFERRABLE INITIALLY DEFERRED constraint trigger, all of these surface **at
+commit**, not at the INSERT — probe D measured 57.5 s between the INSERT and the refusal. Attribute
+failures accordingly, and read the whole call's error rather than the statement's.
+
+### 6d.7 No regression, then close the gate — H37 to H40
+
+| # | Check | Expected |
+| --- | --- | --- |
+| H37 | the 23 pre-existing registry rows | still **23**, all still `uploaded`, `uploaded_at` and `state_changed_at` **unchanged** — nothing in this file touches a row it did not create |
+| H38 | the 37 pre-existing catalog rows | still **37** plus the probe's own fixtures, none modified |
+| H39 | gate closed again, window measured with `clock_timestamp()` | `'false'`, and a real number of seconds rather than `0.000` |
+| H40 | `upload_reservation_status()` after §7d | **BASE-H** exactly: all zeros, `registry_rows_total = 23` |
+
+### 6d.8 The gap this probe will NOT show, and you should still record
+
+* **No byte is uploaded.** A fixture `storage.objects` row is *evidence about* an object, not an
+  object. Nothing here proves a real client's ciphertext reaches Storage, and nothing proves the
+  catalog row appears only after the last byte — that ordering is Storage's behaviour, assumed by this
+  design and never tested by it.
+* **No client calls any of this.** `reserve_upload_path` still has no caller, so the whole
+  reserve-upload-promote-publish chain is exercised only by hand-written SQL.
+* **The guard has no live producer.** With no `message_attachment` capture (P06-009), H29-H36 prove the
+  guard's logic, not that a real message flow reaches it.
+* **No digest, no chunk count, no finalization tag, no retry.** A truncated upload whose catalog row
+  reports the *wrong* size is caught only if the caller states the expected size; a caller that states
+  nothing gets "a catalog row exists with a positive size", which is weaker than P06-011/P06-012 will
+  be. Do not report this probe as digest verification.
+* **Concurrency is unobserved** (`promoted_concurrently`), identities are simulated with
+  `request.jwt.claims` and `set role`, and `object_generation` is still unverified, so no worker may be
+  enabled on the strength of this probe.
+* **Nothing is scheduled.** An unpromoted, unreferenced reservation still only disappears when an
+  operator calls `sweep_expired_upload_reservations`; retention, SR-21, ADR 0070 (**Proposed**) and
+  INC-002 are untouched by P06-008.
+
 ## 7. Cleanup (single project — destructive, and it needs its own approval)
 
 > **Every statement in §7 and §7a is a DELETE.** The owner's 2026-11-10 decision to have the agent run the
@@ -2676,6 +2981,101 @@ no journal row, because nothing in `20270118121100` deletes a byte or marks anyt
 never restores a profile: probe G does not write `profiles.avatar_url`, so there is nothing to restore — the
 reservations it made are registry rows about paths, not changes to anybody's account.
 
+### 7d. Probe H cleanup
+
+> **Destructive, and it needs its own explicit approval.** Everything deleted here was created by
+> probe H minutes earlier; no real user row is modified. The order matters and is the same order §7c
+> used: references first, then registry rows, then catalog rows, then relational fixtures, and the
+> scratch table last, because every step keys off ids stored in it.
+>
+> **Expect the journal to grow.** Deleting a fixture `storage.objects` row fires the P00-099 trigger,
+> which is append-only by design: probe G's §7c.3 took the journal from 8 to **9** for exactly this
+> reason. So the post-cleanup expectation is `9 + (number of fixture catalog rows deleted)`, and those
+> rows must **not** be deleted afterwards — they are evidence, not residue.
+
+```sql
+reset role;
+do $do$
+declare
+    v_rows  integer;
+    v_lines text[] := array[]::text[];
+begin
+    delete from public.attachment_object_references
+     where object_id in (select id from public.attachment_objects
+                          where object_path like 'p06-probe-h/%'
+                             or object_path like '%/p06-probe-h-%'
+                             or id in (select v::uuid from public.p06_probe_h
+                                        where k like '%_id' and v ~ '^[0-9a-f]{8}-'));
+    get diagnostics v_rows = row_count;
+    v_lines := array_append(v_lines, '7d.1_references_deleted=' || v_rows);
+
+    delete from public.attachment_objects
+     where object_path like 'p06-probe-h/%'
+        or object_path like '%/p06-probe-h-%'
+        or id in (select v::uuid from public.p06_probe_h
+                   where k like '%_id' and v ~ '^[0-9a-f]{8}-');
+    get diagnostics v_rows = row_count;
+    v_lines := array_append(v_lines, '7d.2_registry_rows_deleted=' || v_rows);
+
+    delete from public.message_attachments
+     where message_id in (select v::uuid from public.p06_probe_h
+                           where k like 'msg%' and v ~ '^[0-9a-f]{8}-');
+    get diagnostics v_rows = row_count;
+    v_lines := array_append(v_lines, '7d.3_message_attachments_deleted=' || v_rows);
+
+    delete from public.messages
+     where id in (select v::uuid from public.p06_probe_h
+                   where k like 'msg%' and v ~ '^[0-9a-f]{8}-');
+    get diagnostics v_rows = row_count;
+    v_lines := array_append(v_lines, '7d.4_messages_deleted=' || v_rows);
+
+    perform set_config('storage.allow_delete_query', 'true', true);
+    delete from storage.objects
+     where name in (select v from public.p06_probe_h where k like '%_path')
+        or name like 'p06-probe-h/%';
+    get diagnostics v_rows = row_count;
+    v_lines := array_append(v_lines, '7d.5_catalog_rows_deleted=' || v_rows);
+
+    delete from public.conversations
+     where title in ('p06-probe-h-conv', 'p06-probe-h-out');
+    get diagnostics v_rows = row_count;
+    v_lines := array_append(v_lines, '7d.6_conversations_deleted=' || v_rows);
+
+    drop table if exists public.p06_probe_h;
+    v_lines := array_append(v_lines, '7d.7_scratch_table_dropped=1');
+
+    perform set_config('p06.h7d', array_to_string(v_lines, ' ~~ '), true);
+end $do$;
+select current_setting('p06.h7d', true) as cleanup_results;
+```
+
+Read-only proof of restoration, run **after** the block above and reported verbatim:
+
+```sql
+reset role;
+select (select count(*) from public.attachment_objects) as registry_objects,
+       (select count(*) from public.attachment_object_references) as registry_references,
+       (select count(*) from public.attachment_objects
+         where lifecycle_state = 'reserved') as reserved_rows,
+       (select count(*) from storage.objects) as catalog_rows,
+       (select count(*) from public.storage_deletion_journal) as journal_rows,
+       (select count(*) from public.conversations) as conversations,
+       (select count(*) from public.messages) as messages,
+       (select count(*) from public.message_attachments) as message_attachments,
+       (select count(*) from information_schema.tables
+         where table_schema = 'public' and table_name like 'p06%') as scratch_tables,
+       (select count(*) from public.attachment_objects
+         where object_path like 'p06-probe-h%') as probe_paths,
+       (select value from public.attachment_lifecycle_config
+         where key = 'attachment_reference_guard_enabled') as gate,
+       (select count(*) from supabase_migrations.schema_migrations) as ledger_rows,
+       (select public.upload_reservation_status())::text as final_status;
+```
+
+Expected: registry **23/23**, `reserved` **0**, catalog **37**, conversations **5**, messages **370**,
+`message_attachments` **0**, scratch tables **0**, probe paths **0**, gate `'false'`, ledger **86**,
+journal **9 + fixtures deleted**, and `final_status` equal to **BASE-H**.
+
 ## 8. Send this back
 
 Copy the table below into the reply, with the observed column filled in and the JSON documents from C2,
@@ -2761,6 +3161,14 @@ G39, G40, G45, G46 and G49 pasted verbatim underneath it.
 | G45–G49 | The sweep | `rows_deleted = 2`, `kept_with_reference = 1`, `kept_with_catalog_row = 1`, `physical_state_written = 'none'`, `storage_api_called = false`; second sweep 0 | exactly so, `examined 4`; G46 `examined 2, rows_deleted 0`; G47 `examined 1`; G48 refused both 0 and 5001; G49 `registry_rows_total 30, reserved_rows_total 6` | PASS |
 | G50 | Bytes | `storage.objects` = BASE + 1, and nothing else touched | **38** = 37 + r2's row; `physical_state <> 'unknown'` = 0 | PASS |
 | 7 | Cleanup counts | all zero / gate `false` / both avatars restored (§7a) / §7c's read-only proof at 23-23-37 | §7c ran: 3 refs, 7 registry rows, 1 catalog row, 2 conversations, scratch dropped → **23/23/37**, gate `'false'`, ledger 85, journal **9** (append-only) | PASS |
+| H0a–H0g | Preconditions | ledger 86 head `20270118121200`, gate `'false'`, registry 23 all `uploaded`, catalog 37, journal 9, `message_attachments` 0, BASE-H all zeros | | |
+| H1–H7, H13, H14 | Structure and grants | 4 definer functions with `search_path=""`, `upload_completion_confirmed` STABLE/sql, narrowing and publish gate present in the deployed bodies, `deletable_state` before `not_uploaded`, no client EXECUTE added, ACL preserved, **0 triggers** on `attachment_objects`, no new column or state | | |
+| H8–H12 | The predicate, write-free | `true` / `true` / `false` / `false`, and `42501` as anon and authenticated with empty DETAIL and HINT | | |
+| H15–H23 | Promotion and its refusals | `upload_not_confirmed`; promoted with the catalog's `created_at` as `uploaded_at` and `physical_state`/`object_generation` untouched; expiry **kept**; `already_uploaded` with `state_changed_at` unmoved; `size_mismatch`; not-yours identical to unknown; `deletable_state`; NULL claim succeeds; the promoted row leaves the reservation report | | |
+| H24–H28 | Publishing through attach | promoted then attached; refused with no reference created; cross-account gives P06-007's `owner_mismatch`; an `uploaded` row without a catalog row is still attachable; double attach is one row | | |
+| H29–H36 | The narrowed guard, gate OPEN | `not_uploaded`; **`upload_not_confirmed` — the acceptance**; commit succeeds with evidence; both thumbnail refusals; `deletable_state`, `missing_registry` and `missing_reference` unchanged | | |
+| H37–H40 | No regression | the 23 real rows untouched including both timestamps, catalog 37 + fixtures only, gate `'false'` with a real window, status back to BASE-H | | |
+| 7d | Cleanup counts | references / registry rows / attachments / messages / catalog rows / conversations deleted, scratch dropped, journal = 9 + fixtures (append-only), restoration read-back at 23-23-37 | | |
 
 ## 9. What a full PASS does and does not establish
 
