@@ -1,10 +1,11 @@
 # SQL static parse check — method, result, and limits
 
 **Date:** 2026-11-09
-**Scope:** all 81 files in `supabase/migrations/` — the 78 originally checked plus
+**Scope:** all 82 files in `supabase/migrations/` — the 78 originally checked plus
 `20270118120500_attachment_object_registry.sql` (P06-002),
-`20270118120600_attachment_object_references.sql` (P06-003) and
-`20270118120700_attachment_reference_capture.sql` (P06-009), all added under the owner's narrow P06
+`20270118120600_attachment_object_references.sql` (P06-003),
+`20270118120700_attachment_reference_capture.sql` (P06-009) and
+`20270118120800_attachment_registry_backfill.sql` (P06-004), all added under the owner's narrow P06
 implementation exception and re-swept with the same method on the same date.
 **Related:** P00-098 (journal artifact), P00-099 (owner test-environment validation), P06-002
 (additive attachment-object registry), ADR 0070 (proposed).
@@ -50,17 +51,18 @@ syntax error inside plpgsql passes it silently. `parse_plpgsql` uses the separat
 
 | Pass | Result |
 | --- | --- |
-| `parse_sql`, all 81 files | **1239 statements, 0 failures** |
-| `parse_plpgsql`, files containing function bodies | **62 parsed clean** |
+| `parse_sql`, all 82 files | **1254 statements, 0 failures** |
+| `parse_plpgsql`, files containing function bodies | **63 parsed clean** |
 | Files with no function body | 13 (not applicable) |
 | `parse_plpgsql` reported errors | **6 — all proven false positives (§4)**, unchanged by the P06 files |
 
 Counts before the P06 files were added: 78 files / 1189 statements / 11 bodyless. P06-002 contributes 12
 statements and P06-003 contributes 10, neither with a function body; P06-009 contributes 28 statements
 **with five plpgsql bodies**, so it is the first P06 file the plpgsql pass actually exercises — all five
-bodies parse clean.
+bodies parse clean. P06-004 contributes 15 statements with **one plpgsql body** (the batched backfill)
+plus one `language sql` body (the read-only status function), and both parse clean.
 
-The five files that matter most right now all parse clean on both passes:
+The six files that matter most right now all parse clean on both passes:
 
 - `20270118120300_retention_storage_safety_guard.sql` (deployed 2026-11-09)
 - `20270118120400_storage_deletion_journal.sql` (**not deployed**)
@@ -69,6 +71,8 @@ The five files that matter most right now all parse clean on both passes:
   only, created empty)
 - `20270118120700_attachment_reference_capture.sql` (**not deployed**, P06-009 — capture primitives plus a
   deferred guard trigger, gated closed)
+- `20270118120800_attachment_registry_backfill.sql` (**not deployed**, P06-004 — two additive columns plus
+  a backfill function that the file never calls; **no backfill has ever been run**)
 
 ## 4. The six reported errors are a parser limitation, not a defect
 
@@ -124,21 +128,33 @@ Every one of those remains **P00-099**, an owner action in an isolated test envi
 migration is still **not executed anywhere**. This check narrows the risk; it does not close the task.
 
 The same limits apply unchanged to `20270118120500_attachment_object_registry.sql` (P06-002),
-`20270118120600_attachment_object_references.sql` (P06-003) and
-`20270118120700_attachment_reference_capture.sql` (P06-009): a clean parse does not establish that the
+`20270118120600_attachment_object_references.sql` (P06-003),
+`20270118120700_attachment_reference_capture.sql` (P06-009) and
+`20270118120800_attachment_registry_backfill.sql` (P06-004): a clean parse does not establish that the
 constraints, indexes, foreign keys, triggers and grants behave as intended on PostgreSQL 17, and none of
-the three has been executed anywhere. Applying any of them is a separate owner action requiring its own
-explicit approval.
+the four has been executed anywhere. Applying any of them is a separate owner action requiring its own
+explicit approval, and **running** P06-004's backfill is a further one — it is a data write, not a schema
+change, and no procedure in this repository performs it.
 
-**The three P06 files are order-dependent, and a parser is structurally unable to see it.** P06-003's
-`on delete restrict` foreign key targets the table P06-002 creates, and P06-009's functions and triggers
-reference both of those tables, so applying a subset fails on unresolved relations. `libpg_query` has no
-catalog, which is the same limitation that produces the six false positives in §4 — there it causes a
-false failure, here it would cause a false confidence. P06-009 additionally depends on runtime semantics
-no parser can check: that a `DEFERRABLE INITIALLY DEFERRED` constraint trigger fires at commit and rolls
-the whole transaction back, that revoking `EXECUTE` on a trigger function does not stop the trigger firing
-for client-role writes, and that `on conflict on constraint <name>` resolves the named constraint. All
-three are listed in that file's header as assumptions requiring an isolated environment.
+**The four P06 files are order-dependent, and a parser is structurally unable to see it.** P06-003's
+`on delete restrict` foreign key targets the table P06-002 creates, P06-009's functions and triggers
+reference both of those tables, and P06-004 **alters** P06-002's table while **inserting into** P06-003's,
+so applying a subset fails on unresolved relations. `libpg_query` has no catalog, which is the same
+limitation that produces the six false positives in §4 — there it causes a false failure, here it would
+cause a false confidence. P06-009 additionally depends on runtime semantics no parser can check: that a
+`DEFERRABLE INITIALLY DEFERRED` constraint trigger fires at commit and rolls the whole transaction back,
+that revoking `EXECUTE` on a trigger function does not stop the trigger firing for client-role writes, and
+that `on conflict on constraint <name>` resolves the named constraint. All three are listed in that file's
+header as assumptions requiring an isolated environment.
+
+P06-004 depends on the last of those too — both of its inserts use
+`on conflict on constraint attachment_object_references_key` and `… attachment_objects_bucket_path_key`,
+and an unresolvable constraint name fails only at execution. Beyond that, its parse-invisible risk is not
+syntax but **selection**: whether the four-way left-join predicate really enumerates every attachment row
+whose object, reference, thumbnail object or thumbnail reference is missing, and whether the batch cursor
+(`order by message_id, position limit`) makes progress rather than re-selecting the same rows forever. A
+parser can confirm the query is well-formed and nothing else; the two functions' returned JSON summaries
+exist precisely so an operator can observe `rows_still_incomplete` falling to zero in a real environment.
 
 ## 5a. Companion gate: semantic anti-pattern ratchet
 

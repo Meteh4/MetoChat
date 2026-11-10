@@ -14,16 +14,17 @@ JOURNAL="supabase/migrations/20270118120400_storage_deletion_journal.sql"
 REGISTRY="supabase/migrations/20270118120500_attachment_object_registry.sql"
 REFERENCES="supabase/migrations/20270118120600_attachment_object_references.sql"
 CAPTURE="supabase/migrations/20270118120700_attachment_reference_capture.sql"
+BACKFILL="supabase/migrations/20270118120800_attachment_registry_backfill.sql"
 BRANCH="arena/39eca1a8-metochat"
 
 # Migrations present in this tree but NOT applied to production. Stage A applies
 # production's exact set, so each one is held out of the tree and restored afterwards.
 # Adding a new unapplied migration REQUIRES adding it here and to EXPECTED_TOTAL.
-# The three P06 files are ORDER-DEPENDENT: 120700 references tables created by 120500
-# and 120600, so a partial application fails on unresolved relations.
-UNAPPLIED="$JOURNAL $REGISTRY $REFERENCES $CAPTURE"
-UNAPPLIED_VERSIONS="20270118120400 20270118120500 20270118120600 20270118120700"
-EXPECTED_TOTAL=81      # production's 77 + journal + P06-002 + P06-003 + P06-009
+# The four P06 files are ORDER-DEPENDENT: 120600 references a table created by 120500,
+# and 120700/120800 reference both, so a partial application fails on unresolved relations.
+UNAPPLIED="$JOURNAL $REGISTRY $REFERENCES $CAPTURE $BACKFILL"
+UNAPPLIED_VERSIONS="20270118120400 20270118120500 20270118120600 20270118120700 20270118120800"
+EXPECTED_TOTAL=82      # production's 77 + journal + P06-002/003/009/004
 EXPECTED_PENDING=77    # exactly production's applied set, ending at the guard
 HOLD_DIR=""
 HELD=""                # space-separated temp paths currently held
@@ -56,6 +57,7 @@ command -v supabase >/dev/null 2>&1 || stop "supabase CLI not found."
 [[ -f "$REGISTRY" ]] || stop "P06-002 registry migration missing; it must be present so it can be held out."
 [[ -f "$REFERENCES" ]] || stop "P06-003 reference migration missing; it must be present so it can be held out."
 [[ -f "$CAPTURE" ]] || stop "P06-009 capture migration missing; it must be present so it can be held out."
+[[ -f "$BACKFILL" ]] || stop "P06-004 backfill migration missing; it must be present so it can be held out."
 
 TOTAL=$(find supabase/migrations -name '*.sql' -type f | wc -l | tr -d ' ')
 [[ "$TOTAL" == "$EXPECTED_TOTAL" ]] || stop "expected $EXPECTED_TOTAL migrations, found $TOTAL."
@@ -91,7 +93,7 @@ for v in $UNAPPLIED_VERSIONS; do
     grep -q "$v" "$OUT" && stop "dry run lists an unapplied migration ($v). Aborting before any write."
 done
 [[ "$PENDING" == "$EXPECTED_PENDING" ]] || stop "expected $EXPECTED_PENDING pending, got '$PENDING'. Aborting before any write."
-say "dry run re-verified: $EXPECTED_PENDING pending, all four unapplied migrations excluded."
+say "dry run re-verified: $EXPECTED_PENDING pending, all five unapplied migrations excluded."
 
 say ""
 say "== 4. APPLY to dev =="
@@ -116,5 +118,5 @@ say ""
 say "== DONE =="
 say "Stage A applied to MetoChat-Dev only. Next: run the §5 verification SQL in the"
 say "dashboard SQL Editor and send the results. Do NOT push the journal or any P06 migration"
-say "yet: none is applied to production, the three P06 files are order-dependent, and each"
+say "yet: none is applied to production, the four P06 files are order-dependent, and each"
 say "needs its own explicit owner approval."

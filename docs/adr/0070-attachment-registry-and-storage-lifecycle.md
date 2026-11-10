@@ -5,24 +5,30 @@
 - **Task:** P06-001; implementation and acceptance remain P06-002…P06-064
 - **Related:** ADR 0078 §3, ADR 0081, INC-001 and INC-002
 - **Implementation note (2026-11-09, does not change the status above):** under the owner's narrow P06
-  implementation exception, exactly three artifacts now exist — P06-002's
+  implementation exception, exactly four artifacts now exist — P06-002's
   `supabase/migrations/20270118120500_attachment_object_registry.sql`, which creates
   `public.attachment_objects`; P06-003's
   `supabase/migrations/20270118120600_attachment_object_references.sql`, which creates
-  `public.attachment_object_references` **empty**; and P06-009's
+  `public.attachment_object_references` **empty**; P06-009's
   `supabase/migrations/20270118120700_attachment_reference_capture.sql`, which adds the capture
-  primitives, a commit-time guard on `message_attachments` and a gate table seeded **closed**. None has
-  ever been executed anywhere and none is deployed; applying each is a separate owner approval, and the
-  three are **order-dependent** — P06-003's `on delete restrict` foreign key targets P06-002's table, and
-  P06-009's functions and triggers reference both.
+  primitives, a commit-time guard on `message_attachments` and a gate table seeded **closed**; and
+  P06-004's `supabase/migrations/20270118120800_attachment_registry_backfill.sql`, which adds the
+  `physical_state` / `physical_checked_at` columns and a batched, self-contained backfill of **message
+  attachments only** that is never invoked by the file itself. None has ever been executed anywhere and
+  none is deployed; applying each is a separate owner approval, and running the backfill is a further
+  separate approval. The four are **order-dependent** — P06-003's `on delete restrict` foreign key targets
+  P06-002's table, P06-009's functions and triggers reference both, and P06-004 alters P06-002's table
+  while inserting into P06-003's.
 
-  Together they implement the *expand* step and a closed gate, and nothing else: no lifecycle transition,
-  no backfill, no reservation flow or expiry, no eligibility rule, no queue, lease or worker, no Storage
-  API call, and no expiry/grace/retry value. In particular P06-009's guard is **not** this ADR's
-  "reference commit in the same transaction" invariant in force — it is the mechanism for it, disabled,
-  because `send_message` does not yet capture. Every decision in §Open decisions therefore remains open and
-  unapproved, including whether a committed message may reference an object still in `reserved`. The Status
-  line stays *Proposed*.
+  Together they implement the *expand* step, a closed gate and a backfill mechanism that has **never been
+  run**; nothing else: no lifecycle transition, no reservation flow or expiry, no eligibility rule, no
+  queue, lease or worker, no Storage API call, and no expiry/grace/retry value. In particular P06-009's
+  guard is **not** this ADR's "reference commit in the same transaction" invariant in force — it is the
+  mechanism for it, disabled, because `send_message` does not yet capture — and P06-004's registry rows,
+  were the backfill run, would assert only `physical_state = 'unknown'`, never that bytes exist. Every
+  decision in §Open decisions therefore remains open and unapproved, including whether a committed message
+  may reference an object still in `reserved` and what a `missing`/`failed` physical state implies for
+  lifecycle. The Status line stays *Proposed*.
 
 ## Context and boundary
 

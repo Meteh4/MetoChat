@@ -3283,3 +3283,117 @@ predates a post-containment cron execution; it is not proof of the current live 
   changed. Applying this file depends on P06-002 and P06-003 being applied first and requires its own
   explicit owner approval. No client code was touched and no OWNER box was checked.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-076: P06-004 registry backfill written and never run — box deliberately left open
+
+- **Authorization:** the owner's narrow P06 implementation exception of 2026-11-09, which covers **writing
+  code only**. Nothing here was applied, deployed, executed or backfilled against any database. Running the
+  backfill is a data write and needs its own explicit owner approval, separate from the approval to apply
+  the file.
+- **Why an empty registry is worse than none.** P06-002 created `attachment_objects`, P06-003 created
+  `attachment_object_references` **empty**, and P06-009 added a capture path that is gated closed. That
+  stack protects nothing that already exists: every media message ever sent has a `message_attachments` row
+  and no registry row. Until those rows exist, no reference count can be computed for existing objects, so
+  no eligibility decision about them can be made safely — and an empty registry is precisely the state in
+  which "no references found" and "nothing registered yet" are indistinguishable. That ambiguity is the
+  defect INC-002 exploited, so P06-003's own roadmap note says the absence of a reference row "means
+  nothing at all" until this backfill runs. P06-004 is therefore the step that makes the other three
+  meaningful rather than a convenience.
+- **Read-only investigation before writing.** Every column, constraint name and subject format used was
+  read from its defining migration, because a parse cannot see whether any of them resolve:
+  `message_attachments` (`20261009120000_media_messages.sql:68-92`) has a composite PK
+  `(message_id, position)`, `storage_path text not null` with its own unique constraint, `mime_type text
+  not null` and `size_bytes bigint not null check (size_bytes > 0)` — commented there as copied from
+  Storage's metadata by `send_message`, which is the entire basis for asserting `lifecycle_state =
+  'uploaded'` — a nullable `thumbnail_path`, and `message_id … references public.messages (id) on delete
+  cascade`, so an attachment cannot outlive its message; `messages` supplies `sender_id uuid not null` and
+  `created_at timestamptz not null`; `attachment_objects` has nullable `owner_uuid`, `content_type`,
+  `size_bytes` and `uploaded_at`, an `attachment_objects_size_check` that explicitly permits NULL, the
+  identity `attachment_objects_bucket_path_key (bucket_id, object_path)`, and an
+  `attachment_objects_uploaded_at_check` requiring a non-null `uploaded_at` for every state except
+  `reserved` — which is why `messages.created_at` must be supplied when writing `uploaded`; and
+  `attachment_object_references` has the identity `attachment_object_references_key (object_id,
+  reference_class, reference_id)` with `message_attachment` and `message_attachment_thumbnail` already in
+  its class list. The subject format is not a local invention: `20270118120600:99` already documents
+  `'<message_id>/<position>'` for exactly those two classes.
+- **Artifact:** `supabase/migrations/20270118120800_attachment_registry_backfill.sql` — 15 statements
+  (4 `ALTER TABLE`, 5 `COMMENT`, 2 `CREATE FUNCTION`, 4 `GRANT`/`REVOKE`), one plpgsql body and one
+  `language sql` body. It adds `physical_state text not null default 'unknown'` plus `physical_checked_at
+  timestamptz` to `attachment_objects` with the journal's exact four-value vocabulary, defines
+  `public.backfill_message_attachment_objects(p_batch_limit integer default 500) returns jsonb`
+  (`SECURITY DEFINER`, `set search_path = ''`, limit validated to 1..5000) and
+  `public.attachment_backfill_status() returns jsonb` (read-only, same predicate), and grants both to
+  `service_role` only, revoking from public/anon/authenticated.
+- **Decisions, each with its reason.**
+  1. *Scope is message attachments only.* Group photos are P06-005 and the remaining classes P06-006, so
+     this file can be reviewed and applied without deciding anything about them.
+  2. *A new column rather than editing `20270118120500`.* Migrations here are immutable and replayed in
+     filename order. The column is needed now because the backfill is the first thing that populates the
+     registry from **history**, and history cannot support a physical-existence claim: INC-001 §2.6 records
+     a *referenced* group photo that the live sweep had already destroyed. `lifecycle_state` is relational;
+     `physical_state` is what is known about the bytes. Reusing the journal's vocabulary means the future
+     worker advances both with one dictionary instead of two.
+  3. *No cross-column constraint between `physical_state` and `lifecycle_state`.* Whether a `missing` or
+     `failed` object should become `deleted_confirmed` is ADR 0070's still-open permanent-failure decision;
+     encoding an answer as a default would smuggle it in unapproved. Recorded as an open question in the
+     file header.
+  4. *`uploaded_at = messages.created_at`, not `now()`.* The true upload instant is recorded nowhere.
+     Stamping the backfill time would fabricate an upload date; the message timestamp is a real bound and
+     the column comment says explicitly that it is **not** the upload instant.
+  5. *Thumbnail `content_type` and `size_bytes` are NULL.* `message_attachments` stores one MIME type and
+     one size — for the attachment, not its poster frame. Both columns are nullable and NULL is honest
+     where a value would be a guess.
+  6. *The file never runs itself.* No trailing `select`, no cron, no trigger. The row count is unknown, a
+     single unbounded transaction over every attachment ever sent would hold locks for an unpredictable
+     duration, and the owner should see each batch's counts. Running it is a separate approved step,
+     repeated until `rows_still_incomplete` is 0.
+  7. *Unknown objects are not guessed into deletion.* Only objects a live relational row references are
+     registered; the bucket is never enumerated and `storage.objects` is never read or written. Since the
+     worker can only act on registry rows, an unregistered object is unreachable by deletion — the
+     fail-safe direction. Genuinely unreferenced objects need an independent physical inventory, which is
+     P00-092, and per INC-001/INC-002 the catalog is not that inventory. No `unknown`-class or
+     `quarantined`-state row is created.
+  8. *Resumable rather than merely idempotent.* The completeness predicate covers four independent gaps —
+     missing object, missing reference, missing thumbnail object, missing thumbnail reference — so a run
+     interrupted between the object insert and the reference insert is picked up again instead of being
+     silently half-done. Every insert is `on conflict … do nothing` on an existing unique constraint, and
+     the counts come from `get diagnostics … row_count`, so the returned JSON distinguishes "already
+     registered" from "registered now".
+  9. *Counts only in the return value.* No path, identifier or content crosses into the JSON summary; both
+     functions return aggregates, and the status function is read-only by construction.
+- **Verification (static only).** `pglast` v8.7 / libpg_query: this file's 15 statements parse and its
+  plpgsql body parses clean; across all **82** migrations **1254 statements, 0 real failures**, same six
+  documented false positives. `verify-storage-erasure.py` OK at **155 functions** — up by exactly the two
+  new ones — with **3 still baselined** and no client/Edge catalog access, which is negative evidence that
+  the backfill's inserts were not misread as Storage deletions; `verify-migration-schemas.py` OK;
+  `verify-product-claims.py` OK; 76 tool unit tests OK; `bash -n` clean on both Stage A scripts. The Stage A
+  rule recorded by AUDIT-073 was followed a **fourth** time: `EXPECTED_TOTAL=82`, `…120800` in
+  `UNAPPLIED`/`UNAPPLIED_VERSIONS`, a presence check, and the count corrections in
+  `docs/qa/isolated-test-environment-runbook.md` §0b/§0c/§2, the P00-021 ledger note and
+  `docs/qa/sql-static-parse-check.md` (scope, table, six-files list, §5) — all in the same commit.
+  Re-proven with the stub `supabase` CLI, no database and no network: apply happy path exit 0 with exactly
+  one push of 77 and all **five** held files restored; journal/registry/references/capture/**backfill**
+  leaks and production-link exit 1 with **0 pushes**; backfill-missing and wrong-count (83) exit 1 before
+  linking. One drafting error was found and fixed before any commit: a literal placeholder had been left in
+  the thumbnail reference insert's conflict target, which the parse pass caught immediately — the intended
+  target is `on conflict on constraint attachment_object_references_key`.
+- **NOT established — why the box stays open.** The acceptance criterion is "live synthetic references are
+  preserved and unknown objects are not guessed into deletion". The second half is a design property that
+  can be read off the file, but the first half is an **observable**: it can only be demonstrated by running
+  the backfill against a database that already contains synthetic references, and nothing has been run
+  anywhere. Beyond that, four things a parse cannot check remain: that `on conflict on constraint …`
+  resolves both named constraints on PostgreSQL 17; that the four-way left-join predicate really enumerates
+  every incomplete row; that the batch cursor makes progress instead of re-selecting the same rows forever;
+  and that `SECURITY DEFINER` with `search_path = ''` behaves as intended for a `service_role` caller. The
+  two functions return `rows_still_incomplete` and `completed` precisely so an operator can observe these in
+  an isolated project. **P06-004's box is therefore left unchecked.**
+- **Boundary:** no existing table, column, function, trigger or policy is modified except for adding two
+  columns to `attachment_objects` — a table no migration has applied yet, so nothing live changes. No group
+  photo (P06-005), no other class (P06-006), no reservation or expiry (P06-007), no `uploaded` transition
+  (P06-008), no typed rejection or ownership check (P06-010), no eligibility rule, queue, lease, worker,
+  Storage API call or reconciliation, and no expiry/grace/retry value. Nothing was deleted, restored, moved
+  or reconciled. The three INC-002 erasure paths are unfixed (P06-036/P06-038/P06-061), SR-21 stays unmet,
+  ADR 0070 remains **Proposed**, and no product claim changed. Applying this file depends on P06-002 and
+  P06-003 and requires its own explicit owner approval; running the backfill requires another. No client
+  code was touched and no OWNER box was checked.
+- **Publication:** commit and push recorded in Git history.
