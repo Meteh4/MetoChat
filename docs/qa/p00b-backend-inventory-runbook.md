@@ -221,9 +221,16 @@ the owner does not have to re-derive the justification.
 
 ### P00-021 — migration ledger
 
-**77 migrations applied; head `20270118120300` (`retention_storage_safety_guard`).** The local tree has
-78 files; the only unapplied one is `20270118120400_storage_deletion_journal.sql` — consistent with the
-journal being written but never deployed (P00-099/P00-100 still open).
+**77 migrations applied; head `20270118120300` (`retention_storage_safety_guard`).** The local tree had
+78 files when this was read; the only unapplied one was `20270118120400_storage_deletion_journal.sql` —
+consistent with the journal being written but never deployed (P00-099/P00-100 still open).
+
+**Update, later the same day:** the tree now has **79** files and **two** unapplied ones, because P06-002
+added `20270118120500_attachment_object_registry.sql` (additive `public.attachment_objects`, written under
+the owner's narrow P06 implementation exception, never executed anywhere). The **production ledger above
+is unchanged** — still 77 applied, head `20270118120300` — because neither unapplied file was deployed.
+Stage A of `docs/qa/isolated-test-environment-runbook.md` now expects 79 present and holds both files out
+of the dry run so it still ends at production's head (AUDIT-073).
 
 The full ordered ledger was returned by the connector. Filing it verbatim is the owner's P00-021 step,
 because that task requires export into the **private** evidence register, which never enters this

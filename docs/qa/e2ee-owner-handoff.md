@@ -3018,3 +3018,89 @@ predates a post-containment cron execution; it is not proof of the current live 
   cheap owner check at any time: run `:androidApp:assembleDebug` twice with no source change and compare
   the executed-task counts. This audit changed no code, checked no box and deployed nothing.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-09 — AUDIT-073: P06-002 additive attachment-object registry written under the owner's narrow exception
+
+- **Authorization:** the owner's 2026-11-09 decision recorded a **narrow P06 implementation exception** —
+  write the attachment-registry / atomic-identity-capture / Storage-API-deletion code now, atomic commit
+  and push, while P01 and P03/P04 consumers do not yet exist. That exception explicitly does **not**
+  cover applying a migration, deploying anything, or changing production. This artifact stays inside it.
+- **Why P06-002 first:** INC-002's core defect is that a missing `message_attachments` row is treated as
+  "unreferenced", when the same absence can equally mean "the referencing row was already deleted by an
+  erasure path". A durable registry row per object identity, independent of every referencing table, is
+  the precondition for any later safe deletion decision, so it is written before the reference table
+  (P06-003) and before any worker.
+- **Artifact produced:** `supabase/migrations/20270118120500_attachment_object_registry.sql` — one
+  `public.attachment_objects` table (immutable `uuid` id, `bucket_id`/`object_path`/`object_generation`,
+  `object_class`, nullable `owner_uuid`, content-type and size policy plus observed values, explicit
+  `lifecycle_state`, timestamps, `created_by_role`), a `unique (bucket_id, object_path)` constraint that
+  makes path reuse impossible while a row exists, class/state/size/consistency checks, three indexes
+  (one partial on the deletion states), comments, RLS enabled, `revoke all` from public/anon/authenticated
+  and `select, insert, update` — **no `delete`** — to service_role. No function, trigger, policy on an
+  existing table, queue, lease, worker, Storage API call, backfill, expiry, grace, retry or URL-lifetime
+  value is included, and no existing table or function is modified.
+- **Validation actually performed (agent, sandbox, no database):**
+  - `pglast` v8.7 / `libpg_query` (PG 18.6 grammar), both passes, over all **79** migration files:
+    **1201 statements, 0 `parse_sql` failures**; the new file contributes 12 statements and contains no
+    function body; the **same 6** documented false positives remain (§4 of
+    `docs/qa/sql-static-parse-check.md`), unchanged by this file. That document was updated to 79 files.
+  - `python3 tools/verify-storage-erasure.py`: **OK** (148 functions, 3 known-unsafe baselined, no
+    client/Edge catalog access) — the new file introduces no direct-SQL Storage deletion and does not
+    disturb the ratchet baseline.
+  - `python3 tools/verify-migration-schemas.py`: **OK** (13 ALTER-only migrations, 29 columns matched;
+    5 rebuilds skipped, 2 blocked by missing exports — all pre-existing conditions, not new failures).
+  - `python3 tools/verify-product-claims.py`: **OK** (12 string files + README, 15 rules).
+  - `python3 -m unittest discover -s tools -p 'test_*.py'`: **76 tests, OK**.
+- **Consequence found and fixed in the same change — the owner's Stage A procedure would have broken:**
+  `tools/setup-dev-environment.sh` and `tools/apply-dev-stage-a.sh` (P00-055) fingerprint the migration
+  tree with `[[ "$TOTAL" == "78" ]]` and hold exactly one unapplied file (the journal) so the dry run ends
+  at production's head with 77 pending. Adding a **second** unapplied migration makes the count 79, so
+  Stage A would have aborted immediately with "expected 78 migration files, found 79", and had that
+  assertion been naively bumped to 79 the dry run would then have listed **78** pending — including a
+  registry table that is not in production and that the owner has not approved applying. Both scripts were
+  therefore updated together with the migration: `UNAPPLIED`, `UNAPPLIED_VERSIONS`, `EXPECTED_TOTAL=79`
+  and `EXPECTED_PENDING=77` are now single sources of truth, both unapplied files are held and restored by
+  the same trap, the dry run refuses if **either** version appears, the presence checks cover the registry,
+  and the stale `arena/5c0fb8bf-metochat` branch guidance was pointed at `arena/39eca1a8-metochat` (the
+  branch that actually contains the registry file, without which the count check cannot pass). The trap now
+  removes its temp directory with `rm -rf` instead of `rmdir`, which always failed silently because the
+  dry-run log lives in that directory.
+- **Fake-CLI re-test of both scripts (agent, sandbox, no database, no network):** with a stub `supabase` on
+  `PATH` that only writes a local `project-ref` and prints a synthetic dry run, each case ran in a fresh
+  `git init` copy of the tree:
+
+  | Case | Script | Exit | Push calls | Tree after |
+  | --- | --- | --- | --- | --- |
+  | Happy path | setup (dry run) | 0 | n/a (no write path) | 79 files, clean |
+  | Happy path | apply | 0 | **1** (77 migrations) | 79 files, clean |
+  | CLI links to production | both | 1 | 0 | 79 files, clean |
+  | Dry run leaks `…120400` | both | 1 | **0** | 79 files, clean |
+  | Dry run leaks `…120500` | both | 1 | **0** | 79 files, clean |
+  | Guard file missing | setup | 1, before linking | 0 | no `project-ref` created |
+  | Registry file missing | setup | 1, before linking | 0 | no `project-ref` created |
+  | Wrong count (80 present) | setup | 1, before linking | 0 | no `project-ref` created |
+
+  Both held files were restored by the trap in **every** abort case, and `git status --porcelain
+  supabase/migrations/` was empty afterwards. This proves the guard logic and the restore path; it does
+  **not** exercise the real Supabase CLI, a real link, or any real `db push`, and no project — dev or
+  production — was contacted.
+- **What is NOT established:** no PostgreSQL server exists in the agent environment, so this file has
+  **never been executed anywhere** — not in production, not in a test project. A clean parse resolves no
+  objects, privileges, constraints, index predicates or grant behaviour, and the grammar used was 18.6
+  against a live 17.11 server. In particular unverified: that the partial indexes and check constraints
+  are accepted as intended, that `revoke all … from authenticated` plus the service-role grants do not
+  break an existing flow that touches a similarly named object, and that `gen_random_uuid()` is available
+  without an extension in the target schema. The absence of a `delete` grant is a **grant-level control
+  only** — a superuser or the table owner can still delete rows, and no tamper-proofing claim is made.
+  The registry also stores no `object_generation` value yet: its format must be verified against the
+  deployed Storage API before any worker is enabled, per ADR 0070.
+- **Boundary:** this closes **P06-002 as an artifact** and nothing else. It does not fix the three
+  INC-002 erasure paths (P06-036/P06-038/P06-040), does not make account deletion an erasure, does not
+  change any product claim, and SR-21 stays unmet. It is additive, so applying it later cannot orphan
+  data and reverting code cannot either; but **applying it is a separate owner action requiring its own
+  explicit approval**, and per the P00-099 lesson the owner should exercise it in an isolated test
+  project first. ADR 0070 remains **Proposed**, and its open decisions (shared-history policy, public
+  object revocation, expiry/grace values, queue authority, permanent failure handling, production
+  enablement) are untouched by this file. No production read, write, deployment or destructive step was
+  performed to produce it; the agent touched no client code.
+- **Publication:** commit and push recorded in Git history.

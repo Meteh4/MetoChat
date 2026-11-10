@@ -4,6 +4,13 @@
 - **Date:** 2026-11-09
 - **Task:** P06-001; implementation and acceptance remain P06-002…P06-064
 - **Related:** ADR 0078 §3, ADR 0081, INC-001 and INC-002
+- **Implementation note (2026-11-09, does not change the status above):** under the owner's narrow P06
+  implementation exception, exactly one additive artifact now exists — P06-002's
+  `supabase/migrations/20270118120500_attachment_object_registry.sql`, which creates
+  `public.attachment_objects` and nothing else. It has **never been executed anywhere** and is not
+  deployed; applying it is a separate owner approval. It implements no lifecycle transition, no
+  reference table, no backfill, no queue, lease or worker, and no expiry/grace/retry value, so every
+  decision in §Open decisions remains open and unapproved. The Status line stays *Proposed*.
 
 ## Context and boundary
 

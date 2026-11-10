@@ -13,21 +13,38 @@ DEV_REF="jvgmwgzewzoruiesfqdn"
 PROD_REF="wflcfgmqwymgqnuuxwqc"
 GUARD="supabase/migrations/20270118120300_retention_storage_safety_guard.sql"
 JOURNAL="supabase/migrations/20270118120400_storage_deletion_journal.sql"
+REGISTRY="supabase/migrations/20270118120500_attachment_object_registry.sql"
+BRANCH="arena/39eca1a8-metochat"
+
+# Migrations present in this tree but NOT applied to production. Stage A reproduces
+# production exactly, so each one is held out of the tree for the dry run and restored
+# afterwards. Adding a new unapplied migration to the repository REQUIRES adding it here
+# and to EXPECTED_TOTAL, or Stage A silently changes what it would apply.
+UNAPPLIED="$JOURNAL $REGISTRY"
+UNAPPLIED_VERSIONS="20270118120400 20270118120500"
+EXPECTED_TOTAL=79      # production's 77 + journal + P06-002 registry
+EXPECTED_PENDING=77    # exactly production's applied set, ending at the guard
 HOLD_DIR=""
-HELD=""
+HELD=""                # space-separated temp paths currently held
 
 say()  { printf '%s\n' "$*"; }
 stop() { printf '\nSTOP: %s\n' "$*" >&2; exit 1; }
 
-# Always put the journal back, even on error or Ctrl-C. A missing migration file
+# Always put held migrations back, even on error or Ctrl-C. A missing migration file
 # is a repository defect, never an acceptable end state of a setup script.
 cleanup() {
     local rc=$?
-    if [[ -n "$HELD" && -f "$HELD" ]]; then
-        mv "$HELD" "$JOURNAL"
-        say "restored: $JOURNAL"
-    fi
-    [[ -n "$HOLD_DIR" && -d "$HOLD_DIR" ]] && rmdir "$HOLD_DIR" 2>/dev/null || true
+    local h
+    for h in $HELD; do
+        if [[ -f "$h" ]]; then
+            mv "$h" "supabase/migrations/$(basename "$h")"
+            say "restored: $(basename "$h")"
+        fi
+    done
+    HELD=""
+    # rm -rf, not rmdir: the dry-run log lives in this directory, so rmdir always failed
+    # and leaked the temp dir. The path is one this script created with mktemp -d.
+    [[ -n "$HOLD_DIR" && -d "$HOLD_DIR" ]] && rm -rf "$HOLD_DIR" 2>/dev/null || true
     exit $rc
 }
 trap cleanup EXIT INT TERM
@@ -39,14 +56,16 @@ command -v supabase >/dev/null 2>&1 || stop "supabase CLI not found on PATH."
 if [[ ! -f "$GUARD" ]]; then
     stop "the retention guard migration is missing from this checkout.
 Your working tree does not contain the branch this work lives on.
-Run:  git fetch origin arena/5c0fb8bf-metochat && git switch arena/5c0fb8bf-metochat
+Run:  git fetch origin $BRANCH && git switch $BRANCH
 Then re-run this block. Nothing has been changed."
 fi
-[[ -f "$JOURNAL" ]] || stop "journal migration missing; expected it at $JOURNAL."
+[[ -f "$JOURNAL" ]]  || stop "journal migration missing; expected it at $JOURNAL."
+[[ -f "$REGISTRY" ]] || stop "P06-002 registry migration missing; expected it at $REGISTRY.
+It is unapplied, but Stage A still needs it present so it can be held out of the dry run."
 
 TOTAL=$(find supabase/migrations -name '*.sql' -type f | wc -l | tr -d ' ')
-say "migrations present: $TOTAL (expected 78)"
-[[ "$TOTAL" == "78" ]] || stop "expected 78 migration files, found $TOTAL. Report this number; do not proceed."
+say "migrations present: $TOTAL (expected $EXPECTED_TOTAL = production's 77 + 2 unapplied)"
+[[ "$TOTAL" == "$EXPECTED_TOTAL" ]] || stop "expected $EXPECTED_TOTAL migration files, found $TOTAL. Report this number; do not proceed."
 say "branch: $(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
 
 say ""
@@ -66,11 +85,14 @@ NEW_REF=$(tr -d '[:space:]' < supabase/.temp/project-ref)
 say "linked ref verified: $NEW_REF"
 
 say ""
-say "== 4. Hold the journal so Stage A ends at production's head =="
+say "== 4. Hold the unapplied migrations so Stage A ends at production's head =="
 HOLD_DIR=$(mktemp -d)
-HELD="$HOLD_DIR/$(basename "$JOURNAL")"
-mv "$JOURNAL" "$HELD"
-say "held: $(basename "$JOURNAL") (restored automatically on exit)"
+for f in $UNAPPLIED; do
+    [[ -f "$f" ]] || stop "cannot hold $(basename "$f"): not present in the tree."
+    mv "$f" "$HOLD_DIR/$(basename "$f")"
+    HELD="$HELD $HOLD_DIR/$(basename "$f")"
+    say "held: $(basename "$f") (restored automatically on exit)"
+done
 
 say ""
 say "== 5. DRY RUN — nothing is applied =="
@@ -79,18 +101,21 @@ supabase db push --dry-run 2>&1 | tee "$OUT" || true
 
 PENDING=$(grep -oE '20[0-9]{12}' "$OUT" | sort -u | wc -l | tr -d ' ')
 say ""
-say "distinct migration versions in dry run: $PENDING (expected 77)"
+say "distinct migration versions in dry run: $PENDING (expected $EXPECTED_PENDING)"
 
-if grep -q '20270118120400' "$OUT"; then
-    stop "the dry run still lists the journal (20270118120400). It must not be applied in Stage A."
-fi
+for v in $UNAPPLIED_VERSIONS; do
+    if grep -q "$v" "$OUT"; then
+        stop "the dry run still lists an unapplied migration ($v). It must not be applied in Stage A."
+    fi
+done
 if ! grep -q '20270118120300' "$OUT"; then
     say "NOTE: the guard is not listed as pending. If the dev project already has"
     say "      migrations applied, this is not the empty project we expect. Report it."
 fi
-[[ "$PENDING" == "77" ]] || stop "expected 77 pending migrations, got $PENDING. Report this output; do not push."
+[[ "$PENDING" == "$EXPECTED_PENDING" ]] || stop "expected $EXPECTED_PENDING pending migrations, got $PENDING. Report this output; do not push."
 
 say ""
 say "== RESULT =="
-say "Dry run is correct: 77 pending, ending at the guard, journal excluded."
-say "NOTHING was applied to any database. Send this output back before the push."
+say "Dry run is correct: $EXPECTED_PENDING pending, ending at the guard, with the journal and the"
+say "P06-002 registry both excluded. NOTHING was applied to any database."
+say "Send this output back before the push."

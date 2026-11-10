@@ -1,8 +1,11 @@
 # SQL static parse check — method, result, and limits
 
 **Date:** 2026-11-09
-**Scope:** all 78 files in `supabase/migrations/`.
-**Related:** P00-098 (journal artifact), P00-099 (owner test-environment validation).
+**Scope:** all 79 files in `supabase/migrations/` — the 78 originally checked plus
+`20270118120500_attachment_object_registry.sql` (P06-002), added under the owner's narrow P06
+implementation exception and re-swept with the same method on the same date.
+**Related:** P00-098 (journal artifact), P00-099 (owner test-environment validation), P06-002
+(additive attachment-object registry), ADR 0070 (proposed).
 **This is a static syntax check. It is not execution, not validation, and not a deployment.**
 
 ---
@@ -45,15 +48,19 @@ syntax error inside plpgsql passes it silently. `parse_plpgsql` uses the separat
 
 | Pass | Result |
 | --- | --- |
-| `parse_sql`, all 78 files | **1189 statements, 0 failures** |
+| `parse_sql`, all 79 files | **1201 statements, 0 failures** |
 | `parse_plpgsql`, files containing function bodies | **61 parsed clean** |
-| Files with no function body | 11 (not applicable) |
-| `parse_plpgsql` reported errors | **6 — all proven false positives (§4)** |
+| Files with no function body | 12 (not applicable) |
+| `parse_plpgsql` reported errors | **6 — all proven false positives (§4)**, unchanged by the P06-002 file |
 
-The two files that matter most right now both parse clean on both passes:
+Counts before the P06-002 file was added were 78 files / 1189 statements / 11 bodyless files. The new
+file contributes 12 statements, contains no function body, and reports no error on either pass.
+
+The three files that matter most right now all parse clean on both passes:
 
 - `20270118120300_retention_storage_safety_guard.sql` (deployed 2026-11-09)
 - `20270118120400_storage_deletion_journal.sql` (**not deployed**)
+- `20270118120500_attachment_object_registry.sql` (**not deployed**, P06-002 — additive registry only)
 
 ## 4. The six reported errors are a parser limitation, not a defect
 
@@ -107,6 +114,11 @@ A clean parse means the grammar accepts the text. It does **not** check:
 
 Every one of those remains **P00-099**, an owner action in an isolated test environment. The journal
 migration is still **not executed anywhere**. This check narrows the risk; it does not close the task.
+
+The same limits apply unchanged to `20270118120500_attachment_object_registry.sql` (P06-002): a clean
+parse does not establish that the constraints, partial indexes and grants behave as intended on
+PostgreSQL 17, and that file has not been executed anywhere either. Applying it is a separate owner
+action requiring its own explicit approval.
 
 ## 5a. Companion gate: semantic anti-pattern ratchet
 

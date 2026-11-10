@@ -87,11 +87,17 @@ must be reported, not assumed away.
 
 ### The checkout trap
 
-`main` carries **76** migrations. This branch carries **78** — the guard
-(`20270118120300`) and the journal (`20270118120400`) exist **only** on
-`arena/5c0fb8bf-metochat`. An owner working from `main` would push 76 migrations, silently omitting the
-very guard P00-033/034 must test, and Stage A would not reproduce production. The setup script therefore
-checks for the guard file and the 78-file count **before linking anything**.
+`main` carries **76** migrations. This branch carries **79** — the guard (`20270118120300`) and the
+journal (`20270118120400`) exist only on the `arena/*` work branches, and the P06-002 registry
+(`20270118120500`) exists **only** on `arena/39eca1a8-metochat`. An owner working from `main` would push
+76 migrations, silently omitting the very guard P00-033/034 must test, and Stage A would not reproduce
+production. The setup script therefore checks for the guard file, for both unapplied files, and for the
+**79**-file count **before linking anything**.
+
+The count is a deliberate fingerprint of the tree Stage A expects. Both scripts keep the unapplied set in
+one place (`UNAPPLIED` / `UNAPPLIED_VERSIONS` / `EXPECTED_TOTAL`), so **adding any further unapplied
+migration requires updating those three values in the same commit** — otherwise Stage A either aborts on
+the count or, worse, applies a file that is not in production.
 
 ## 0c. Stage A setup script — one copy-paste block
 
@@ -100,27 +106,44 @@ never applies a migration: there is no `supabase db push` without `--dry-run` an
 
 ```bash
 cd ~/AndroidStudioProjects/MetoChat
-git fetch origin arena/5c0fb8bf-metochat
-git switch arena/5c0fb8bf-metochat
+git fetch origin arena/39eca1a8-metochat
+git switch arena/39eca1a8-metochat
 bash tools/setup-dev-environment.sh
 ```
 
-What it guarantees, each **proven by a fake-CLI test** rather than asserted:
+The owner fetches this repository by their own method; the two `git` lines are the shape of the update,
+not a required transport. Whatever fetches it, the checkout must contain all **79** migration files.
+
+What it guarantees, each **proven by a fake-CLI test** rather than asserted. The table was re-run in full
+on 2026-11-09 after the P06-002 registry was added, with a stub `supabase` on `PATH` that never contacts
+any database (AUDIT-073):
 
 | Guard | Test result |
 | --- | --- |
-| Happy path: 77 pending, journal excluded | exit 0 |
-| CLI links to production instead of dev | **exit 1**, refuses |
-| Dry run leaks the journal | **exit 1**, refuses |
-| Guard missing (owner on `main`) | **exit 1**, before linking |
-| Journal restored on every abort | verified present, tree clean |
+| Happy path: 79 present, both unapplied files held, 77 pending | exit 0, push called once with 77 |
+| CLI links to production instead of dev | **exit 1**, refuses, no push call |
+| Dry run leaks the journal (`…120400`) | **exit 1**, refuses, **no push call** |
+| Dry run leaks the P06-002 registry (`…120500`) | **exit 1**, refuses, **no push call** |
+| Guard missing (owner on `main`) | **exit 1**, before linking — no `project-ref` file created |
+| Registry file missing | **exit 1**, before linking |
+| Wrong file count (80 present) | **exit 1**, before linking |
+| Both held files restored on every abort | verified present (79), `git status` on `supabase/migrations/` clean |
 
-The journal is held in a temp directory and restored by an `EXIT`/`INT`/`TERM` trap, so a failure or
-Ctrl-C cannot leave the repository missing a migration.
+Both unapplied migrations are held in a temp directory and restored by an `EXIT`/`INT`/`TERM` trap, so a
+failure or Ctrl-C cannot leave the repository missing a migration. The trap now removes its temp
+directory with `rm -rf` instead of `rmdir`: the dry-run log lives in that directory, so the previous
+`rmdir` always failed silently and leaked it. The path is one the script itself created with `mktemp -d`.
 
 **After it prints its result, send the output back.** The actual push is the next deliberate step.
 
 ## 0d. Dry run reviewed — 2026-11-09
+
+> **Superseded expectation, same day.** The run below was observed when the tree held **78** files and
+> only the journal was unapplied. Later on 2026-11-09 the P06-002 registry
+> (`20270118120500_attachment_object_registry.sql`) was added as a second unapplied file, so a fresh run
+> must now report **79 present** and hold **two** files while still listing **77 pending**. The owner's
+> recorded observations below are unchanged history, not the current expectation; only the counts and the
+> held-file list moved. Nothing about production's ledger (77 applied, head `20270118120300`) changed.
 
 The owner ran `tools/setup-dev-environment.sh`. Output verified:
 
@@ -242,25 +265,30 @@ project is *linked*, and linking is silent:
 
 ## 2. The ordering trap — do not skip this section
 
-A plain `supabase db push` against an empty project applies **all 78** local migrations in filename
-order. The last two are:
+A plain `supabase db push` against an empty project applies **all 79** local migrations in filename
+order. The last three are:
 
 ```
 20270118120300_retention_storage_safety_guard.sql   <- in production
 20270118120400_storage_deletion_journal.sql        <- NOT in production, unvalidated
+20270118120500_attachment_object_registry.sql      <- NOT in production, P06-002, never executed
 ```
 
 Production's ledger head is `20270118120300` (77 applied). So a naive push produces a test project that
-is **one migration ahead of production**, with the unvalidated journal already installed. Two
-consequences:
+is **two migrations ahead of production**, with the unvalidated journal and the P06-002 registry both
+already installed. Three consequences:
 
 - It is the wrong environment for **P00-033/P00-034**, which must test the guard *as production has it*.
 - It silently performs **P00-099**'s deployment step before you have reviewed it, so the "does the
   trigger even get created on a platform-owned table?" question is answered by accident instead of by
   observation.
+- It installs P06-002's `attachment_objects` before its constraints, partial indexes and grants have been
+  reviewed against PostgreSQL 17 and before the owner approved applying it, so that approval would later
+  be about a table that already exists rather than one that does not.
 
-**Therefore: build the environment in two stages.** Stage A reproduces production exactly; Stage B adds
-the journal deliberately, as P00-099.
+**Therefore: build the environment in two stages.** Stage A reproduces production exactly, holding **both**
+unapplied files out of the tree; Stage B adds the journal deliberately, as P00-099. The P06-002 registry
+is **not** part of Stage B — applying it is its own owner approval, and no procedure here performs it.
 
 ## 3. Stage A — reproduce production (terminal, ~10 minutes)
 
