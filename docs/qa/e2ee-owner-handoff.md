@@ -5217,3 +5217,136 @@ predates a post-containment cron execution; it is not proof of the current live 
   OK; build-stability self-test **44**; pglast **86 files / 1347 statements**; runbook **80 SQL blocks / 0
   parse errors**, 5 bash blocks with no commented lines, fences balanced.
 - **Publication:** commit and push recorded in Git history.
+
+
+---
+
+## 2026-11-10 — AUDIT-091: P06-008 CLOSED — Probe H's fixture half (H15–H40) and §7d ran under their own approval; the acceptance H30 was observed live, then every fixture was deleted and BASE-H restored exactly
+
+**Scope of this entry.** AUDIT-090 recorded the deploy and the write-free half of Probe H (21 of its 47
+checks). The owner then approved the fixture-writing half in full — `ask_user` option **"Tamamı + §7d
+temizliği (kabulü kapatır)"** — which authorised, for this run only, creating the fixtures, opening the
+gate for exactly one transaction, and the §7d destructive cleanup. It authorised no further migration
+deploy and no other destructive step. This entry records H15–H40 and §7d, all executed by the agent
+through the Supabase connector against the single live project `wflcfgmqwymgqnuuxwqc` as the `postgres`
+role with `request.jwt.claims` set per step. **All 47 of Probe H's checks are now observations, and the
+acceptance criterion — H30 — is among them and PASSED. The P06-008 box is closed on observed behaviour.**
+
+**Fixtures, created with the gate CLOSED (two transactions, so a deferred-trigger refusal could not roll
+them back).** A scratch table `public.p06_probe_h(k text primary key, v text)` held every id and path,
+because reservation leaves carry a fresh uuid and cleanup must key off the scratch table, not a path
+pattern. Users A and B were the first two `profiles` rows. One **group** conversation `p06-probe-h-conv`
+(A `admin`, B `member`) and one message in it — a group message needs `signature` and `group_epoch`
+(`20261122120000:22-27`), so the fixture carried a fake signature and `group_epoch = 1` with fake
+ciphertext/nonce/sender_key_id, which nothing decrypts. Nine reservations were made by calling
+`reserve_upload_path('message_attachment', <name>, <conv>, 'image/png', 2048, 3600)` **as A** (claims
+`{sub: A, role: authenticated}`); every returned path carried A's uuid at segment 2 and the marker leaf,
+and each `object_id`/`object_path` was written to the scratch table the moment it was made. Registry went
+23 → **32**, `reserved` **9**. A second transaction added: catalog evidence (`storage.objects` rows, size
+2048, mimetype `image/png`) for seven of the reservations; nine guard fixtures written **straight into the
+registry** (these test how the guard *reads* state, not the reservation API, so a direct insert is the
+honest fixture) — `p1-ok`/`p2-ok`/`p3-ok` (`uploaded`, with catalog rows and `message_attachment`
+references at subject keys `<msg>/0`, `<msg>/1`, `<msg>/2` written through `attach_object_reference`),
+`t3-nocat` and `u1-nocat` (`uploaded`, **no** catalog row), `n1-noref` (`uploaded`, catalog row, **no**
+reference), `q1-quarantined`, and `r1-reserved`/`t2-reserved` (`reserved`); one reservation backdated to
+`reservation_expires_at = now() - 5 min`; and one flipped to `quarantined`. Census at the start of the
+test block: registry **41**, `reserved` **10**, `quarantined` **2**, references **26**, catalog **48**,
+gate `'false'`.
+
+**H15–H23 — promotion and every way it refuses (gate closed).**
+
+| # | Observed |
+| --- | --- |
+| H15 | promote a `reserved` row with **no** catalog row → `P0001 promote_reserved_upload: upload_not_confirmed`, DETAIL and HINT **empty**; the row is **still `reserved`**, `uploaded_at` still NULL |
+| H16 | promote a `reserved` row **with** a catalog row → `{"promoted": true, "lifecycle_state": "uploaded", "evidence_size_bytes": 2048, "evidence_content_type": "image/png", "uploaded_at": "2026-11-10T15:40:02.987282+00:00", "reservation_expires_at_kept": "2026-11-10T16:39:17.740239+00:00"}`; `uploaded_at` **equals the catalog's `created_at`** (true), not the promotion time; `size_bytes` 2048; `content_type` `image/png`; `physical_state` untouched at `'unknown'`; `object_generation` still **NULL** |
+| H17 | `reservation_expires_at` **kept** after promotion, and equal to the result's `reservation_expires_at_kept` (true) — the CHECK is one-directional (G38a) and the sweeper ignores non-`reserved` rows |
+| H18 | promote the same row again → `{"promoted": false, "reason": "already_uploaded"}`, and `state_changed_at` does **not** move (true) — idempotent |
+| H18b | promote the **backdated-expired** reservation, which has catalog evidence → `promoted = true`, state `uploaded`. An expired reservation with evidence still promotes: the TTL bounds the **sweeper**, not the promotion. This re-confirms the pending owner decision "promote an already-expired reservation when catalog evidence exists (currently allowed)" |
+| H19 | promote with expected size 4096 against the 2048 catalog row → `P0001 promote_reserved_upload: size_mismatch`; the row stays `reserved` |
+| H20 | promote A's reservation **as B**, then promote a random uuid → both `P0001 promote_reserved_upload: unknown_or_not_yours`, **byte-identical** (true) — no existence oracle, the G42=G43 property; A's row stays `reserved` |
+| H21 | promote the row flipped to `quarantined` (which **has** catalog evidence, so the reason is unambiguous) → `P0001 promote_reserved_upload: deletable_state` |
+| H22 | promote with `auth.uid()` NULL (empty claims) → **succeeds** (`promoted = true`, actor NULL) — a server-side write is not an account action, the three-way rule of `20270118121100:530-556` |
+| H23 | `upload_reservation_status()` after the promotions → `active 7`, `expired 0`, `reserved_rows_total 7` (down from 10: the three promoted rows left the report), `registry_rows_total 41` **unchanged**, `missing_expiry 0` — promotion leaves the reservation report without leaving the registry |
+
+Unobservable by design, recorded rather than tested: `reason = 'promoted_concurrently'` needs two
+transactions racing on one row; the mechanism is read from the file (the UPDATE carries `and
+lifecycle_state = 'reserved'`, so the loser updates zero rows). Same class of gap as probe G's G32.
+
+**H24–H28 — publishing through `attach_object_reference` (H24/H25/H27/H28 gate closed; H26 needs the gate
+open and ran in the H29–H36 transaction).**
+
+| # | Observed |
+| --- | --- |
+| H24 | attach as A on a `reserved` row **with** catalog evidence → the row is now `uploaded`, `uploaded_at` not null, and **1** reference exists — promotion happened **inside** the publish step |
+| H25 | attach as A on a `reserved` row with **no** evidence → `P0001 attach_object_reference: upload_not_confirmed (manual)`, DETAIL/HINT empty, **0** reference rows created, row stays `reserved` |
+| H26 | attach **as B** on A's `reserved` row with a **distinct** `reference_id` → `P0001 reservation guard: owner_mismatch (manual)`, DETAIL/HINT empty, **0** reference rows. attach skips both promote and `upload_not_confirmed` for a cross-owner `reserved` row (`v_actor <> v_owner`) and falls through to the INSERT, where P06-007's **gated** owner guard fires — so the gate must be open for this token, and the two refusals stay distinguishable only in the way the deployed guard already allows, with **no new oracle** |
+| H27 | attach on an `uploaded` row with **no** catalog row → **allowed** (1 reference, `catalog_row_exists = false`) — §3 acts on `reserved` rows only, which is what keeps backfilled thumbnails publishable and undeleted (the rejected blanket-trigger reasoning holds) |
+| H28 | attach the same `(object_id, class, reference_id)` twice → **1** row, no error — idempotency preserved from `20270118120700:201-221` |
+
+**H29–H36 — the narrowed guard, gate OPEN (one transaction).** The gate was opened with an UPDATE, the
+DEFERRABLE INITIALLY DEFERRED `message_attachment_registration_guard` was set **IMMEDIATE** so each
+refusal fires at its statement and is catchable in a `BEGIN…EXCEPTION` savepoint, every case ran, the gate
+was closed, and the window was measured with `clock_timestamp()`. **Deviation recorded:** letting all eight
+surface at COMMIT instead would abort the whole connector call on the first refusal and roll back its own
+fixtures (probe D measured 57.5 s of deferral). IMMEDIATE changes only **when** the guard fires, not
+**whether**; H31's good row still committed and persisted, proving the immediate-mode guard passes exactly
+what the deferred one passes.
+
+| # | Fixture state at insert | Observed |
+| --- | --- | --- |
+| H29 | attachment points at a `reserved` row | `P0001 attachment guard: not_uploaded (message_attachment)` — the narrowing `20270118120700:299-301` asked for |
+| **H30** | attachment points at an `uploaded` row with **no** catalog row | **`P0001 attachment guard: upload_not_confirmed (message_attachment)` — THE ACCEPTANCE: a partial upload is not published as a complete attachment** |
+| H31 | `uploaded` **with** a catalog row (size 2048) **and** a `message_attachment` reference | the attachment **COMMITTED** and persisted (the only surviving `message_attachments` row, position 0) |
+| H32 | good primary, thumbnail `reserved` | `P0001 attachment guard: not_uploaded (message_attachment_thumbnail)` |
+| H33 | good primary, thumbnail `uploaded` with no catalog row | `P0001 attachment guard: upload_not_confirmed (message_attachment_thumbnail)` |
+| H34 | object `quarantined` | `P0001 attachment guard: deletable_state (message_attachment)` — the older token still fires first, so no previously published message changes meaning |
+| H35 | no registry row at all | `P0001 attachment guard: missing_registry (message_attachment)`, exactly as probe D observed |
+| H36 | registry + catalog fine, reference missing | `P0001 attachment guard: missing_reference (message_attachment)` |
+
+**H37–H40 — no regression, gate closed, restoration.** H37: the **23** pre-existing registry rows (those
+whose `object_path` does not contain the marker) are still 23, all still `uploaded`, and
+`max(state_changed_at)` = `2026-11-10 12:43:46.401725+00` — **unchanged** from BASE-H, so nothing in the
+file touched a row it did not create. H38: the **37** pre-existing catalog rows are still 37, none
+modified. H39: gate closed again at `'false'`, window **0.209 seconds** by `clock_timestamp()` — a real
+number, not `0.000`. **§7d cleanup (owner-approved), in the prescribed order** — references first, then
+registry, then `message_attachments`, then messages, then catalog (inside `set_config('storage.allow_delete_query','true',true)`),
+then conversations, then the scratch table dropped: references **5**, registry rows **18**,
+`message_attachments` **1**, messages **1**, catalog rows **11**, conversations **1**, scratch dropped.
+The `message_attachment_reference_cleanup` AFTER DELETE trigger is gated and the gate was `'false'`, so
+deleting the committed H31 row was a no-op. H40 restoration read-back: registry **23/23** all `uploaded`,
+`reserved` **0**, references **23**, catalog **37**, **journal 20** (= 9 + the 11 fixture catalog rows
+deleted; the P00-099 trigger is append-only by design and those rows are evidence, **not** deleted
+afterwards), conversations **5**, participants **10**, messages **370**, `message_attachments` **0**,
+scratch tables **0**, probe paths **0**, gate `'false'`, ledger **86**, and `upload_reservation_status()`
+= **BASE-H exactly** (all zeros, `registry_rows_total 23`, `reserved_rows_total 0`).
+
+**What this establishes, and what it still does not.** The reserved→uploaded transition is now validated on
+the live database, not merely deployed: promotion is evidence-gated (H15/H16), owner-bound with no oracle
+(H20), idempotent (H18), size-checked (H19), state-checked (H21), and leaves the reservation report
+without leaving the registry (H23); `attach_object_reference` promotes at the publish chokepoint and
+refuses an unconfirmed upload (H24/H25) while a cross-account publish still yields P06-007's
+`owner_mismatch` (H26); and the narrowed guard refuses, **at the message-attachment boundary**, a
+`reserved` object (H29), an `uploaded` object whose upload was never confirmed (H30 — the acceptance), and
+both thumbnail equivalents (H32/H33), while committing a fully evidenced one (H31) and preserving every
+older token's meaning (H34/H35/H36). **Still not shown, recorded not fixed (§6d.8):** no byte is uploaded —
+a fixture `storage.objects` row is *evidence about* an object, not an object, and nothing here proves a real
+client's ciphertext reaches Storage or that the catalog row appears only after the last byte (that ordering
+is Storage's behaviour, assumed by this design); and **no client calls `reserve_upload_path`**, so the whole
+chain still has no producer — that is P06-011's concern, not this box's acceptance. The retention mismatch
+(SR-21, ADR 0070 **Proposed**, INC-002's three erasure paths) is unchanged, nothing schedules
+`sweep_expired_upload_reservations`, and no byte has ever been deleted.
+
+**Census after closure:** P06 **64 / 8 completed / 56 remaining**; total **798 / 111 / 685** applicable
+(110 → 111 completed, 686 → 685 applicable remaining; P00-055 and P00-107 remain the two owner-approved
+N/A exclusions). The journal is now **20** rows. Next in P06 order: **P06-009** (commit object references
+in the same server transaction as the message/conversation change that uses them) — note the design input
+this probe re-confirmed: because promotion is owner-bound, an admin publishing **another member's**
+still-`reserved` upload is refused by P06-007's `owner_mismatch` (H26), so a "one member uploads, another
+publishes" flow needs the uploader to publish or a server-side promotion first.
+
+**Gates after the documentation edits (this entry, the roadmap box/census/change-log, and runbook §6d/§8):**
+to be re-run and recorded in the commit — erasure ratchet, tool unittests, migration-schemas,
+product-claims, build-stability, pglast over all migrations, and the runbook's own sql/bash block counters;
+`verify-room-schemas.py` remains the only RED gate (room `15.json` unrecoverable across all 117 reachable
+revisions). Evidence: AUDIT-089 (artifact), AUDIT-090 (deploy + write-free half), **AUDIT-091 (this: the
+fixture half, the acceptance, and the cleanup)**.

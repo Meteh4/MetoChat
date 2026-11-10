@@ -2501,13 +2501,12 @@ is unmeasurable because the run read `updated_at` after the closing step had ove
 
 ## 6d. Probe H — reserved to uploaded on confirmed completion, and the narrowed commit guard (P06-008)
 
-> **STATUS, 2026-11-10 (AUDIT-090): the file is DEPLOYED (ledger 85 → 86) and 21 of the 47 checks below are
-> observations — H0a–H0g, H1–H7, H13, H14 and H8–H12, every one of them read-only. The remaining checks
-> (H15–H40, which is the other 26, and §7d with them) are UNRUN because they write fixtures and need their
-> own approval.** Nothing below that
-> says "Expected" has been contradicted; where a value was observed it is recorded verbatim in the two tables
-> that follow, and the acceptance criterion itself — H30, a message commit refused because the upload was never
-> confirmed — is **still unobserved**.
+> **STATUS, 2026-11-10 (AUDIT-091): the file is DEPLOYED (ledger 85 → 86) and ALL 47 checks below are now
+> observations — H0a–H0g, H1–H7, H13, H14 and H8–H12 read-only (AUDIT-090), then H15–H40 and §7d under their own
+> approval (AUDIT-091). The acceptance criterion itself — H30, a message commit refused because the upload was
+> never confirmed — was OBSERVED live: `attachment guard: upload_not_confirmed (message_attachment)`, and the row
+> did not commit. Every "Expected" below matched; the observed values are recorded verbatim in the tables that
+> follow and in the "Recorded run — the fixture half" note at the end of §6d. P06-008 is closed.**
 
 **Recorded 2026-11-10, deploy verification and the write-free half (read-only; no fixture, no write).**
 
@@ -2750,6 +2749,59 @@ failures accordingly, and read the whole call's error rather than the statement'
 | H38 | the 37 pre-existing catalog rows | still **37** plus the probe's own fixtures, none modified |
 | H39 | gate closed again, window measured with `clock_timestamp()` | `'false'`, and a real number of seconds rather than `0.000` |
 | H40 | `upload_reservation_status()` after §7d | **BASE-H** exactly: all zeros, `registry_rows_total = 23` |
+
+**Recorded run, 2026-11-10 — the fixture half, H15 to H40 and §7d (AUDIT-091; gate closed for the fixtures,
+opened for exactly one transaction).** Fixtures were created in two transactions with the gate closed, because a
+deferred-trigger refusal rolls back its whole transaction and the fixtures must survive in their own call: a scratch
+table `public.p06_probe_h`, a **group** conversation `p06-probe-h-conv` (A `admin`, B `member`), one group message
+(fake `signature`, `group_epoch` 1, fake ciphertext), nine reservations via `reserve_upload_path` as A (registry
+23 → 32), then catalog evidence for seven of them and nine guard-fixtures written straight into the registry
+(registry **41**, `reserved` **10**, references **26**, catalog **48**).
+
+| # | Observed |
+| --- | --- |
+| H15 | `P0001 promote_reserved_upload: upload_not_confirmed`, DETAIL/HINT empty; row still `reserved`, `uploaded_at` NULL |
+| H16 | `{"promoted": true, "lifecycle_state": "uploaded", "evidence_size_bytes": 2048, "evidence_content_type": "image/png"}`; `uploaded_at` **= the catalog's `created_at`** (true); `physical_state` `'unknown'`; `object_generation` NULL |
+| H17 | `reservation_expires_at` **kept**, equal to the result's `reservation_expires_at_kept` (true) |
+| H18 | promote again → `{"promoted": false, "reason": "already_uploaded"}`, `state_changed_at` **unmoved** (true) |
+| H18b | the **backdated-expired** reservation, which has evidence → `promoted = true` (the TTL bounds the sweeper, not the transition) |
+| H19 | expected size 4096 against the 2048 catalog row → `P0001 promote_reserved_upload: size_mismatch`; row stays `reserved` |
+| H20 | as **B**, and a random uuid → both `P0001 promote_reserved_upload: unknown_or_not_yours`, **byte-identical** (true) |
+| H21 | the row flipped to `quarantined` (with evidence, so the reason is unambiguous) → `P0001 promote_reserved_upload: deletable_state` |
+| H22 | empty claims (`auth.uid()` NULL) → **succeeds** (`promoted = true`, actor NULL) |
+| H23 | `upload_reservation_status()` → `reserved_rows_total` 10 → **7**, `registry_rows_total` **41** unchanged |
+| H24 | attach as A on `reserved` + evidence → row now `uploaded`, **1** reference (promotion inside the publish step) |
+| H25 | attach as A on `reserved`, no evidence → `P0001 attach_object_reference: upload_not_confirmed (manual)`, **0** references, row stays `reserved` |
+| H26 | (gate open) attach **as B** on A's `reserved` row, distinct `reference_id` → `P0001 reservation guard: owner_mismatch (manual)`, **0** references |
+| H27 | attach on an `uploaded` row with no catalog row → **allowed** (1 reference) |
+| H28 | the same triple twice → **1** row |
+| H29 | (gate open) insert pointing at a `reserved` object → `P0001 attachment guard: not_uploaded (message_attachment)` |
+| **H30** | insert pointing at an `uploaded` object with **no catalog row** → **`P0001 attachment guard: upload_not_confirmed (message_attachment)` — the acceptance; the row did not commit** |
+| H31 | insert pointing at `uploaded` + catalog + reference → **COMMITTED** and persisted (the only surviving `message_attachments` row, position 0) |
+| H32 | good primary, `reserved` thumbnail → `P0001 attachment guard: not_uploaded (message_attachment_thumbnail)` |
+| H33 | good primary, thumbnail `uploaded` with no catalog row → `P0001 attachment guard: upload_not_confirmed (message_attachment_thumbnail)` |
+| H34 | `quarantined` object → `P0001 attachment guard: deletable_state (message_attachment)` |
+| H35 | no registry row → `P0001 attachment guard: missing_registry (message_attachment)` |
+| H36 | `uploaded` + catalog, reference missing → `P0001 attachment guard: missing_reference (message_attachment)` |
+| H37 | the 23 pre-existing registry rows still **23**, all `uploaded`, `max(state_changed_at)` `12:43:46.401725` **unchanged** |
+| H38 | the 37 pre-existing catalog rows still **37**, none modified |
+| H39 | gate closed `'false'`, window **0.209 s** by `clock_timestamp()` |
+| H40 | after §7d, `upload_reservation_status()` = **BASE-H** exactly (all zeros, `registry_rows_total 23`) |
+
+**Deviation recorded:** the DEFERRED guard was set IMMEDIATE (`set constraints message_attachment_registration_guard
+immediate`) inside the one gate-open transaction, so each refusal fires at its own statement and is catchable in a
+`BEGIN…EXCEPTION` savepoint instead of all eight surfacing at COMMIT — which would abort the whole connector call on
+the first refusal and roll back its own fixtures (probe D measured the real 57.5 s deferral). IMMEDIATE changes only
+**when** the guard fires, not **whether**; H31's good row still committed and persisted, so the immediate-mode guard
+passes exactly what the deferred one passes.
+
+**§7d cleanup (owner-approved), in the prescribed order, and the restoration read-back:** references **5**, registry
+**18**, `message_attachments` **1**, messages **1**, catalog **11**, conversations **1** deleted, scratch table dropped
+→ registry **23/23** all `uploaded`, `reserved` **0**, references **23**, catalog **37**, **journal 20** (9 + the 11
+fixture catalog rows, append-only P00-099 evidence, not deleted afterwards), conversations **5**, participants **10**,
+messages **370**, `message_attachments` **0**, scratch tables **0**, probe paths **0**, gate `'false'`, ledger **86**,
+status **BASE-H**. The `message_attachment_reference_cleanup` AFTER DELETE trigger is gated and the gate was `'false'`,
+so deleting the committed H31 row was a no-op.
 
 ### 6d.8 The gap this probe will NOT show, and you should still record
 
@@ -3236,11 +3288,11 @@ G39, G40, G45, G46 and G49 pasted verbatim underneath it.
 | H0a–H0g | Preconditions | ledger 86 head `20270118121200`, gate `'false'`, registry 23 all `uploaded`, catalog 37, journal 9, `message_attachments` 0, BASE-H all zeros | ledger **86** head `20270118121200 promote_reserved_uploads`; gate `'false'`; 23/23 `uploaded`, reserved 0, expiry-bearing 0; catalog 37 (4/13/4/16); journal 9; attachments 0; references 23; conversations 5; participants 10; messages 370; profiles 5; auth users 5; scratch 0; status all zeros with `registry_rows_total 23` | PASS |
 | H1–H7, H13, H14 | Structure and grants | 4 definer functions with `search_path=""`, `upload_completion_confirmed` STABLE/sql, narrowing and publish gate present in the deployed bodies, `deletable_state` before `not_uploaded`, no client EXECUTE added, ACL preserved, **0 triggers** on `attachment_objects`, no new column or state | all four `definer=true`, `cfg={search_path=""}`, owner `postgres`; evidence fn `vol=s`/`lang=sql`, other three `v`/plpgsql; all 7 guard tokens present incl. both thumbnail branches; attach carries `upload_not_confirmed (%)` + `promote_reserved_upload` + the idempotent conflict clause; order `deletable_state` < `not_uploaded` **true**; `authenticated` EXECUTE only on reserve+release, both new fns `{postgres,service_role}`, `has_function_privilege` false ×3; attach's ACL unchanged by `create or replace`; **0** triggers on `attachment_objects`, owner-guard false/false and message guard **true/true** intact; **19** columns, **8** CHECKs, no `expired`; promote's body has all 7 tokens and **no `object_generation`** | PASS |
 | H8–H12 | The predicate, write-free | `true` / `true` / `false` / `false`, and `42501` as anon and authenticated with empty DETAIL and HINT | H8 `true` and **37/37** live rows confirm themselves; H9 `true`; H10 `false` for observed+1 and for 0; H11 `false` for a missing path, `false` for the right path in the wrong bucket, `false` (not an exception) for NULL args; H12 `42501` ×3 (authenticated evidence, authenticated promote, anon) with DETAIL and HINT empty; afterwards 23/23/37/9, gate `'false'`, role restored — **zero writes** | PASS |
-| H15–H23 | Promotion and its refusals | `upload_not_confirmed`; promoted with the catalog's `created_at` as `uploaded_at` and `physical_state`/`object_generation` untouched; expiry **kept**; `already_uploaded` with `state_changed_at` unmoved; `size_mismatch`; not-yours identical to unknown; `deletable_state`; NULL claim succeeds; the promoted row leaves the reservation report | | |
-| H24–H28 | Publishing through attach | promoted then attached; refused with no reference created; cross-account gives P06-007's `owner_mismatch`; an `uploaded` row without a catalog row is still attachable; double attach is one row | | |
-| H29–H36 | The narrowed guard, gate OPEN | `not_uploaded`; **`upload_not_confirmed` — the acceptance**; commit succeeds with evidence; both thumbnail refusals; `deletable_state`, `missing_registry` and `missing_reference` unchanged | | |
-| H37–H40 | No regression | the 23 real rows untouched including both timestamps, catalog 37 + fixtures only, gate `'false'` with a real window, status back to BASE-H | | |
-| 7d | Cleanup counts | references / registry rows / attachments / messages / catalog rows / conversations deleted, scratch dropped, journal = 9 + fixtures (append-only), restoration read-back at 23-23-37 | | |
+| H15–H23 | Promotion and its refusals | `upload_not_confirmed`; promoted with the catalog's `created_at` as `uploaded_at` and `physical_state`/`object_generation` untouched; expiry **kept**; `already_uploaded` with `state_changed_at` unmoved; `size_mismatch`; not-yours identical to unknown; `deletable_state`; NULL claim succeeds; the promoted row leaves the reservation report | H15 upload_not_confirmed (row stays reserved); H16 promoted with uploaded_at = the catalog created_at, physical_state/object_generation untouched; H17 expiry kept; H18 already_uploaded, state_changed_at unmoved; H18b expired-with-evidence still promoted; H19 size_mismatch; H20 unknown_or_not_yours byte-identical for B and a random uuid; H21 deletable_state; H22 NULL-claim allowed; H23 reserved 10 → 7, registry unchanged | PASS |
+| H24–H28 | Publishing through attach | promoted then attached; refused with no reference created; cross-account gives P06-007's `owner_mismatch`; an `uploaded` row without a catalog row is still attachable; double attach is one row | H24 promoted at publish (uploaded, 1 reference); H25 upload_not_confirmed (manual), 0 references, stays reserved; H26 (gate open) cross-account reservation guard owner_mismatch (manual), 0 references; H27 uploaded-no-catalog still attachable; H28 double attach one row | PASS |
+| H29–H36 | The narrowed guard, gate OPEN | `not_uploaded`; **`upload_not_confirmed` — the acceptance**; commit succeeds with evidence; both thumbnail refusals; `deletable_state`, `missing_registry` and `missing_reference` unchanged | H29 not_uploaded; **H30 upload_not_confirmed — the acceptance, the row did not commit**; H31 evidenced+referenced row commits and persists; H32 not_uploaded (thumbnail); H33 upload_not_confirmed (thumbnail); H34 deletable_state; H35 missing_registry; H36 missing_reference | PASS |
+| H37–H40 | No regression | the 23 real rows untouched including both timestamps, catalog 37 + fixtures only, gate `'false'` with a real window, status back to BASE-H | H37 the 23 real rows still 23, all uploaded, max(state_changed_at) 12:43:46 unchanged; H38 catalog 37 untouched; H39 gate false, window 0.209 s by clock_timestamp(); H40 status = BASE-H exactly after §7d | PASS |
+| 7d | Cleanup counts | references / registry rows / attachments / messages / catalog rows / conversations deleted, scratch dropped, journal = 9 + fixtures (append-only), restoration read-back at 23-23-37 | references 5, registry 18, attachments 1, messages 1, catalog 11, conversations 1 deleted, scratch dropped; restoration 23/23 uploaded, reserved 0, references 23, catalog 37, conversations 5, participants 10, messages 370, attachments 0, ledger 86, journal 20 (9 + 11 append-only), gate false, status BASE-H | PASS |
 
 ## 9. What a full PASS does and does not establish
 
