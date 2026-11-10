@@ -167,34 +167,54 @@ No file is moved out of the tree, so there is no restore step. **Run these one a
 block — it contains no comments, so it is safe in zsh** (see §1's note):
 
 ```bash
-cd /path/to/MetoChat
+pwd
+git remote
 git log --oneline -1
 ls supabase/migrations/*.sql | wc -l
 supabase link --project-ref wflcfgmqwymgqnuuxwqc
 cat supabase/.temp/project-ref
-supabase db push --dry-run
+supabase db push --linked --dry-run
 ```
 
 **Stop here and send the dry-run output.** Only after it matches, run the push:
 
 ```bash
-supabase db push
+supabase db push --linked
 git status --porcelain supabase/migrations/
 ```
 
 | Step | Expected | If it differs |
 | --- | --- | --- |
-| `git log --oneline -1` | a commit whose subject is `docs(qa): make every owner-pasteable shell block comment-free (AUDIT-080)`, or any later one | **`69539f9` is the paste-trap version** — its §2 still has inline `#` comments that abort in interactive zsh (AUDIT-080). Pull before pasting anything below |
+| `pwd` | the repository root — the directory that holds `supabase/`. No `cd` line is given on purpose: a placeholder path aborts the whole paste, as `cd: no such file or directory: /path/to/MetoChat` did on 2026-11-10 | `cd` into the checkout first; every later step depends on it |
+| `git remote` | the name of the fetch remote. On the owner's Mac it is **`main`**, not `origin` | use the printed name in any fetch — `git fetch origin …` fails there with `'origin' does not appear to be a git repository` |
+| `git log --oneline -1` | a commit whose subject is `docs(qa): make every owner-pasteable shell block comment-free (AUDIT-080)`, or any later one | **`69539f9` is the paste-trap version** — its §2 still has inline `#` comments that abort in interactive zsh (AUDIT-080). Update the checkout before pasting anything below |
 | `ls supabase/migrations/*.sql \| wc -l` | **84** | a file is missing or extra; do not push |
 | `cat supabase/.temp/project-ref` | **`wflcfgmqwymgqnuuxwqc`** | re-link; never push to an unknown ref |
-| `supabase db push --dry-run` | **exactly seven**, in this order: `20270118120400` storage_deletion_journal · `20270118120500` attachment_object_registry · `20270118120600` attachment_object_references · `20270118120700` attachment_reference_capture · `20270118120800` attachment_registry_backfill · `20270118120900` group_photo_registration · `20270118121000` remaining_media_class_registration | **do not push**; send the listing |
-| `supabase db push` | applies exactly those seven and records them in the ledger | send the output verbatim, including any error |
+| `supabase db push --linked --dry-run` | `DRY RUN: migrations will *not* be pushed to the database.`, then **exactly seven**, in this order: `20270118120400` storage_deletion_journal · `20270118120500` attachment_object_registry · `20270118120600` attachment_object_references · `20270118120700` attachment_reference_capture · `20270118120800` attachment_registry_backfill · `20270118120900` group_photo_registration · `20270118121000` remaining_media_class_registration | **do not push**; send the listing |
+| `supabase db push --linked` | applies exactly those seven and records them in the ledger | send the output verbatim, including any error |
 | `git status --porcelain supabase/migrations/` | **prints nothing** | a file was moved or edited; restore it before anything else |
 
 Fewer than seven means the ledger already has rows the repository does not explain; more means a file was added
-that nobody reviewed; a different version means the checkout is not this branch. A CLI version notice (for
-example "a new version of Supabase CLI is available") is informational — `--dry-run` and `db push` behave the
-same on v2.122.0, which is what the owner ran.
+that nobody reviewed; a different version means the checkout is not this branch.
+
+`--linked` is passed explicitly because CLI v2.122.0 prints *"Warning: supabase db push will target the local
+database by default in the next major version. Pass --linked to keep targeting the linked project."* Pinning the
+target removes that ambiguity instead of relying on today's default. Two lines in the output are
+**informational, not errors**: that warning, and the notice that a newer CLI is available (v3.1.0 against the
+installed v2.122.0). No upgrade is required or requested, and `--dry-run` and `db push` behave the same on
+v2.122.0.
+
+**Recorded pre-check run, 2026-11-10 (owner).** The pre-check block was pasted into interactive zsh and every
+step matched: `git log --oneline -1` showed `5de96978` with this runbook's commit subject, the file count was
+**84**, `supabase link` finished, `cat supabase/.temp/project-ref` printed `wflcfgmqwymgqnuuxwqc`, and the dry
+run listed **exactly the seven** files in the order above. Two failures in that same paste were harmless and
+are the reason the first two rows exist: `cd /path/to/MetoChat` (a placeholder I should never have handed over)
+and `git fetch origin …`, because the checkout's remote is named `main`. The agent then re-read the target
+read-only before approving: ledger **77**, head `20270118120300`, **0** rows ≥ `20270118120400`, **0** P06
+tables, **0** P06 functions, **0** P06 triggers, and `storage.objects` still **37** (chat-media 13, avatars 4,
+sticker-library 16, dsar-exports 0, link-previews 4) — unchanged from the baseline, so the 03:00 UTC
+`retention_run()` cron had deleted nothing and the 13 unclaimed chat-media objects were still present
+(P00-088's live observation). The push was approved on that evidence.
 
 > **Do not let the agent apply these through the connector instead.** `create_migration` generates its own
 > timestamp as the ledger version, so the ledger would stop matching the repository's filenames, and the next

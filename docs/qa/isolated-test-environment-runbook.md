@@ -155,13 +155,18 @@ never applies a migration: there is no `supabase db push` without `--dry-run` an
 
 ```bash
 cd ~/AndroidStudioProjects/MetoChat
-git fetch origin arena/39eca1a8-metochat
+git remote
 git switch arena/39eca1a8-metochat
 bash tools/setup-dev-environment.sh
 ```
 
-The owner fetches this repository by their own method; the two `git` lines are the shape of the update,
-not a required transport. Whatever fetches it, the checkout must contain all **84** migration files.
+**Retired 2026-11-10:** the script itself now prints `STOP: this script is retired (N/A) by owner decision
+2026-11-10.` and exits **2**, so this block is kept only as the historical shape of Stage A.
+
+The owner fetches this repository by their own method; the `git` lines are the shape of the update, not a
+required transport. Whatever fetches it, the checkout must contain all **84** migration files. `git remote`
+prints the fetch remote's name rather than assuming it: on the owner's Mac that name is **`main`**, and
+`git fetch origin …` fails there with `'origin' does not appear to be a git repository` (observed 2026-11-10).
 
 What it guarantees, each **proven by a fake-CLI test** rather than asserted. The table was re-run in full
 on 2026-11-09 after the P06-002 registry was added, with a stub `supabase` on `PATH` that never contacts
