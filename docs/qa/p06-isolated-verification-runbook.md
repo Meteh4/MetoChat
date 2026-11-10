@@ -3805,7 +3805,12 @@ select p.prosecdef                                                            as
        (p.prosrc like '%is distinct from ''true''%')                          as body_fail_closed_read,
        (p.prosrc like '%for update%')                                         as body_locks_row,
        (p.prosrc like '%set lifecycle_state = ''deletion_eligible''%')         as body_marks_eligible,
-       (p.prosrc like '%storage.objects%')                                    as body_touches_catalog,
+       -- NOT a `like '%storage.objects%'`: prosrc includes comments, and this body's only occurrence
+       -- is the prose line "storage.objects was never read or written", which would read as a finding.
+       -- Match an access pattern instead, the way tools/verify-storage-erasure.py does after stripping
+       -- comments. Hit for real on 2026-11-10: the raw LIKE returned true, the pattern returns false.
+       (p.prosrc ~* '(from|join|into|update)[[:space:]]+storage\.objects')    as body_touches_catalog,
+       (p.prosrc ~* 'delete[[:space:]]+from[[:space:]]+storage\.objects')     as body_deletes_catalog,
        (p.prosrc like '%delete from%')                                        as body_deletes,
        (p.prosrc like '%deletion_queued%')                                    as body_mentions_queued
 from pg_proc p
@@ -3819,14 +3824,24 @@ Expected: definer `true`, volatility `v` (plpgsql default — it writes), langua
 proconfig `search_path=""`, owner `postgres`, ACL `{postgres=X/postgres,service_role=X/postgres}`,
 exec_service_role `true`, exec_anon `false`, exec_authenticated `false`, `body_fail_closed_read` `true`,
 `body_locks_row` `true`, `body_marks_eligible` `true`, **`body_touches_catalog` `false`**,
-**`body_deletes` `false`**, **`body_mentions_queued` `false`**.
+**`body_deletes_catalog` `false`**, **`body_deletes` `false`**, **`body_mentions_queued` `false`**.
+
+A raw `prosrc like '%storage.objects%'` is **not** a usable check and must not be substituted for the two
+above: it returns `true` for this function, because `prosrc` retains comments and the body's single
+occurrence is the prose line `-- Nothing here is a claim about bytes: storage.objects was never read or
+written, no Storage API`. Verified explicitly on 2026-11-10 — one occurrence, matching line is a comment,
+both access patterns `false` — which agrees with the comment-stripping ratchet in
+`tools/verify-storage-erasure.py` (the function scans as `deletes 0, bypasses 0`).
 
 Then the retention wiring, still read-only:
 
 ```sql
 reset role;
 select (p.prosrc like '%public.mark_attachment_deletion_candidates()%')       as run_calls_marking,
-       (p.prosrc like '%storage.objects%')                                    as run_touches_catalog,
+       -- Access pattern, not a raw LIKE: retention_run's body keeps 20270118120300's containment
+       -- comment "No storage.objects DELETE is executed here", which a raw LIKE would report as a hit.
+       (p.prosrc ~* '(from|join|into|update)[[:space:]]+storage\.objects')    as run_touches_catalog,
+       (p.prosrc ~* 'delete[[:space:]]+from[[:space:]]+storage\.objects')     as run_deletes_catalog,
        (p.prosrc like '%delete from public.message_tombstones%')              as run_keeps_ttl_cleanup,
        (p.prosrc like '%MC031%')                                              as run_keeps_error_code,
        (select count(*) from pg_trigger t
@@ -3836,8 +3851,10 @@ from pg_proc p join pg_namespace n on n.oid = p.pronamespace
 where n.nspname = 'public' and p.proname = 'retention_run';
 ```
 
-Expected: `run_calls_marking` `true`, **`run_touches_catalog` `false`**, `run_keeps_ttl_cleanup` `true`,
-`run_keeps_error_code` `true`, `registry_triggers` **0**.
+Expected: `run_calls_marking` `true`, **`run_touches_catalog` `false`**, **`run_deletes_catalog` `false`**,
+`run_keeps_ttl_cleanup` `true`, `run_keeps_error_code` `true`, `registry_triggers` **0**. As above, a raw
+`like '%storage.objects%'` returns `true` here and is not a finding: the one occurrence is the preserved
+containment comment.
 
 Finally the closed knob against live data. This EXECUTEs the function, and with the knob closed it writes
 nothing at all — but it is still an execution of a definer function, so it belongs to the approved probe.
@@ -3880,9 +3897,10 @@ allowed values and `message_attachment_thumbnail` is a *reference* class, not an
 ```sql
 do $$
 declare
-    v_result  jsonb;
-    v_payload jsonb;
+    v_result jsonb;
 begin
+    -- The three `uploaded` fixtures. `uploaded_at` must be NOT NULL for them
+    -- (attachment_objects_uploaded_at_check: lifecycle_state = 'reserved' OR uploaded_at IS NOT NULL).
     insert into public.attachment_objects
         (bucket_id, object_path, object_class, owner_uuid, content_type, size_bytes,
          lifecycle_state, uploaded_at)
@@ -3892,13 +3910,19 @@ begin
         ('chat-media', 'p06-probe-k/ref.bin',     'message_attachment', null, 'image/png', 1024,
          'uploaded', now()),
         ('chat-media', 'p06-probe-k/unknown.bin', 'unknown',            null, 'image/png', 1024,
-         'uploaded', now()),
-        ('chat-media', 'p06-probe-k/reserved.bin','message_attachment', null, 'image/png', 1024,
-         'reserved', null);
+         'uploaded', now());
 
-    update public.attachment_objects
-       set reservation_expires_at = now() + interval '1 day'
-     where object_path = 'p06-probe-k/reserved.bin';
+    -- The `reserved` fixture MUST be a separate insert carrying its expiry inline, because
+    -- attachment_objects_reservation_expiry_check -- CHECK (lifecycle_state <> 'reserved' OR
+    -- reservation_expires_at IS NOT NULL) -- is evaluated PER ROW AT INSERT TIME. Inserting the row
+    -- with a NULL expiry and patching it in a later statement raises 23514 and aborts the whole
+    -- block; this was hit for real on 2026-11-10 and the block rolled back cleanly (see §8 K2).
+    insert into public.attachment_objects
+        (bucket_id, object_path, object_class, owner_uuid, content_type, size_bytes,
+         lifecycle_state, reservation_expires_at)
+    values
+        ('chat-media', 'p06-probe-k/reserved.bin', 'message_attachment', null, 'image/png', 1024,
+         'reserved', now() + interval '1 day');
 
     insert into public.attachment_object_references (object_id, reference_class, reference_id)
     select o.id, 'message_attachment', 'p06-probe-k/ma-ref/0'
@@ -3912,35 +3936,35 @@ begin
 
     v_result := public.mark_attachment_deletion_candidates();
 
-    select jsonb_build_object(
-        'result',              v_result,
-        'knob_during_call',    (select value from public.retention_config
-                                 where key = 'retention_attachment_marking_enabled'),
-        'mark_state',          (select lifecycle_state from public.attachment_objects
-                                 where object_path = 'p06-probe-k/mark.bin'),
-        'ref_state',           (select lifecycle_state from public.attachment_objects
-                                 where object_path = 'p06-probe-k/ref.bin'),
-        'unknown_state',       (select lifecycle_state from public.attachment_objects
-                                 where object_path = 'p06-probe-k/unknown.bin'),
-        'reserved_state',      (select lifecycle_state from public.attachment_objects
-                                 where object_path = 'p06-probe-k/reserved.bin'),
-        'probe_eligible',      (select count(*) from public.attachment_objects
-                                 where object_path like 'p06-probe-k/%'
-                                   and lifecycle_state = 'deletion_eligible'),
-        'live_eligible',       (select count(*) from public.attachment_objects
-                                 where lifecycle_state = 'deletion_eligible'
-                                   and object_path not like 'p06-probe-k/%'),
-        'catalog',             (select count(*) from storage.objects),
-        'journal',             (select count(*) from public.storage_deletion_journal),
-        'runlog',              (select count(*) from public.retention_run_log),
-        'confirmed_at_set',    (select count(*) from public.attachment_objects
-                                 where object_path like 'p06-probe-k/%'
-                                   and deletion_confirmed_at is not null)
-    ) into v_payload;
-
-    -- Intentional: this aborts the transaction, so the fixtures, the knob flip and the marking are all
-    -- discarded, and the payload above comes back as the error text. An error here is the EXPECTED result.
-    raise exception 'PROBE-K2-INTENTIONAL-ROLLBACK %', v_payload::text;
+    -- Compact, ordered text payload, NOT a jsonb document. Learned the hard way on 2026-11-10: the
+    -- connector reports a failed statement through an HTTP error envelope that TRUNCATES the message at
+    -- roughly 250 characters, and jsonb key ordering put `result` first and the fixture states last, so
+    -- the first run returned "marked 1 ... storage_api_c..." and cut off exactly the evidence needed.
+    -- A `format`-style message in the order you want to read it fits the window.
+    raise exception 'PROBE-K2-ROLLBACK marked=% exam=% elignow=% del=% api=% q=% sref=% sstate=% smiss=% knob=% mark=% ref=% unk=% res=% pelig=% lelig=% cat=% jrnl=% rlog=% conf=%',
+        v_result->>'marked', v_result->>'examined', v_result->>'eligible_now',
+        v_result->>'rows_deleted', v_result->>'storage_api_called', v_result->>'queued_for_worker',
+        v_result->>'skipped_referenced', v_result->>'skipped_state_changed',
+        v_result->>'skipped_missing',
+        (select value from public.retention_config
+          where key = 'retention_attachment_marking_enabled'),
+        (select lifecycle_state from public.attachment_objects
+          where object_path = 'p06-probe-k/mark.bin'),
+        (select lifecycle_state from public.attachment_objects
+          where object_path = 'p06-probe-k/ref.bin'),
+        (select lifecycle_state from public.attachment_objects
+          where object_path = 'p06-probe-k/unknown.bin'),
+        (select lifecycle_state from public.attachment_objects
+          where object_path = 'p06-probe-k/reserved.bin'),
+        (select count(*) from public.attachment_objects
+          where object_path like 'p06-probe-k/%' and lifecycle_state = 'deletion_eligible'),
+        (select count(*) from public.attachment_objects
+          where lifecycle_state = 'deletion_eligible' and object_path not like 'p06-probe-k/%'),
+        (select count(*) from storage.objects),
+        (select count(*) from public.storage_deletion_journal),
+        (select count(*) from public.retention_run_log),
+        (select count(*) from public.attachment_objects
+          where object_path like 'p06-probe-k/%' and deletion_confirmed_at is not null);
 end;
 $$;
 ```
@@ -4010,6 +4034,33 @@ Expected: `run_result.status` `completed`, `run_result.tombstones_deleted` **0**
 `knob_closed`); `runlog_after` **18** (17+1); `last_status` `completed`; `eligible_after` **0**;
 `messages_after` **370 unchanged**; `catalog_after` **37**; `journal_after` **24**.
 
+**`runlog_after` will read 17 in that statement, and that is the query's fault, not the job's.** In READ
+COMMITTED a single `SELECT` takes its snapshot before it starts, so the scalar subselects cannot see the row
+`retention_run()` inserted while the statement was running. Read the count in a **separate** statement:
+
+```sql
+reset role;
+select (select count(*) from public.retention_run_log)                        as runlog_now,
+       (select status from public.retention_run_log
+          order by started_at desc limit 1)                                   as last_status,
+       (select started_at from public.retention_run_log
+          order by started_at desc limit 1)                                   as last_started,
+       (select tombstones_deleted from public.retention_run_log
+          order by started_at desc limit 1)                                   as last_tombstones,
+       (select hidden_deleted from public.retention_run_log
+          order by started_at desc limit 1)                                   as last_hidden,
+       (select storage_orphans_deleted from public.retention_run_log
+          order by started_at desc limit 1)                                   as last_orphans,
+       (select error_message from public.retention_run_log
+          order by started_at desc limit 1)                                   as last_error,
+       (select count(*) from public.retention_run_log where status = 'failed') as failed_runs;
+```
+
+Expected: `runlog_now` **18**, `last_status` `completed`, `last_started` the timestamp of this call,
+`last_tombstones` **0**, `last_hidden` **0**, `last_orphans` **0**, `last_error` **null**, `failed_runs` **0**.
+The same snapshot rule applies to every post-call count in the K4 query above — `eligible_after`,
+`messages_after`, `catalog_after` and `journal_after` are also read from the pre-call snapshot. They are
+correct only because nothing changed; if a probe ever expects a change, read it in a later statement.
 ### 6g.5 The gap probe K will NOT show, and you should still record
 
 * **No concurrency.** K2 runs in one session, so the `FOR UPDATE` claim and its collision with a reference insert's
@@ -4032,6 +4083,56 @@ Expected: `run_result.status` `completed`, `run_result.tombstones_deleted` **0**
   ADR grace decision, and the P00 safety guard (`retention_storage_reference_model_verified`) stays `'false'`.
 * **Historical orphans are invisible here.** The 13 unregistered chat-media objects have no registry row, so neither
   the predicate nor marking can ever see them (P06-035).
+
+
+### 6g.6 Recorded run, 2026-11-10 (AUDIT-100)
+
+Probe K ran under the owner's approval (`deploy_then_k2_k4`), agent through the connector, after the owner
+deployed 20270118121500 (`supabase db push`, dry run listing exactly that one file, ledger **88 → 89**).
+**K0–K4 all PASSED.** Observed values:
+
+| Step | Observed | Verdict |
+| --- | --- | --- |
+| K0 | **BASE-K**: ledger **89** head `20270118121500`; config **4** rows = `retention_attachment_marking_enabled=false, retention_storage_orphan_cleanup_enabled=false, retention_storage_reference_model_verified=false, retention_tombstone_ttl_days=30`; guard `attachment_reference_guard_enabled=true`; registry 23, uploaded 23, **eligible 0, queued 0**; refs 23; predicate **0**; catalog 37; journal 24; runlog 17; tombstones 0; probe_paths 0 | PASS |
+| K1 | marking fn: definer `true`, volatility `v`, language `plpgsql`, proconfig `search_path=""`, owner `postgres`, ACL `{postgres=X/postgres,service_role=X/postgres}`, exec service_role `true` / anon `false` / authenticated `false`, fail-closed read `true`, locks row `true`, marks eligible `true`, catalog access pattern **`false`**, catalog delete pattern **`false`**, `delete from` **`false`**, mentions `deletion_queued` **`false`**, guards `deletion_confirmed_at is null` `true`. `retention_run`: calls marking `true`, catalog access **`false`**, keeps tombstone+message TTL `true`, keeps MC031 `true`, keeps `storage_cleanup_contained` `true`, reports `attachment_marking` `true`, registry triggers **0**. Closed-knob call returned `marked 0, examined 0, reason knob_closed, rows_deleted 0, storage_objects_written 0, storage_api_called false, queued_for_worker 0`, eligible 0, runlog 17 | PASS |
+| K2 | `marked=1 exam=1 elignow=1 del=0 api=false q=0 sref=0 sstate=0 smiss=0 knob=true mark=deletion_eligible ref=uploaded unk=uploaded res=reserved pelig=1 lelig=0 cat=37 jrnl=24 rlog=17 conf=0` | PASS |
+| K3 | **BASE-K exactly** — probe_paths 0, probe_refs 0, knob `false`, config 4, registry 23, uploaded 23, eligible 0, queued 0, refs 23, predicate 0, catalog 37, journal 24, runlog 17, messages 370, tombstones 0 | PASS |
+| K4 | pre-check `tombstones 0`, `expired_tombstones 0`, knob `false`, orphan knob `false`, guard `false`; `retention_run()` returned `status completed`, `tombstones_deleted 0`, `hidden_deleted 0`, `storage_orphans_deleted 0`, `storage_cleanup_contained true`, `attachment_marking` = the closed-knob document (`marked 0`, `reason knob_closed`); separate-statement read: runlog **18**, last status `completed`, last started `2026-11-10 22:19:00.985114+00`, tombstones/hidden/orphans **0**, error **null**, failed_runs **0**; eligible 0, messages 370, catalog 37, journal 24, registry 23, refs 23 | PASS |
+
+**The acceptance, observed.** With the knob open inside a transaction that then rolled back, retention's marking
+step examined **1** candidate and marked exactly **1**: the unreferenced uploaded fixture went to
+`deletion_eligible`, while the byte-identical fixture carrying one reference stayed `uploaded`, the `unknown`-class
+fixture stayed `uploaded`, and the incomplete `reserved` fixture stayed `reserved`. `live_eligible` was **0** — no
+real object moved — and `rows_deleted 0`, `storage_api_called false`, `queued_for_worker 0`, catalog 37 and journal
+24 unchanged prove no Storage metadata was touched. K4 then proved the box's actual wording: calling
+`retention_run()` itself ran the marking step **inside the retention transaction** and reported it under
+`attachment_marking`, appending exactly one audit row and deleting nothing.
+
+**Four probe defects were found at execution time and corrected; all four are recorded so nobody repeats them.**
+
+1. **K2 fixture, first attempt aborted with `23514`.** The `reserved` fixture was inserted with a NULL
+   `reservation_expires_at` and patched by a later `UPDATE`, but `attachment_objects_reservation_expiry_check`
+   (`CHECK (lifecycle_state <> 'reserved' OR reservation_expires_at IS NOT NULL)`, name confirmed from the live
+   error) is evaluated **per row at insert time**. The fix is §6g.2's separate insert carrying the expiry inline.
+   The abort was clean: the whole `do` block rolled back and §7g.1 confirmed **zero residue** (probe_paths 0,
+   probe_refs 0, knob `false`, registry 23) before the corrected attempt.
+2. **K2 payload truncated.** The connector's error envelope cut the jsonb payload at ~250 characters, hiding the
+   fixture states. Fixed by emitting a compact ordered `format`-style message (§6g.2).
+3. **K1 catalog check was comment-blind.** `prosrc like '%storage.objects%'` returned **`true`** for BOTH
+   functions and is not a finding: each body has exactly one occurrence and in each it is a `--` comment (the
+   marking body's "storage.objects was never read or written", and `retention_run`'s containment comment preserved
+   from 20270118120300). Verified by extracting the matching lines and by access-pattern regexes, both `false` —
+   which agrees with `tools/verify-storage-erasure.py`, which strips comments and scans this function as
+   `deletes 0, bypasses 0`. §6g.1 now uses the pattern checks.
+4. **K4 runlog read 17, not 18.** Not a job failure: a single `SELECT`'s READ COMMITTED snapshot predates the row
+   the called function inserts, so post-call counts in the same statement cannot see it. Read in a separate
+   statement it is **18** (§6g.4).
+
+**What probe K does NOT establish** — §6g.5 stands unchanged, and the closure of P06-023 does not weaken it: the
+`FOR UPDATE` / `FOR KEY SHARE` claim was **not** exercised concurrently (single session), the grace/expiry half of
+the acceptance is **unimplemented** pending the open ADR 0070 decision, no generation match, nothing queued, no
+worker, **no byte erased**, no persisted marking record (P06-033), and production marking is **disabled** — the
+live knob is `'false'` and stays `'false'`.
 
 
 ## 7. Cleanup (single project — destructive, and it needs its own approval)
@@ -4744,11 +4845,11 @@ G39, G40, G45, G46 and G49 pasted verbatim underneath it.
 | J1 | The function, read-only | definer / STABLE (`s`) / sql / `search_path=""` / owner postgres, ACL `{postgres,service_role}`, EXECUTE false for anon+authenticated and true for service_role, body carries `uploaded` / `<> 'unknown'` / `not exists` | definer true, volatility `s`, language sql, proconfig `search_path=""`, owner postgres, ACL `{postgres=X/postgres,service_role=X/postgres}`, exec service_role true / anon false / authenticated false, body_has_uploaded+not_unknown+not_exists all true | PASS |
 | J2 | Fixtures (as postgres, no gate, no catalog row) | probe registry 6, probe references 3, registry 29, references 26, journal **24 unchanged** | probe registry 6, probe references 3, registry 29 (23+6), references 26 (23+3), journal 24 unchanged | PASS |
 | J3 | **The acceptance** — the predicate | `total_candidates 1`; `cand 1` (unreferenced uploaded IS a candidate); `ma_ref 0`, `gp_ref 0`, `thumb_ref 0` (referenced → never a candidate); `unknown 0`, `reserved 0` (quarantined / incomplete fail closed) | total_candidates 1; cand 1 (positive case); ma_ref 0, gp_ref 0, thumb_ref 0 (the acceptance); unknown 0, reserved 0 | PASS |
-| K0 | Preconditions (BASE-K) | ledger 89 head `20270118121500`, config 4 keys with `retention_attachment_marking_enabled=false`, guard `'true'`, registry 23 all `uploaded`, eligible 0, queued 0, references 23, predicate 0, catalog 37, journal 24, runlog 17, tombstones 0, probe_paths 0 | | |
-| K1 | The functions, read-only + closed knob | marking fn: definer, `v`/plpgsql, `search_path=""`, owner postgres, ACL `{postgres,service_role}`, exec false anon+authenticated, body fail-closed read + `for update` + marks eligible, body touches no catalog / deletes nothing / never writes `deletion_queued`; `retention_run` calls the marking fn, touches no catalog, keeps TTL cleanup + MC031; registry triggers 0; closed-knob call returns `marked 0`, `reason knob_closed`, eligible 0, runlog 17 | | |
-| K2 | **The marking** (self-rolling-back; the error text IS the evidence) | `examined 1`, `marked 1`, `rows_deleted 0`, `storage_objects_written 0`, `storage_api_called false`, `queued_for_worker 0`, `eligible_now 1`; `mark_state deletion_eligible`; `ref_state uploaded`; `unknown_state uploaded`; `reserved_state reserved`; `probe_eligible 1`; `live_eligible 0`; catalog 37; journal 24; runlog 17; `confirmed_at_set 0` | | |
-| K3 | Restoration | **BASE-K exactly** — probe_paths 0, knob `false`, registry 23, eligible 0, queued 0, references 23, predicate 0, catalog 37, journal 24, runlog 17 | | |
-| K4 | The transactional wiring (optional, own approval; pre-check tombstones 0 and expired 0 first) | `status completed`, `tombstones_deleted 0`, `hidden_deleted 0`, `storage_orphans_deleted 0`, `storage_cleanup_contained true`, `attachment_marking.marked 0` / `reason knob_closed`; runlog **18**, last status `completed`, eligible 0, messages 370 unchanged, catalog 37, journal 24 | | |
+| K0 | Preconditions (BASE-K) | ledger 89 head `20270118121500`, config 4 keys with `retention_attachment_marking_enabled=false`, guard `'true'`, registry 23 all `uploaded`, eligible 0, queued 0, references 23, predicate 0, catalog 37, journal 24, runlog 17, tombstones 0, probe_paths 0 | BASE-K exactly: ledger **89** head `20270118121500`, config **4** rows with `retention_attachment_marking_enabled=false`, guard `'true'`, registry 23 all `uploaded`, eligible **0**, queued **0**, refs 23, predicate **0**, catalog 37, journal 24, runlog 17, tombstones 0, probe_paths 0 | PASS |
+| K1 | The functions, read-only + closed knob | marking fn: definer, `v`/plpgsql, `search_path=""`, owner postgres, ACL `{postgres,service_role}`, exec false anon+authenticated, body fail-closed read + `for update` + marks eligible, body touches no catalog / deletes nothing / never writes `deletion_queued`; `retention_run` calls the marking fn, touches no catalog, keeps TTL cleanup + MC031; registry triggers 0; closed-knob call returns `marked 0`, `reason knob_closed`, eligible 0, runlog 17 | marking fn: definer `true`, volatility `v`, plpgsql, `search_path=""`, owner postgres, ACL `{postgres=X/postgres,service_role=X/postgres}`, exec service_role true / anon false / authenticated false, fail-closed read true, locks row true, marks eligible true, catalog access pattern **false**, catalog delete **false**, `delete from` **false**, mentions `deletion_queued` **false**, guards `deletion_confirmed_at is null` true; `retention_run` calls marking **true**, catalog access **false**, keeps TTL cleanup + MC031 + containment flag, reports `attachment_marking`, registry triggers **0**; closed-knob call = `marked 0, examined 0, reason knob_closed, rows_deleted 0, storage_objects_written 0, api false, queued_for_worker 0`, eligible 0, runlog 17 unchanged. **Deviation recorded:** a raw `like '%storage.objects%'` returns true for both bodies and is NOT a finding — the single occurrence in each is a `--` comment (§6g.6 item 3) | PASS |
+| K2 | **The marking** (self-rolling-back; the error text IS the evidence) | `examined 1`, `marked 1`, `rows_deleted 0`, `storage_objects_written 0`, `storage_api_called false`, `queued_for_worker 0`, `eligible_now 1`; `mark_state deletion_eligible`; `ref_state uploaded`; `unknown_state uploaded`; `reserved_state reserved`; `probe_eligible 1`; `live_eligible 0`; catalog 37; journal 24; runlog 17; `confirmed_at_set 0` | `marked=1 exam=1 elignow=1 del=0 api=false q=0 sref=0 sstate=0 smiss=0 knob=true mark=deletion_eligible ref=uploaded unk=uploaded res=reserved pelig=1 lelig=0 cat=37 jrnl=24 rlog=17 conf=0` — only the unreferenced uploaded fixture was marked; the referenced, `unknown` and `reserved` fixtures were not; no live object moved; nothing deleted, queued or erased. **Two deviations recorded:** the first attempt aborted with `23514` because the `reserved` fixture needs its expiry inline (per-row CHECK) and rolled back with zero residue; the payload had to be compacted because the connector truncates error text at ~250 chars (§6g.6 items 1–2) | PASS |
+| K3 | Restoration | **BASE-K exactly** — probe_paths 0, knob `false`, registry 23, eligible 0, queued 0, references 23, predicate 0, catalog 37, journal 24, runlog 17 | **BASE-K exactly** — probe_paths 0, probe_refs 0, knob `false`, config 4, registry 23, uploaded 23, eligible 0, queued 0, refs 23, predicate 0, catalog 37, journal 24, runlog 17, messages 370, tombstones 0 | PASS |
+| K4 | The transactional wiring (optional, own approval; pre-check tombstones 0 and expired 0 first) | `status completed`, `tombstones_deleted 0`, `hidden_deleted 0`, `storage_orphans_deleted 0`, `storage_cleanup_contained true`, `attachment_marking.marked 0` / `reason knob_closed`; runlog **18**, last status `completed`, eligible 0, messages 370 unchanged, catalog 37, journal 24 | pre-check `tombstones 0` / `expired_tombstones 0` / knob `false` / orphan knob `false` / guard `false`; `retention_run()` returned `status completed`, `tombstones_deleted 0`, `hidden_deleted 0`, `storage_orphans_deleted 0`, `storage_cleanup_contained true`, `attachment_marking` = closed-knob document (`marked 0`, `reason knob_closed`); eligible 0, messages **370 unchanged**, catalog 37, journal 24, registry 23. **Deviation recorded:** `runlog_after` read **17** in the same statement because a READ COMMITTED snapshot predates the function's own insert; a separate statement read **18**, last status `completed`, started `2026-11-10 22:19:00.985114+00`, tombstones/hidden/orphans 0, error null, failed_runs 0 (§6g.6 item 4). That one audit row is kept (§7g.3) | PASS |
 | 7f | Cleanup counts | references 3, registry 6 deleted; restoration registry 23, references 23, reserved 0, unreferenced 0, catalog 37, journal **24 unchanged**, probe paths 0, gate `'true'`, ledger 88, predicate 0 = BASE-J | references 3 + registry 6 deleted; restoration registry 23, references 23, reserved 0, unreferenced 0, catalog 37, journal 24 unchanged, probe paths 0, gate 'true', ledger 88, predicate 0 = BASE-J | PASS |
 
 ## 9. What a full PASS does and does not establish
