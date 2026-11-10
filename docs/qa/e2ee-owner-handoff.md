@@ -2950,11 +2950,11 @@ predates a post-containment cron execution; it is not proof of the current live 
   file still imports `kotlin.collections.MutableMap`, the collector's parameter type, while no
   collector function with the upstream name exists.
 - **Consequence:** each target's generated `ActualResourceCollectors.kt` omits the affected chunks, so
-  `Res.allStrings`/`allDrawables`/`allFonts`/`allPlurals` are empty for those targets, and the
+  `Res.allStringResources`/`allDrawableResources`/`allFontResources`/`allPluralStringResources` are empty for those targets, and the
   permanent warnings can hide a real one.
 - **Impact assessment, explicitly not a runtime test:** both collector tasks extend `IdeaImportTask`,
   i.e. they exist for IDE import; a grep of the v1.12.2 `components/resources/library` sources finds no
-  reference to `allStrings`/`allDrawables`/`allFonts`/`allPlurals`; and no source in this repository
+  reference to `allStringResources`/`allDrawableResources`/`allFontResources`/`allPluralStringResources`; and no source in this repository
   uses them. Ordinary `Res.string.x` access resolves through the lazy accessor declared in the chunk
   file itself, which is unaffected. **No runtime failure is therefore demonstrated**, and none is
   claimed to be impossible.
@@ -2964,9 +2964,27 @@ predates a post-containment cron execution; it is not proof of the current live 
   contains `FunctionName` and `PrivatePropertyName`, covering the underscore naming inspection), are
   unchanged. No detekt, ktlint or spotless gate exists in this repository, so the rename was not
   satisfying a lint rule.
-- **Boundary:** the agent has no JDK and could not compile build-logic or run any build; the change is
-  unvalidated. Files already generated keep the stripped names until the accessor tasks re-run, so
-  validation requires deleting the regenerable
-  `*/build/generated/compose/resourceGenerator/kotlin` directories and rebuilding. No product source,
-  resource, credential or evidence file was modified, and nothing was deployed.
+- **Validation (owner-run at `021661c`, `macos-arm64-1`):** the owner fetched the fix into the main
+  checkout, listed and then deleted the ten regenerable
+  `build/generated/compose/resourceGenerator/kotlin` directories (`core/ui`, `core/designsystem`,
+  `shared`, and the `home`, `chat`, `auth`, `contacts`, `groups`, `profile`, `conversations` feature
+  modules) and re-ran `:androidApp:assembleDebug --no-configuration-cache`: **BUILD SUCCESSFUL in
+  1m 56s** (426 tasks: 102 executed, 324 up-to-date), with **0** occurrences of `is not found in the`
+  in the captured log. The regenerated `shared/.../String0.commonMain.kt` again defines `fun _collect…`
+  (count 1), and the regenerated
+  `shared/.../androidMainResourceCollectors/.../ActualResourceCollectors.kt` now calls
+  `_collectCommonMainString0Resources(map)` inside `Res.allStringResources`. The drawable, string-array,
+  plural and font maps are empty in that module because `shared` declares only string resources — not a
+  defect. The injected `@file:Suppress(...)` header is still present, so the other post-processing
+  rewrites were not disturbed by removing the rename.
+- **Correction:** the generated properties are named `Res.allStringResources`,
+  `Res.allDrawableResources`, `Res.allFontResources`, `Res.allPluralStringResources` and
+  `Res.allStringArrayResources`. The agent's earlier `allStrings`/`allDrawables`/`allFonts`/`allPlurals`
+  shorthand was wrong; it is corrected here, in P00-118 and in the change log. The impact assessment
+  above was made with those wrong names but against the right generated files.
+- **Boundary:** the agent has no JDK and compiled nothing; the owner ran the validation build. That
+  build validates generated-code shape and the disappearance of the warning — **not runtime resource
+  behaviour**: no screen was exercised, only the Android target was rebuilt (other targets regenerate
+  on their next build), and no release artifact was produced. No product source, resource, credential or
+  evidence file was modified, and nothing was deployed.
 - **Publication:** commit and push recorded in Git history.
