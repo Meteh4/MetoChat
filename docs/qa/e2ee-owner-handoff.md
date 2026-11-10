@@ -4883,3 +4883,87 @@ predates a post-containment cron execution; it is not proof of the current live 
   and closed again, and a sweep that **deletes two registry rows**. §7c then deletes the rest — itself destructive,
   itself needing its own approval. No byte is uploaded and nothing is promoted to `uploaded` in any of it.
 - **Publication:** commit and push recorded in Git history.
+## 2026-11-10 — AUDIT-088: Probe G part (b) RUN and P06-007's acceptance OBSERVED — a second account was refused, the sweep deleted rows and no byte, §7c put the database back to BASE-G, and the box is closed
+
+- **Approval.** The agent laid out three options (run part (b) plus §7c; run part (b) and leave the residue; stop)
+  with exactly what each would create and delete, and the owner answered "tamamdır… en mantıklı adımı seçmeni
+  istiyorum" — delegating the choice. The agent chose **part (b) plus §7c in one session**, because that is the only
+  option which both produces roadmap :859's evidence and leaves no unexplained rows behind; leaving residue would
+  have needed a second destructive approval later and would have made every future baseline ambiguous. §7c's plan,
+  targets and consequences were already on the record before the delegation, and everything it deleted was created
+  by the probe itself minutes earlier.
+- **The acceptance was observed, verbatim.** With the gate open and two identities, B's attempt to reference A's
+  `reserved` object was refused **`P0001 reservation guard: owner_mismatch (manual)`** and the reference count on
+  that object stayed **1** (G36). Around it, the three behaviours that keep the guard from being either useless or
+  destructive: A's own reference was accepted (G35), a NULL-claim reference — i.e. a server-side write such as a
+  capture trigger or a backfill — was accepted (G37), and a reference to an **`uploaded`** object owned by A was
+  accepted even with B's claim (G38), which is why no existing capture path changes behaviour.
+- **Claiming failed in all three ways it could be attempted.** An operator call to `register_attachment_object` on
+  A's path, with B's claim, returned **A's** row: `returned_is_A_row=true owner_before_is_A=true
+  owner_after_is_A=true owner_moved_to_B=false expiry_unchanged=true rows_for_that_path=1` (G30). A raw INSERT on
+  the same `(bucket_id, object_path)` raised **`23505 attachment_objects_bucket_path_key`** (G31). And B's own
+  reservation landed in **B's** folder with B as owner (G28: `segment_one_is_B=true owner_is_B=true`), because no
+  parameter of `reserve_upload_path` accepts a folder. Release by B produced **byte-identical** text for "not yours"
+  and "does not exist" (G42 = G43, `identical = true`), so the function is not an existence oracle.
+- **Paths and limits came from the live bucket, and the path satisfies the live policy.** G15 put G14's returned
+  path through the deployed Storage policy's own three predicates and got `true / true / true` — three folder
+  segments, uploader second, participant check passing. The avatar leaf's extension followed the content type
+  (`image/png` → `.png`, `image/jpeg` → `.jpg`), the `group_photo` leaf defaulted to `group-photo.jpg`, and
+  `allowed_content_types`/`max_size_bytes` were the values read from `storage.buckets` (2097152 with jpeg/png/webp
+  for avatars; 52428800 with five wildcards for chat-media). **G16 accepted `video/mp4`**, which is in no list
+  literally and matches only through `video/*` — the branch a naive `= any()` would have failed, now proven on the
+  real bucket configuration.
+- **Expiry was natural, not forced, and it changed no state.** Three rows reserved with `ttl_seconds = 60` were
+  expired 104 seconds later with **no UPDATE** and no `pg_sleep` — the elapsed wall-clock time between connector
+  calls was enough — and all three were still `lifecycle_state = 'reserved'` (G40: `3 expired, 5 active,
+  missing_expiry 0`). Release shortened the window to `now()` and kept the row, still `reserved` (G41). The CHECK was
+  proven in both directions: an `uploaded` row **keeping** an expiry was accepted (G38a), and a `reserved` row
+  without one raised **`23514 attachment_objects_reservation_expiry_check`** (G38b).
+- **The sweep deleted registry rows and not one byte.** G45 returned exactly the predicted document — `examined 4,
+  rows_deleted 2, kept_with_reference 1, kept_with_catalog_row 1, expired_remaining 2, physical_state_written
+  'none', storage_api_called false` — i.e. it took the two rows nothing pointed at and kept the referenced one and
+  the one with a catalog row. G46 was idempotent (`examined 2, rows_deleted 0`), G47 honoured `batch_limit = 1`
+  (`examined 1`), G48 refused both `0` and `5001`, and G50 showed `storage.objects` at BASE + 1 — the probe's own
+  catalog row, which the sweep had *kept* rather than deleted. G49's report agreed with the table: 30 rows total, 6
+  `reserved`, 4 active, 2 expired, 0 missing an expiry, 0 sweepable.
+- **⚠ Two probe-design defects found only by running it.** (1) **A cross-account reference test must use a distinct
+  `reference_id`.** `attach_object_reference` inserts `on conflict on constraint attachment_object_references_key do
+  nothing`, so had B reused A's `(object_id, reference_class, reference_id)` triple, the conflict would have
+  swallowed the INSERT, the `AFTER INSERT` trigger would never have fired, and **G36 would have reported a false
+  PASS** — the most dangerous failure mode available here, because it fails towards "looks fine". This run used A's
+  uuid for G35 and B's uuid for G36. (2) **The gate window measured inside one transaction is degenerate:** `now()`
+  is the transaction timestamp, so opening and closing the gate in the same transaction wrote the same `updated_at`
+  twice and G51 reported `window_seconds = 0.000`. Both are recorded in §6c.6 with the fix (`clock_timestamp()`, or
+  separate calls as §6a.4/§6a.8 do). The single-transaction form was still the right choice here: it kept the gate
+  open for about one second instead of minutes, at the cost of the measurement.
+- **§7c ran and put the database back.** Deleted: **3** references, **7** registry rows, **1** catalog row (inside
+  the `storage.allow_delete_query` transaction), **2** fixture conversations cascading **3** participants, and the
+  scratch table last. After: registry **23/23**, `reserved` **0**, `manual` references **0**, catalog **37** with
+  the same per-bucket split as BASE-G (avatars 4, chat-media 13, link-previews 4, sticker-library 16), conversations
+  5, participants 10, messages 370, profiles 5, `message_attachments` 0, sticker items 20, auth users 5, gate
+  `'false'`, ledger **85**, and `upload_reservation_status()` all zeros with `registry_rows_total = 23`. **No real
+  user row was modified at any point** — unlike probe F, which overwrote two `profiles.avatar_url` values and needed
+  a restore step; probe G only ever created rows of its own and deleted exactly those.
+- **The one lasting trace is a 9th journal row, and it is correct.** `storage_deletion_journal` went from **8** to
+  **9** because §7c.3 deleted a catalog row and the P00-099 trigger fired: `avatars` / r2's path /
+  `deleted_by_role 'postgres'` / `mime_type 'image/jpeg'` copied from the catalog metadata / `object_created_at` =
+  the probe's insert time / `physical_state 'unknown'` / `physical_checked_at` NULL / `owner_uuid` **NULL** with
+  `owner_id_text` filled. The journal is append-only by design, so this is evidence and not residue, and it must not
+  be deleted. It also repeats the known `owner_uuid`-NULL asymmetry on all nine rows, which stays an observation
+  debt rather than a finding.
+- **Bookkeeping.** Roadmap :859 is now `- [x]` with the observed evidence written into the box; the census was
+  recomputed to **798 / 110 closed / 688 open / 686 applicable** and P06 to **64 / 7**; §1.3's table rows and the
+  review-date line were updated, including correcting that line's stale clause claiming the §7/§7a DELETEs "were not
+  run" (they were, on 2026-11-10, AUDIT-084). The runbook's §6c banner no longer says NOT RUN, the part-(b) record
+  and the two defects are written into §6c.6, §7c is marked EXECUTED with its observed counts, and sixteen §8 report
+  rows now carry observed values and PASS.
+- **What is still open, and it is not small.** **50 of Probe G's 51 checks are observations; G32** — the primitive's
+  `unique_violation` race branch — is unobservable in a single-threaded probe and stays read-from-file. **No client
+  calls `reserve_upload_path` yet**, so the deployed feature is inert and the product is unchanged; wiring a client
+  is the compatible-clients step. **P06-008 owns `reserved → uploaded`**, and `20270118120700:299-301` requires that
+  narrowing **before the guard is enabled in production** — the gate is closed again and must stay closed until then.
+  Nothing is scheduled, so expired reservations accumulate until an operator calls the sweep. And unchanged by all of
+  this: `retention_run()` still does not consult the registry, **SR-21 is unmet**, ADR 0070 is still **Proposed**,
+  INC-002's three erasure paths are still unfixed, and `verify-room-schemas.py` still fails on the missing
+  `…MetoDatabase/15.json` export (P00-107/108).
+- **Publication:** commit and push recorded in Git history.
