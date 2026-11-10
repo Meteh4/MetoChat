@@ -1,5 +1,41 @@
 # Isolated Supabase test environment — P00-055
 
+> ## RETIRED — N/A by owner decision 2026-11-10. Do not follow this procedure.
+>
+> **The second project this document builds no longer exists.** Read-only confirmation on 2026-11-10:
+> `GET /v1/projects/jvgmwgzewzoruiesfqdn` returns **`404 Resource has been removed`**, and `list_projects`
+> returns exactly one project — `wflcfgmqwymgqnuuxwqc` (ap-northeast-2, PostgreSQL 17.11.0.002,
+> ACTIVE_HEALTHY). The owner's decision, restated the same day: *"Metochat dev kullanılmayacak. Dev diye bir
+> şey yok. tamamen aklından çıkart bunu lütfen. Uygulama henüz yayınlanmadığı için ana proje zaten dev
+> görevi görüyor. İçerisindeki tüm veri vazgeçilebilir test verileri."*
+>
+> **Everything below is a historical record, kept rather than deleted so the reasoning stays traceable**
+> (the owner chose retirement under an N/A banner over deletion). Concretely, what no longer holds:
+>
+> - The **two-project model** and the whole "production is never a target" rule. There is one project and it
+>   **is** the target. Its data is expendable test data because the app is unreleased.
+> - **Stage A / Stage B** and the parity argument behind them ("reproduce production exactly, then add the
+>   journal deliberately"). With one project there is nothing to reproduce; by the owner's decision of
+>   2026-11-10 the journal is applied **together** with the six P06 files.
+> - **`tools/setup-dev-environment.sh` and `tools/apply-dev-stage-a.sh`**, which implement the held-file and
+>   `EXPECTED_TOTAL` machinery described here. Both now refuse to run (`exit 2`) with the decision recorded
+>   in their headers. Their constants describe the tree as it was, and the 13/13 stub-CLI evidence recorded
+>   in AUDIT-078 refers to them **before** that hard stop was added.
+> - The **78-vs-77 ordering trap** this document was written around. It is still a real trap, but in a
+>   different shape: a checkout of `main` carries 76 files while the database now carries 84, so the danger
+>   is no longer "a naive build lands one migration ahead" but "a stale checkout tries to re-apply what is
+>   already there and fails on `create constraint trigger`, which has no `IF NOT EXISTS` form".
+>
+> **What replaces it:** `docs/qa/p06-isolated-verification-runbook.md` (whose filename is also historical),
+> re-targeted to the single project — §1 verifies the target and captures a read-only census, §2 is the
+> owner's `supabase db push` of all seven unapplied files, and §3–§6b are the probes, which the owner
+> assigned to the **agent** to run through the connector with every expected value pre-registered. P00-055
+> itself stays `[ ]` as an **N/A** task, not as pending work.
+>
+> Two rules from this document survive unchanged and still bind: **no production backup may be restored**
+> into any project, and a **destructive operation needs its own explicit approval** with the exact target and
+> consequences stated first — expendable data is not blanket authorization to delete it.
+
 **Task:** P00-055. **Owner action.** The agent creates no project, spends no money, and performs no
 write to any Supabase project.
 
@@ -66,18 +102,24 @@ If the owner later upgrades to Pro **and** revisits ADR 0074, branching can be r
 merits. Until then: **create a second Free project**, which is what the vendor itself recommends for a
 dev/production split.
 
-## 0b. Owner's actual environment — recorded 2026-11-09
+## 0b. Owner's actual environment — recorded 2026-11-09, SUPERSEDED 2026-11-10
 
-The owner created the second project. Verified read-only through the connector:
+The owner created the second project. Verified read-only through the connector **at that time**:
 
-| Role | Name | Project ref | Region | Postgres |
-| --- | --- | --- | --- | --- |
-| Production — **never a target** | metehan.soydan900@gmail.com's Project | `wflcfgmqwymgqnuuxwqc` | ap-northeast-2 | 17.11.0.002 |
-| Dev — the only permitted target | **MetoChat-Dev** | **`jvgmwgzewzoruiesfqdn`** | ap-northeast-1 | 17.11.0.018 |
+| Role as recorded 2026-11-09 | Name | Project ref | Region | Postgres | Status read 2026-11-10 |
+| --- | --- | --- | --- | --- | --- |
+| Production — "never a target" | metehan.soydan900@gmail.com's Project | `wflcfgmqwymgqnuuxwqc` | ap-northeast-2 | 17.11.0.002 | **the only project that exists, and now the only target** |
+| Dev — "the only permitted target" | **MetoChat-Dev** | **`jvgmwgzewzoruiesfqdn`** | ap-northeast-1 | 17.11.0.018 | **DELETED — `404 Resource has been removed`** |
+
+Both halves of that role assignment are now wrong, in opposite directions: the project that was never to be
+touched is the only one left, and the one that was the only permitted target is gone. When it was deleted is
+not recorded anywhere; only the observation is (read-only, 2026-11-10).
 
 The dev project was confirmed **empty** before any command was issued: 0 public tables, 0 buckets,
 0 auth users, **no `supabase_migrations.schema_migrations` table**, `pg_cron` not installed. Its one
-public function is the platform default `rls_auto_enable`, not application schema.
+public function was the platform default `rls_auto_enable`, not application schema. Stage A was then applied
+to it and verified — work whose subject no longer exists, which is why the record is kept and labelled rather
+than quietly removed.
 
 **Two differences from production, recorded rather than glossed over:** the region differs
 (ap-northeast-1 vs -2), which is irrelevant to these tests, and the Postgres patch level differs

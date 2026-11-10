@@ -3910,3 +3910,123 @@ predates a post-containment cron execution; it is not proof of the current live 
   product claim changed, the census is unchanged at **798 total / 106 closed / 692 open**, and no OWNER box
   was checked.
 - **Publication:** commit and push recorded in Git history.
+
+## 2026-11-10 — AUDIT-079: there is no dev project — the single project is the only target, and three commits contradicted a decision already on the record
+
+- **The owner's words, verbatim:** *"Metochat dev kullanılmayacak. Dev diye bir şey yok. tamamen aklından
+  çıkart bunu lütfen. Uygulama henüz yayınlanmadığı için ana proje zaten dev görevi görüyor. İçerisindeki tüm
+  veri vazgeçilebilir test verileri."* This restates the decision already recorded in
+  `MetoChat_E2EE_Remediation_Roadmap.md` as **"Owner decision, 2026-11-09 — production-only validation"**,
+  which had removed the isolated dev/test project requirement for exactly these reasons and stated that
+  "references elsewhere to an isolated environment as a mandatory prerequisite are superseded by this
+  decision".
+- **Read-only evidence, gathered before any edit (seven connector calls, five successful reads, zero
+  writes):**
+  1. `list_projects` → **exactly one project**: `wflcfgmqwymgqnuuxwqc`, "metehan.soydan900@gmail.com's
+     Project", ap-northeast-2, PostgreSQL **17.11.0.002**, `ACTIVE_HEALTHY`, created 2026-10-04.
+  2. `get_project(jvgmwgzewzoruiesfqdn)` → **`404 Client Error … {'message': 'Resource has been removed'}`**.
+     The second project is not merely unused; it is gone. When it was deleted is not recorded anywhere, so
+     only the observation is dated (2026-11-10).
+  3. One `execute_query` **failed** with `42P01: relation "public.attachment_objects" does not exist` — an
+     error that is itself evidence: none of the seven unapplied migrations is present.
+  4. Ledger: **77 rows**, head **`20270118120300`** named `retention_storage_safety_guard`, **0 rows** at or
+     after `20270118120400`, `retention_run` present. The guard is applied and the sweep is still blocked.
+  5. Cron: `0 3 * * *` → `SELECT public.retention_run();`, plus `* * * * *` presence reconciliation and
+     `30 4 * * *` device-session cleanup.
+  6. Data census: **5** auth users / **5** profiles (**3** with `avatar_url` NULL, **2** with a first-party
+     avatar, **0** external) / **5** conversations (**0** with a group photo) / **370** messages (**0** with a
+     `link_preview`) / **0** `message_attachments` / **20** `sticker_pack_items` (**4** soft-deleted) /
+     **1** `dsar_export_jobs` (`status = 'expired'`, `storage_path` set) / **0** `link_preview_cache` /
+     **37** catalog objects.
+  7. Catalog vs relational claims: avatars 4 (**2 claimed**, 2 unclaimed), chat-media **13** (**13
+     unclaimed**), sticker-library 16 (**16 claimed**), dsar-exports **0**, link-previews 4.
+- **Three findings in that baseline worth stating before anything changes,** because they are the reason the
+  probes' expectations are written as deltas and because two of them are real incidents visible in the data:
+  - **The one DSAR job is `expired`, has a `storage_path`, and its bytes are gone** (`dsar-exports` holds 0
+    catalog objects). That is precisely the case P06-006 decided must still be registered, since
+    `reconcile_user_data_export_jobs` deletes the archive and leaves the path set
+    (`20261031120000_dsar_data_export.sql:212-229`). After the backfill the registry will hold a
+    `dsar_export` object with `physical_state = 'unknown'` whose bytes demonstrably do not exist — the design
+    working as intended on real data, not a fixture.
+  - **All 13 `chat-media` objects are claimed by no relational row**, and `retention_run()`'s sweep deletes
+    exactly that set (`20261108120000_retention_job.sql:165-177`). The deployed guard is the only thing
+    standing between those 13 objects and deletion, which makes **P00-088** (`storage_orphans_deleted = 0`
+    after a 03:00 UTC run) a live observation rather than a formality.
+  - **4 of 20 sticker items are tombstoned.** P06-006's rule — a soft delete does **not** end the reference,
+    because `authenticated` has no DELETE grant on the table
+    (`20261015120300_sticker_library_backup.sql:65`) — becomes directly observable on real rows: after the
+    backfill all 20 should be registered, tombstones included.
+- **Agent error, recorded plainly.** The 2026-11-09 production-only decision was already in the roadmap when
+  three later commits were made, and all three contradicted it: `393228e` wrote an owner-run P06 verification
+  runbook whose first precondition was "linked project is MetoChat-Dev `jvgmwgzewzoruiesfqdn`" and whose §1
+  said **"STOP if the ref is `wflcfgmqwymgqnuuxwqc`. That is production."**; `f03fae2` extended that runbook
+  with probe E and updated both Stage-A scripts' constants for a project that was already out of scope;
+  `c8c6f68` (this session's P06-006 commit) did the same again, adding probe F, a §7a cleanup and a sixth
+  held-file constant. The environment table in `docs/qa/isolated-test-environment-runbook.md` §0b presented
+  the deleted project as "the only permitted target" and production as "never a target" — the exact inverse
+  of the recorded decision. Nothing in those commits was executed against any database, so the damage is
+  documentation and two scripts that would have refused to run or, worse, linked a nonexistent ref. The cause
+  is worth naming: the decision block was read as background rather than as a constraint that invalidates
+  procedures, and each commit extended the previous artifact instead of re-checking whether its premise was
+  still approved.
+- **The owner's four answers, 2026-11-10:**
+  1. **The agent runs the P06 probes** (A–F) against the single project through the connector's
+     `execute_query`. Three disciplines replace the "owner runs it by hand" rule and are now written into the
+     runbook's header: every expected value is **pre-registered in the file before execution**; raw output is
+     pasted **verbatim** into the audit entry, failures included; and **destructive steps are not covered** by
+     this answer. OWNER-task checkboxes (P00-033, P00-034, P00-099) still require the owner's own
+     performance — this answer covers the probes only.
+  2. **The owner applies the seven unapplied migrations** with `supabase db push`, and the agent must not use
+     the connector's `create_migration` for them: that API generates its own timestamp as the ledger version,
+     so the ledger would stop matching the repository's filenames, and a later `db push` would retry all seven
+     and fail on `create constraint trigger` / `alter table … add constraint`, neither of which has an
+     `IF NOT EXISTS` form. Repairing that means hand-editing ledger rows, which the roadmap forbids.
+  3. **The journal is applied together** with the six P06 files, so "hold the journal out" is no longer a
+     rule. That push therefore performs **P00-099's deploy step**, while P00-099's three runtime/privilege
+     observations (can the trigger be created on the platform-owned `storage.objects`; does it fire for
+     client-role deletions despite revoked `EXECUTE`; does a forced journal failure abort the delete) remain
+     **owed** — the push does not settle them.
+  4. **The isolated-environment artifacts are retired under an N/A banner rather than deleted**, so the
+     reasoning stays traceable.
+- **What this commit changes.** `docs/qa/p06-isolated-verification-runbook.md` is re-targeted end to end:
+  retitled (the filename keeps "isolated" only because a dozen documents link to it, and the banner says so);
+  "who runs this" rewritten for an agent-run probe with the three disciplines above; §0's preconditions now
+  name `wflcfgmqwymgqnuuxwqc`, add the guard/cron precondition and a pre-write baseline precondition; §1's
+  **"STOP if the ref is production" rule is explicitly reversed** and replaced by three concrete constraints,
+  and §1 gains the census query with the 2026-11-10 readings inline; §2 becomes the owner's push of **all
+  seven** files with the journal included, no held file, no restore step, a seven-line dry-run expectation and
+  the reason `create_migration` must not be used instead; §2's consequences are rewritten for a database the
+  unreleased app actually talks to, including that the next 03:00 UTC run is P00-088's observation window;
+  §5.1 states both identity options and what each touches (probe fixtures never modify a profile row);
+  §6b.2's probe F now selects profiles whose `avatar_url` **is NULL** and stores their ids in the probe's
+  scratch table, so the only existing-row modification in the whole suite writes into an empty column and
+  restores to NULL — no real avatar can be lost even if cleanup never runs, and every later block reads the
+  stored ids instead of re-deriving "the oldest profile"; §7 is retitled as destructive and gated on its own
+  approval; §7's closing paragraph now says all seven stay applied, the ledger is 84 and matches the
+  repository, and the registry rows created for **real** data (2 avatars, 20 stickers including 4 tombstones,
+  1 expired DSAR job) are the point of P06-004/005/006 and are deliberately **not** cleanup targets; §9's
+  "would not establish" now names volume (370 messages, 0 attachments, 0 previews, 0 group photos) instead of
+  "production", and "a FAIL is also a result" records the new asymmetry — once §2 has run, a defect cannot be
+  avoided by not pushing, only corrected forward. `tools/setup-dev-environment.sh` and
+  `tools/apply-dev-stage-a.sh` carry a retirement notice and now **`exit 2`** before doing anything
+  (verified: both print the STOP text and return 2); `bash -n` still clean.
+  `docs/qa/isolated-test-environment-runbook.md` gains the same retirement banner, listing precisely which of
+  its rules no longer hold and which two survive (no production-backup restore; destructive ops need their own
+  approval), and §0b's environment table gains a "status read 2026-11-10" column marking the dev row
+  **DELETED — `404 Resource has been removed`**. The roadmap's production-only decision block records the
+  restatement, the 404, the agent error and the four answers; P00-055 gains a close-out note (N/A, box stays
+  `[ ]` as an N/A task); P00-099's target is corrected; the P06-004 and P06-005 rows' "disposable dev project"
+  phrasing is corrected; and one change-log row records the decision.
+- **Not established / not done.** No migration was applied, no probe was run, no row was written or deleted in
+  any database this turn — the seven connector calls above were reads, and one of them errored. P06-004,
+  P06-005 and P06-006 boxes stay **open**: their evidence requires the owner's push first, then the probes.
+  The census is unchanged at **798 total / 106 closed / 692 open** (P00-055 and P00-107 remain the two N/A
+  tasks), ADR 0070 remains **Proposed**, SR-21 remains unmet, INC-002's three erasure paths remain unfixed,
+  and the count of migrations that exist in the repository but not in the database is still **seven** — now
+  with an owner-run push procedure instead of an isolated-environment one.
+- **Next step, in order:** (1) the owner runs §2's push against `wflcfgmqwymgqnuuxwqc` and sends back the
+  dry-run listing and the post-push ledger read (expected **84** / `20270118121000`); (2) the agent then runs
+  probes A–F through the connector with expectations pre-registered, pasting raw output into AUDIT-080
+  onward; (3) destructive cleanup is presented as a plan and waits for its own approval; (4) boxes flip only
+  on a full PASS, in a later commit citing that output.
+- **Publication:** commit and push recorded in Git history.

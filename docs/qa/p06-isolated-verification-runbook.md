@@ -1,6 +1,30 @@
-# P06 isolated-environment verification runbook (owner-run)
+# P06 verification runbook — single project (agent-run by owner decision)
 
-**Who runs this:** the owner, by hand, in the disposable dev project. **The agent never runs any of it.**
+> **The filename still says "isolated" and this runbook was written for a second, disposable project. That
+> project no longer exists.** On 2026-11-10 the owner restated the 2026-11-09 production-only decision in
+> stronger terms: *"Metochat dev kullanılmayacak. Dev diye bir şey yok... uygulama henüz yayınlanmadığı için
+> ana proje zaten dev görevi görüyor. İçerisindeki tüm veri vazgeçilebilir test verileri."* Read-only
+> confirmation the same day: `jvgmwgzewzoruiesfqdn` returns **`404 Resource has been removed`** and
+> `list_projects` returns exactly one project. The filename is kept only because a dozen documents link to
+> it; every target below is now the single project **`wflcfgmqwymgqnuuxwqc`**.
+
+**Who runs this:** the **agent**, through the Supabase connector's `execute_query`, by the owner's explicit
+decision of 2026-11-10. Three disciplines replace the "owner runs it by hand" rule, and they are what make an
+agent-run probe trustworthy:
+
+1. **Every expected value is pre-registered in this file before the step is executed**, so a result cannot be
+   fitted to an expectation afterwards. Where a number depends on existing data, the expectation is written as
+   a **delta against a baseline JSON** captured read-only first.
+2. **Raw output is pasted verbatim into the audit entry** (AUDIT-079 onward), including failures. A FAIL is a
+   result; nothing is patched in place to make a probe pass.
+3. **Destructive steps are not covered by the decision to run the probes.** Each delete — the §7/§7a cleanup,
+   any catalog removal — is presented with its exact target, affected rows and consequences, and waits for its
+   own approval. Expendable data is not blanket authorization to delete it.
+
+**Who applies the migrations:** the **owner**, with `supabase db push` (§2). The agent does not apply them and
+must not use the connector's `create_migration` for them: that API generates its own timestamp, so the ledger
+would stop matching the repository's filenames and a later `db push` would retry all seven and fail on
+`create constraint trigger`, which has no `IF NOT EXISTS` form.
 It exists because six P06 artifacts are written and statically parsed but have never executed anywhere,
 and because a parse is structurally unable to answer the questions that decide whether they work. Each
 question is listed in `docs/qa/sql-static-parse-check.md` §5 and in the headers of
@@ -10,15 +34,18 @@ question is listed in `docs/qa/sql-static-parse-check.md` §5 and in the headers
 `20270118121000_remaining_media_class_registration.sql` (AUDIT-078). This procedure turns them into
 observations.
 
-**What it is not:** it is not production evidence, not a Storage test, not a concurrency test, and not a
+**What it is not:** it is not a Storage test, not a concurrency test, not a volume test, and not a
 substitute for P00-099 (which is about a trigger on the platform-owned `storage.objects` table — probe A
 below uses a table we own, so it cannot answer that question). Nothing here erases, restores or reconciles
 a byte.
 
-**Approvals.** The owner's narrow P06 exception of 2026-11-09 covers *writing code only*. Applying these
-six migrations to the dev project, and running any of the three backfills there, are owner actions: this
-runbook is the procedure, and choosing to run it is the approval. Production (`wflcfgmqwymgqnuuxwqc`) is not a target of
-any step, and no step here may be repeated against it without a separate explicit decision.
+**Approvals.** The owner's narrow P06 exception of 2026-11-09 covers *writing code only*; the 2026-11-10
+decision covers *running these probes against the single project*. Applying the seven migrations is the
+owner's own action (§2). Running the three backfills is part of the probes the owner assigned to the agent
+(§5.3, §6a.6, §6b.9) — they are data writes, so their output is recorded as evidence and never as a claim
+that bytes exist. There is no second project any more: `wflcfgmqwymgqnuuxwqc` **is** the target of every
+step, its data is expendable test data, and it is also the database the deployed application talks to, so the
+least-impact rules in §5.1 and §6b.2 are requirements and not preferences.
 
 ---
 
@@ -26,28 +53,36 @@ any step, and no step here may be repeated against it without a separate explici
 
 | # | Precondition | How to check |
 | --- | --- | --- |
-| 1 | Linked project is **MetoChat-Dev** `jvgmwgzewzoruiesfqdn` | §1 |
-| 2 | Stage A already applied: ledger **77**, head `20270118120300` | §1 |
+| 1 | Target is the single project **`wflcfgmqwymgqnuuxwqc`** (there is no other) | §1 |
+| 2 | Ledger before §2 is **77**, head `20270118120300` — verified read-only on 2026-11-10 | §1 |
 | 3 | Checkout is on `arena/39eca1a8-metochat` at or after the P06-006 commit and `git status` is clean | `git log --oneline -1` |
-| 4 | The tree holds **84** migration files, seven of them unapplied | `ls supabase/migrations/*.sql \| wc -l` |
-| 5 | You have 45–60 minutes and can paste output back verbatim | — |
+| 4 | The tree holds **84** migration files; before §2, seven of them are unapplied | `ls supabase/migrations/*.sql \| wc -l` |
+| 5 | The retention guard `20270118120300` is applied and the cron `0 3 * * *` still calls `retention_run()` | §1 |
+| 6 | The baseline JSONs (F0/E0/C2 and §1's data census) were captured **before** any write | §1, §5, §6a, §6b |
 
-Read `docs/qa/isolated-test-environment-runbook.md` §2 first if you have not: it explains why a naive
-`supabase db push` would install seven unapproved migrations, and the six P06 files are order-dependent
-(P06-003's foreign key targets P06-002's table; P06-009 and P06-004 reference both; P06-005 and P06-006 each
-need all four), so a partial application fails on unresolved relations, functions or columns.
+`docs/qa/isolated-test-environment-runbook.md` is **retired** (N/A banner): it builds a second project that no
+longer exists, and its Stage A/B split, its `EXPECTED_TOTAL`/held-file machinery and its
+"never link production" guard all describe a world with two projects. What survives from it is one fact that
+still matters here: the six P06 files are **order-dependent** (P06-003's foreign key targets P06-002's table;
+P06-009 and P06-004 reference both; P06-005 and P06-006 each need all four), so a partial application fails on
+unresolved relations, functions or columns — which is why §2 pushes all seven at once and checks the dry run
+first.
 
 ## 1. Verify the target and the ledger (read-only)
 
 ```bash
-cat supabase/.temp/project-ref      # must print jvgmwgzewzoruiesfqdn
-supabase projects list              # the linked row must be MetoChat-Dev
+cat supabase/.temp/project-ref      # must print wflcfgmqwymgqnuuxwqc — the only project that exists
+supabase projects list              # exactly one row; if a second project reappears, stop and report it
 ```
 
-**STOP if the ref is `wflcfgmqwymgqnuuxwqc`.** That is production. Run
-`supabase unlink` and link the dev project before continuing.
+The old rule at this point was "**STOP if the ref is `wflcfgmqwymgqnuuxwqc`** — that is production". It is
+**reversed by the owner's 2026-11-10 decision**: that ref is now the only permitted target, because the app is
+unreleased and its data is expendable. What replaces the rule is not "anything goes" but three concrete
+constraints: the migration push stays the owner's (§2), destructive steps keep their own approval (§7/§7a),
+and the probes must not needlessly modify rows that already exist (§5.1, §6b.2 pick empty columns and new rows
+rather than overwriting data).
 
-Then in the dashboard **SQL Editor** (dev project), read-only:
+Then in the dashboard **SQL Editor**, or through the connector, read-only:
 
 ```sql
 select count(*) as applied, max(version) as head
@@ -57,54 +92,132 @@ select version();
 select current_setting('server_version') as server_version;
 ```
 
-Expected: `applied = 77`, `head = 20270118120300`. **Record the two version strings** — production runs
-PostgreSQL 17.11, and every conclusion below is only as strong as the version parity you record here. If
-the ledger is not 77/head, run Stage A of the isolated-environment runbook first and come back.
+Expected before §2: `applied = 77`, `head = 20270118120300` — the state read on 2026-11-10. **Record the two
+version strings**; every conclusion below is only as strong as the server version recorded here. If the ledger
+is not 77/head, stop and report it rather than continuing: something else was applied, and the deltas below
+would be measured against an unknown base.
 
-## 2. Apply the six P06 files — and not the journal
+Also capture the **data census** read-only before any write, because the probes' expectations are deltas
+against it. The 2026-11-10 reading, kept here as the reference baseline:
 
-`supabase db push` would apply **seven** pending files, including
-`20270118120400_storage_deletion_journal.sql`. The journal is Stage B / P00-099 and is a separate
-decision, so hold it out with the same technique Stage A uses:
-
-```bash
-HOLD=$(mktemp -d)
-mv supabase/migrations/20270118120400_storage_deletion_journal.sql "$HOLD/"
-
-supabase db push --dry-run     # must list exactly six: 120500, 120600, 120700, 120800, 120900, 121000
-supabase db push               # applies exactly those six and records them in the ledger
-
-mv "$HOLD"/20270118120400_storage_deletion_journal.sql supabase/migrations/
-rm -rf "$HOLD"
-git status --porcelain supabase/migrations/    # must print nothing
+```sql
+select (select count(*) from auth.users)                                   as auth_users,      -- 5
+       (select count(*) from public.profiles)                              as profiles,        -- 5
+       (select count(*) from public.profiles where avatar_url is null)     as avatar_null,     -- 3
+       (select count(*) from public.profiles
+         where avatar_url like '%/storage/v1/object/public/avatars/%')     as avatar_ours,     -- 2
+       (select count(*) from public.conversations)                         as conversations,   -- 5
+       (select count(*) from public.conversations
+         where group_photo_path is not null)                               as group_photos,    -- 0
+       (select count(*) from public.messages)                              as messages,        -- 370
+       (select count(*) from public.messages
+         where link_preview is not null)                                   as previews,        -- 0
+       (select count(*) from public.message_attachments)                   as attachments,     -- 0
+       (select count(*) from public.sticker_pack_items)                    as sticker_items,   -- 20
+       (select count(*) from public.sticker_pack_items where is_deleted)   as stickers_tombstoned, -- 4
+       (select count(*) from public.dsar_export_jobs)                      as dsar_jobs,       -- 1
+       (select count(*) from public.link_preview_cache)                    as preview_cache,   -- 0
+       (select count(*) from storage.objects)                              as catalog_objects; -- 37
 ```
 
-**If `--dry-run` lists anything other than those six, stop and send the output.** Do not push.
+Three facts in that census shape the probes, and each is worth stating because it changes what a PASS means:
+
+- **0 attachments, 0 previews, 0 group photos.** The relational holders P06-004/005/006 exist to protect are
+  empty, so those probes' evidence comes entirely from their own fixtures. That is not a weakness of the
+  probes, but it does mean a PASS here says nothing about volume: the un-indexed message-side backfill loop
+  scans **370** rows in this project, which is trivial, and the same loop at a real message volume is still
+  unmeasured.
+- **13 of 13 `chat-media` catalog objects are claimed by no relational row**, and **2 of 4** avatars are
+  unclaimed. `retention_run()`'s sweep deletes `chat-media` objects that `message_attachments` and
+  `sticker_pack_items` do not claim (`20261108120000_retention_job.sql:165-177`), so those 13 are precisely
+  what the sweep would remove — and the deployed guard `20270118120300` is the only thing stopping it. This is
+  INC-001 §2.7 live in the database, and P00-088's expected `storage_orphans_deleted = 0` is the observation
+  that the guard holds.
+- **The one DSAR job is `status = 'expired'`, has a `storage_path`, and its archive bytes are gone**
+  (`dsar-exports` holds 0 catalog objects). That is exactly the case P06-006 decided must still be registered,
+  because `reconcile_user_data_export_jobs` deletes the bytes and leaves the path set
+  (`20261031120000_dsar_data_export.sql:212-229`): after the backfill the registry will hold a `dsar_export`
+  object with `physical_state = 'unknown'` whose bytes demonstrably do not exist. Expected, and the point.
+
+## 2. Apply all seven unapplied files — the journal included (owner-run)
+
+**This section is the owner's, not the agent's.** By the 2026-11-10 decision the journal
+(`20270118120400_storage_deletion_journal.sql`) is applied **together** with the six P06 files: holding it out
+was only ever a way to keep a second project byte-identical to production, and there is no second project.
+That means this push also performs **P00-099's deploy step** — while P00-099's three runtime/privilege
+observations (can the trigger be created on the platform-owned `storage.objects`; does it fire for client-role
+deletions despite revoked `EXECUTE`; does a forced journal failure abort the delete) remain **owed** and are
+not settled by the push itself.
+
+No file is moved out of the tree, so no restore step and no `git status` check are needed:
+
+```bash
+cd /path/to/MetoChat                      # repository root
+supabase link --project-ref wflcfgmqwymgqnuuxwqc
+cat supabase/.temp/project-ref            # must print wflcfgmqwymgqnuuxwqc
+
+supabase db push --dry-run                # must list exactly SEVEN, in this order:
+                                          #   20270118120400 storage_deletion_journal
+                                          #   20270118120500 attachment_object_registry
+                                          #   20270118120600 attachment_object_references
+                                          #   20270118120700 attachment_reference_capture
+                                          #   20270118120800 attachment_registry_backfill
+                                          #   20270118120900 group_photo_registration
+                                          #   20270118121000 remaining_media_class_registration
+supabase db push                          # applies exactly those seven and records them in the ledger
+git status --porcelain supabase/migrations/    # must print nothing (no file was moved)
+```
+
+**If `--dry-run` lists anything other than those seven — fewer, more, or a different version — stop and send
+the output.** Do not push. Fewer means the ledger already has rows the repository does not explain; more means
+a file was added that nobody reviewed; a different version means the checkout is not this branch.
+
+> **Do not let the agent apply these through the connector instead.** `create_migration` generates its own
+> timestamp as the ledger version, so the ledger would stop matching the repository's filenames, and the next
+> `supabase db push` would try to apply all seven again and fail on `create constraint trigger` /
+> `alter table … add constraint`, neither of which has an `IF NOT EXISTS` form. Repairing that means editing
+> ledger rows by hand — the one thing the roadmap forbids.
 
 Then re-read the ledger:
 
 ```sql
 select count(*) as applied, max(version) as head
-from supabase_migrations.schema_migrations;   -- expected 83 / 20270118121000
+from supabase_migrations.schema_migrations;   -- expected 84 / 20270118121000
 select count(*) from public.attachment_objects;             -- expected 0
 select count(*) from public.attachment_object_references;   -- expected 0
 select key, value from public.attachment_lifecycle_config;  -- expected 1 row, value 'false'
+select count(*) from public.storage_deletion_journal;       -- expected 0 (the journal is empty until an erasure runs)
 ```
+
+The ledger count is **84**, not 83: the single project's 77 plus all seven, journal included.
 
 > **Do not paste the six files into the SQL Editor instead.** Manual execution applies the objects but
 > writes no ledger rows, so the next `db push` would try to apply them again and fail: neither
 > `create constraint trigger` nor `alter table … add constraint` has an `IF NOT EXISTS` form. If you ever
 > do paste them, insert the six version rows into `supabase_migrations.schema_migrations` yourself.
 
-Four consequences to note now rather than discover later: the dev project no longer reproduces production
-(it is six migrations ahead), so Stage A parity is gone until you build a fresh project; P06-009's two
-triggers are now attached to the live `message_attachments` table with the gate closed, so every attachment
-insert registers a deferred event and every delete fires the cleanup trigger; P06-005's trigger is
-attached to the live `conversations` table, reading the same closed gate on every conversation INSERT —
-including direct chats — and on every `group_photo_path` UPDATE; and P06-006 attaches **five** more triggers
-to the two hottest tables in the schema, so from this point on every `messages` INSERT/UPDATE/DELETE and
-every `profiles` INSERT/UPDATE performs one extra indexed lookup of the closed gate. §6b.3 is the step that
-proves the gate really silences all five.
+Five consequences to note now rather than discover later, all of them about the database the unreleased app
+actually talks to:
+
+1. **The ledger becomes 84 and the repository and the database agree.** There is no "parity with production"
+   to lose any more — this *is* the only project — but the divergence risk moves instead to the checkout: an
+   agent or owner working from `main` (76 files) would see eight pending migrations and must not push them.
+2. **The journal is live.** From this push on, every storage deletion that goes through the instrumented paths
+   writes a row into `storage_deletion_journal`. It is an observation mechanism, not a fix: INC-002's three
+   erasure paths are still unfixed, so the journal records losses rather than preventing them.
+3. **P06-009's two triggers** are attached to the live `message_attachments` table with the gate closed, so
+   every attachment insert registers a deferred event and every delete fires the cleanup trigger.
+4. **P06-005's trigger** is attached to the live `conversations` table, reading the same closed gate on every
+   conversation INSERT — direct chats included — and on every `group_photo_path` UPDATE.
+5. **P06-006 attaches five more triggers** to the two hottest tables in the schema, so every `messages`
+   INSERT/UPDATE/DELETE and every `profiles` INSERT/UPDATE now performs one extra indexed lookup of the closed
+   gate. §6b.3 is the step that proves the gate really silences all five, and with the gate closed the total
+   added cost of all seven files is one indexed lookup per row event.
+
+The retention cron `0 3 * * *` keeps calling `retention_run()` throughout, and the guard `20270118120300` is
+still what stops its sweep — none of the seven files changes `retention_run()`. So the next 03:00 UTC run
+after this push is also **P00-088's observation window**: with the journal installed, `storage_orphans_deleted`
+should be **0** and the 13 unclaimed `chat-media` objects should still be there.
 
 ## 3. Probe A — deferred constraint trigger, definer rollback, revoked EXECUTE
 
@@ -245,17 +358,30 @@ This is the probe that produces P06-004's acceptance evidence ("live synthetic r
 ### 5.1 Two throwaway identities
 
 `public.profiles.id` is a foreign key into `auth.users(id)`, so synthetic identities need real auth users —
-a profile row cannot be invented on its own. Either reuse what the dev project already has:
+a profile row cannot be invented on its own. The single project has **5** profiles (read 2026-11-10), so
+there are two options, and the choice is recorded rather than left implicit:
 
 ```sql
-select count(*) from public.profiles;                 -- if >= 2, skip to 5.2
-select id, created_at from public.profiles order by created_at limit 2;
+select count(*) from public.profiles;                 -- 5 on 2026-11-10
+select id, created_at, avatar_url is null as no_avatar
+from public.profiles order by created_at limit 2;     -- RECORD which two ids the probes will anchor to
 ```
 
-or create two users in the dashboard (**Authentication → Users → Add user**, e.g.
-`p06-probe-1@metochat.invalid` and `p06-probe-2@metochat.invalid`, no confirmation email). The
-`handle_new_user` trigger on `auth.users` creates their `profiles` rows. **Never reuse a production
-identifier**, and delete both users in §7.
+**Option A — anchor to two existing profiles (what §5.2 and §6a do).** This writes **nothing** to the profile
+rows: the fixtures only insert new `conversations`, `messages`, `message_attachments`, `sticker_packs`,
+`sticker_pack_items` and `dsar_export_jobs` rows that *reference* those ids, and §7 deletes exactly those new
+rows. The cost is that synthetic rows are briefly associated with real (expendable) user ids.
+
+**Option B — create two throwaway users** in the dashboard (**Authentication → Users → Add user**, e.g.
+`p06-probe-1@metochat.invalid` and `p06-probe-2@metochat.invalid`, no confirmation email); the
+`handle_new_user` trigger on `auth.users` creates their `profiles` rows, and §7 deletes both users. This is
+the lower-association option and is preferred if the owner wants no synthetic row touching a real identity.
+The agent cannot perform it through the connector: creating an auth user by direct SQL insert bypasses
+GoTrue, so it is a dashboard step.
+
+Whichever is chosen, **record the two ids in the reply**, because every later expectation is a delta against
+them. Probe F (§6b) deliberately does **not** reuse the same selection rule — see §6b.2, which picks profiles
+whose `avatar_url` is NULL so that no existing avatar is overwritten.
 
 ### 5.2 Synthetic relational rows
 
@@ -400,7 +526,7 @@ got there through an explicit call, not through a guess.
 
 ## 6. Probe D — the guard in force (optional, and it does not close P06-009)
 
-Only in the dev project, and revert the gate afterwards. This observes the mechanism P06-009 wrote; it does
+Only in the single project, and revert the gate afterwards. This observes the mechanism P06-009 wrote; it does
 **not** satisfy P06-009's acceptance, because that is about `public.send_message` capturing in the same
 transaction, which still does not happen.
 
@@ -482,7 +608,8 @@ select key, value from public.attachment_lifecycle_config;  -- expected 'false' 
 select public.group_photo_backfill_status();                -- E0: RECORD THIS JSON as BASE
 ```
 
-The dev project may already contain real group conversations with photos, so **every expectation below is
+The single project may already contain real group conversations with photos (it had **0** on 2026-11-10, but
+that is a reading, not a guarantee), so **every expectation below is
 a delta against BASE**, not an absolute. Paste E0's JSON verbatim.
 
 ### 6a.2 Fixtures, created with the gate CLOSED
@@ -691,8 +818,9 @@ select key, value from public.attachment_lifecycle_config;      -- E14: expected
 
 Nothing here registers a photo that was **replaced before the gate was ever opened**: once the conversation
 row points elsewhere, no relational row mentions the old path, so the backfill cannot see it. In the dev
-project that is harmless; in production it is precisely INC-001 §2.7's category — catalog objects nobody
-claims. Say so in the reply rather than letting a full PASS imply otherwise.
+project that is harmless; in this database it is not hypothetical at all — 13 of 13 `chat-media` catalog
+objects and 2 of 4 avatars are already claimed by no relational row (§1's census), which is precisely
+INC-001 §2.7's category. Say so in the reply rather than letting a full PASS imply otherwise.
 
 ## 6b. Probe F — the four remaining media classes (P06-006)
 
@@ -742,7 +870,8 @@ select key, value from public.attachment_lifecycle_config
 select public.remaining_media_class_backfill_status();   -- F0: RECORD THIS JSON as BASE-F
 ```
 
-The dev project already contains real profiles, sticker items and possibly real previews, so **every
+The single project already contains real data — 5 profiles (2 with a first-party avatar), 20 sticker items
+(4 of them tombstoned), 1 `expired` DSAR job whose bytes are gone, 0 cached previews — so **every
 expectation below is a delta against BASE-F**, not an absolute. Paste F0's JSON verbatim. The two keys that
 matter most as a baseline are `avatar.holder_rows_with_external_url` and
 `link_preview_message.holder_rows_with_external_url`: they count rows whose URL is **not** ours, and they
@@ -766,13 +895,21 @@ declare
     v_av1 text; v_av2 text; v_thumb text; v_zip text;
     v_preview jsonb;
 begin
-    select id into v_a from public.profiles order by created_at limit 1;
-    select id into v_b from public.profiles order by created_at offset 1 limit 1;
+    -- Least-impact selection: probe F is the only place in this runbook that MODIFIES an existing row
+    -- (profiles.avatar_url), so it targets profiles whose avatar_url is currently NULL. The single project
+    -- had 3 such profiles on 2026-11-10, and restoring them means writing NULL back — no real avatar is
+    -- overwritten and nothing can be lost even if cleanup never runs.
+    select id into v_a from public.profiles
+     where avatar_url is null order by created_at limit 1;
+    select id into v_b from public.profiles
+     where avatar_url is null and id <> v_a order by created_at limit 1;
     if v_a is null or v_b is null then
-        raise exception 'probe F needs the two profiles from section 5.1';
+        raise exception 'probe F needs two profiles whose avatar_url IS NULL; if none is left, create a throwaway user (section 5.1 option B) instead of overwriting a real avatar';
     end if;
+    insert into public.p06_probe_f (k, v) values ('a', v_a::text), ('b', v_b::text)
+    on conflict (k) do update set v = excluded.v;
 
-    -- EDIT THIS to your dev project: select current_setting('request.headers', true) is not reliable in the
+    -- EDIT THIS to the project's public URL: select current_setting('request.headers', true) is not reliable in the
     -- SQL Editor, so read it from any existing avatar_url, or paste it from the dashboard (Project Settings
     -- -> API -> Project URL). Everything below derives from it.
     v_base := coalesce(
@@ -780,7 +917,7 @@ begin
            from public.profiles where avatar_url like '%/storage/v1/object/public/%' limit 1),
         'https://REPLACE-ME.supabase.co');
     if v_base like '%REPLACE-ME%' then
-        raise exception 'probe F: set v_base to your dev project URL (no avatar_url in this project to copy)';
+        raise exception 'probe F: set v_base to the project public URL (no avatar_url in this project to copy)';
     end if;
     insert into public.p06_probe_f (k, v) values ('base', v_base)
     on conflict (k) do update set v = excluded.v;
@@ -931,7 +1068,7 @@ do $$
 declare v_base text; v_a uuid; v_av2 text;
 begin
     select v into v_base from public.p06_probe_f where k = 'base';
-    select id into v_a from public.profiles order by created_at limit 1;
+    select v::uuid into v_a from public.p06_probe_f where k = 'a';
     v_av2 := v_a::text || '/p06-probe-f-avatar-2.jpg';
     update public.profiles
        set avatar_url = v_base || '/storage/v1/object/public/avatars/' || v_av2 || '?v=2'
@@ -985,7 +1122,7 @@ registry row may legitimately outlive its bytes.
 do $$
 declare v_a uuid; v_pack uuid; v_item uuid; v_now bigint;
 begin
-    select id into v_a from public.profiles order by created_at limit 1;
+    select v::uuid into v_a from public.p06_probe_f where k = 'a';
     select id into v_pack from public.sticker_packs where name = 'p06-probe-f-pack';
     v_item := gen_random_uuid();
     v_now  := (extract(epoch from now()) * 1000)::bigint;
@@ -1021,7 +1158,7 @@ visible instead of silent.
 do $$
 declare v_a uuid; v_job uuid;
 begin
-    select id into v_a from public.profiles order by created_at limit 1;
+    select v::uuid into v_a from public.p06_probe_f where k = 'a';
     select id into v_job from public.dsar_export_jobs where file_name = 'p06-probe-f-export.zip';
     insert into public.dsar_export_jobs
         (id, user_id, delivery_method, status, storage_path, file_name, size_bytes, completed_at, expires_at)
@@ -1166,7 +1303,7 @@ do $$
 declare v_base text; v_a uuid;
 begin
     select v into v_base from public.p06_probe_f where k = 'base';
-    select id into v_a from public.profiles order by created_at limit 1;
+    select v::uuid into v_a from public.p06_probe_f where k = 'a';
     begin
         update public.profiles
            set avatar_url = v_base || '/storage/v1/object/public/avatars/'
@@ -1185,7 +1322,7 @@ a subtransaction — the profile row still points at avatar 2. Verify that, beca
 
 ```sql
 select right(avatar_url, 24) as avatar_tail from public.profiles
- where id = (select id from public.profiles order by created_at limit 1);
+ where id = (select v::uuid from public.p06_probe_f where k = 'a');
                                     -- F14: expected to end with 'p06-probe-f-avatar-2.jpg'
 ```
 
@@ -1205,7 +1342,7 @@ begin
         (id, conversation_id, sender_id, client_id, kind, is_encrypted,
          ciphertext, nonce, sender_key_id, link_preview)
     values (gen_random_uuid(), v_conv,
-            (select id from public.profiles order by created_at limit 1),
+            (select v::uuid from public.p06_probe_f where k = 'a'),
             gen_random_uuid(), 'text', true,
             'p06-probe-f-soft-ciphertext', 'p06-probe-f-soft-nonce', 'p06-probe-f-soft-key',
             jsonb_build_object('url', 'https://example.com/p06-probe-f-soft',
@@ -1265,8 +1402,10 @@ Two honest caveats to write into the reply rather than let a PASS imply:
   what F21 demonstrates.
 - The backfill's message-side loop reads `messages.link_preview` with **no index to use**: a partial index on
   that jsonb expression would need `CREATE INDEX CONCURRENTLY`, which cannot run inside a migration
-  transaction, so none was added. In the dev project the table is tiny. In production it is not, which is why
-  the file recommends running it off-peak with a small `p_batch_limit` and why F20 exists at all.
+  transaction, so none was added. In this project `messages` holds **370** rows, so the loop is trivially
+  fast and F20/F21 will not measure anything interesting; at a real message volume the same loop is still
+  unmeasured, which is why the file recommends off-peak execution with a small `p_batch_limit` and why F20
+  exists at all. Record F21's wall-clock time anyway — it is the only timing evidence available.
 
 ### 6b.10 The gap this probe will NOT show, and you should still record
 
@@ -1279,8 +1418,9 @@ Two honest caveats to write into the reply rather than let a PASS imply:
   observation, set `is_deleted = true` on one item and confirm the reference count does not change — and say
   in the reply that you did.
 - **A path replaced before the gate was ever opened is invisible**, exactly as in probe E (§6a.9): once the
-  holder row points elsewhere, no relational row mentions the old path. In production that is INC-001 §2.7's
-  category — catalog objects nobody claims — and P06-006 does not address it.
+  holder row points elsewhere, no relational row mentions the old path. In this database that is INC-001
+  §2.7's category and it is already populated — §1's census found 13 unclaimed `chat-media` objects and 2
+  unclaimed avatars — and P06-006 does not address it.
 - **`retention_run` still does not see any of these classes.** Its comment counts `profiles.avatar_url` as
   protected (`20261108120000_retention_job.sql:9-11`) but its predicate only covers `message_attachments` and
   `sticker_pack_items`, and its delete is limited to `bucket_id = 'chat-media'`
@@ -1288,7 +1428,18 @@ Two honest caveats to write into the reply rather than let a PASS imply:
   `link-previews` are outside the sweep entirely. That mismatch is recorded in the migration header and is
   P06-036/038/061's work; this probe does not test it and does not fix it.
 
-## 7. Cleanup (dev project only)
+## 7. Cleanup (single project — destructive, and it needs its own approval)
+
+> **Every statement in §7 and §7a is a DELETE.** The owner's 2026-11-10 decision to have the agent run the
+> probes does **not** cover them: the standing rule is a separate explicit approval for each deletion, with
+> the exact target, affected rows and consequences stated first, and expendable data is not blanket
+> authorization. So the agent presents this section as a plan and waits. What makes it low-risk by
+> construction: every pattern matches a probe marker (`p06-probe`, `p06-probe-e`, `p06-probe-f`,
+> `p06-probe-fake-ciphertext`, `p06-probe-f-pack`, `p06-probe-f-export`), the two profiles probe F touched had
+> a NULL `avatar_url` and are restored to NULL, and the marker-less sticker paths are matched through their
+> holder rows. What it touches beyond probe rows: `storage.objects` deletes (the catalog rows the probes
+> created, inside the `storage.allow_delete_query` transaction) and, if §5.1 option B was used, two auth
+> users.
 
 ```sql
 drop table if exists public.p06_probe;
@@ -1326,10 +1477,12 @@ registry rows: the sticker paths carry **no** probe marker, because
 -- 1. restore the two avatars (gate closed, so nothing is re-registered)
 update public.profiles
    set avatar_url = nullif((select v from public.p06_probe_f where k = 'avatar_old_a'), '')
- where id = (select id from public.profiles order by created_at limit 1);
+ where id = (select v::uuid from public.p06_probe_f where k = 'a');
 update public.profiles
    set avatar_url = nullif((select v from public.p06_probe_f where k = 'avatar_old_b'), '')
- where id = (select id from public.profiles order by created_at offset 1 limit 1);
+ where id = (select v::uuid from public.p06_probe_f where k = 'b');
+-- both stashed values are '' because probe F targets profiles whose avatar_url was NULL, so this
+-- restores NULL: no real avatar was ever overwritten
 
 -- 2. registry rows for the marker-less sticker paths, via their holder rows
 delete from public.attachment_object_references
@@ -1393,7 +1546,7 @@ the fixture's `raise notice`), because leaving it behind changes the next run's 
 Probe E also created four rows in the platform-owned `storage.objects` catalog. That table has a
 protect-delete trigger, which is exactly why `retention_run` sets this GUC inside its transaction
 (`20261108120000_retention_job.sql:163`), so the same is needed here — and note that this delete is a
-**manual, one-off cleanup of throwaway rows in a dev project**, not the pattern ADR 0070 requires for
+**manual, one-off cleanup of throwaway rows in the single project**, not the pattern ADR 0070 requires for
 production erasure:
 
 ```sql
@@ -1426,9 +1579,17 @@ select count(*) from public.link_preview_cache
 select key, value from public.attachment_lifecycle_config;  -- expected 'false'
 ```
 
-**The six P06 migrations stay applied.** Removing them is not part of this runbook; the dev project is now
-six ahead of production, and if you need production parity again, create a fresh project and re-run
-Stage A. Do not "fix" the divergence by deleting ledger rows.
+**All seven migrations stay applied.** Removing them is not part of this runbook and there is no second
+project to rebuild: the single project's ledger is **84** and now matches the repository's 84 files exactly,
+which is the state the owner's push was meant to produce. Do not "fix" anything by deleting ledger rows — a
+ledger row without its file, or a file without its row, is how a later `db push` ends up re-running
+`create constraint trigger` and failing.
+
+What is left running after cleanup, deliberately: the journal (recording every instrumented storage deletion),
+the seven new triggers (reading a closed gate once per row event), and the registry rows the backfills created
+for **real** data — the 2 first-party avatars, all 20 sticker items including the 4 tombstones, and the one
+`expired` DSAR job whose bytes are already gone. Those rows are the point of P06-004/005/006, not probe
+litter, so §7 does not remove them; the probe-path deletes are pattern-matched to exclude them.
 
 ## 8. Send this back
 
@@ -1495,7 +1656,7 @@ C3, C4, C5, C6, E0, E8, E9, E10, E11, E12 and F0, F19, F20, F21, F22 pasted verb
 
 ## 9. What a full PASS does and does not establish
 
-**It would establish**, in a dev project on the recorded PostgreSQL version: that a deferred constraint
+**It would establish**, in the single project on the recorded PostgreSQL version: that a deferred constraint
 trigger fires at commit and rolls the whole transaction back; that revoking EXECUTE does not stop it firing
 for a client role; that both named conflict targets resolve; that the backfill's four-gap predicate
 enumerates incomplete rows and its cursor makes progress; that `SECURITY DEFINER` with an empty
@@ -1519,9 +1680,11 @@ their acceptance ("live synthetic references are preserved and unknown objects a
 deletion"; "group photos no longer depend on an unrelated message-attachment row for lifetime"; "each class
 has a reference owner and cleanup rule") would then have been observed rather than argued.
 
-**It would not establish:** anything about production, whose ledger would still be 77 with none of these
-objects; anything about Storage, since no bytes exist behind these paths and no worker or Storage API call
-is involved — `physical_state` stays `unknown` and nothing here can advance it; concurrency, since two
+**It would not establish:** anything about Storage, since no bytes exist behind the probe paths and no worker
+or Storage API call is involved — `physical_state` stays `unknown` and nothing here can advance it; anything
+about volume, since this project holds 370 messages, 0 attachments, 0 previews and 0 group photos, so the
+un-indexed message-side backfill loop and every trigger's per-row cost are measured at a scale that proves
+nothing about a live app; concurrency, since two
 simultaneous backfill runs and the registration race in `register_attachment_object` need a second session;
 P00-099, which is about a trigger on the platform-owned `storage.objects` — probe E's and probe F's triggers
 are on tables we own and only *read* the catalog, so neither can answer that question; or P06-009's acceptance,
@@ -1534,5 +1697,8 @@ nothing on its own. Nor does it register photos that were replaced before the ga
 off **Proposed**.
 
 **A FAIL is also a result.** Record it and stop; do not patch a migration in place to make a probe pass.
-Migrations in this repository are immutable, so a defect found here becomes a new reviewed migration and a
-new audit entry — and the six files stay unapplied in production either way.
+Migrations in this repository are immutable, so a defect found here becomes a new reviewed migration and a new
+audit entry. Note the asymmetry the owner's push creates: once §2 has run, the seven files **are** applied to
+the only database, so a defect found afterwards cannot be un-applied by simply not pushing — it has to be
+corrected forward by a new migration, and any damage it did in between is real. That is the strongest argument
+for running the probes in this order and for keeping the gate closed except inside a probe step.
