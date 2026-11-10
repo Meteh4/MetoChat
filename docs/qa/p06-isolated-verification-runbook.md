@@ -399,6 +399,16 @@ cleanup. Deploying this file changes no observable behaviour: the gate stays clo
 
 ## 2c. Apply the tenth file — P06-009 capture (owner-run)
 
+> **RECORDED 2026-11-10 (AUDIT-093): this push is DONE and every expectation below matched.** The owner ran
+> §2c: the dry run listed exactly `20270118121300_message_attachment_capture.sql`, the push applied it
+> (`Applying migration …Finished supabase db push.`), `git status --porcelain supabase/migrations/` was empty, and
+> the ledger went **86 → 87** (head `20270118121300`). The agent then verified the result **read-only** (§6e.0/§6e.1,
+> BASE-I): the capture is present, hardened (definer, `search_path=""`, EXECUTE revoked), correctly wired (three
+> triggers on `message_attachments`), and **INERT** (gate `'false'`), and it changed no data (census unchanged,
+> `rows_touched_20min` 0). §2c is history now. **Probe I (§6e) is designed and pre-registered but UNRUN, and needs
+> its own explicit approval** because it writes fixtures, opens the gate and cleans up (§7e). One deploy-day fact:
+> the CLI v3.1.0 upgrade notice is benign and was not acted on.
+
 **This section is the owner's, not the agent's.** It applies exactly one file,
 `supabase/migrations/20270118121300_message_attachment_capture.sql`, under its own approval. §2 and §2b above are
 history: their nine files are already applied and the live ledger is **86**.
@@ -2898,6 +2908,445 @@ so deleting the committed H31 row was a no-op.
   operator calls `sweep_expired_upload_reservations`; retention, SR-21, ADR 0070 (**Proposed**) and
   INC-002 are untouched by P06-008.
 
+## 6e. Probe I — the message_attachment capture is the live producer (P06-009)
+
+> **Destructive, and it needs its own explicit approval.** Probe I writes fixtures, opens the gate for a measured
+> window, and deletes everything it created (§7e). It runs **after** §2c (the capture is deployed, ledger 87) and
+> after probe H's §7d restored BASE-H. Every expected value below is **pre-registered** — record the observed value
+> beside it, and never relax a gate or a fixture to make a case pass.
+
+**What probe I proves that probe H did not.** Probe H (§6d) tested the primitives and the guard by inserting
+`message_attachments` rows **by hand** and, for the positive case, calling `register_attachment_object` +
+`attach_object_reference` **manually** before the insert (D3/H31). §6d.8 named the gap: *"The guard has no live
+producer."* Probe I closes it — it inserts through a **writer** and lets the **capture** (20270118121300) register
+and attach automatically, so the deferred guard passes a row nobody hand-registered. That is P06-009's actual claim.
+
+**Why a stand-in writer, not `send_message` (AUDIT-093).** The box originally named `send_message`, but it is refused
+by the enabled `messages_qr_ciphertext_guard` (EE008) for every attachment-bearing kind (it inserts
+`is_encrypted=false`), and the live E2EE path (`send_encrypted_message`/`send_group_encrypted_message`) never writes
+`message_attachments` (media paths are sealed in the ciphertext, ADR 0070:75). So `message_attachments` has **no live
+writer** and the capture is pre-positioned infrastructure. By owner decision probe I exercises assumption (b) through
+a throwaway `SECURITY DEFINER` function `p06_probe_i_writer` that reproduces `send_message`'s definer context exactly
+— postgres-owned, `search_path=''`, RLS-bypassing, EXECUTE granted to `authenticated` only — and is **called as
+`authenticated`** with `auth.uid()` = the message sender, while the capture's own EXECUTE stays revoked from
+`authenticated`. If the capture fires and registers under those conditions, assumption (b) holds for any definer
+writer wired later. The orphaned chat-media objects this exposes (13, used by 40 sealed-path media messages) are
+P06-036…P06-038 / P00-092 (ADR 0081:69), **not** P06-009.
+
+Each SQL block below is **one connector call** (one transaction). The gate is opened in its own committed call
+(I5.open) and closed in its own (I11), so a negative case that aborts cannot roll back the gate or a positive row.
+
+### 6e.0 Preconditions (read-only) — I0
+
+```sql
+reset role;
+select (select count(*) from supabase_migrations.schema_migrations) as ledger,
+       (select max(version) from supabase_migrations.schema_migrations) as head,
+       (select value from public.attachment_lifecycle_config
+         where key = 'attachment_reference_guard_enabled') as gate,
+       (select count(*) from public.attachment_objects) as registry_objects,
+       (select count(*) from public.attachment_object_references) as registry_references,
+       (select count(*) from public.attachment_objects where lifecycle_state = 'reserved') as reserved_rows,
+       (select count(*) from storage.objects) as catalog_rows,
+       (select count(*) from public.storage_deletion_journal) as journal_rows,
+       (select count(*) from public.message_attachments) as message_attachments,
+       (select count(*) from public.conversations) as conversations,
+       (select count(*) from public.messages) as messages,
+       (select count(*) from information_schema.tables
+         where table_schema = 'public' and table_name like 'p06%') as scratch_tables,
+       (select max(state_changed_at)::text from public.attachment_objects) as max_state_changed;
+```
+
+Expected (**BASE-I**): ledger **87**, head `20270118121300`, gate `'false'`, registry **23** (reserved **0**),
+references **23**, catalog **37**, journal **20**, message_attachments **0**, conversations **5**, messages **370**,
+scratch **0**, `max_state_changed` `2026-11-10 12:43:46.401725+00`. If any value differs, stop — the baseline moved.
+
+### 6e.1 The capture, read-only (no fixture, no write) — I1
+
+```sql
+reset role;
+select p.prosecdef as definer, p.provolatile::text as vol, l.lanname,
+       p.proconfig::text as cfg, pg_get_userbyid(p.proowner) as owner,
+       has_function_privilege('authenticated', 'public.capture_message_attachment_reference()', 'EXECUTE') as auth_exec,
+       has_function_privilege('anon', 'public.capture_message_attachment_reference()', 'EXECUTE') as anon_exec,
+       has_function_privilege('service_role', 'public.capture_message_attachment_reference()', 'EXECUTE') as svc_exec,
+       (position('register_attachment_object' in pg_get_functiondef(p.oid)) > 0) as tok_register,
+       (position('attach_object_reference' in pg_get_functiondef(p.oid)) > 0) as tok_attach,
+       (position('message_attachment_thumbnail' in pg_get_functiondef(p.oid)) > 0) as tok_thumb,
+       (position('sender_id' in pg_get_functiondef(p.oid)) > 0) as tok_sender,
+       (position('is distinct from' in lower(pg_get_functiondef(p.oid))) > 0) as tok_gate
+from pg_proc p join pg_language l on l.oid = p.prolang
+where p.oid = 'public.capture_message_attachment_reference()'::regprocedure;
+
+select t.tgname, (t.tgtype::int & 2) > 0 as is_before, t.tgdeferrable, t.tginitdeferred, t.tgenabled
+from pg_trigger t
+where t.tgrelid = 'public.message_attachments'::regclass and not t.tgisinternal
+order by t.tgname;
+```
+
+Expected: `definer=true`, `vol=v`, `lanname=plpgsql`, `cfg={search_path=""}`, owner `postgres`, all three
+`*_exec=false`, all five `tok_*=true`. Triggers: `message_attachment_reference_capture` (`is_before=false`,
+`tgdeferrable=false`, `tginitdeferred=false`, `tgenabled=O`), `message_attachment_registration_guard`
+(`is_before=false`, `tgdeferrable=true`, `tginitdeferred=true`, `O`), `message_attachment_reference_cleanup`
+(`is_before=false`, `tgdeferrable=false`, `tginitdeferred=false`, `O`). This re-confirms BASE-I at probe time.
+
+### 6e.2 Fixtures, created with the gate CLOSED — I2
+
+Run as the dashboard `postgres` role. Mirrors §5.2: a **direct** conversation (stays out of
+`messages_group_encryption_guard`) and one `is_encrypted=true` image message with fake ciphertext, so the row
+satisfies `messages_qr_ciphertext_guard` and `e2ee_content_exclusivity`. Four chat-media catalog rows are the
+attach-promotion evidence; three paths are deliberately left **without** a catalog row (`inert.bin` for the
+closed-gate case, `noevidence.bin` and `poster-noev.bin` for the fail-closed cases); one registry row is pre-set
+`quarantined` (the register-refuses-deletable case). The stand-in writer is created last.
+
+```sql
+reset role;
+create table if not exists public.p06_probe_i (k text primary key, v text);
+
+do $$
+declare
+    v_a uuid; v_b uuid; v_conv uuid; v_msg uuid;
+begin
+    select p.id, q.id into v_a, v_b
+    from public.profiles p
+    join public.profiles q on q.created_at > p.created_at
+    where not exists (
+        select 1 from public.conversations c
+        where c.kind = 'direct'
+          and c.direct_key = least(p.id, q.id)::text || ':' || greatest(p.id, q.id)::text)
+    order by p.created_at, q.created_at
+    limit 1;
+    if v_a is null or v_b is null then
+        raise exception 'probe I needs two profiles with no direct conversation between them';
+    end if;
+
+    insert into public.conversations (kind, direct_key, created_by)
+    values ('direct', least(v_a, v_b)::text || ':' || greatest(v_a, v_b)::text, v_a)
+    returning id into v_conv;
+
+    insert into public.messages (
+        conversation_id, sender_id, client_id, kind,
+        is_encrypted, ciphertext, nonce, sender_key_id
+    ) values (
+        v_conv, v_a, gen_random_uuid(), 'image',
+        true, 'p06-probe-i-fake-ciphertext', 'p06-probe-i-fake-nonce', 'p06-probe-i-fake-sender-key'
+    ) returning id into v_msg;
+
+    insert into storage.objects (bucket_id, name, owner_id, metadata) values
+        ('chat-media', 'p06-probe-i/primary.bin',  v_a::text, jsonb_build_object('mimetype','image/png','size',2048)),
+        ('chat-media', 'p06-probe-i/primary2.bin', v_a::text, jsonb_build_object('mimetype','image/png','size',3072)),
+        ('chat-media', 'p06-probe-i/poster.bin',   v_a::text, jsonb_build_object('mimetype','image/png','size',1024)),
+        ('chat-media', 'p06-probe-i/primary3.bin', v_a::text, jsonb_build_object('mimetype','image/png','size',4096));
+
+    insert into public.attachment_objects
+        (bucket_id, object_path, object_class, owner_uuid, content_type, size_bytes,
+         lifecycle_state, uploaded_at)
+    values ('chat-media', 'p06-probe-i/quarantined.bin', 'message_attachment', v_a,
+            'application/octet-stream', 1, 'quarantined', now());
+
+    insert into public.p06_probe_i (k, v) values
+        ('a', v_a::text), ('b', v_b::text), ('conv', v_conv::text), ('msg', v_msg::text),
+        ('primary_path',    'p06-probe-i/primary.bin'),
+        ('primary2_path',   'p06-probe-i/primary2.bin'),
+        ('poster_path',     'p06-probe-i/poster.bin'),
+        ('primary3_path',   'p06-probe-i/primary3.bin'),
+        ('inert_path',      'p06-probe-i/inert.bin'),
+        ('noev_path',       'p06-probe-i/noevidence.bin'),
+        ('poster_noev_path','p06-probe-i/poster-noev.bin'),
+        ('quar_path',       'p06-probe-i/quarantined.bin')
+    on conflict (k) do update set v = excluded.v;
+
+    perform set_config('p06.i_fixture', 'conv=' || v_conv || ' msg=' || v_msg || ' a=' || v_a, true);
+end $$;
+select current_setting('p06.i_fixture', true) as fixture_ids;
+select k, v from public.p06_probe_i order by k;
+```
+
+Then the stand-in writer — the only novel object, written out in full and dropped in §7e:
+
+```sql
+reset role;
+create or replace function public.p06_probe_i_writer(
+    p_message_id uuid, p_position smallint, p_storage_path text,
+    p_mime text, p_size bigint, p_thumbnail_path text default null)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+    insert into public.message_attachments
+        (message_id, position, storage_path, mime_type, size_bytes, thumbnail_path)
+    values (p_message_id, p_position, p_storage_path, p_mime, p_size, p_thumbnail_path);
+end;
+$$;
+revoke execute on function public.p06_probe_i_writer(uuid,smallint,text,text,bigint,text)
+    from public, anon, service_role;
+grant execute on function public.p06_probe_i_writer(uuid,smallint,text,text,bigint,text) to authenticated;
+```
+
+Expected after §6e.2 (gate still `'false'`): registry **24** (23 + the one `quarantined` fixture), references **23**,
+catalog **41** (37 + 4), journal **20**, message_attachments **0**, conversations **6**, messages **371**, scratch
+**1**, and `p06_probe_i_writer` definer with EXECUTE to `authenticated` only. The capture has **not** fired (gate
+closed), so the four catalog rows are registered by nobody yet.
+
+### 6e.3 The closed gate is a closed gate — I3, I4
+
+With the gate `'false'`, both the capture and the deferred guard return null, so a writer insert commits **without**
+any registration — the inert-deploy behaviour BASE-I claimed, now observed.
+
+| # | Act | Expected |
+| --- | --- | --- |
+| I3 | as `postgres`, call `p06_probe_i_writer(msg, 0, inert_path, 'application/octet-stream', 1)` with the gate `'false'` | the row **commits**; registry stays **24** (no capture), references stay **23**; message_attachments **1** |
+| I4 | delete that row (gate still `'false'`) | the AFTER DELETE cleanup is gated off, so references stay **23**; message_attachments back to **0** |
+
+```sql
+reset role;
+select public.p06_probe_i_writer(
+    (select v::uuid from public.p06_probe_i where k = 'msg'), 0,
+    (select v from public.p06_probe_i where k = 'inert_path'),
+    'application/octet-stream', 1);
+select (select count(*) from public.message_attachments) as ma_rows,
+       (select count(*) from public.attachment_objects) as registry_objects,
+       (select count(*) from public.attachment_object_references) as registry_references;
+
+delete from public.message_attachments
+ where message_id = (select v::uuid from public.p06_probe_i where k = 'msg') and position = 0;
+select (select count(*) from public.message_attachments) as ma_rows,
+       (select count(*) from public.attachment_object_references) as registry_references;
+```
+
+Expected: first select `ma_rows 1, registry_objects 24, registry_references 23` (I3); second select
+`ma_rows 0, registry_references 23` (I4).
+
+### 6e.4 Gate OPEN — the acceptance, and assumptions (a)/(b)/(c) — I5, I6
+
+Open the gate in its own committed call, then run each writer call as `authenticated` (JWT `sub` = the sender) in
+its **own** call, so the positive case commits in **default DEFERRED** mode — the capture fires at the INSERT, the
+guard at COMMIT, which is exactly assumption (a).
+
+```sql
+-- I5.open: open the gate (committed; the measured window starts here)
+reset role;
+update public.attachment_lifecycle_config
+   set value = 'true', updated_at = now()
+ where key = 'attachment_reference_guard_enabled';
+select now()::text as gate_opened_at, value as gate
+  from public.attachment_lifecycle_config
+ where key = 'attachment_reference_guard_enabled';
+```
+
+Expected: `gate 'true'`; record `gate_opened_at`.
+
+```sql
+-- I5: THE ACCEPTANCE. Called AS authenticated, auth.uid() = sender = owner. The capture (EXECUTE revoked from
+-- authenticated) must still fire, register primary_path (reserved), attach + promote it to uploaded on the catalog
+-- evidence, and write the reference -- so the DEFERRED guard PASSES at commit and the row lands by itself.
+reset role;
+set role authenticated;
+select set_config('request.jwt.claims', json_build_object(
+    'sub', (select v from public.p06_probe_i where k = 'a'),
+    'role', 'authenticated')::text, true);
+select public.p06_probe_i_writer(
+    (select v::uuid from public.p06_probe_i where k = 'msg'), 0,
+    (select v from public.p06_probe_i where k = 'primary_path'),
+    'application/octet-stream', 2048);
+```
+
+```sql
+-- I5.verify (read-only, gate still open): the row committed AND the capture registered + referenced it
+reset role;
+select (select count(*) from public.message_attachments
+         where storage_path = 'p06-probe-i/primary.bin') as ma_row,
+       (select lifecycle_state from public.attachment_objects
+         where object_path = 'p06-probe-i/primary.bin') as obj_state,
+       (select uploaded_at is not null from public.attachment_objects
+         where object_path = 'p06-probe-i/primary.bin') as has_uploaded_at,
+       ((select owner_uuid::text from public.attachment_objects
+          where object_path = 'p06-probe-i/primary.bin')
+         = (select v from public.p06_probe_i where k = 'a')) as owner_is_sender,
+       (select count(*) from public.attachment_object_references r
+         join public.attachment_objects o on o.id = r.object_id
+         where o.object_path = 'p06-probe-i/primary.bin'
+           and r.reference_class = 'message_attachment'
+           and r.reference_id = (select v || '/0' from public.p06_probe_i where k = 'msg')) as ref_row;
+```
+
+| # | Act | Expected |
+| --- | --- | --- |
+| I5 | writer as `authenticated`, evidenced `primary_path`, gate open, **deferred** | `ma_row 1`, `obj_state 'uploaded'`, `has_uploaded_at true`, `owner_is_sender true`, `ref_row 1`. **This is the acceptance**, and it proves (a) capture-before-guard, (b) a definer RPC's insert fires the capture despite revoked EXECUTE, (c) in-transaction promotion to `uploaded` |
+| I6 | writer as `authenticated`, `primary2_path` + `thumbnail_path = poster_path` (both evidenced), position 1 | row commits; **2** objects `uploaded` (primary2 + poster); **2** references at `<msg>/1` — class `message_attachment` for primary2, `message_attachment_thumbnail` for poster |
+
+```sql
+-- I6: thumbnail branch (own call, gate open, as authenticated)
+reset role;
+set role authenticated;
+select set_config('request.jwt.claims', json_build_object(
+    'sub', (select v from public.p06_probe_i where k = 'a'),
+    'role', 'authenticated')::text, true);
+select public.p06_probe_i_writer(
+    (select v::uuid from public.p06_probe_i where k = 'msg'), 1,
+    (select v from public.p06_probe_i where k = 'primary2_path'),
+    'application/octet-stream', 3072,
+    (select v from public.p06_probe_i where k = 'poster_path'));
+```
+
+```sql
+-- I6.verify
+reset role;
+select (select count(*) from public.message_attachments
+         where storage_path = 'p06-probe-i/primary2.bin') as ma_row,
+       (select string_agg(o.object_path || '=' || o.lifecycle_state, ', ' order by o.object_path)
+          from public.attachment_objects o
+         where o.object_path in ('p06-probe-i/primary2.bin', 'p06-probe-i/poster.bin')) as obj_states,
+       (select count(*) from public.attachment_object_references r
+         join public.attachment_objects o on o.id = r.object_id
+         where r.reference_id = (select v || '/1' from public.p06_probe_i where k = 'msg')
+           and r.reference_class = 'message_attachment'
+           and o.object_path = 'p06-probe-i/primary2.bin') as primary_ref,
+       (select count(*) from public.attachment_object_references r
+         join public.attachment_objects o on o.id = r.object_id
+         where r.reference_id = (select v || '/1' from public.p06_probe_i where k = 'msg')
+           and r.reference_class = 'message_attachment_thumbnail'
+           and o.object_path = 'p06-probe-i/poster.bin') as thumb_ref;
+```
+
+Expected (I6): `ma_row 1`, `obj_states 'p06-probe-i/poster.bin=uploaded, p06-probe-i/primary2.bin=uploaded'`,
+`primary_ref 1`, `thumb_ref 1`.
+
+### 6e.5 Gate OPEN — the capture fails closed — I7, I8, I9
+
+Each call aborts its own transaction (the capture raises inside the AFTER INSERT trigger), so the writer call
+returns the error and **no** row commits. The gate, opened at I5.open, stays open across these calls. Record each
+exception's SQLSTATE and message verbatim — they carry a reason token and a class, never a path or an id.
+
+| # | Act | Expected |
+| --- | --- | --- |
+| I7 | writer, `noev_path` (no catalog row), position 2 | `P0001 attach_object_reference: upload_not_confirmed (message_attachment)`; **0** message_attachments rows; the `reserved` row register created rolls back with the transaction |
+| I8 | writer, `primary3_path` (evidenced) + `thumbnail_path = poster_noev_path` (no catalog row), position 3 | `P0001 attach_object_reference: upload_not_confirmed (message_attachment_thumbnail)`; **0** rows |
+| I9 | writer, `quar_path` (the pre-`quarantined` registry fixture), position 4 | `P0001 register_attachment_object: path is in a deletion or held state`; **0** rows — the capture refuses a deletable path at register, earlier than the guard's `deletable_state` |
+
+```sql
+-- I7 (own call; expected to RAISE, so the call returns the error and rolls back)
+reset role;
+set role authenticated;
+select set_config('request.jwt.claims', json_build_object(
+    'sub', (select v from public.p06_probe_i where k = 'a'),
+    'role', 'authenticated')::text, true);
+select public.p06_probe_i_writer(
+    (select v::uuid from public.p06_probe_i where k = 'msg'), 2,
+    (select v from public.p06_probe_i where k = 'noev_path'),
+    'application/octet-stream', 999);
+```
+
+```sql
+-- I8 (own call; expected to RAISE on the thumbnail)
+reset role;
+set role authenticated;
+select set_config('request.jwt.claims', json_build_object(
+    'sub', (select v from public.p06_probe_i where k = 'a'),
+    'role', 'authenticated')::text, true);
+select public.p06_probe_i_writer(
+    (select v::uuid from public.p06_probe_i where k = 'msg'), 3,
+    (select v from public.p06_probe_i where k = 'primary3_path'),
+    'application/octet-stream', 4096,
+    (select v from public.p06_probe_i where k = 'poster_noev_path'));
+```
+
+```sql
+-- I9 (own call; expected to RAISE at register on the quarantined path)
+reset role;
+set role authenticated;
+select set_config('request.jwt.claims', json_build_object(
+    'sub', (select v from public.p06_probe_i where k = 'a'),
+    'role', 'authenticated')::text, true);
+select public.p06_probe_i_writer(
+    (select v::uuid from public.p06_probe_i where k = 'msg'), 4,
+    (select v from public.p06_probe_i where k = 'quar_path'),
+    'application/octet-stream', 1);
+```
+
+```sql
+-- I7/I8/I9 verify (read-only, one call): nothing committed beyond I5 + I6
+reset role;
+select (select count(*) from public.message_attachments) as ma_rows,
+       (select count(*) from public.attachment_objects
+         where object_path like 'p06-probe-i/%') as probe_registry_rows,
+       (select count(*) from public.attachment_objects
+         where object_path in ('p06-probe-i/noevidence.bin', 'p06-probe-i/primary3.bin',
+                               'p06-probe-i/poster-noev.bin')) as aborted_paths_registered;
+```
+
+Expected: `ma_rows 2` (I5 + I6 only), `probe_registry_rows 4` (primary, primary2, poster, quarantined),
+`aborted_paths_registered 0`.
+
+### 6e.6 Gate OPEN — the AFTER DELETE cleanup drops the references — I10
+
+| # | Act | Expected |
+| --- | --- | --- |
+| I10 | as `postgres`, delete the I5 + I6 `message_attachments` rows (gate open) | the cleanup trigger drops **all** references for subjects `<msg>/0` and `<msg>/1` (both classes); the **registry rows survive** (cleanup never deletes registry or changes state) |
+
+```sql
+reset role;
+delete from public.message_attachments
+ where message_id = (select v::uuid from public.p06_probe_i where k = 'msg')
+   and position in (0, 1);
+select (select count(*) from public.message_attachments) as ma_rows,
+       (select count(*) from public.attachment_object_references r
+         where r.reference_id in (select v || '/0' from public.p06_probe_i where k = 'msg')
+            or r.reference_id in (select v || '/1' from public.p06_probe_i where k = 'msg')) as probe_refs_left,
+       (select count(*) from public.attachment_objects
+         where object_path in ('p06-probe-i/primary.bin', 'p06-probe-i/primary2.bin',
+                               'p06-probe-i/poster.bin')) as probe_objs_left;
+```
+
+Expected (I10): `ma_rows 0`, `probe_refs_left 0`, `probe_objs_left 3` (registry survives, references gone).
+
+### 6e.7 Close the gate, then prove no regression — I11, I12
+
+```sql
+reset role;
+update public.attachment_lifecycle_config
+   set value = 'false', updated_at = now()
+ where key = 'attachment_reference_guard_enabled';
+select now()::text as gate_closed_at, value as gate
+  from public.attachment_lifecycle_config
+ where key = 'attachment_reference_guard_enabled';
+```
+
+```sql
+reset role;
+select (select count(*) from public.attachment_objects
+         where object_path not like 'p06-probe-i/%') as real_registry_rows,
+       (select count(*) from public.attachment_objects
+         where object_path not like 'p06-probe-i/%' and lifecycle_state <> 'uploaded') as real_not_uploaded,
+       (select max(state_changed_at)::text from public.attachment_objects
+         where object_path not like 'p06-probe-i/%') as real_max_state_changed,
+       (select count(*) from storage.objects
+         where bucket_id <> 'chat-media' or name not like 'p06-probe-i/%') as real_catalog_rows;
+```
+
+| # | Check | Expected |
+| --- | --- | --- |
+| I11 | gate closed | `'false'`; the open window = `gate_closed_at − gate_opened_at` (I5.open), a real number of seconds across the calls, reported |
+| I12 | the pre-existing rows | `real_registry_rows 23`, `real_not_uploaded 0`, `real_max_state_changed '2026-11-10 12:43:46.401725+00'`, `real_catalog_rows 37` — nothing the probe did not create was touched |
+
+### 6e.8 The gap probe I will NOT show, and you should still record
+
+* **No live writer.** `message_attachments` still has no production writer: `send_message` is qr-blocked and the E2EE
+  path seals media. Probe I proves the capture works **for a definer writer**, not that any live message flow reaches
+  it. Wiring an E2EE media writer is future work; the 13 orphaned chat-media objects are P06-036…P06-038 / P00-092
+  (ADR 0081:69), not P06-009.
+* **No byte is uploaded.** A fixture `storage.objects` row is *evidence about* an object, not an object; nothing proves
+  a real client's ciphertext reaches Storage, nor that the catalog row appears only after the last byte.
+* **The deletable-between-register-and-commit race is unobserved.** I9 shows register refusing an already-held path;
+  the deferred guard's `deletable_state` branch (an object that becomes deletable *after* the capture registers it,
+  caught at commit) needs two racing transactions and is read from the file, not produced — the same class of gap as
+  probe H's `promoted_concurrently`.
+* **Identities are simulated** with `request.jwt.claims` + `set role`, and concurrency is unobserved, so no worker may
+  be enabled on the strength of this probe.
+
+
 ## 7. Cleanup (single project — destructive, and it needs its own approval)
 
 > **Every statement in §7 and §7a is a DELETE.** The owner's 2026-11-10 decision to have the agent run the
@@ -3274,6 +3723,93 @@ Expected: registry **23/23**, `reserved` **0**, catalog **37**, conversations **
 `message_attachments` **0**, scratch tables **0**, probe paths **0**, gate `'false'`, ledger **86**,
 journal **9 + fixtures deleted**, and `final_status` equal to **BASE-H**.
 
+### 7e. Probe I cleanup
+
+> **Destructive, and it needs its own explicit approval.** Everything deleted here was created by probe I minutes
+> earlier; no real user row is modified. Order: references, registry rows, message_attachments, the message, the
+> conversation, the catalog rows, the stand-in writer function, then the scratch table — because every step keys off
+> the scratch table or the `p06-probe-i/` path marker. **Expect the journal to grow:** deleting the four fixture
+> `storage.objects` rows fires the append-only P00-099 trigger, so the post-cleanup journal is `20 + 4 = 24` and
+> those rows must **not** be deleted afterwards — they are evidence, not residue.
+
+```sql
+reset role;
+do $do$
+declare
+    v_rows  integer;
+    v_lines text[] := array[]::text[];
+begin
+    delete from public.attachment_object_references
+     where object_id in (select id from public.attachment_objects
+                          where object_path like 'p06-probe-i/%');
+    get diagnostics v_rows = row_count;
+    v_lines := array_append(v_lines, '7e.1_references_deleted=' || v_rows);
+
+    delete from public.attachment_objects
+     where object_path like 'p06-probe-i/%';
+    get diagnostics v_rows = row_count;
+    v_lines := array_append(v_lines, '7e.2_registry_rows_deleted=' || v_rows);
+
+    delete from public.message_attachments
+     where message_id = (select v::uuid from public.p06_probe_i where k = 'msg');
+    get diagnostics v_rows = row_count;
+    v_lines := array_append(v_lines, '7e.3_message_attachments_deleted=' || v_rows);
+
+    delete from public.messages
+     where id = (select v::uuid from public.p06_probe_i where k = 'msg');
+    get diagnostics v_rows = row_count;
+    v_lines := array_append(v_lines, '7e.4_messages_deleted=' || v_rows);
+
+    delete from public.conversations
+     where id = (select v::uuid from public.p06_probe_i where k = 'conv');
+    get diagnostics v_rows = row_count;
+    v_lines := array_append(v_lines, '7e.5_conversations_deleted=' || v_rows);
+
+    perform set_config('storage.allow_delete_query', 'true', true);
+    delete from storage.objects
+     where name like 'p06-probe-i/%';
+    get diagnostics v_rows = row_count;
+    v_lines := array_append(v_lines, '7e.6_catalog_rows_deleted=' || v_rows);
+
+    drop function if exists public.p06_probe_i_writer(uuid,smallint,text,text,bigint,text);
+    v_lines := array_append(v_lines, '7e.7_writer_dropped=1');
+
+    drop table if exists public.p06_probe_i;
+    v_lines := array_append(v_lines, '7e.8_scratch_table_dropped=1');
+
+    perform set_config('p06.i7e', array_to_string(v_lines, ' ~~ '), true);
+end $do$;
+select current_setting('p06.i7e', true) as cleanup_results;
+```
+
+Read-only proof of restoration, run **after** the block above and reported verbatim:
+
+```sql
+reset role;
+select (select count(*) from public.attachment_objects) as registry_objects,
+       (select count(*) from public.attachment_object_references) as registry_references,
+       (select count(*) from public.attachment_objects where lifecycle_state = 'reserved') as reserved_rows,
+       (select count(*) from storage.objects) as catalog_rows,
+       (select count(*) from public.storage_deletion_journal) as journal_rows,
+       (select count(*) from public.conversations) as conversations,
+       (select count(*) from public.messages) as messages,
+       (select count(*) from public.message_attachments) as message_attachments,
+       (select count(*) from information_schema.tables
+         where table_schema = 'public' and table_name like 'p06%') as scratch_tables,
+       (select count(*) from public.attachment_objects where object_path like 'p06-probe-i%') as probe_paths,
+       (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname = 'public' and p.proname = 'p06_probe_i_writer') as writer_fn,
+       (select value from public.attachment_lifecycle_config
+         where key = 'attachment_reference_guard_enabled') as gate,
+       (select count(*) from supabase_migrations.schema_migrations) as ledger_rows,
+       (select public.upload_reservation_status())::text as final_status;
+```
+
+Expected: registry **23/23**, `reserved` **0**, references **23**, catalog **37**, journal **24** (20 + the four
+fixture catalog rows, append-only), conversations **5**, messages **370**, message_attachments **0**, scratch **0**,
+probe paths **0**, writer fn **0**, gate `'false'`, ledger **87**, `final_status` = **BASE-I**.
+
+
 ## 8. Send this back
 
 Copy the table below into the reply, with the observed column filled in and the JSON documents from C2,
@@ -3367,6 +3903,18 @@ G39, G40, G45, G46 and G49 pasted verbatim underneath it.
 | H29–H36 | The narrowed guard, gate OPEN | `not_uploaded`; **`upload_not_confirmed` — the acceptance**; commit succeeds with evidence; both thumbnail refusals; `deletable_state`, `missing_registry` and `missing_reference` unchanged | H29 not_uploaded; **H30 upload_not_confirmed — the acceptance, the row did not commit**; H31 evidenced+referenced row commits and persists; H32 not_uploaded (thumbnail); H33 upload_not_confirmed (thumbnail); H34 deletable_state; H35 missing_registry; H36 missing_reference | PASS |
 | H37–H40 | No regression | the 23 real rows untouched including both timestamps, catalog 37 + fixtures only, gate `'false'` with a real window, status back to BASE-H | H37 the 23 real rows still 23, all uploaded, max(state_changed_at) 12:43:46 unchanged; H38 catalog 37 untouched; H39 gate false, window 0.209 s by clock_timestamp(); H40 status = BASE-H exactly after §7d | PASS |
 | 7d | Cleanup counts | references / registry rows / attachments / messages / catalog rows / conversations deleted, scratch dropped, journal = 9 + fixtures (append-only), restoration read-back at 23-23-37 | references 5, registry 18, attachments 1, messages 1, catalog 11, conversations 1 deleted, scratch dropped; restoration 23/23 uploaded, reserved 0, references 23, catalog 37, conversations 5, participants 10, messages 370, attachments 0, ledger 86, journal 20 (9 + 11 append-only), gate false, status BASE-H | PASS |
+| I0 | Preconditions (BASE-I) | ledger 87 head `20270118121300`, gate `'false'`, registry 23 all `uploaded` (reserved 0), references 23, catalog 37, journal 20, message_attachments 0, conversations 5, messages 370, scratch 0, `max_state_changed` 12:43:46.401725 | | |
+| I1 | The capture, read-only | definer / volatile / plpgsql / `search_path=""` / owner postgres, all five tokens, EXECUTE false x3; three triggers (capture immediate AFTER INSERT ROW, guard DEFERRABLE INITIALLY DEFERRED, cleanup AFTER DELETE ROW) | | |
+| I2 | Fixtures, gate closed | registry 24 (one `quarantined` fixture), references 23, catalog 41, journal 20, message_attachments 0, conversations 6, messages 371, scratch 1; `p06_probe_i_writer` definer, EXECUTE to `authenticated` only | | |
+| I3/I4 | Closed gate is inert | gate `'false'`: a writer insert commits with **no** registration (registry 24, references 23, ma 1); deleting it is a cleanup no-op (references 23, ma 0) | | |
+| I5 | **The acceptance** (gate open, deferred, as `authenticated`) | row **commits**; object `uploaded` with `uploaded_at`, owner = sender; **1** `message_attachment` reference at `<msg>/0` — proves assumptions (a)/(b)/(c) | | |
+| I6 | Thumbnail branch | row commits; **2** objects `uploaded` (primary2 + poster); **2** references at `<msg>/1` (`message_attachment` + `message_attachment_thumbnail`) | | |
+| I7 | Fail-closed, no evidence | `P0001 attach_object_reference: upload_not_confirmed (message_attachment)`; 0 rows; registry unchanged | | |
+| I8 | Fail-closed, thumbnail no evidence | `P0001 attach_object_reference: upload_not_confirmed (message_attachment_thumbnail)`; 0 rows | | |
+| I9 | Fail-closed, deletable path | `P0001 register_attachment_object: path is in a deletion or held state`; 0 rows | | |
+| I10 | AFTER DELETE cleanup (gate open) | references for `<msg>/0` and `<msg>/1` dropped (both classes); the 3 registry rows **survive** | | |
+| I11/I12 | Close gate, no regression | gate `'false'`, window reported; the 23 real registry rows untouched (all `uploaded`, `max_state_changed` 12:43:46.401725), catalog 37 unmodified | | |
+| 7e | Cleanup counts | references / registry / attachments / message / conversation / catalog deleted, writer fn dropped, scratch dropped; journal **24** (20 + 4 append-only); restoration 23-23-37, gate `'false'`, ledger 87, status **BASE-I** | | |
 
 ## 9. What a full PASS does and does not establish
 
