@@ -5126,3 +5126,94 @@ predates a post-containment cron execution; it is not proof of the current live 
   `retention_run()` still does not consult the registry, **SR-21 is unmet**, ADR 0070 is still
   **Proposed**, INC-002's three erasure paths are still unfixed, and **no byte has ever been deleted**.
 - **Publication:** commit and push recorded in Git history.
+## 2026-11-10 — AUDIT-090: P06-008 DEPLOYED by the owner (ledger 85 → 86) and verified read-only against the live definitions; Probe H's write-free half observed; the acceptance is still unobserved and the box stays open
+
+- **The push, and every expectation in §2b matched.** The owner ran the pre-apply check and the push:
+  dry run listed **exactly one** file, `supabase db push --linked` reported `Applying migration
+  20270118121200_promote_reserved_uploads.sql... Finished supabase db push.`, and
+  `git status --porcelain supabase/migrations/` printed **nothing**. Live ledger **85 → 86**, head
+  `20270118121200 promote_reserved_uploads`. The CLI's notice that v3.1.0 is available against the
+  installed v2.122.0 is a notice, not a failure; upgrading mid-verification would have changed the tool
+  under test, so it was left alone and is recorded here instead.
+- **The stale-checkout risk was not exercised this time.** The owner's checkout held the AUDIT-089 commit
+  before pushing, so `git fetch` worked — unlike AUDIT-086, when it failed on GitHub authentication and a
+  one-commit-behind copy was pushed. That is luck or a fixed credential, not a verified fix, so the
+  standing risk and the `gh auth login` recommendation are unchanged.
+- **Verification was done against the live definitions, not against the file.** A migration file is a
+  claim; `pg_proc`, `pg_get_functiondef` and `has_function_privilege` are the evidence. Observed: all four
+  definitions `security definer` with `proconfig = {search_path=""}` and owner `postgres`;
+  `upload_completion_confirmed` **STABLE** and **sql**-language while the other three are volatile plpgsql,
+  exactly as designed; the deployed guard body contains all seven reason tokens including both thumbnail
+  branches, with **`deletable_state` appearing before `not_uploaded`**, so no previously published token
+  changed meaning; the deployed attach body contains the publish gate (`upload_not_confirmed (%)`,
+  `promote_reserved_upload`, `upload_completion_confirmed`) *and* still the idempotent
+  `on conflict on constraint attachment_object_references_key do nothing` and the null-argument refusal.
+- **One promise verified in the negative, which is the kind that usually goes unchecked.**
+  `promote_reserved_upload`'s deployed body contains `unknown_or_not_yours`, `size_mismatch`,
+  `already_uploaded`, `promoted_concurrently`, `deletable_state`, `upload_not_confirmed` and
+  `reservation_expires_at_kept` — and **does not contain `object_generation`** at all. So the decision not
+  to guess an unverified Storage version format (`20270118120500:151-153`) is true of the deployed function,
+  not merely of the file that was written.
+- **No client surface was added, and the ACLs survived `create or replace`.** `authenticated` has EXECUTE on
+  **only** `reserve_upload_path` and `release_upload_reservation`; `promote_reserved_upload` and
+  `upload_completion_confirmed` are `{postgres, service_role}`; `attach_object_reference`,
+  `register_attachment_object` and `drop_object_references` are unchanged at `{postgres, service_role}`;
+  the guard is `{postgres}` alone. `has_function_privilege` returned **false** for
+  authenticated→promote, authenticated→evidence and anon→promote, so the ACL text and the effective
+  privilege agree.
+- **The rejected design stayed rejected.** `attachment_objects` still carries **0** non-internal triggers,
+  which proves the blanket evidence trigger that was designed and abandoned (it would have downgraded
+  backfilled thumbnails to `reserved` and handed them to the sweeper, deleting registry rows against
+  `20270118120500:143-149`) did not slip in, and that §2's UPDATE cannot re-enter §3. Still **19** columns
+  and **8** CHECKs, and `attachment_objects_state_check` still does not mention `expired`. Both neighbouring
+  triggers are intact: P06-007's `attachment_object_references_reservation_owner_guard` at
+  `deferrable=false/initdeferred=false`, and on `message_attachments` both
+  `message_attachment_reference_cleanup` (false/false) and `message_attachment_registration_guard`
+  (**true/true** — still DEFERRABLE INITIALLY DEFERRED, so H29–H36 will surface at commit as probe D's did).
+- **The deploy moved no data.** Rows created or modified in the 45 minutes around it: **0**;
+  `max(state_changed_at)` and `max(uploaded_at)` are both `2026-11-10 12:43:46.401725+00` against
+  `now()` = `15:24:38+00`, i.e. the 23 registry rows are the backfill's from 2h41m earlier. All 23 do carry
+  today's date, which is why that comparison is worth making explicitly rather than glancing at a date.
+  Census afterwards: registry **23/23** all `uploaded`, `reserved` **0**, expiry-bearing **0**, references
+  **23**, catalog **37** (avatars 4, chat-media 13, link-previews 4, sticker-library 16), journal **9**,
+  `message_attachments` **0**, conversations **5**, participants **10**, messages **370**, profiles **5**,
+  auth users **5**, scratch tables **0**, gate `'false'`, and `upload_reservation_status()` equal to
+  **BASE-H**.
+- **Probe H's write-free half ran, and one result is stronger than the design assumed.** Against a real
+  `chat-media` row: `true` with no expected size, `true` with its own observed size, **`false`** with
+  observed+1 and **`false`** with expected `0`; `false` for a path that does not exist; `false` for that same
+  real path asked for in the **wrong bucket**, which proves the bucket is part of the object's identity and
+  not decoration; and `false` — not an exception — for NULL arguments, so the predicate is a total function
+  and no caller can trip it into an error path. Generalised: **37/37** live catalog rows confirm themselves,
+  so the rule refuses nothing that exists. As `authenticated` and `anon`, all three attempted calls returned
+  **`42501 permission denied for function …`** with `pg_exception_detail` and `pg_exception_hint` **empty**,
+  which extends `20270118120700:355`'s privacy rule to the new surface: Postgres names the function, and
+  nothing here adds a path, an id or a size. Zero writes, verified by re-counting afterwards.
+- **A privacy decision inside the record itself.** H8–H11 ran against a **real user's** object, so the path
+  and object id are deliberately absent from the runbook, the roadmap and this entry — only booleans and
+  counts. Probe G could record paths because every one was a fixture it had created; leaking a real object
+  path into Git would be a small instance of the exact problem P06 exists to fix.
+- **21 of Probe H's 47 checks are observations, and the acceptance is not among them.** What remains is
+  H15–H40 (26 checks) plus §7d: a reservation promoted only on catalog evidence and refused without it
+  (`upload_not_confirmed`), `size_mismatch`, not-yours byte-identical to unknown, `deletable_state`,
+  promotion under a NULL claim, attach promoting at publish and refusing an unconfirmed object, a
+  cross-account attempt still producing P06-007's `owner_mismatch` rather than a new distinguishing oracle,
+  an `uploaded` row *without* a catalog row still being attachable (the half of the rejected-trigger
+  reasoning that has to stay true), the narrowed guard's eight commit-time cases, and the no-regression
+  census. **Above all H30 — a message commit refused because the ciphertext upload was never confirmed —
+  which is the acceptance criterion and is still unobserved.** These write fixtures, so they need their own
+  explicit approval, exactly as probes E, F and G did; §7d's cleanup needs the same approval and will add
+  journal rows by design, as §7c did.
+- **Unchanged and still the real risk.** No client calls `reserve_upload_path`, so the whole
+  reserve→upload→promote→publish chain still has no producer, and there is still no `message_attachment`
+  capture at all — that is P06-009, and until it exists the narrowed guard has nothing to guard in
+  production. Nothing schedules `sweep_expired_upload_reservations`. `retention_run()` still does not
+  consult the registry, **SR-21 is unmet**, ADR 0070 is still **Proposed**, INC-002's three erasure paths
+  are still unfixed, **no byte has ever been deleted**, and `verify-room-schemas.py` is still the only RED
+  gate because `15.json` never existed in any of the 117 reachable revisions — it cannot be restored and
+  must not be fabricated.
+- **Static gates after the doc updates.** Storage erasure ratchet **OK, 176 functions**, 3 known-unsafe
+  baselined, client/Edge catalog access **none**; unittest **78 OK**; migration-schemas OK; product-claims
+  OK; build-stability self-test **44**; pglast **86 files / 1347 statements**; runbook **80 SQL blocks / 0
+  parse errors**, 5 bash blocks with no commented lines, fences balanced.
+- **Publication:** commit and push recorded in Git history.
