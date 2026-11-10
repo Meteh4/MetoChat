@@ -4750,3 +4750,72 @@ predates a post-containment cron execution; it is not proof of the current live 
 - **Next step:** apply/deploy `20270118121100` under its own explicit owner approval (ledger 84 → 85), then run
   §6c and send back G1–G51. Until then P06-007's acceptance is unproven and roadmap :859 stays open.
 - **Publication:** commit and push recorded in Git history.
+## 2026-11-10 — AUDIT-086: `20270118121100` DEPLOYED by the owner (ledger 84 → 85) and verified read-only — nine of Probe G's checks are now observations, the acceptance is still unproven, and the owner's `git fetch` failed on authentication
+
+- **Deploy, owner-run.** The owner pasted the four comment-free blocks the agent handed over. The dry run listed
+  **exactly one** file (`20270118121100_upload_reservation.sql`), `supabase db push --linked` applied it after the
+  interactive Yes, and `git status --porcelain supabase/migrations/` printed nothing. `cat supabase/.temp/project-ref`
+  had printed `wflcfgmqwymgqnuuxwqc`. The two informational lines (the CLI's `--linked` warning and "a new version
+  of Supabase CLI is available: v3.1.0") appeared as expected and are not errors.
+- **⚠ Their `git fetch` failed, and the deploy was one commit behind — checked, not assumed.**
+  `git fetch main arena/39eca1a8-metochat` prompted for a username and password and died with
+  `remote: Invalid username or token. Password authentication is not supported for Git operations.` So
+  `git log --oneline -1` showed **`b9b5f78f`**, not the agent's newer `639246b`, and `git merge --ff-only` reported
+  "Already up to date" against a **stale** remote-tracking ref. Verified in the sandbox before drawing any
+  conclusion: the owner's copy of the migration is 43861 bytes (exactly `b9b5f78`'s blob), the two commits differ in
+  **0 non-comment lines** of that file, and both versions parse to **29 statements** with a clean `parse_plpgsql`.
+  The only thing missing from their copy was the corrected PRE-APPLY-CHECK *comment* — and the agent had already run
+  that check for them. So the deployed SQL is the reviewed SQL. **The risk is forward-looking:** with broken GitHub
+  auth, every future `fetch`/`pull` fails the same way and a stale checkout could one day deploy a file that is
+  *not* comment-identical. The owner should re-authenticate (`gh auth login`, or switch the remote to SSH); the agent
+  must never be given a token, password or 2FA code, and none was requested.
+- **Live structure, read-only, matches the file text.** Ledger **85**, head **`20270118121100`**, ledger name
+  `upload_reservation`, exactly **1** row at or after that version. `attachment_objects.reservation_expires_at` =
+  `timestamp with time zone`, nullable. The CHECK is verbatim
+  `CHECK (((lifecycle_state <> 'reserved'::text) OR (reservation_expires_at IS NOT NULL)))` — one-directional, so a
+  reservation always has a window and a promoted row may keep it. The index is verbatim
+  `CREATE INDEX attachment_objects_reserved_expiry_idx ON public.attachment_objects USING btree
+  (reservation_expires_at) WHERE (lifecycle_state = 'reserved'::text)`. The trigger exists once, with
+  `deferrable=false initdeferred=false enabled=O is_constraint=false tgtype=5` — ROW + INSERT, AFTER, i.e. the
+  ordinary trigger the file promised, not a deferrable constraint trigger. `register_attachment_object` has exactly
+  **one** definition (replaced, not duplicated) and its body mentions `reservation_expires_at`.
+  `attachment_objects_state_check` still does **not** contain `expired`: no lifecycle state was added.
+- **Privileges exactly as §9 wrote them.** All seven definitions are `prosecdef = true` with
+  `proconfig = {search_path=""}`; volatility is `i` for `upload_reservation_ttl`, `s` for `upload_reservation_status`
+  and `v` for the rest. `authenticated` may EXECUTE **only** `reserve_upload_path` and `release_upload_reservation`.
+  `service_role` may EXECUTE those two plus `register_attachment_object`, `upload_reservation_status` and
+  `sweep_expired_upload_reservations`. `upload_reservation_ttl` and `enforce_reservation_reference_owner` are
+  executable by **nobody** but the owner, and `anon` has nothing. So the two client entry points are reachable by a
+  signed-in client and the operator pair is not.
+- **Two live values worth having in words.** `select public.upload_reservation_ttl()` returned **`01:00:00`** — the
+  owner's ratified hour, read back from the database rather than from the file. `select
+  public.upload_reservation_status()` returned every counter **0** with `registry_rows_total = 23`; that document is
+  Probe G's **BASE-G**, captured before any fixture exists, which is the only time it can be captured honestly.
+- **The push changed no data.** Gate `attachment_reference_guard_enabled` still `'false'`; registry still **23**
+  objects / **23** references; `reserved` rows **0**; `storage.objects` **37**; `storage_deletion_journal` **8**;
+  census unchanged at 5 auth users, 5 profiles, 5 conversations, 370 messages, 0 `message_attachments`, 20 sticker
+  items. The file is inert exactly as its header claims: nothing calls `reserve_upload_path`, no client uploads
+  through it, and its one new trigger is gated closed.
+- **What is now proven, and what is not.** Probe G's **G1, G2, G3, G4, G5, G6, G7, G8 and G11** are observations
+  (G1 read before the push, the rest immediately after) and the runbook's §6c banner records them individually so a
+  future runner does not repeat them or mistake them for predictions. **G12 is only half-observed**: the grant says
+  `authenticated` has no EXECUTE on the TTL, but the `42501` itself was not raised, and the two are the same
+  protection seen from different sides. **G10 and G13–G51, and all of §7c, remain UNRUN.** Roadmap :859 therefore
+  stays `- [ ]`: catalog shapes and privileges are not evidence that *another account cannot claim or reference a
+  reservation*, which is what the acceptance asks, and the agent did not upgrade the box on the strength of a deploy.
+  Still true and unchanged by this push: no `reserved → uploaded` transition (P06-008), no worker, no cron, no byte
+  deleted, `retention_run()` untouched, **SR-21 unmet**, ADR 0070 still **Proposed**, INC-002's three erasure paths
+  unfixed, `verify-room-schemas.py` still failing on the missing `…MetoDatabase/15.json` export (P00-107/108).
+- **Also fixed before the handover, in the same hour.** The pre-apply check — in the migration's header and in
+  §6c.0(a) — referenced `reservation_expires_at`, the column it exists to protect, so it would have failed with
+  **42703** at the one moment it was needed and the first step of Probe G was unrunnable. Both now give the
+  pre-apply form without the new column and record the stricter form as the post-apply check (commit `639246b`,
+  AUDIT-085's correction bullet). Found by walking the steps in order to turn them into terminal commands, not by
+  re-reading them.
+- **Next step, and it needs a decision.** §6c splits cleanly by blast radius, which is how the approval request
+  should be framed: **(a) creates nothing** — G10, G12, the ten refusals G17–G27, G29, G34, G44 (every one of these
+  is a refused call or a role-switch that writes no row); **(b) creates rows and opens the gate** — G13–G16, G28,
+  G30–G31, G33, G35–G43, G45–G51 (reservations, one `storage.objects` catalog row, an `uploaded` control row, the
+  gate open for the reference tests, and a sweep that deletes two registry rows), which then needs **§7c** — itself
+  destructive, itself needing its own approval. Nothing in either part uploads a byte or promotes a reservation.
+- **Publication:** commit and push recorded in Git history.

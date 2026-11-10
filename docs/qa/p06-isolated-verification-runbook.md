@@ -60,6 +60,16 @@ least-impact rules in §5.1 and §6b.2 are requirements and not preferences.
 | 5 | The retention guard `20270118120300` is applied and the cron `0 3 * * *` still calls `retention_run()` | §1 |
 | 6 | The baseline JSONs (F0/E0/C2 and §1's data census) were captured **before** any write | §1, §5, §6a, §6b |
 
+> **Dated note, 2026-11-10 (AUDIT-086): the eighth file is now APPLIED.** The owner ran the pre-checks, the dry
+> run listed exactly one file, and `supabase db push --linked` applied `20270118121100_upload_reservation.sql`.
+> The live ledger is therefore **85** with head `20270118121100`, the tree holds **85** files, and **nothing is
+> unapplied any more**. Two consequences for anybody running this runbook from the top: §2's "ledger before" and
+> "ledger after" rows are history (77 → 84), not the current state, and §6c no longer has an apply step — it starts
+> at 6c.0(c), because 6c.0(a)'s pre-apply check was already read (**0**) and 6c.0(b) is done. The agent verified the
+> result read-only; nine of §6c's checks are recorded as observations in its banner. Note also that the owner's
+> `git fetch` **failed** on GitHub authentication that day, so the pushed checkout was one commit behind — the
+> difference was comment-only and verified as such, but a stale checkout is a deploy risk until that auth is fixed.
+
 > **Dated note, 2026-11-10 (AUDIT-085): there is now an eighth unapplied file.** Rows 2 and 4 above describe
 > the state the recorded run started from (ledger 77, tree 84) and are kept as history, not edited. Since then
 > §2's seven files were applied and cleaned up, so the live ledger is **84** with head `20270118121000`, and the
@@ -1673,12 +1683,35 @@ avatars, whose catalog rows exist, which is the direct evidence for
 
 ## 6c. Probe G — upload reservation with expiry and owner-bound paths (P06-007)
 
-> **WRITTEN 2026-11-10, NOT RUN.** Nothing in this section has been executed against any database, so every
-> "expected" below is a **prediction from the file's text**, not an observation. It is the probe for
-> `supabase/migrations/20270118121100_upload_reservation.sql`, the eighth unapplied file, and it is the only
-> probe in this runbook that **needs two client identities**: roadmap :859's acceptance is "another account
-> cannot claim or reference the reservation", which one identity cannot express. Running it needs its own
-> explicit owner approval, both because it applies a migration and because §7c deletes rows afterwards.
+> **WRITTEN 2026-11-10; PARTIALLY RUN THE SAME DAY.** The owner deployed the file on 2026-11-10 (ledger
+> **84 → 85**, head `20270118121100`) and the agent then re-read the live database **read-only**, so nine of the
+> checks below are observations: **G1** (read *before* the push), **G2, G3, G4, G5, G6/BASE-G, G7, G8** and
+> **G11**. Everything else — **G10, G12 through G51, and the whole of §7c** — is **still UNRUN**, because it needs
+> two client identities, real reservations, an open gate, one catalog row and deletions; every "expected" in those
+> rows is still a prediction from the file's text. It is the probe for
+> `supabase/migrations/20270118121100_upload_reservation.sql` and the only probe in this runbook that **needs two
+> client identities**: roadmap :859's acceptance is "another account cannot claim or reference the reservation",
+> which one identity cannot express. Running the rest needs its own explicit owner approval, and §7c deletes rows
+> afterwards.
+>
+> **Recorded 2026-11-10 (agent, read-only, immediately after the owner's push).**
+>
+> | Check | Observed |
+> | --- | --- |
+> | G1 | **0** `reserved` rows — read **before** the push, so the new CHECK validated every existing row cleanly |
+> | G2 | 7 definitions, all `prosecdef = true` with `proconfig = {search_path=""}`; volatility `i` (TTL), `s` (status), `v` (the rest). `authenticated` EXECUTE on **only** `reserve_upload_path` and `release_upload_reservation`; `service_role` on those two plus `register_attachment_object`, `upload_reservation_status`, `sweep_expired_upload_reservations`; the TTL and the trigger function on **nobody**; `anon` on nothing |
+> | G3 | 1 trigger row: `deferrable=false initdeferred=false enabled=O is_constraint=false tgtype=5` — ROW + INSERT, AFTER, an ordinary trigger |
+> | G4 | `CREATE INDEX attachment_objects_reserved_expiry_idx ON public.attachment_objects USING btree (reservation_expires_at) WHERE (lifecycle_state = 'reserved'::text)` |
+> | G5 | `CHECK (((lifecycle_state <> 'reserved'::text) OR (reservation_expires_at IS NOT NULL)))` |
+> | G6 BASE-G | `{"active":0,"expired":0,"by_class":{},"by_bucket":{},"missing_expiry":0,"expired_sweepable":0,"registry_rows_total":23,"reserved_rows_total":0,"expired_with_reference":0,"expired_with_catalog_row":0,"expiring_within_5_minutes":0}` |
+> | G7 | **37** catalog rows |
+> | G8 | gate `'false'` |
+> | G11 | **`01:00:00`** — the owner-ratified hour, live, read as the function owner |
+> | extra | ledger **85** / head `20270118121100` / name `upload_reservation`; `reservation_expires_at` = `timestamp with time zone`, nullable; `register_attachment_object` has exactly **1** definition and its body mentions `reservation_expires_at`; `attachment_objects_state_check` still does **not** contain `expired`; registry **23/23**, journal **8**, auth users 5, profiles 5, conversations 5, messages 370, `message_attachments` 0, sticker items 20 — **the push changed no data** |
+>
+> **G12 was not observed as a refusal**, only as a grant (`authenticated` has no EXECUTE on
+> `upload_reservation_ttl()`). The catalog fact and the `42501` are the same protection seen from two sides; only
+> the catalog side was read, so G12 still needs running.
 
 **What it would establish if it passes:** that the TTL is a single owner-ratified value and the new CHECK is
 one-directional; that a reservation's authoritative path segments are built server-side and would satisfy the
