@@ -5,7 +5,7 @@
 - **Task:** P06-001; implementation and acceptance remain P06-002…P06-064
 - **Related:** ADR 0078 §3, ADR 0081, INC-001 and INC-002
 - **Implementation note (2026-11-09, does not change the status above):** under the owner's narrow P06
-  implementation exception, exactly four artifacts now exist — P06-002's
+  implementation exception, exactly five artifacts now exist — P06-002's
   `supabase/migrations/20270118120500_attachment_object_registry.sql`, which creates
   `public.attachment_objects`; P06-003's
   `supabase/migrations/20270118120600_attachment_object_references.sql`, which creates
@@ -14,7 +14,11 @@
   primitives, a commit-time guard on `message_attachments` and a gate table seeded **closed**; and
   P06-004's `supabase/migrations/20270118120800_attachment_registry_backfill.sql`, which adds the
   `physical_state` / `physical_checked_at` columns and a batched, self-contained backfill of **message
-  attachments only** that is never invoked by the file itself. None has ever been executed anywhere and
+  attachments only** that is never invoked by the file itself; and P06-005's
+  `supabase/migrations/20270118120900_group_photo_registration.sql`, which registers
+  `conversations.group_photo_path` objects (`object_class group_photo`) and their
+  `conversation_group_photo` references through a capture trigger on the **same closed gate**, plus a
+  batched backfill the file never invokes. None has ever been executed anywhere and
   none is deployed; applying each is a separate owner approval, and running the backfill is a further
   separate approval. The four are **order-dependent** — P06-003's `on delete restrict` foreign key targets
   P06-002's table, P06-009's functions and triggers reference both, and P06-004 alters P06-002's table

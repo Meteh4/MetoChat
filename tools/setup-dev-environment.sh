@@ -17,18 +17,21 @@ REGISTRY="supabase/migrations/20270118120500_attachment_object_registry.sql"
 REFERENCES="supabase/migrations/20270118120600_attachment_object_references.sql"
 CAPTURE="supabase/migrations/20270118120700_attachment_reference_capture.sql"
 BACKFILL="supabase/migrations/20270118120800_attachment_registry_backfill.sql"
+GROUP_PHOTO="supabase/migrations/20270118120900_group_photo_registration.sql"
 BRANCH="arena/39eca1a8-metochat"
 
 # Migrations present in this tree but NOT applied to production. Stage A reproduces
 # production exactly, so each one is held out of the tree for the dry run and restored
 # afterwards. Adding a new unapplied migration to the repository REQUIRES adding it here
 # and to EXPECTED_TOTAL, or Stage A silently changes what it would apply.
-# The four P06 files are also ORDER-DEPENDENT: 120600 references a table created by
-# 120500, and 120700/120800 reference both, so a partial application fails on
-# unresolved relations.
-UNAPPLIED="$JOURNAL $REGISTRY $REFERENCES $CAPTURE $BACKFILL"
-UNAPPLIED_VERSIONS="20270118120400 20270118120500 20270118120600 20270118120700 20270118120800"
-EXPECTED_TOTAL=82      # production's 77 + journal + P06-002/003/009/004
+# The five P06 files are also ORDER-DEPENDENT: 120600 references a table created by
+# 120500, 120700/120800 reference both, and 120900 depends on all four (it inserts into
+# both tables, calls two of 120700's primitives, reads its gate table and writes the
+# physical_state column 120800 adds), so a partial application fails on unresolved
+# relations, functions or columns.
+UNAPPLIED="$JOURNAL $REGISTRY $REFERENCES $CAPTURE $BACKFILL $GROUP_PHOTO"
+UNAPPLIED_VERSIONS="20270118120400 20270118120500 20270118120600 20270118120700 20270118120800 20270118120900"
+EXPECTED_TOTAL=83      # production's 77 + journal + P06-002/003/009/004/005
 EXPECTED_PENDING=77    # exactly production's applied set, ending at the guard
 HOLD_DIR=""
 HELD=""                # space-separated temp paths currently held
@@ -74,9 +77,11 @@ It is unapplied, but Stage A still needs it present so it can be held out of the
 It is unapplied, but Stage A still needs it present so it can be held out of the dry run."
 [[ -f "$BACKFILL" ]] || stop "P06-004 backfill migration missing; expected it at $BACKFILL.
 It is unapplied, but Stage A still needs it present so it can be held out of the dry run."
+[[ -f "$GROUP_PHOTO" ]] || stop "P06-005 group-photo migration missing; expected it at $GROUP_PHOTO.
+It is unapplied, but Stage A still needs it present so it can be held out of the dry run."
 
 TOTAL=$(find supabase/migrations -name '*.sql' -type f | wc -l | tr -d ' ')
-say "migrations present: $TOTAL (expected $EXPECTED_TOTAL = production's 77 + 5 unapplied)"
+say "migrations present: $TOTAL (expected $EXPECTED_TOTAL = production's 77 + 6 unapplied)"
 [[ "$TOTAL" == "$EXPECTED_TOTAL" ]] || stop "expected $EXPECTED_TOTAL migration files, found $TOTAL. Report this number; do not proceed."
 say "branch: $(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
 
@@ -128,7 +133,7 @@ fi
 
 say ""
 say "== RESULT =="
-say "Dry run is correct: $EXPECTED_PENDING pending, ending at the guard, with all five unapplied"
+say "Dry run is correct: $EXPECTED_PENDING pending, ending at the guard, with all six unapplied"
 say "migrations excluded (journal, P06-002 registry, P06-003 references, P06-009 capture,"
-say "P06-004 backfill). NOTHING was applied to any database."
+say "P06-004 backfill, P06-005 group photos). NOTHING was applied to any database."
 say "Send this output back before the push."

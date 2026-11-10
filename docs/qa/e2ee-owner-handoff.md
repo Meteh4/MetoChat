@@ -3445,3 +3445,164 @@ predates a post-containment cron execution; it is not proof of the current live 
   P06-003 and requires its own explicit owner approval; running the backfill requires another. No client
   code was touched and no OWNER box was checked.
 - **Publication:** commit and push recorded in Git history.
+
+---
+
+## 2026-11-09 — AUDIT-077: P06-005 group-photo registration written and never run — box deliberately left open
+
+- **Authorization:** the owner's narrow P06 implementation exception of 2026-11-09, which covers **writing
+  code only**. Nothing here was applied, deployed, executed or backfilled against any database. Applying the
+  file needs its own explicit owner approval, and running the backfill needs another, because it is a data
+  write rather than a schema change.
+- **Why this class, and why it was the one left out.** P06-004's backfill was scoped to message attachments
+  on purpose and its roadmap row says so — "group photos stay P06-005". Group photos are also the class whose
+  exposure is already **observed** rather than argued: INC-001 §2.6 records a conversation row that still
+  pointed at a group photo whose object was gone from `storage.objects`, i.e. reference loss, not orphan
+  cleanup. The mechanism is in the sweep predicate itself. `public.retention_run()` step 3c
+  (`20261108120000_retention_job.sql:165-177`) deletes `chat-media` objects that neither
+  `message_attachments` (`storage_path` or `thumbnail_path`) nor `sticker_pack_items` (`storage_path`)
+  claims, and a group photo is never written into `message_attachments`: the client uploads
+  `<conversation_id>/<user_id>/<photo_id>/group-photo.jpg` and calls `public.set_group_photo`, which updates
+  the conversation row and nothing else (`core/data/.../group/OfflineFirstGroupRepository.kt:237`,
+  `20261015120800_group_photos_and_membership_events.sql:7-69`). So a group photo's lifetime has never
+  depended on anything of its own — it depended on a predicate structurally unable to see it. P06-005 is the
+  step that gives the class its own identity and reference.
+- **Read-only investigation before writing.** Every name used was read from its defining migration rather
+  than recalled: `set_group_photo`'s full body, including the prefix check `<conversation_id>/<caller>/`, the
+  `coalesce(array_length(storage.foldername(path),1),0) <> 3` shape check, and the catalog validation it
+  already performs (`metadata.mimetype LIKE 'image/%'`, size 1..52428800, `owner_id = me::text`,
+  `:48-63`); the existing trigger on the same column (`handle_group_photo_changed` +
+  `conversations_after_group_photo_update`, `:571-589`), which only signals Realtime and returns null, so
+  the new trigger does not duplicate or replace it; every writer that sets the column to NULL — group photo
+  removal (`20261020120000:41`) and the three deletion flows that clear photos pointing into the deleting
+  user's folder (`20261030120000:425-430`, `20261031120000:575-580`, `20270118120000:269-274`), each using
+  `(storage.foldername(path))[2] = me::text`; the P06-002 class list (which already contains `group_photo`),
+  its `attachment_objects_bucket_path_key` unique constraint, `owner_uuid` (`:87`) and
+  `attachment_objects_uploaded_at_check` (`:102`); the P06-003 reference-class list (which already contains
+  `conversation_group_photo`) and its documented subject format `'<conversation_id>'` (`:100`) plus
+  `attachment_object_references_key`; and P06-009's gate table, its single-key CHECK, its
+  `is distinct from 'true'` read pattern (`:272-285`) and the signatures of `attach_object_reference(uuid,
+  text, text)` and `drop_object_references(text, text)`. One correction made during drafting: there is **no**
+  `conversation_admins` table — admin membership is `conversation_participants.role` with
+  `check (role in ('admin','member'))` (`20261015120400:12-14`), which is what `set_group_photo` checks
+  (`:31-37`). The runbook fixture was written from that, not from the plausible name.
+- **Artifact:** `supabase/migrations/20270118120900_group_photo_registration.sql` — 13 statements (3
+  functions, 3 comments, 1 `drop trigger if exists`, 1 `create trigger`, 5 grants), two plpgsql bodies plus
+  one `language sql` body. `public.capture_group_photo_reference()` with trigger
+  `conversations_group_photo_reference_capture` (`AFTER INSERT OR UPDATE OF group_photo_path ON
+  public.conversations FOR EACH ROW`); `public.backfill_group_photo_objects(p_batch_limit integer default
+  200) returns jsonb`; `public.group_photo_backfill_status() returns jsonb`. EXECUTE on the trigger function
+  is revoked from every role including `service_role` (triggers invoke it, callers do not), and the two
+  backfill functions are granted to `service_role` only.
+- **Decisions, each with its reason.**
+  1. *Same gate key as P06-009, not a second one.* `attachment_lifecycle_config`'s key CHECK admits exactly
+     one key, so a group-photo-specific switch would have meant dropping and re-adding a constraint on a
+     table another migration created, for no benefit the owner asked for. One switch for the whole capture
+     mechanism is easier to reason about — and the consequence is stated in the file header rather than left
+     to be discovered: **applying this file changes no behaviour until the gate is opened**. The two backfill
+     functions are deliberately not gated, because they are explicit operator calls and the file never
+     invokes them.
+  2. *Object row created `'uploaded'`, not through `register_attachment_object`.* P06-009's primitive always
+     creates `'reserved'`, deliberately, so it cannot pre-empt P06-008. Reusing it would leave every group
+     photo — including one currently displayed — in the state P06-007's reservation expiry exists to sweep.
+     `'uploaded'` is founded on evidence: `set_group_photo` refuses unless the catalog holds a caller-owned
+     `image/%` object of 1..52428800 bytes. P06-008 is still not pre-empted, because it owns **transitions**
+     of existing rows, and an existing `'reserved'` row is left `'reserved'` here. This is the same choice
+     P06-004's backfill made.
+  3. *Capture reads `storage.objects`; the backfill does not.* The trigger copies `metadata.mimetype`,
+     `metadata.size` and `created_at` for the object the RPC validated moments earlier — the same read the
+     RPC already performs, and the interim journal reads `old.created_at` too (`20270118120400:112`).
+     Absence yields NULLs; the read never raises and never implies bytes exist. The backfill reconstructs
+     history, and per INC-001/INC-002 the catalog is not an inventory: production's one known group photo has
+     **no** catalog row, so a catalog-reading backfill would return NULLs anyway while implying it had
+     checked. Its `content_type`/`size_bytes` stay NULL.
+  4. *`uploaded_at` provenance differs by path, on purpose.* Capture uses
+     `coalesce(storage.objects.created_at, now())` — a live observation bounded by seconds. The backfill uses
+     `conversations.created_at` as a **lower bound** (a photo can only be set after its conversation exists),
+     explicitly labelled not the upload instant, which is recorded nowhere relationally. `now()` would
+     fabricate a date for a historical row, the same error P06-004 avoided.
+  5. *`owner_uuid` from path segment 2, not from the catalog and not from the session.* `set_group_photo`
+     requires the path to begin `<conversation_id>/<caller>/` **and** the catalog `owner_id` to equal the
+     caller, so segment 2 is the uploader by construction — and the three deployed clearing flows already
+     derive the same fact the same way. A segment that is not a uuid yields NULL rather than an exception, so
+     a malformed legacy path registers incompletely instead of failing a photo change.
+  6. *Drop before attach, necessarily.* Old and new photo share one subject (`<conversation_id>`), so
+     dropping after attaching would delete the reference just written. Only that class+subject is dropped, so
+     an object referenced by another class keeps its reference — P06-003's whole point.
+  7. *Dropping a reference is not deletion permission.* The registry row survives, `lifecycle_state` is
+     untouched, and nothing marks it eligible, queues it or removes a byte. An object at zero references is a
+     **candidate for a later reviewed decision**. The three flows that clear the path really do end the
+     reference; the file records that fact instead of judging it.
+  8. *A deletable-state path is refused.* If the new path already sits in `deletion_eligible`,
+     `deletion_queued`, `deletion_failed`, `deleted_confirmed` or `quarantined`, the trigger raises with a
+     reason token and the reference class only — never a path, conversation id or account id — because a
+     trigger's `raise` reaches the client through PostgREST. Same shape as P06-009's messages.
+  9. *`physical_state = 'unknown'` in both paths.* A catalog row is not proof of bytes, and only a Storage
+     API result may advance it. Nothing in this file makes one.
+  10. *Backfill inserts directly rather than calling P06-009's primitives,* matching P06-004's sibling
+     approach: the primitives' `'reserved'` semantics do not fit a historical row, and direct inserts keep
+     the two backfills reviewable side by side.
+- **Verification (static only).** `pglast` v8.7 / libpg_query: this file's 13 statements parse and all three
+  function bodies parse clean; the whole tree is now **83** files / **1267** statements / **0** real
+  failures, with the six known `record variable cannot be part of multiple-item INTO list` false positives
+  unchanged. `verify-storage-erasure.py` OK at **158** functions — up by exactly the three new ones — with
+  the same **3** baselined known-unsafe paths, which is negative evidence that the new inserts were not
+  misread as Storage deletions. `verify-migration-schemas.py` OK, `verify-product-claims.py` OK, 76 tool unit
+  tests OK, `bash -n` clean on both Stage A scripts. The Stage A rule was followed a fifth time **in both
+  scripts** (`EXPECTED_TOTAL=83`, `EXPECTED_PENDING=77` unchanged, `…120900` added to `UNAPPLIED` and
+  `UNAPPLIED_VERSIONS`, existence guard, five-way order dependence recorded in the comment) and re-proven
+  against a stub `supabase` CLI in a scratch clone: apply happy path exit 0 with exactly one push of 77 and
+  all six held files restored; leak scenarios for journal, registry, references, capture, backfill **and the
+  new group-photo file** each exit 1 with zero pushes and the tree clean; production link exit 1 with
+  nothing held; setup pre-flight refuses when the group-photo file is missing, when the backfill file is
+  missing, and when the count is wrong (84). One drafting error was caught before commit: the runbook
+  fixture's first version inserted into a `conversation_admins` table that does not exist.
+- **NOT established — why the box stays open.** Acceptance is lifetime behaviour: "group photos no longer
+  depend on an unrelated message-attachment row for lifetime." Nothing has executed anywhere, and four
+  questions a parser cannot answer remain: (a) that a `SECURITY DEFINER` **trigger** function with
+  `set search_path = ''` may read `storage.objects` and call `storage.foldername` — the RPC does both, but
+  that is a different function and this is a trigger; (b) that `attach_object_reference` and
+  `drop_object_references` are callable from inside it although EXECUTE was revoked from every client role
+  (the definer owns them, so it should be, and P00-099 is the standing reminder that privilege behaviour on
+  this platform is observed, not assumed); (c) that `on conflict on constraint <name>` resolves both named
+  constraints on PostgreSQL 17; (d) that an `AFTER` trigger on `conversations` fires at all for rows updated
+  by `delete_account` and the DSAR export, which are themselves `SECURITY DEFINER`. A fifth is about
+  selection rather than syntax: whether the two-gap left-join predicate really enumerates every conversation
+  whose object or reference is missing — which is why `group_photo_backfill_status()` exists.
+  **A full probe run would still not make group photos safe.** It would make them *registered*:
+  `retention_run()`'s predicate is unchanged by this file, so until P06-036/P06-038/P06-061 replace the three
+  direct-SQL erasure paths with registry transitions and a Storage API worker, a registry row protects
+  nothing on its own. The deployed guard (`20270118120300`) is what currently stops the sweep, and this file
+  is **not** containment.
+- **Named gap, recorded rather than hidden.** A photo replaced *before* the gate was ever opened leaves no
+  relational trace — once the conversation row points elsewhere, nothing mentions the old path — so the
+  backfill cannot find it. In production that is exactly INC-001 §2.7's category of catalog objects nobody
+  claims. The runbook's §6a.9 tells the owner to state this in the reply so a full PASS cannot imply
+  otherwise. Row triggers also cannot see a path written by direct SQL under
+  `session_replication_role = replica` or by `COPY`.
+- **Next step handed to the owner, not taken by the agent:** `docs/qa/p06-isolated-verification-runbook.md`
+  §6a — **Probe E**, steps E0–E14, to be run in the disposable dev project (`jvgmwgzewzoruiesfqdn`) after
+  §6 has closed the gate again. It records a baseline before any fixture so every expectation is a delta;
+  builds three group conversations, two participants each (`role = 'admin'`/`'member'`, read from the schema)
+  and four `chat-media` catalog rows; proves with the gate closed that two photo changes register **nothing**
+  (E2/E3, the most important numbers in the probe); opens the gate and observes a live capture's copied
+  metadata, path-derived owner and `uploaded_at = storage.objects.created_at` (E5); replaces the photo and
+  observes the old object surviving with zero references while exactly one reference remains (E6); optionally
+  drives the real writer path through `set_group_photo` from a client-role session (E7); runs the backfill one
+  conversation at a time to observe progress, honest counts and idempotency (E8–E12); and separates the two
+  `uploaded_at`/metadata provenances in one query (E13). It includes a fallback if `storage.objects` refuses
+  a manual insert, the cleanup that also removes the four catalog rows (with the same
+  `storage.allow_delete_query` GUC `retention_run` uses, `20261108120000:163`), and the instruction to close
+  the gate before §7. §8's table gained 14 rows and §9 states what a full PASS would and would not establish,
+  including that P06-005's box could then be checked in a later commit citing that output.
+- **Boundary:** no existing table, column, function, policy or trigger is modified. The only change to an
+  existing object is attaching one new trigger to `public.conversations`; the file's other statements create
+  three new functions and grant or revoke EXECUTE on them. `set_group_photo`, `retention_run`,
+  `delete_account`, the existing group-photo Realtime trigger and every client are untouched, and no client
+  code changed. The trigger adds one indexed gate read per conversation INSERT (direct chats included) and
+  per `group_photo_path` UPDATE — a small permanent cost, stated in the file header, incurred only by an
+  approved application. Production `wflcfgmqwymgqnuuxwqc` was not contacted for any write and its ledger is
+  still 77 at `20270118120300`. ADR 0070 remains **Proposed** (its implementation note now lists five
+  artifacts), SR-21 remains unmet, no product claim changed, the census is unchanged at 798 total / 106
+  closed, and no OWNER box was checked.
+- **Publication:** commit and push recorded in Git history.
