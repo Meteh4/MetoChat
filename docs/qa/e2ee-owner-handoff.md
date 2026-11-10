@@ -4268,3 +4268,94 @@ predates a post-containment cron execution; it is not proof of the current live 
   anything; (3) only then flip P06-004/005/006 in a commit citing that output; (4) P00-099's remaining two
   observations need a destructive delete on `storage.objects` and stay separately gated.
 - **Publication:** commit and push recorded in Git history.
+
+---
+
+## 2026-11-10 — AUDIT-082: probe E PASS — group-photo capture, ordering and backfill observed live, with two honest gaps in the probe itself
+
+- **Scope.** Probe E (§6a) only, run by the agent through the connector as `postgres` on PostgreSQL 17.11,
+  every call starting with `reset role;`. Probes A–D are in AUDIT-081. **Probe F (§6b) has not been run.**
+- **E0 BASE, recorded before any fixture.** Gate `attachment_reference_guard_enabled = false`;
+  `group_photo_backfill_status()` returned `{"rows_complete": 0, "rows_incomplete": 0, "rows_missing_object": 0,
+  "rows_missing_reference": 0, "registry_group_photo_objects": 0, "group_conversations_with_photo": 0,
+  "registry_group_photo_references": 0, "registry_group_photo_physical_unknown": 0}`; 0 group conversations, 0
+  conversations with a photo, 13 `chat-media` catalog objects. Every expectation below is a delta against this.
+- **Fixtures.** Three group conversations — `3baf942d-aa81-4f92-8117-08c7bb99cceb` (e1),
+  `c6dca27f-4fa7-49b7-8fa6-ca73ebe0a4bf` (e2), `76ed3dad-a0d9-4075-ac8c-f8da2de0fa91` (e3/e4) — with six
+  `conversation_participants` rows (`3d0398f2…` admin, `6e80c3c9…` member), four `storage.objects` rows in
+  `chat-media` following the real `<conversation_id>/<user_id>/<photo_id>/group-photo.jpg` shape, and two photos
+  set **with the gate closed**. This section kept §5.1's original `created_at limit 1 / offset 1` rule, because
+  group conversations have no `direct_key` uniqueness to collide with — the §5.2 collision does not apply here.
+- **E1 — the platform-owned table accepted direct inserts.** All four `storage.objects` rows were written
+  without a policy or trigger refusing them, so the runbook's metadata-less fallback was **not** needed and the
+  metadata-copy half of the probe is covered by this run rather than skipped.
+- **E2 = 0 and E3 = 0 — the two most important numbers.** Setting `group_photo_path` twice with the gate closed
+  registered **nothing**: no `attachment_objects` row, no `conversation_group_photo` reference. That is the file
+  header's claim verified on the live database — applying the migration changes no behaviour until the gate is
+  opened.
+- **E5 PASS — live capture with the gate open.** One row: `object_class = group_photo`,
+  `lifecycle_state = uploaded`, `physical_state = unknown`, `content_type = image/png`, `size_bytes = 1003`,
+  `owner_uuid = 3d0398f2-6721-4e1d-9d8c-5b6d77d3cb8d` (the first profile, i.e. path segment 2),
+  `uploaded_at = storage.objects.created_at`. This answers three of the four questions a parser cannot: a
+  `SECURITY DEFINER` **trigger** with `search_path = ''` may read `storage.objects` and its metadata; P06-009's
+  primitives are callable from inside it although EXECUTE is revoked from every client role; and an `AFTER`
+  trigger on `conversations` fires for a row updated by the dashboard role. A catalog row is still **not**
+  treated as proof of bytes — `physical_state` stayed `unknown`.
+- **E6 PASS — replacement drops the reference, not the object.** After pointing the same conversation at the
+  fourth path: the e3 object keeps its registry row with `lifecycle_state = uploaded`, `physical_state = unknown`
+  and `reference_count = 0`, while e4 has `reference_count = 1`, and there is exactly **one**
+  `conversation_group_photo` reference for that conversation, pointing at e4. Because both references share the
+  subject `<conversation_id>`, that single surviving reference is the ordering proof: **drop ran before attach**.
+- **E7 PASS — the real writer path.** As `authenticated`, with `set_config('request.jwt.claims', …)` supplying
+  `sub`, `public.set_group_photo(g3, e4)` returned without exception and re-setting the **same** path left the
+  reference count at **1** and the object count at **2**: the trigger's `is distinct from` test prevents churn,
+  so capture happens inside the same transaction as a genuine group-photo change without duplicating anything.
+  Role hygiene held (`current_user` was `authenticated` during the call, `postgres` after).
+- **E8–E12 PASS — the backfill selects, progresses, reports honestly and never calls Storage.** E8 matched BASE
+  on every field (`rows_complete 1`, `rows_incomplete 2`, `rows_missing_object 2`, `rows_missing_reference 0`,
+  `group_conversations_with_photo 3`). E9 `conversations_processed 1`, `objects_registered 1`,
+  `references_written 1`, `rows_still_incomplete 1`, `physical_state_written unknown`, **`catalog_read false`**,
+  `completed false`. E10 `rows_still_incomplete 0`, `completed true` — the cursor progresses instead of
+  re-selecting the same row. E11 every counter 0, `conversations_processed 0` — idempotent. E12
+  `rows_incomplete 0`, `registry_group_photo_objects 4` (BASE+4), `registry_group_photo_references 3` (BASE+3),
+  `registry_group_photo_physical_unknown 4`. `catalog_read` was `false` in **all three** batches, so no Storage
+  call was made anywhere in this probe.
+- **E13 — the metadata half discriminates; the timestamp half does not, and that is a defect in the probe.**
+  The two backfilled rows show `content_type`/`size_bytes` **NULL**, the live-captured row shows `image/png` and
+  **1004**, which is exactly the design contrast the header argues for. But `uploaded_equals_conversation_created`
+  *and* `uploaded_equals_catalog_created` were **both true on all three rows**: the fixture creates the
+  conversations and the catalog rows in **one** transaction, and PostgreSQL's `now()` is the transaction
+  timestamp, so the two `created_at` values are identical and the comparison cannot separate the provenance
+  paths. The runbook now says so and gives the two ways to make that half informative (separate transaction, or
+  an explicit earlier `created_at`). A supplementary read confirmed the dereferenced live row (e3) still carries
+  `image/png`, `1004`→`1003` and `reference_count = 0`.
+- **E14 PASS — the gate is closed again**: `attachment_reference_guard_enabled = false` at
+  `2026-11-10 12:29:13.728584+00`. Final state: registry **9** rows all `physical_state = unknown`, references
+  **8**, `group_photo` objects **4**, `chat-media` catalog objects **17** (13 real + 4 fixtures),
+  `storage_deletion_journal` **0**.
+- **Gap 2, recorded rather than hidden:** the `updated_at` produced when E4 opened the gate was never read, and
+  E14 overwrote it, so **how long the gate stayed open during probe E is unmeasured** (probe D's window was
+  57.5 seconds only because it was read immediately). The runbook's E4 step now asks for `updated_at` in the
+  same read.
+- **The gap §6a.9 requires be stated plainly:** nothing in this probe registers a group photo that was
+  **replaced before the gate was ever opened** — once the conversation row points elsewhere, no relational row
+  mentions the old path, so the backfill cannot see it. On this database that is not hypothetical: the **13**
+  real `chat-media` catalog objects are claimed by no relational row, and **2 of 4** avatars are in the same
+  position (§1's census) — INC-001 §2.7's category. A full PASS on probe E does **not** cover them.
+- **Not established / not done.** Probe F (§6b) not run, so P06-006 has no acceptance evidence. **No box was
+  flipped**, including P06-005's: boxes flip only on a full PASS of the whole probe set in a commit citing that
+  output. Volume remains unmeasured — the backfill processed 3 conversations, which says nothing about
+  production scale. P00-099's second and third observations still need a real delete on `storage.objects` and
+  stay separately gated. ADR 0070 remains **Proposed**, SR-21 unmet, INC-002's three erasure paths unfixed, the
+  retention predicate still consults only `message_attachments` and `sticker_pack_items`. Census unchanged at
+  **798 total / 106 closed / 692 open**.
+- **Synthetic residue, cumulative and awaiting §7's own approval — nothing was deleted.** From probes B/C/D:
+  1 conversation, 1 message, 3 `message_attachments`, 5 registry rows and 5 references under `p06-probe/%`, plus
+  probe A's `public.p06_probe` table (0 rows), function, constraint trigger and policy. From probe E: 3 group
+  conversations, 6 `conversation_participants`, 4 `storage.objects` rows in `chat-media`, 4 `group_photo`
+  registry rows and 3 references. The only pre-existing row modified remains `attachment_lifecycle_config`
+  (opened and closed twice; `updated_at` now carries the probe timestamp). No pre-existing profile,
+  conversation, message, sticker or catalog row was altered or removed.
+- **Next step:** probe F (§6b, F0–F22) into AUDIT-083; then §7/§7a cleanup presented as a plan for its own
+  approval; only then the box flips for P06-004/005/006 in a commit citing all of it.
+- **Publication:** commit and push recorded in Git history.

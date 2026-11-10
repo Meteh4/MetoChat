@@ -815,8 +815,12 @@ not closed or the trigger is not gated, and that is a finding: stop and report i
 update public.attachment_lifecycle_config
    set value = 'true', updated_at = now()
  where key = 'attachment_reference_guard_enabled';
-select key, value from public.attachment_lifecycle_config;      -- E4: expected 'true'
+select key, value, updated_at from public.attachment_lifecycle_config;   -- E4: expected 'true'
 ```
+
+**Read `updated_at` here and paste it.** §6a.8 overwrites it, so this is the only chance to measure how long
+the gate stayed open — the 2026-11-10 run captured the value but not the timestamp, and that window is
+therefore unmeasured for probe E (probe D's was 57.5 seconds because it was read immediately).
 
 ```sql
 -- E5: first photo on G3, captured live
@@ -924,6 +928,15 @@ and `uploaded_equals_catalog_created = true`. That single query separates the tw
 header argues for: the capture path copies what `set_group_photo` already validated, the backfill admits it
 knows nothing about metadata and uses `conversations.created_at` as a **lower bound** rather than `now()`,
 which would fabricate a date.
+
+**Only the metadata half of E13 discriminates as §6a.2 is written.** The fixture creates the conversations and
+the `storage.objects` rows inside **one** transaction, and PostgreSQL's `now()` is the *transaction* timestamp,
+so `conversations.created_at` and `storage.objects.created_at` come out **identical** — on 2026-11-10 both
+booleans were `true` on all three rows, which satisfies the wording above and still proves nothing about
+provenance (AUDIT-082). The `content_type`/`size_bytes` contrast (NULL/NULL against `image/png`/1004) *is*
+discriminating and is the half to rely on. To make the timestamp half informative, create the catalog rows in a
+**separate** transaction from the conversations, or insert them with an explicit earlier `created_at`, and say
+which of the two the run used.
 
 ### 6a.8 Close the gate
 
