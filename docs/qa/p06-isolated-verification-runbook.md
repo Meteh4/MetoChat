@@ -397,6 +397,80 @@ and 8 CHECKs, and the full census against BASE-H — before anything is written.
 cleanup. Deploying this file changes no observable behaviour: the gate stays closed, there are no
 `reserved` rows for §3 to act on, and no client calls `reserve_upload_path` yet.
 
+## 2c. Apply the tenth file — P06-009 capture (owner-run)
+
+**This section is the owner's, not the agent's.** It applies exactly one file,
+`supabase/migrations/20270118121300_message_attachment_capture.sql`, under its own approval. §2 and §2b above are
+history: their nine files are already applied and the live ledger is **86**.
+
+Two properties are worth stating before the commands rather than after a failure. Unlike `20270118121200`, this
+file **does** contain a `create trigger` — but it is preceded by `drop trigger if exists
+message_attachment_reference_capture`, so the file is still re-runnable, and its `create or replace function`,
+`comment` and `revoke` are idempotent. And its §0 **fails closed**: if `attachment_reference_guard_enabled` reads
+`'true'` the file refuses to apply at all, because the capture must be deployed **inert** and verified before the
+guard it feeds is switched on. With the gate closed, deploying this file changes **no observable behaviour** — the
+capture function returns null on every insert until the gate is opened.
+
+### 2c.1 Pre-apply check (read-only, agent or owner)
+
+All four name only objects that already exist. Expected on 2026-11-10: `'false'`, **0**, **0**, **0**.
+
+```sql
+reset role;
+select value from public.attachment_lifecycle_config
+ where key = 'attachment_reference_guard_enabled';
+select count(*) from public.attachment_objects where lifecycle_state = 'reserved';
+select count(*) from public.message_attachments;
+select count(*) from pg_trigger tr join pg_class c on c.oid = tr.tgrelid
+ where c.relname = 'message_attachments' and tr.tgname = 'message_attachment_reference_capture';
+```
+
+A `'true'` gate means the guard is live: do not push (§0 would abort anyway), and report it instead. The last
+count must be **0** — the capture trigger does not exist yet; if it is 1, this file was already applied.
+
+### 2c.2 The push
+
+Run these one at a time, or paste the whole block — it contains no comments, so it is safe in zsh:
+
+```bash
+pwd
+git remote
+git log --oneline -1
+ls supabase/migrations/*.sql | wc -l
+supabase link --project-ref wflcfgmqwymgqnuuxwqc
+cat supabase/.temp/project-ref
+supabase db push --linked --dry-run
+```
+
+**Stop here and send the dry-run output.** Only after it matches, run the push:
+
+```bash
+supabase db push --linked
+git status --porcelain supabase/migrations/
+```
+
+| Step | Expected | If it differs |
+| --- | --- | --- |
+| `pwd` | the repository root — the directory that holds `supabase/`. No `cd` line is given on purpose: a placeholder path would abort the paste | confirm before continuing |
+| `git remote` | the fetch remote's name. On the owner's Mac it is **`main`**, not `origin` | use the printed name in the fetch below |
+| `git log --oneline -1` | the AUDIT-092 commit, subject starting `feat(db): P06-009` | **a stale checkout.** `git fetch <remote> arena/39eca1a8-metochat`, then `git merge --ff-only <remote>/arena/39eca1a8-metochat`; re-check before pushing |
+| `ls supabase/migrations/*.sql \| wc -l` | **87** | a file is missing or extra; do not push |
+| `cat supabase/.temp/project-ref` | **`wflcfgmqwymgqnuuxwqc`** | re-link; never push to an unknown ref |
+| `supabase db push --linked --dry-run` | the `DRY RUN` banner, then **exactly one** file: `20270118121300_message_attachment_capture.sql` | more than one file means the checkout is ahead of the live ledger; stop and report |
+| `supabase db push --linked` | applies that one file and records it, ledger **86 → 87** | send the output verbatim; do not retry blindly |
+| `git status --porcelain supabase/migrations/` | **prints nothing** | a file was moved or edited; restore it before any re-push |
+
+### 2c.3 What to report back, and what happens next
+
+Send: the dry-run listing, the push output, and `select count(*) from supabase_migrations.schema_migrations;`
+(expected **87**). The agent then re-reads the live database **read-only** — the capture function's
+`prosecdef`/`proconfig`/`provolatile` and deployed body, the new trigger's timing and `tgenabled`, the revoked
+EXECUTE, and the full census against a fresh BASE-I — and **writes the probe I section (planned as §6e) with every
+expected value pre-registered before running it**, because probe I exercises the capture through `send_message`
+itself and needs its own separate approval, as does its cleanup. Deploying this file changes no observable
+behaviour while the gate stays closed: there are no `message_attachments` rows for the capture to act on, and no
+client send is refused by a mechanism that returns null.
+
 ## 3. Probe A — deferred constraint trigger, definer rollback, revoked EXECUTE
 
 The cheapest and most decisive test, and it needs **no** message data. It builds a throwaway table that

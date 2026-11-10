@@ -5350,3 +5350,91 @@ product-claims, build-stability, pglast over all migrations, and the runbook's o
 `verify-room-schemas.py` remains the only RED gate (room `15.json` unrecoverable across all 117 reachable
 revisions). Evidence: AUDIT-089 (artifact), AUDIT-090 (deploy + write-free half), **AUDIT-091 (this: the
 fixture half, the acceptance, and the cleanup)**.
+
+
+---
+
+## 2026-11-10 — AUDIT-092: P06-009 capture ARTIFACT WRITTEN (NOT deployed) — a gated capture trigger on message_attachments that registers the object and attaches its reference inside send_message's own transaction, the missing piece the deployed guard only refuses without
+
+**State of P06-009 before this.** Its first artifact `20270118120700` is DEPLOYED (ledger 84) and built the
+capture primitives (`register_attachment_object`, `attach_object_reference`, `drop_object_references`) plus the
+`DEFERRABLE INITIALLY DEFERRED` guard `message_attachment_registration_guard`. But the guard only **refuses** a
+bad commit; it never **creates** a registration. The five other holder classes each got a capture trigger wiring
+the primitives into their writer's transaction (group_photo `20270118120900`; avatar, sticker, dsar_export,
+link_preview `20270118121000`). `message_attachments` was the one holder with **no** capture: `public.send_message`
+inserts the row (`20261106120000_link_previews.sql:660`) and nothing registered the object or attached the
+reference. Consequence: with the gate open the guard would refuse **every** message attachment
+(`missing_registry`), and with it closed a committed message could still point at an object the registry never
+heard of. Probe D (AUDIT-081) observed exactly this — the guard mechanism works, but the acceptance ("a committed
+protected message cannot point to an unregistered/deletable object") was unmet because nothing captured.
+
+**What was written:** `supabase/migrations/20270118121300_message_attachment_capture.sql` — 6 statements, one
+plpgsql body. A gated `SECURITY DEFINER` trigger function `public.capture_message_attachment_reference()`
+(`set search_path = ''`) and one trigger `message_attachment_reference_capture`, `AFTER INSERT ON
+public.message_attachments FOR EACH ROW` (dropped first, since `create trigger` has no `IF NOT EXISTS`), with
+EXECUTE revoked from `public, anon, authenticated, service_role`. Per new row, when the gate is `'true'`, it:
+derives the subject `<message_id>/<position>` (byte-identical to the guard's key), reads the owner as
+`messages.sender_id`, calls `register_attachment_object('chat-media', storage_path, 'message_attachment',
+sender_id, mime_type, size_bytes)` then `attach_object_reference(id, 'message_attachment', subject)`, and — when
+`thumbnail_path` is present — the same with reference_class `message_attachment_thumbnail`. §0 fails closed if the
+gate is already `'true'`, so the capture is deployed **inert** and verified before the guard it feeds is switched
+on. With the gate closed the function returns null and changes nothing.
+
+**Owner decision taken this turn (ask_user):** the capture is a **trigger on `message_attachments`**, NOT a rewrite
+of `send_message`. Rationale recorded: every other capture in the series is a trigger on its holder table and
+leaves the writer RPC untouched (P06-005's group-photo capture explicitly does not modify `set_group_photo`),
+`20270118120700` designed the guard to be "order-independent for whoever wires the writer later", `send_message`
+has eight historical definitions and nine parameters (a `create or replace` that missed the exact signature would
+create an overload), and a trigger fires inside the writer's transaction for any present or future writer. The
+owner selected this over the rewrite and over a design-note-first.
+
+**Design facts read out of the deployed code, not assumed:**
+* owner = `messages.sender_id` — NOT NULL and authoritative, and equal to path segment 2 because
+  `verified_chat_media` pins the path to the folder `<conversation>/<sender>/<client_id>/`; the backfill registers
+  with `sender_id` too (`20270118120800:238` and `:261`). Inside `send_message` it equals `auth.uid()`, so
+  P06-008's owner-bound `attach` promotion sees actor = owner and promotes rather than falling through to
+  P06-007's `owner_mismatch`.
+* object_class is `message_attachment` for **both** the primary and the thumbnail — `20270118120500:112` admits
+  eight object classes and `message_attachment_thumbnail` is **not** one; the thumbnail is distinguished by its
+  reference_class, exactly as the backfill registers it (`20270118120800:261` object, `:221` reference) and as the
+  guard's thumbnail branch looks it up.
+* register creates `reserved`; P06-008's `attach_object_reference` (the publish chokepoint) promotes it to
+  `uploaded` because the catalog evidence exists, and refuses `upload_not_confirmed` if it does not. The evidence
+  is already guaranteed: `send_message` calls `verified_chat_media` on the path **and** on a video thumbnail
+  before the insert (`20261009120000_media_messages.sql:229`), which raises `attachment_missing` (MC009) unless a
+  live `chat-media` catalog row exists. So this is deliberately **not** the direct-`uploaded` insert group_photo
+  uses — a message attachment goes through the same evidence gate P06-008 built, and a path that lost its catalog
+  row between the check and the capture makes attach refuse and the whole send roll back (fail-closed).
+* AFTER INSERT **immediate** (not deferrable): the guard is the deferred one and fires at COMMIT, so the capture
+  lands at the statement, before the guard checks. `message_attachments` is insert-only (no migration issues
+  `update message_attachments`), so INSERT is the only direction needing a capture; DELETE is already covered by
+  `message_attachment_reference_cleanup` (`20270118120700`). No drop-before-attach: the subject
+  `<message_id>/<position>` is unique and insert-only, and attach is idempotent.
+* mime/size: the primary passes the row's own `mime_type`/`size_bytes` (send_message filled them from the
+  catalog); the thumbnail passes NULL (message_attachments has no thumbnail mime/size columns and unknown
+  thumbnail metadata is legal, `20270118120800:99`) — attach's promotion fills both from the catalog anyway.
+
+**Static checks after writing (all green):** pglast `parse_sql` over **87** migration files, **1353 statements, 0
+errors** (the new file adds 6); `parse_plpgsql` clean on both new plpgsql blocks (the §0 `DO` and the trigger
+function); `verify-storage-erasure.py` OK at **177 functions** (up by exactly the one new capture) with **3** still
+baselined and client/Edge catalog access still none — negative evidence that the capture's register/attach calls
+were not misread as a Storage erasure path; `verify-migration-schemas.py` OK; `verify-product-claims.py` OK; 78
+tool unit tests OK; build-stability self-test 44 assertions. `verify-room-schemas.py` stays the only RED gate
+(room `15.json` unrecoverable across all 117 reachable revisions).
+
+**Acceptance is still NOT met and the box stays open.** `121300` is written, not deployed; the gate is closed.
+Nothing was executed against any database this turn — the artifact is static-only. Three runtime assumptions are
+listed in the file header for probe I and are unverifiable without a server: (a) an immediate AFTER INSERT trigger
+fires before a DEFERRABLE INITIALLY DEFERRED constraint trigger on the same table; (b) a trigger fires for a row
+inserted by a `SECURITY DEFINER` function (`send_message`) despite EXECUTE being revoked from every role — the
+same assumption class as the journal's P00-099 and the guard's own; (c) register then attach promotes the row to
+`uploaded` within the same transaction, so the deferred guard sees `uploaded` at commit.
+
+**Census unchanged** (the box is open): P06 **64 / 8 / 56**, total **798 / 111 / 685**. **Next:** the owner
+deploys `121300` with `supabase db push --linked` (its own approval; §0 will abort if the gate is somehow open),
+then probe I verifies — through `send_message` itself, so assumption (b) is exercised — that a legitimate
+attachment is registered + referenced and the deferred guard PASSES it, while an unregistered/deletable object is
+refused; only then is opening the gate (a further approval) able to satisfy the acceptance. The retention
+mismatch (SR-21), ADR 0070 **Proposed**, and INC-002's three erasure paths are unchanged; this file fixes none of
+them. Evidence: AUDIT-075 (the 120700 primitives/guard), AUDIT-081 (probes A–D), **AUDIT-092 (this: the capture
+artifact)**.
