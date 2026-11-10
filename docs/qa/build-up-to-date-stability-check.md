@@ -77,13 +77,24 @@ record a second disk failure as if it were a result — and nothing else buildin
 time. A dirty working tree is allowed and recorded, but an IDE writing to the checkout *during* the run is
 flagged, because it would break "no source change".
 
+The block contains **no comments on purpose**: interactive zsh treats a pasted `#` as an argument, not a
+comment, so the command aborts (see AUDIT-080). What each form does:
+
 ```bash
-bash tools/verify-build-up-to-date-stability.sh                    # the measurement
-bash tools/verify-build-up-to-date-stability.sh --config-cache     # project default instead (see below)
+bash tools/verify-build-up-to-date-stability.sh
+bash tools/verify-build-up-to-date-stability.sh --config-cache
 bash tools/verify-build-up-to-date-stability.sh --keep-logs /tmp/p06-build-logs
 bash tools/verify-build-up-to-date-stability.sh --task :shared:assembleDebug
-bash tools/verify-build-up-to-date-stability.sh --self-test        # parser check, needs no JDK
+bash tools/verify-build-up-to-date-stability.sh --self-test
 ```
+
+| Form | What it is |
+| --- | --- |
+| no flag | the measurement |
+| `--config-cache` | the project default instead (see below) |
+| `--keep-logs <dir>` | keeps the raw build logs for inspection |
+| `--task <task>` | measures one task path instead of the default |
+| `--self-test` | parser check only, needs no JDK |
 
 Build 1 is a warm-up and may execute anything. If the tree is already warm, both builds take a couple of
 minutes; a cold build 1 took 16m 5s when it was last measured.

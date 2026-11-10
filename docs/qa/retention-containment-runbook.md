@@ -56,18 +56,23 @@ If the owner additionally wants the scheduler quiet during validation, `cron.uns
 
 ## 4. Procedure
 
-Run from the repository root. Replace `<project-ref>` with the **test** project first.
+Run from the repository root, in three steps: **0.** confirm what is already applied and compare against the
+local tree; **1.** review the exact file that will be applied; **2.** link and apply.
+
+> **Target changed 2026-11-10.** This procedure says "the **test** project"; there is no second project any
+> more — `jvgmwgzewzoruiesfqdn` returns `404 Resource has been removed` and the only project is
+> `wflcfgmqwymgqnuuxwqc`, which the owner designated as both target and dev because the app is unreleased and
+> its data is expendable. The guard is in fact **already applied** there (ledger head `20270118120300`), so
+> step 2 is a no-op today and this section is kept for a re-deploy or a fresh project.
+
+The block contains **no comments on purpose**: interactive zsh treats a pasted `#` as an argument, not a
+comment, so the command aborts (see AUDIT-080).
 
 ```bash
-# 0. Confirm what is already applied — compare against the local tree.
 supabase migration list --linked
-
-# 1. Review the exact file that will be applied.
 git log --oneline -1 -- supabase/migrations/20270118120300_retention_storage_safety_guard.sql
 sha256sum supabase/migrations/20270118120300_retention_storage_safety_guard.sql
-
-# 2. Link to the TEST project and apply.
-supabase link --project-ref <test-project-ref>
+supabase link --project-ref wflcfgmqwymgqnuuxwqc
 supabase db push
 ```
 

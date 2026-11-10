@@ -191,9 +191,12 @@ for f in scripts/verify-chat-encryption-ui.sh scripts/verify-rich-push.sh script
 done
 python3 -m unittest discover -s tools -p 'test_*.py'
 python3 -m unittest discover -s scripts/tests -p 'test_*.py'
-# Expected to fail until the owner exports Room schemas (§4):
 python3 tools/verify-room-schemas.py
 ```
+
+The last line is **expected to fail until the owner exports the Room schemas** described in §4. The block
+has no comments on purpose: interactive zsh treats a pasted `#` as an argument, not a comment, so the
+command aborts (see AUDIT-080).
 
 `--ios`/`--bundle` variants of the resource check additionally need an Xcode build and are **not**
 covered by this baseline.

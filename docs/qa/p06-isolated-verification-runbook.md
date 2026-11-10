@@ -70,10 +70,24 @@ first.
 
 ## 1. Verify the target and the ledger (read-only)
 
+> **Every shell block in this runbook is comment-free on purpose.** Interactive **zsh** does not treat `#` as
+> a comment unless `setopt interactive_comments` is set, so a pasted comment becomes an extra argument and the
+> command aborts. This is not hypothetical: on 2026-11-10 the owner pasted §2 with inline comments and both
+> `supabase db push` calls died with `Unexpected positional arguments: "#", "beklenen:", …`, printing help
+> instead of running. **Nothing was applied** — verified read-only afterwards (ledger still 77, zero P06
+> tables or functions). Expected values therefore live in the prose and tables beside each block, never inside
+> it. If you prefer commented blocks, run `setopt interactive_comments` first; bash and sh already treat `#` as
+> a comment.
+
 ```bash
-cat supabase/.temp/project-ref      # must print wflcfgmqwymgqnuuxwqc — the only project that exists
-supabase projects list              # exactly one row; if a second project reappears, stop and report it
+cat supabase/.temp/project-ref
+supabase projects list
 ```
+
+| Command | Expected |
+| --- | --- |
+| `cat supabase/.temp/project-ref` | prints **`wflcfgmqwymgqnuuxwqc`** — the only project that exists |
+| `supabase projects list` | **exactly one row**; if a second project reappears, stop and report it |
 
 The old rule at this point was "**STOP if the ref is `wflcfgmqwymgqnuuxwqc`** — that is production". It is
 **reversed by the owner's 2026-11-10 decision**: that ref is now the only permitted target, because the app is
@@ -149,28 +163,38 @@ observations (can the trigger be created on the platform-owned `storage.objects`
 deletions despite revoked `EXECUTE`; does a forced journal failure abort the delete) remain **owed** and are
 not settled by the push itself.
 
-No file is moved out of the tree, so no restore step and no `git status` check are needed:
+No file is moved out of the tree, so there is no restore step. **Run these one at a time, or paste the whole
+block — it contains no comments, so it is safe in zsh** (see §1's note):
 
 ```bash
-cd /path/to/MetoChat                      # repository root
+cd /path/to/MetoChat
+git log --oneline -1
+ls supabase/migrations/*.sql | wc -l
 supabase link --project-ref wflcfgmqwymgqnuuxwqc
-cat supabase/.temp/project-ref            # must print wflcfgmqwymgqnuuxwqc
-
-supabase db push --dry-run                # must list exactly SEVEN, in this order:
-                                          #   20270118120400 storage_deletion_journal
-                                          #   20270118120500 attachment_object_registry
-                                          #   20270118120600 attachment_object_references
-                                          #   20270118120700 attachment_reference_capture
-                                          #   20270118120800 attachment_registry_backfill
-                                          #   20270118120900 group_photo_registration
-                                          #   20270118121000 remaining_media_class_registration
-supabase db push                          # applies exactly those seven and records them in the ledger
-git status --porcelain supabase/migrations/    # must print nothing (no file was moved)
+cat supabase/.temp/project-ref
+supabase db push --dry-run
 ```
 
-**If `--dry-run` lists anything other than those seven — fewer, more, or a different version — stop and send
-the output.** Do not push. Fewer means the ledger already has rows the repository does not explain; more means
-a file was added that nobody reviewed; a different version means the checkout is not this branch.
+**Stop here and send the dry-run output.** Only after it matches, run the push:
+
+```bash
+supabase db push
+git status --porcelain supabase/migrations/
+```
+
+| Step | Expected | If it differs |
+| --- | --- | --- |
+| `git log --oneline -1` | a commit whose subject is `docs(qa): make every owner-pasteable shell block comment-free (AUDIT-080)`, or any later one | **`69539f9` is the paste-trap version** — its §2 still has inline `#` comments that abort in interactive zsh (AUDIT-080). Pull before pasting anything below |
+| `ls supabase/migrations/*.sql \| wc -l` | **84** | a file is missing or extra; do not push |
+| `cat supabase/.temp/project-ref` | **`wflcfgmqwymgqnuuxwqc`** | re-link; never push to an unknown ref |
+| `supabase db push --dry-run` | **exactly seven**, in this order: `20270118120400` storage_deletion_journal · `20270118120500` attachment_object_registry · `20270118120600` attachment_object_references · `20270118120700` attachment_reference_capture · `20270118120800` attachment_registry_backfill · `20270118120900` group_photo_registration · `20270118121000` remaining_media_class_registration | **do not push**; send the listing |
+| `supabase db push` | applies exactly those seven and records them in the ledger | send the output verbatim, including any error |
+| `git status --porcelain supabase/migrations/` | **prints nothing** | a file was moved or edited; restore it before anything else |
+
+Fewer than seven means the ledger already has rows the repository does not explain; more means a file was added
+that nobody reviewed; a different version means the checkout is not this branch. A CLI version notice (for
+example "a new version of Supabase CLI is available") is informational — `--dry-run` and `db push` behave the
+same on v2.122.0, which is what the owner ran.
 
 > **Do not let the agent apply these through the connector instead.** `create_migration` generates its own
 > timestamp as the ledger version, so the ledger would stop matching the repository's filenames, and the next
@@ -191,10 +215,12 @@ select count(*) from public.storage_deletion_journal;       -- expected 0 (the j
 
 The ledger count is **84**, not 83: the single project's 77 plus all seven, journal included.
 
-> **Do not paste the six files into the SQL Editor instead.** Manual execution applies the objects but
+> **Do not paste the seven files into the SQL Editor instead.** Manual execution applies the objects but
 > writes no ledger rows, so the next `db push` would try to apply them again and fail: neither
 > `create constraint trigger` nor `alter table … add constraint` has an `IF NOT EXISTS` form. If you ever
-> do paste them, insert the six version rows into `supabase_migrations.schema_migrations` yourself.
+> do paste them, insert the seven version rows into `supabase_migrations.schema_migrations` yourself, with
+> `name` set to the filename stem exactly as the CLI would (`20270118121000_remaining_media_class_registration`
+> → version `20270118121000`, name `remaining_media_class_registration`).
 
 Five consequences to note now rather than discover later, all of them about the database the unreleased app
 actually talks to:

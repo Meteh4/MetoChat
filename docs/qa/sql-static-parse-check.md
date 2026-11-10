@@ -204,8 +204,12 @@ Parsing and pattern-checking are different jobs. `tools/verify-storage-erasure.p
 third-party library and checks the thing a parser cannot: whether a function's *latest* definition
 still deletes Storage rows with SQL. Run both:
 
+The first command needs **no third-party dependency and no database**; the second runs the tools' unit
+tests. The block has no comments on purpose: interactive zsh treats a pasted `#` as an argument, not a
+comment, so the command aborts (see AUDIT-080).
+
 ```bash
-python3 tools/verify-storage-erasure.py --list      # no dependency, no database
+python3 tools/verify-storage-erasure.py --list
 python3 -m unittest discover -s tools -p 'test_*.py'
 ```
 

@@ -493,10 +493,14 @@ test ref and the three values above as its evidence. P00-033/P00-034 can now be 
 Only after Stage A is recorded, and only in the test project:
 
 ```bash
-supabase migration list --linked | tail -3   # must show 20270118120400 as Local-only
-supabase db push --dry-run                   # must list exactly ONE pending: 20270118120400
+supabase migration list --linked | tail -3
+supabase db push --dry-run
 supabase db push
 ```
+
+Expected: `migration list` shows `20270118120400` as **Local-only**, and `--dry-run` lists **exactly one**
+pending migration, `20270118120400`. These blocks are comment-free because interactive zsh treats a pasted
+`#` as an argument, not a comment (see the P06 runbook §1's note and AUDIT-080).
 
 Then follow `docs/qa/storage-deletion-journal-runbook.md` §2 for the three runtime checks. Its check (c)
 forces a journal failure on purpose — **that is the step that must never touch production.**

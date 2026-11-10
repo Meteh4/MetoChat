@@ -116,8 +116,12 @@ What this decision does **not** change:
 This policy was previously advisory: P09-022 and P09-079 corrected specific wording by hand, and
 nothing prevented it from drifting back. `tools/verify-product-claims.py` now checks it:
 
+The first form checks all `strings.xml` locales plus the README; the second prints the rule table; the third
+runs the tool's own unit tests. The block has **no comments on purpose** — interactive zsh treats a pasted `#`
+as an argument, not a comment (see AUDIT-080).
+
 ```bash
-python3 tools/verify-product-claims.py            # all strings.xml locales + README
+python3 tools/verify-product-claims.py
 python3 tools/verify-product-claims.py --list-rules
 python3 -m unittest discover -s tools -p 'test_*.py'
 ```

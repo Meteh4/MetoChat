@@ -1077,11 +1077,12 @@ correctly.
 
 **What I need from you:**
 
-```bash
-# P00-107 — recover the ORIGINAL compiler output for version 15, then:
-python3 tools/verify-room-schemas.py          # must stop reporting 15.json missing
+**P00-107** — recover the ORIGINAL compiler output for version 15, then run the verifier, which must stop
+reporting `15.json` missing. **P00-108** — tell me which source state produced `23.json`, or remove it
+deliberately.
 
-# P00-108 — tell me which source state produced 23.json, or remove it deliberately.
+```bash
+python3 tools/verify-room-schemas.py
 ```
 
 **Census:** 788 / 67 / 721. Dangling refs: none. No schema JSON was modified by me — only the README.
@@ -4029,4 +4030,100 @@ predates a post-containment cron execution; it is not proof of the current live 
   probes A–F through the connector with expectations pre-registered, pasting raw output into AUDIT-080
   onward; (3) destructive cleanup is presented as a plan and waits for its own approval; (4) boxes flip only
   on a full PASS, in a later commit citing that output.
+- **Publication:** commit and push recorded in Git history.
+
+
+---
+
+## 2026-11-10 — AUDIT-080: the owner's paste aborted on inline comments — both `db push` calls never ran, and the database is verified unchanged
+
+- **What the owner did.** Pasted the §2 block of `docs/qa/p06-isolated-verification-runbook.md` into an
+  **interactive zsh** on macOS and sent the terminal output back. Severity is process-only: nothing was
+  written anywhere, and the push is simply owed again.
+- **What happened.** Interactive zsh has `interactive_comments` **off**, so a `#` in a pasted command is an
+  ordinary argument rather than a comment. Every line carrying an inline expectation comment therefore failed.
+  Verbatim from the owner's terminal:
+
+  ```
+  supabase db push --dry-run
+  Unexpected positional arguments: "#", "beklenen:", "TAM", "YEDİ,"
+  …
+  supabase db push
+  Unexpected positional arguments: "#", "beklenen:", "uygulanır,", …
+  ```
+
+  In both cases the CLI **printed its help text and exited without doing anything** — it did not connect, did
+  not compare, did not apply. Three other lines failed the same way: `git log` (`fatal: ambiguous argument
+  '#'`), `ls supabase/migrations/*.sql | wc -l` and `cat supabase/.temp/project-ref`, each with its
+  expectation comment appended.
+- **One command did succeed.** `supabase link --project-ref wflcfgmqwymgqnuuxwqc` ran, and it writes only the
+  local file `supabase/.temp/project-ref`, so its whole effect is a local link record — no database contact.
+  The CLI also printed that v2.122.0 is installed and v3.1.0 is available; that notice is **informational**,
+  not an error, and no upgrade was requested or performed.
+- **Verification that nothing was applied,** read through the Supabase connector immediately after the report
+  and *before* describing any state — a failed paste tells you what broke, not what the database now contains:
+
+  | Read | Result | Meaning |
+  | --- | --- | --- |
+  | ledger row count | **77** | unchanged from the pre-push baseline |
+  | ledger head | `20270118120300` / `retention_storage_safety_guard` | the retention guard, as before |
+  | rows ≥ `20270118120400` | **0** | none of the seven P06 migrations landed |
+  | P06 tables present (`attachment_objects`, `attachment_object_references`, `attachment_lifecycle_config`, `storage_deletion_journal`) | **0** | schema untouched |
+  | P06 functions present | **0** | schema untouched |
+
+  All five reads were `execute_query` SELECTs. No write of any kind was performed by the agent this turn.
+- **Root cause: mine.** I wrote the expected values as inline `#` comments inside a block handed to a human to
+  paste. That is a defect in the artifact, not a user error: the block looked runnable and was not. The same
+  pattern existed in nine other files, so it was a habit rather than a slip.
+- **What this commit changes.**
+  1. **P06 runbook §1** gained a paste-safety banner naming the zsh behaviour, this incident and the
+     verification above; its `cat` / `projects list` block is comment-free with an expectations table beside it.
+  2. **P06 runbook §2** is now two comment-free blocks — a pre-check block (`cd`, `git log --oneline -1`,
+     migration file count, `supabase link`, `cat` the ref, `supabase db push --dry-run`) and then, *only after
+     the dry run matches*, the push plus `git status --porcelain supabase/migrations/` — with a six-row
+     expectations table (84 files, the ref, exactly seven versions in order, nothing from `git status`, the
+     CLI-version notice is informational). Its `git log` row now names the commit by **subject** rather than by
+     hash and states plainly that **`69539f9` is the paste-trap version**, so a stale checkout cannot re-paste
+     the broken block. The do-not-paste-into-the-SQL-Editor warning was corrected from "six files" to **seven**
+     and carries the manual ledger-row recipe (version `20270118121000`, name
+     `remaining_media_class_registration`).
+  3. **`docs/qa/isolated-test-environment-runbook.md` §6** Stage-B block is comment-free, expectations moved to
+     prose.
+  4. **Whole-tree sweep.** Every `bash`/`sh`/`console` block under `docs/**` and in the roadmap was scanned for
+     comment lines and trailing inline comments. Ten more blocks in eight files were converted the same way:
+     `retention-containment-runbook.md` §4 (also re-targeted — it still said "the **test** project", which no
+     longer exists), `storage-orphan-reconciliation-runbook.md` §4, `build-up-to-date-stability-check.md` §5
+     (flag meanings moved into a table), `product-claims-policy.md` §6b, `openmls-host-spike-runbook.md` §2/§3/§5
+     (four blocks; the two install options and the two `PATH` layouts are now separate labelled blocks instead
+     of a commented-out alternative), `static-verification-baseline.md` §7, `sql-static-parse-check.md` §6,
+     `adr/0049-home-screen-widgets.md`, and the P00-107/108 request block in this handoff. A re-scan finds
+     **zero** comment lines in any pasteable shell block; the only `#` characters left sit inside Python
+     heredocs, where the body goes to the interpreter instead of the shell.
+- **Standing rule added.** Every shell block handed to the owner is **comment-free: one command per line,
+  expected values in adjacent prose or a table.** If a comment is genuinely wanted, the block must first say
+  `setopt interactive_comments`. And after *any* failed owner paste, re-read the target state read-only before
+  describing it.
+- **Consequence for AUDIT-079's numbering.** AUDIT-079 said probe output would be pasted "into AUDIT-080
+  onward". This audit took that number, so probe evidence now lands in **AUDIT-081 onward**. Recorded here
+  rather than edited in place, because these entries are append-only.
+- **Gates re-run after the edits, all unchanged:** `bash -n` on the three shell tools; both retired dev scripts
+  still print `STOP: this script is retired (N/A) by owner decision 2026-11-10.` and exit **2**; storage-erasure
+  ratchet **166 functions / 3 known-unsafe baselined**; migration/schema cross-check **13 ALTER-only, 29
+  columns, 5 SKIPPED, 2 BLOCKED**; product-claims lint OK; **76** unit tests OK; build-stability self-test
+  **44 assertions PASS**. Runbook SQL blocks parsed with pglast v8.7: **51** in the P06 runbook and **1** in the
+  retired runbook, **0 errors**; the eight parse failures elsewhere in `docs/**` are pre-existing plpgsql body
+  fragments (they fail identically at `HEAD`) and none is in a file this commit touched. Markdown tables: 272
+  checked, column counts consistent. Census re-counted from the file itself: **798 total / 106 closed / 692
+  open**, per-phase numbers identical to the §1.3 snapshot — no box was flipped.
+- **Not established / not done.** No migration was applied, no probe was run, no row was written or deleted.
+  P06-004, P06-005 and P06-006 boxes stay **open** and still wait on the owner's push, then on probes A–F.
+  ADR 0070 remains **Proposed**, SR-21 remains unmet, INC-002's three erasure paths remain unfixed, and the
+  count of migrations that exist in the repository but not in the database is still **seven**. One unrelated
+  pre-existing defect was observed and deliberately **not** fixed here, to keep this commit atomic:
+  `docs/reviews/2026-10-22-offline-message-actions-review.md:79` has a table row with 7 cells under a 5-column
+  header.
+- **Next step, in order:** (1) the owner re-runs §2's pre-check block, sends the dry-run listing, and pushes
+  only if it shows exactly those seven; (2) the agent runs probes A–F through the connector with expectations
+  pre-registered, pasting raw output into AUDIT-081 onward; (3) §7/§7a cleanup is presented as a plan and waits
+  for its own separate approval; (4) boxes flip only on a full PASS, in a later commit citing that output.
 - **Publication:** commit and push recorded in Git history.

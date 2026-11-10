@@ -122,14 +122,17 @@ psql "$SUPABASE_DB_URL" -Atc \
 
 ## 4. Diff the two layers
 
+The two `comm` invocations produce the only two categories that matter: `orphaned_bytes.txt` holds bytes
+present in the backend with **no** catalog row — the INC-001 recovery candidates and the INC-002 erasure
+failures — while `broken_refs.txt` holds catalog rows with **no** bytes, i.e. broken URLs such as the group
+photo in INC-001 §2.6.
+
+The block contains **no comments on purpose**: interactive zsh treats a pasted `#` as an argument, not a
+comment, so the command aborts (see AUDIT-080).
+
 ```bash
-# Bytes present in the backend but with NO catalog row = orphaned.
-# These are the INC-001 recovery candidates and the INC-002 erasure failures.
 comm -13 db_chat_media.txt s3_chat_media.txt > orphaned_bytes.txt
-
-# Catalog rows with NO bytes = broken URLs (the group photo in INC-001 §2.6).
 comm -23 db_chat_media.txt s3_chat_media.txt > broken_refs.txt
-
 echo "orphaned bytes: $(wc -l < orphaned_bytes.txt)"
 echo "broken refs:    $(wc -l < broken_refs.txt)"
 ```
