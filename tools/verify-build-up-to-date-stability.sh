@@ -55,6 +55,10 @@
 #   CONVERGES             -> build 2 executed tasks but build 3 did not: one-time churn, worth recording
 #                            with the task names, usually an input that changed once (e.g. a bumped
 #                            `inputs.property("suppressGeneratedIdeWarnings", …)`).
+#   PASS_WITH_ACCEPTED_FLOOR -> builds 2 and 3 executed ONLY the 25 accepted-floor instances (see below),
+#                            with no generated-file change and no collector warning. Exit 0. The floor is
+#                            the Kotlin plugin's per-module diagnostics hook, accepted by the owner on
+#                            2026-11-10; §8.6 of the procedure document records the decision.
 #   DOES NOT CONVERGE     -> every build re-executes those tasks. The script also groups them by task name
 #                            and classifies the group: if every executed task is the Kotlin plugin's
 #                            per-module `kmpPartiallyResolvedDependenciesChecker` diagnostics hook, the floor
@@ -138,6 +142,23 @@ executed_task_families() {
 # inputs or outputs, and a @TaskAction that throws StopExecutionException. Every KotlinCompileTool dependsOn
 # it, so it is in every compile task graph — and a task with no declared outputs cannot be up-to-date.
 KGP_DIAGNOSTIC_TASK="kmpPartiallyResolvedDependenciesChecker"
+
+# The owner's decision of 2026-11-10 ACCEPTS this floor
+# (docs/qa/build-up-to-date-stability-check.md §8.6): no Gradle property is set, and 25 instances of the
+# hook task - one per KMP module at Kotlin 2.4.21 - are recorded as a permanent, upstream-by-design
+# condition of :androidApp:assembleDebug with the configuration cache off. Recording the acceptance here is
+# what keeps the tool usable: without a baseline every future run would report DOES NOT CONVERGE for a
+# condition already decided, and a real regression would be indistinguishable from it. The baseline is
+# deliberately narrow - exact task name, exact count, nothing else executed - so anything beyond it still
+# fails. If the KMP module count changes intentionally, re-record ACCEPTED_FLOOR_COUNT from a new
+# measurement rather than loosening the comparison.
+ACCEPTED_FLOOR_TASK="$KGP_DIAGNOSTIC_TASK"
+ACCEPTED_FLOOR_COUNT=25
+
+# executed_floor_count <log> -> how many executed task paths belong to the accepted-floor task (0 if none)
+executed_floor_count() {
+    executed_task_families "$1" | awk -v t="$ACCEPTED_FLOOR_TASK" '$2 == t {print $1; found=1} END{if (!found) print 0}'
+}
 
 # executed_floor_class <log> -> NONE | KGP_KMP_DEPENDENCIES_CHECKER_ONLY | MIXED
 executed_floor_class() {
@@ -256,6 +277,22 @@ self_test() {
     check "verdict regression"     "REGRESSION" "$(verdict 0 0 2 0)"
     check "verdict rewritten-only" "REWRITTEN" "$(verdict 0 4 0 0)"
     check "verdict churn precedence" "CHURN" "$(verdict 3 4 2 0)"
+    # The accepted floor (owner decision 2026-11-10): exact task, exact count, nothing else.
+    check "verdict accepted floor"   "PASS_WITH_ACCEPTED_FLOOR" \
+          "$(verdict 25 0 0 25 KGP_KMP_DEPENDENCIES_CHECKER_ONLY 25)"
+    check "verdict floor warning wins" "REGRESSION" \
+          "$(verdict 25 0 2 25 KGP_KMP_DEPENDENCIES_CHECKER_ONLY 25)"
+    check "verdict floor rewrite wins" "REWRITTEN" \
+          "$(verdict 25 4 0 25 KGP_KMP_DEPENDENCIES_CHECKER_ONLY 25)"
+    check "verdict floor wrong count" "DOES NOT CONVERGE" \
+          "$(verdict 26 0 0 26 KGP_KMP_DEPENDENCIES_CHECKER_ONLY 26)"
+    check "verdict floor mixed"      "DOES NOT CONVERGE" \
+          "$(verdict 26 0 0 26 MIXED 25)"
+    check "verdict churn ignores floor" "CHURN" \
+          "$(verdict 25 0 0 0 KGP_KMP_DEPENDENCIES_CHECKER_ONLY 25)"
+    check "floor count fixture i"    "3"   "$(executed_floor_count "$tmp/i.log")"
+    check "floor count fixture j"    "1"   "$(executed_floor_count "$tmp/j.log")"
+    check "floor count fixture d"    "0"   "$(executed_floor_count "$tmp/d.log")"
 
     rm -rf "$tmp"
     trap - EXIT
@@ -268,12 +305,26 @@ self_test() {
     return 1
 }
 
-# verdict <executed2> <files_changed_during_run2> <collector_warnings_run2> <run3_executed>
-# run3_executed is only consulted when executed2 > 0; pass 0 when no third build was run.
+# verdict <executed2> <files_changed_during_run2> <collector_warnings_run2> <run3_executed> \
+#         [floor_class] [floor_count]
+# run3_executed is only consulted when executed2 > 0; pass 0 when no third build was run. floor_class and
+# floor_count are only consulted when builds 2 and 3 both executed tasks; they default to values that can
+# never match the accepted floor, so the historical four-argument calls behave exactly as before.
+# A collector warning or a rewritten generated file OUTRANKS the accepted floor: an accepted 25-task
+# baseline is not a licence to ignore P00-118 coming back or outputs changing behind Gradle's back.
 verdict() {
     local exec2="$1" changed="$2" warns="$3" exec3="${4:-0}"
+    local fclass="${5:-MIXED}" fcount="${6:-0}"
     if (( exec2 > 0 )); then
-        (( exec3 > 0 )) && { printf 'DOES NOT CONVERGE\n'; return 0; }
+        if (( exec3 > 0 )); then
+            (( warns > 0 )) && { printf 'REGRESSION\n'; return 0; }
+            (( changed > 0 )) && { printf 'REWRITTEN\n'; return 0; }
+            if [[ "$fclass" == "KGP_KMP_DEPENDENCIES_CHECKER_ONLY" ]] && \
+               (( fcount == ACCEPTED_FLOOR_COUNT )); then
+                printf 'PASS_WITH_ACCEPTED_FLOOR\n'; return 0
+            fi
+            printf 'DOES NOT CONVERGE\n'; return 0
+        fi
         printf 'CHURN\n'; return 0
     fi
     (( warns > 0 )) && { printf 'REGRESSION\n'; return 0; }
@@ -466,8 +517,10 @@ build 2 rewrote, which is still the measurement that matters."
 paths), so 'no source change' may not hold. An IDE writing to the checkout would do this."
     fi
 
-    result="$(verdict "$exec2" "$((changed_content + changed_mtime))" "$warns2" "$exec3")"
     floor_class="$(executed_floor_class "$log2")"
+    floor_count="$(executed_floor_count "$log2")"
+    result="$(verdict "$exec2" "$((changed_content + changed_mtime))" "$warns2" "$exec3" \
+                      "$floor_class" "$floor_count")"
 
     say ""
     say "================ RESULT: $result ================"
@@ -490,7 +543,7 @@ paths), so 'no source change' may not hold. An IDE writing to the checkout would
         say ""
         say "Same tasks grouped by task name, module path stripped (count name):"
         executed_task_families "$log2" | head -15 | sed 's/^/  /'
-        say "Classification: $floor_class"
+        say "Classification: $floor_class (accepted-floor task instances: $floor_count of $ACCEPTED_FLOOR_COUNT)"
     fi
 
     case "$result" in
@@ -507,8 +560,27 @@ paths), so 'no source change' may not hold. An IDE writing to the checkout would
             say "Record the task names above; the usual cause is an input that changed once, e.g. a bumped"
             say "inputs.property(\"suppressGeneratedIdeWarnings\", …) or a regenerated build-logic jar."
             ;;
+        PASS_WITH_ACCEPTED_FLOOR)
+            say ""
+            say "Interpretation: the only tasks re-executing are the $floor_count instances of"
+            say "'$ACCEPTED_FLOOR_TASK', which is the floor the owner accepted on 2026-11-10"
+            say "(docs/qa/build-up-to-date-stability-check.md §8.6). It is a Kotlin Gradle Plugin"
+            say "diagnostics hook that declares no outputs, so it cannot be up-to-date; its height is the"
+            say "KMP module count and it is not repeated compilation or resource generation. No generated"
+            say "file changed (content=$changed_content mtime=$changed_mtime) and the collector warning"
+            say "count is $warns2, so nothing this repository owns is churning."
+            say "No Gradle property is set by this script and none should be set to chase this number."
+            say "If the count differs from $ACCEPTED_FLOOR_COUNT on a later run, the module count changed:"
+            say "re-record the baseline from that measurement rather than loosening the comparison."
+            ;;
         "DOES NOT CONVERGE")
             say ""
+            if [[ "$floor_class" == "KGP_KMP_DEPENDENCIES_CHECKER_ONLY" ]]; then
+                say "NOTE: the executed set is the diagnostics hook, but the count ($floor_count) is not"
+                say "the accepted baseline ($ACCEPTED_FLOOR_COUNT) — most likely the KMP module count"
+                say "changed. Confirm that, then re-record ACCEPTED_FLOOR_COUNT from the new measurement."
+                say ""
+            fi
             if [[ "$floor_class" == "KGP_KMP_DEPENDENCIES_CHECKER_ONLY" ]]; then
                 say "Interpretation: builds 2 AND 3 executed tasks, so the graph never settles — but every"
                 say "executed task is '$KGP_DIAGNOSTIC_TASK', one instance per KMP module. That task comes"
@@ -580,7 +652,7 @@ paths), so 'no source change' may not hold. An IDE writing to the checkout would
         say "Logs were in $tmp and are deleted on exit; re-run with --keep-logs DIR to retain them."
     fi
 
-    if [[ "$result" == "PASS" ]]; then
+    if [[ "$result" == "PASS" || "$result" == "PASS_WITH_ACCEPTED_FLOOR" ]]; then
         exit 0
     fi
     exit 1

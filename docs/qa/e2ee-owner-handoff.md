@@ -3107,6 +3107,27 @@ predates a post-containment cron execution; it is not proof of the current live 
     this project's dependencies — it reported nothing, which means no partially-resolved KMP dependency
     today, not that none can appear. No census change, no box moved, no `build-logic`, module or Gradle
     property file was touched: the changed files are the QA tool and its procedure document.
+  - **Decision (2026-11-10, after the measurement was recorded): the owner ACCEPTS the floor.** Given four
+    options — accept and record, set `kotlin.kmp.unresolvedDependenciesDiagnostic=false`, set
+    `kotlin.kmp.eagerUnresolvedDependenciesDiagnostic=false`, or defer until a `--config-cache` comparison
+    run — the owner chose **accept and record**, and separately **declined** the `--config-cache` run, so the
+    cache-on path stays explicitly unmeasured rather than assumed equivalent. Consequences, all recorded in
+    `docs/qa/build-up-to-date-stability-check.md` §8.6: **no Gradle property is set** (`gradle.properties`
+    still has no `kotlin.kmp.*` key) and the diagnostic keeps running, having reported nothing; the floor is
+    recorded as a machine-readable baseline in the tool (`ACCEPTED_FLOOR_TASK` =
+    `kmpPartiallyResolvedDependenciesChecker`, `ACCEPTED_FLOOR_COUNT` = 25) because an acceptance living only
+    in prose would leave every future run permanently red and make a real regression indistinguishable from
+    an accepted condition; a fifth verdict **`PASS_WITH_ACCEPTED_FLOOR`** (exit 0) is returned only when
+    builds 2 and 3 executed nothing but those 25 instances with no generated-file change and no collector
+    warning — the owner's own run, replayed through the tool's functions, yields exactly that, while a
+    hypothetical 26th module still yields `DOES NOT CONVERGE`; and precedence was moved in the safe
+    direction, so `REGRESSION` and `REWRITTEN` now **outrank** the accepted floor, because accepting a
+    25-task baseline is not a licence to ignore P00-118 returning. `CHURN` is untouched. The recorded
+    instruction for a future module-count change is to re-record the count from a fresh measurement, never to
+    widen the comparison to "hook-only, any count", which would let a new per-module task hide inside the
+    floor. `--self-test` now has **44** assertions covering the new verdict, both precedence cases, a wrong
+    count, a mixed set and the floor counter. No census change, no box moved, and still no `build-logic`,
+    module or Gradle property file touched.
 - **Publication:** commit and push recorded in Git history.
 
 ## 2026-11-09 — AUDIT-073: P06-002 additive attachment-object registry written under the owner's narrow exception

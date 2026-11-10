@@ -58,6 +58,7 @@ this rewrite touches indirectly.
 | --- | --- | --- |
 | **PASS** | build 2 executed **0** tasks, no generated file changed content or mtime, 0 collector warnings | up-to-date stability measured; AUDIT-072's open item closes on this |
 | **CHURN** | build 2 executed tasks, build 3 executed **0** | one-time churn that converges — usually an input that changed once (a bumped `inputs.property`, a regenerated `build-logic` jar). Record the task names |
+| **PASS_WITH_ACCEPTED_FLOOR** | builds 2 **and** 3 executed **only** the 25 accepted-floor instances (§8.6), no generated-file change, 0 collector warnings | the permanent Kotlin-plugin floor and nothing else. Exit 0. A warning or a rewrite still outranks it |
 | **DOES NOT CONVERGE** | builds 2 **and** 3 executed tasks | the task graph never settles. The tool then groups the executed tasks by name and classifies them (§8): a floor made only of the Kotlin plugin's per-module diagnostics hook is upstream and by design; anything else is a real defect localised by the listed names. Record first either way |
 | **REGRESSION** | `is not found in the` appears in build 2 | P00-118 is back — upstream is dropping resource chunks again. Different and worse than churn |
 | **REWRITTEN** | Gradle reported nothing executed, yet generated files changed | outputs are being rewritten behind Gradle's back, which can invalidate the next build's check or hide a change from it |
@@ -246,8 +247,10 @@ floor is not evidence of repeated compilation or resource generation; otherwise 
 collapses to `25 kmpPartiallyResolvedDependenciesChecker` and classifies as
 `KGP_KMP_DEPENDENCIES_CHECKER_ONLY`.
 
-**Unchanged, deliberately:** the verdict name, its precedence, and the exit code. A floor is still not a
-PASS, because "0 executed" is the property the tool was written to measure and this build does not have it.
+**Unchanged at that point, deliberately:** the verdict name, its precedence, and the exit code — a floor was
+still not a PASS, because "0 executed" is the property the tool was written to measure and this build does
+not have it. §8.6 records the owner's subsequent decision, which added a fifth verdict for exactly this
+floor and nothing else.
 The tool also still sets no Gradle property and edits nothing; `--self-test` grew from 28 to 35 assertions
 covering the grouping and all three classifications.
 
@@ -260,3 +263,45 @@ about iOS linking, about the configuration-cache path (the project default — w
 the diagnostic correct or incorrect for this project's dependencies: with the checker running on every
 build and reporting nothing, there is no partially-resolved KMP dependency to warn about today, which is a
 result in itself but not a guarantee about a future dependency change.
+
+### 8.6 Owner decision (2026-11-10): the floor is accepted, and what that changed
+
+The owner was given the four options — accept and record, set
+`kotlin.kmp.unresolvedDependenciesDiagnostic=false`, set
+`kotlin.kmp.eagerUnresolvedDependenciesDiagnostic=false`, or defer until a `--config-cache` comparison run —
+and chose **accept and record**. They also declined the `--config-cache` comparison run, so §8.5's boundary
+stands as written: one measurement, configuration cache off, and the cache-on path remains unmeasured rather
+than assumed equivalent.
+
+What the decision means concretely:
+
+- **No Gradle property is set.** `gradle.properties` contains no `kotlin.kmp.*` key and none was added; the
+  partially-resolved-KMP-dependency diagnostic keeps running on every build, and it reported nothing, which
+  is the useful part of keeping it.
+- **The floor is recorded as a baseline in the tool**, because an acceptance that lives only in prose would
+  leave every future run permanently red and make a real regression indistinguishable from an accepted
+  condition. `ACCEPTED_FLOOR_TASK` (`kmpPartiallyResolvedDependenciesChecker`) and `ACCEPTED_FLOOR_COUNT`
+  (**25**) sit next to the classification functions with the citation and the date.
+- **A fifth verdict, `PASS_WITH_ACCEPTED_FLOOR`, exit 0**, is returned when — and only when — builds 2 and 3
+  executed *nothing but* those 25 instances, no generated file changed content or mtime, and the collector
+  warning count is 0. The owner's own run, replayed through the tool's functions, produces exactly that
+  verdict; a hypothetical module addition (26) still produces `DOES NOT CONVERGE`, and one collector warning
+  on top of the floor still produces `REGRESSION`.
+- **Precedence was changed deliberately, in the safe direction.** A collector warning (`REGRESSION`) or a
+  generated file rewritten behind Gradle's back (`REWRITTEN`) now outranks the accepted floor. Accepting a
+  25-task baseline is not a licence to ignore P00-118 coming back.
+- **`CHURN` is untouched.** If build 2 executes tasks and build 3 does not, the verdict is still `CHURN`
+  regardless of the floor, because one-time churn is a different observation and the floor argument does not
+  apply to it.
+- **Re-recording, not loosening.** If the KMP module count changes intentionally, the fix is to re-record
+  `ACCEPTED_FLOOR_COUNT` from a fresh measurement in the same commit that changes the module structure —
+  never to widen the comparison (for example to "hook-only, any count"), which would let a genuinely new
+  per-module task hide inside the accepted floor.
+
+What the decision does **not** mean: it is not a claim that the diagnostic is worthless, nor that the floor
+is desirable; it is not a statement about release builds, iOS linking, CI, the configuration-cache path, or
+any artifact's contents; and it does not close any roadmap task or move any box. AUDIT-072's open item was
+"measure up-to-date stability across consecutive no-change builds", and that item is closed by §8.1's
+observations — the accepted floor is the residual, explained, upstream, and now recorded. `--self-test`
+covers all of it: **44 assertions**, including the accepted-floor verdict, both precedence cases, a wrong
+count, a mixed set, `CHURN` ignoring the floor, and the floor counter on three fixtures.
