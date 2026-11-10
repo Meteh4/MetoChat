@@ -259,18 +259,31 @@ interim journal to production. This note records that ordering rather than propo
 2. **P06-003 / P06-009** — reference table, and committing references in the same server transaction as the
    message/conversation change that uses them. Without P06-009 a committed protected message could still
    point at an unregistered, therefore deletable, object.
-3. **P06-036 / P06-038 / P06-061** — replace the three direct-SQL erasure paths with registry transitions
+3. **P06-004 backfill** — artifact written 2026-11-09, unapplied and **never run**. Until it runs, the
+   registry and reference table are empty and protect nothing that already exists: every media message ever
+   sent has a `message_attachments` row and no registry row, which keeps "no references found"
+   indistinguishable from "nothing registered yet". It covers message attachments only; group photos are
+   P06-005 and the remaining classes P06-006.
+4. **P06-036 / P06-038 / P06-061** — replace the three direct-SQL erasure paths with registry transitions
    plus a Storage API worker that confirms physical removal. This is the step that makes deletion an erasure
    and meets SR-21.
-4. **The journal** (`20270118120400`) stays what it always was: interim loss-prevention for the window
-   before step 3 lands, requiring P00-097 (fail-closed trade-off), P00-099 (test environment) and P00-100
+5. **The journal** (`20270118120400`) stays what it always was: interim loss-prevention for the window
+   before step 4 lands, requiring P00-097 (fail-closed trade-off), P00-099 (test environment) and P00-100
    (production) as separate owner decisions. It is not the permanent solution and is not presented as one.
-5. **P00-088** — observe the `2026-11-10 03:00 UTC` run, which converts exposure 1 from definitional to
+6. **P00-088** — observe the `2026-11-10 03:00 UTC` run, which converts exposure 1 from definitional to
    observed containment.
-6. **ADR 0070 remains Proposed.** Its open decisions (shared-history policy, public-object revocation,
+7. **ADR 0070 remains Proposed.** Its open decisions (shared-history policy, public-object revocation,
    expiry/grace values, queue authority, permanent failure handling, production enablement) are owner
    decisions and are not resolved by anything in this note. No expiry, grace, retry or URL-lifetime value is
    asserted here.
+
+Steps 1–3 are now written code and nothing more: four unapplied migrations whose runtime behaviour has never
+been observed, because a syntax parse cannot resolve a constraint name, fire a deferred trigger or prove a
+batch cursor makes progress. **`docs/qa/p06-isolated-verification-runbook.md`** is the owner-run procedure
+that converts those open assumptions into observations in the disposable dev project — probes for the
+deferred trigger and revoked-EXECUTE question, for both `on conflict on constraint` targets, for the
+backfill's selection and progress, and optionally for the guard with the gate open. It touches no
+production system, and the agent runs none of it.
 
 ---
 

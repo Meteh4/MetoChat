@@ -3387,6 +3387,25 @@ predates a post-containment cron execution; it is not proof of the current live 
   and that `SECURITY DEFINER` with `search_path = ''` behaves as intended for a `service_role` caller. The
   two functions return `rows_still_incomplete` and `completed` precisely so an operator can observe these in
   an isolated project. **P06-004's box is therefore left unchecked.**
+- **Next step handed to the owner, not taken by the agent:** `docs/qa/p06-isolated-verification-runbook.md`
+  (new in the same commit) is an owner-run procedure for the disposable dev project
+  (`jvgmwgzewzoruiesfqdn`). It applies the four P06 files deliberately while holding the journal out, then
+  observes what a parse cannot: probe A builds a throwaway table mirroring P06-009's construction (deferred
+  constraint trigger, `SECURITY DEFINER`, empty `search_path`, EXECUTE revoked from every role) and writes
+  to it as `authenticated`, so one commit answers both the commit-time-firing question and the
+  revoked-EXECUTE question; probe B calls the real primitives twice each to prove both `on conflict on
+  constraint` targets resolve on PostgreSQL 17 and that the dangling-reference FK fails closed; probe C
+  inserts two synthetic attachment rows and runs the backfill with a batch limit of 1 twice, which is what
+  distinguishes a progressing cursor from a stuck one, then checks the written rows' `physical_state`,
+  `uploaded_at` provenance and NULL thumbnail metadata; probe D optionally opens the gate to see the guard
+  refuse an unregistered path and accept a registered one, and closes it again. Every SQL block in that
+  runbook was itself parsed with libpg_query (21 blocks, 0 failures, both plpgsql bodies clean) so the owner
+  is not handed a typo, and the schema facts its synthetic rows depend on were read rather than assumed —
+  including that `messages` carries three BEFORE INSERT guards, so a plaintext synthetic message is
+  impossible and the probe writes fake ciphertext into a **direct** conversation to stay out of the group
+  signature/epoch path. The runbook states what a full PASS would and would not establish: it would make
+  P06-004's acceptance observed rather than argued, and it would **not** close P06-009, P00-099, SR-21 or
+  anything about production. The agent executes none of it.
 - **Boundary:** no existing table, column, function, trigger or policy is modified except for adding two
   columns to `attachment_objects` — a table no migration has applied yet, so nothing live changes. No group
   photo (P06-005), no other class (P06-006), no reservation or expiry (P06-007), no `uploaded` transition

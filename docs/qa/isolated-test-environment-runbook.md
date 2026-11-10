@@ -319,6 +319,11 @@ four P06 files is part of Stage B — applying each is its own owner approval, t
 version order, and no procedure here performs any of them. Running P06-004's backfill is a separate
 approval again, since it is a data write rather than a schema change.
 
+What to do *after* those approvals is a separate owner-run procedure:
+`docs/qa/p06-isolated-verification-runbook.md`. It applies the four P06 files to the disposable dev project
+deliberately (holding the journal out, so Stage B / P00-099 stays its own decision) and then observes the
+runtime behaviour a syntax parse cannot check. It is part of neither Stage A nor Stage B.
+
 ## 3. Stage A — reproduce production (terminal, ~10 minutes)
 
 Run from the repository root (the folder containing `supabase/`). Link **the test ref**:
