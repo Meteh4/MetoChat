@@ -1684,9 +1684,11 @@ avatars, whose catalog rows exist, which is the direct evidence for
 ## 6c. Probe G — upload reservation with expiry and owner-bound paths (P06-007)
 
 > **WRITTEN 2026-11-10; PARTIALLY RUN THE SAME DAY.** The owner deployed the file on 2026-11-10 (ledger
-> **84 → 85**, head `20270118121100`) and the agent then re-read the live database **read-only**, so nine of the
-> checks below are observations: **G1** (read *before* the push), **G2, G3, G4, G5, G6/BASE-G, G7, G8** and
-> **G11**. Everything else — **G10, G12 through G51, and the whole of §7c** — is **still UNRUN**, because it needs
+> **84 → 85**, head `20270118121100`) and the agent then re-read the live database **read-only**, so **23 of the
+> 51** checks below are now observations: **G1** (read *before* the push), **G2, G3, G4, G5, G6/BASE-G, G7, G8,
+> G11** (read immediately after it), and **G12, G17–G26, G29, G34, G44** — the write-free half, run later the same
+> day and recorded under 6c.5. Everything else — **G9, G10, G13–G16, G27, G28, G30–G33, G35–G43, G45–G51 and the
+> whole of §7c** — is **still UNRUN**, because it needs
 > two client identities, real reservations, an open gate, one catalog row and deletions; every "expected" in those
 > rows is still a prediction from the file's text. It is the probe for
 > `supabase/migrations/20270118121100_upload_reservation.sql` and the only probe in this runbook that **needs two
@@ -1709,9 +1711,53 @@ avatars, whose catalog rows exist, which is the direct evidence for
 > | G11 | **`01:00:00`** — the owner-ratified hour, live, read as the function owner |
 > | extra | ledger **85** / head `20270118121100` / name `upload_reservation`; `reservation_expires_at` = `timestamp with time zone`, nullable; `register_attachment_object` has exactly **1** definition and its body mentions `reservation_expires_at`; `attachment_objects_state_check` still does **not** contain `expired`; registry **23/23**, journal **8**, auth users 5, profiles 5, conversations 5, messages 370, `message_attachments` 0, sticker items 20 — **the push changed no data** |
 >
-> **G12 was not observed as a refusal**, only as a grant (`authenticated` has no EXECUTE on
-> `upload_reservation_ttl()`). The catalog fact and the `42501` are the same protection seen from two sides; only
-> the catalog side was read, so G12 still needs running.
+> **G12 has since been observed as a real refusal** — see the part-(a) record below.
+
+**Recorded 2026-11-10, part (a) — the write-free checks, run by the agent through the connector after the owner
+approved continuing.** No fixture, no scratch table, no gate change, no reservation, no deletion. Each refusal was
+produced inside one transaction by a `DO` block that switched to `authenticated`, set `request.jwt.claims` for A,
+called the function inside a nested `begin … exception` block and captured `returned_sqlstate`, `message_text`,
+`pg_exception_detail` and `pg_exception_hint`. **All fifteen came back exactly as this section predicts:**
+
+| # | Observed SQLSTATE | Observed message text (verbatim) |
+| --- | --- | --- |
+| G12 | **42501** | `permission denied for function upload_reservation_ttl` |
+| G17 | P0001 | `reserve_upload_path: class_not_reservable` |
+| G18 | P0001 | `reserve_upload_path: content_type_not_allowed (avatars)` |
+| G19 | P0001 | `reserve_upload_path: size_exceeds_bucket_limit (avatars)` |
+| G20 | P0001 | `reserve_upload_path: size_negative` |
+| G21 | P0001 | `reserve_upload_path: file_name_invalid (message_attachment)` |
+| G22 | P0001 | `reserve_upload_path: file_name_invalid (message_attachment)` — the `../escape.png` traversal attempt |
+| G23 | P0001 | `reserve_upload_path: not_a_participant (message_attachment)` |
+| G24 | P0001 | `reserve_upload_path: conversation_required (message_attachment)` |
+| G25 | P0001 | `reserve_upload_path: ttl_out_of_range` — **twice**, for 59 and for 86401 |
+| G26 | **MC401** | `reserve_upload_path: not_authenticated` — with **no** claim set at all |
+| G29 | **42501** | `permission denied for function register_attachment_object` |
+| G34 | **42501** | `permission denied for function attach_object_reference` |
+| G44 | **MC401** | `release_upload_reservation: not_authenticated` |
+
+**`pg_exception_detail` and `pg_exception_hint` were empty on every one** (captured explicitly for G18, G22 and
+G23). So the privacy rule is now an observation rather than a claim: a refused client learns a reason token and at
+most a bucket id or an object class — never a path, an object id, a conversation id or a user id, and nothing in a
+DETAIL or HINT either. `auth.uid()` read **after** `reset role` was NULL, i.e. no claim leaked into the session.
+
+Three checks came out **stronger than this section's own script**, because real rows already existed and no fixture
+was needed: **G21/G22** ran against a conversation A really is in (`102e2fa3-848a-4289-b9a3-1fe3f99b7fa1`),
+**G23** against a conversation A really is *not* in (`d5488914-b250-4b37-8408-627a278fa103`), and **G29/G34** named
+a real registry object (`47dc666e-13a7-41c9-80ae-a564feda6065`, an avatar row belonging to A). All were refused
+before touching anything.
+
+**Post-run proof that nothing was written** (read-only, after every call): registry **23** objects / **23**
+references, `reserved` rows **0**, `storage.objects` **37**, journal **8**, conversations **5**, participants **10**,
+messages **370**, profiles **5**, gate `'false'`, `p06%` scratch tables **0**, `p06%` object paths **0**, `manual`
+references **0**, `upload_reservation_status()` still every counter **0** with `registry_rows_total = 23`, ledger
+still **85**. **BASE-G is therefore still valid for whoever runs part (b)** — nothing was consumed or dirtied.
+
+> **⚠ Two checks were mis-filed as write-free and are NOT: G10 and G27.** G10 reads the two fixture conversations
+> 6c.2 creates, so it cannot run before them; and G27 is not a refusal at all — it is a **successful** reservation
+> with `ttl_seconds = 60`, i.e. it creates the row `r0` that 6c.8 lets expire. Both belong to part (b). Recorded
+> here because the mistake was made in the approval request the owner answered, and anybody reusing that split
+> would have believed two writes were reads.
 
 **What it would establish if it passes:** that the TTL is a single owner-ratified value and the new CHECK is
 one-directional; that a reservation's authoritative path segments are built server-side and would satisfy the
@@ -2634,26 +2680,26 @@ G39, G40, G45, G46 and G49 pasted verbatim underneath it.
 | F17 | States restored | 0 rows not `uploaded` | | |
 | F18 | Gate closed again | `false` | | |
 | F19–F22 | Per-class backfill | F20 `batch_limit_per_class = 2`; F21 `rows_still_incomplete = 0`, `completed = true`, `catalog_read_for_content_metadata = false`, `catalog_read_for_uploaded_at = true`; F22 external counts unchanged from BASE-F | | |
-| G1 | Pre-apply check, before the eighth file | **0** `reserved` rows — and the query must not name the new column | | |
-| G2–G5 | Catalog shapes of the new objects | 7 functions, 1 non-deferrable trigger, 1 partial index, the one-directional CHECK | | |
-| G6 | Baseline `upload_reservation_status()` | JSON pasted (BASE-G), `reserved_rows_total = 0` | | |
+| G1 | Pre-apply check, before the eighth file | **0** `reserved` rows — and the query must not name the new column | **0**, read 2026-11-10 before the push | PASS |
+| G2–G5 | Catalog shapes of the new objects | 7 functions, 1 non-deferrable trigger, 1 partial index, the one-directional CHECK | all four verbatim; trigger `tgtype=5`, `is_constraint=false`; grants exactly as §9 | PASS |
+| G6 | Baseline `upload_reservation_status()` | JSON pasted (BASE-G), `reserved_rows_total = 0` | every counter 0, `registry_rows_total = 23`; re-read after part (a), unchanged | PASS |
 | G10 | Participant fixture | `t` / `f` | | |
-| G11/G12 | The TTL | `01:00:00` as owner; **42501** as `authenticated` | | |
+| G11/G12 | The TTL | `01:00:00` as owner; **42501** as `authenticated` | `01:00:00`; `42501 permission denied for function upload_reservation_ttl` | PASS |
 | G13 | Avatar reservation | `avatars`, `<A uuid>/<uuid>.png`, owner A, ttl 3600, limits from `storage.buckets` | | |
 | G14 | Chat-media reservation | `chat-media`, `<conv>/<A>/<uuid>/group-photo.jpg`, five **wildcard** MIME patterns | | |
 | G15 | Reserved path vs the **deployed** policy | `t` / `t` / `t` | | |
 | G16 | Wildcard branch | `video/mp4` **accepted**, not refused | | |
-| G17–G26 | The refusals | tokens exactly as tabulated, each with its SQLSTATE, none naming a path or an id | | |
+| G17–G26 | The refusals | tokens exactly as tabulated, each with its SQLSTATE, none naming a path or an id | all ten verbatim (P0001, MC401 for G26); DETAIL and HINT **empty** on G18/G22/G23 | PASS |
 | G28 | B reserves | a valid reservation inside **B's** own folder — there is no parameter for A's | | |
-| G29 | Client calls the primitive | **42501** | | |
+| G29 | Client calls the primitive | **42501** | `permission denied for function register_attachment_object` | PASS |
 | G30 | Operator calls the primitive on A's path | returns **A's** id, owner still A, still **1** row | | |
 | G31 | Raw INSERT on the same path | `23505 attachment_objects_bucket_path_key` | | |
 | G33/G51 | Gate window | both timestamps pasted; window = G51 − G33 | | |
-| G34 | Client writes a reference | **42501** | | |
+| G34 | Client writes a reference | **42501** | `permission denied for function attach_object_reference` | PASS |
 | G35–G38 | The reference guard | A allowed; **B refused** `reservation guard: owner_mismatch (manual)` P0001; NULL claim allowed; `uploaded` target allowed | | |
 | G38a/G38b | The CHECK, both directions | `uploaded` with an expiry **accepted**; `reserved` without one **23514** | | |
 | G39/G40 | Natural expiry | `active` +4 then `expired` = 3 after `pg_sleep(61)`, with no state value changed | | |
-| G41–G44 | Release | `released = true` and the row survives; B refused; a random uuid refused with **identical text**; no claim → **MC401** | | |
+| G41–G44 | Release | `released = true` and the row survives; B refused; a random uuid refused with **identical text**; no claim → **MC401** | **G44 only:** `MC401 release_upload_reservation: not_authenticated`; G41–G43 unrun | PARTIAL |
 | G45–G49 | The sweep | `rows_deleted = 2`, `kept_with_reference = 1`, `kept_with_catalog_row = 1`, `physical_state_written = 'none'`, `storage_api_called = false`; second sweep 0 | | |
 | G50 | Bytes | `storage.objects` = BASE + 1, and nothing else touched | | |
 | 7 | Cleanup counts | all zero / gate `false` / both avatars restored (§7a) / §7c's read-only proof at 23-23-37 | | |

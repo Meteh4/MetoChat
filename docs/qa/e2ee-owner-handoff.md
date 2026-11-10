@@ -4819,3 +4819,67 @@ predates a post-containment cron execution; it is not proof of the current live 
   gate open for the reference tests, and a sweep that deletes two registry rows), which then needs **§7c** — itself
   destructive, itself needing its own approval. Nothing in either part uploads a byte or promotes a reservation.
 - **Publication:** commit and push recorded in Git history.
+## 2026-11-10 — AUDIT-087: Probe G part (a) RUN — the fifteen write-free checks all return exactly the predicted token, DETAIL and HINT are empty, and a re-count proves nothing was written
+
+- **Approval and its exact scope.** After the deploy the agent offered to run the write-free half of Probe G and
+  the owner answered "tamamdır devam et lütfen". That covers **only** checks that create nothing: no fixture, no
+  scratch table, no reservation, no gate change, no catalog row, no deletion. No approval was given or taken for
+  part (b) or for §7c, and neither was run.
+- **⚠ The agent's own (a)/(b) split was wrong about two checks, and it was caught before anything ran.** The
+  offer listed G10 and G27 among the write-free checks. **G10** reads the two fixture conversations 6c.2 creates,
+  so it cannot run before them; **G27** is not a refusal at all — it is a *successful* reservation with
+  `ttl_seconds = 60`, i.e. it creates the row `r0` that 6c.8 lets expire naturally. Both were excluded, the owner
+  is told here rather than left with the original list, and the correction is recorded in §6c.5 so nobody reuses
+  that split. The scope was narrowed, never widened.
+- **Method, and two technique failures worth keeping.** One transaction per call. A `DO` block read the needed ids
+  as `postgres` first (as `authenticated`, RLS would apply), then `execute 'set role authenticated'`, then
+  `set_config('request.jwt.claims', json_build_object('sub', <A>, 'role', 'authenticated')::text, true)`, then ran
+  each call inside a nested `begin … exception when others` block capturing `returned_sqlstate`, `message_text`,
+  `pg_exception_detail` and `pg_exception_hint`, and finished with `execute 'reset role'`. Because only the **last**
+  result set returns, the collected lines were carried out through a transaction-local GUC
+  (`set_config('p06.probe_g_part_a', …, true)` then `select current_setting(…)`), so nothing had to be written to a
+  table. Two failures on the way, both harmless and both read-only: `v_out text[] || 'text'` is parsed as **array
+  concatenation** and dies with `22P02 malformed array literal` (fix: `array_append`), and `"char"` columns such as
+  `tgdeferrable`/`tgenabled` need an explicit `::text` before `||` or Postgres reports
+  `42725 operator is not unique: text || "char"`.
+- **All fifteen matched the prediction exactly.** G12 `42501 permission denied for function upload_reservation_ttl`
+  · G17 `P0001 reserve_upload_path: class_not_reservable` · G18 `P0001 … content_type_not_allowed (avatars)` ·
+  G19 `P0001 … size_exceeds_bucket_limit (avatars)` (2097152 + 1) · G20 `P0001 … size_negative` · G21 `P0001 …
+  file_name_invalid (message_attachment)` (NULL leaf) · G22 the same token for `../escape.png` · G23 `P0001 …
+  not_a_participant (message_attachment)` · G24 `P0001 … conversation_required (message_attachment)` · G25
+  `P0001 … ttl_out_of_range` **twice**, for 59 and for 86401 · G26 `MC401 reserve_upload_path: not_authenticated`
+  with no claim set at all · G29 `42501 … register_attachment_object` · G34 `42501 … attach_object_reference` ·
+  G44 `MC401 release_upload_reservation: not_authenticated`. Not one surprise, and not one "NO EXCEPTION".
+- **The privacy rule is now an observation.** `pg_exception_detail` and `pg_exception_hint` were captured
+  explicitly and were **empty** on every refusal (verified verbatim on G18, G22 and G23). A refused client therefore
+  learns a reason token plus at most a bucket id or an object class — never a path, an object id, a conversation id
+  or a user id, and nothing through a DETAIL or HINT either. That is the rule `20270118120700:355` states and probe
+  D1 first observed for the attachment guard; it now holds for the reservation surface too. `auth.uid()` read after
+  `reset role` was **NULL**, so no claim leaked into the session either.
+- **Three checks ran against real rows, which is stronger than the script.** No fixture existed, so G21/G22 used a
+  conversation A really participates in (`102e2fa3-848a-4289-b9a3-1fe3f99b7fa1`), G23 a conversation A really does
+  **not** participate in (`d5488914-b250-4b37-8408-627a278fa103`), and G29/G34 named a real registry object
+  (`47dc666e-13a7-41c9-80ae-a564feda6065`, an avatar row belonging to A, with its real path). Each was refused
+  before touching anything, which is what makes the real-row version meaningful rather than risky.
+- **Nothing was written — counted, not assumed.** After every call: registry **23** objects / **23** references,
+  `reserved` rows **0**, `storage.objects` **37**, journal **8**, conversations **5**, participants **10**, messages
+  **370**, profiles **5**, gate `'false'`, `p06%` scratch tables **0**, `p06%` object paths **0**, `manual`
+  references **0**, ledger still **85**, and `upload_reservation_status()` still every counter **0** with
+  `registry_rows_total = 23`. **BASE-G is intact**, so part (b) starts from the same baseline the probe was written
+  against.
+- **What is still unproven, precisely.** The acceptance at roadmap :859 is G35/G36 — a second account refused when
+  it references A's `reserved` object with the gate open — and that needs part (b). Also still unrun: G9/G10
+  (fixtures), G13–G16 (the returned path shapes, **G15**'s equivalence with the deployed Storage policy and **G16**'s
+  wildcard branch — the two most informative checks in the probe), G27/G28 (a successful reservation and B's own),
+  G30/G31 (the claim attempt and the raw `23505`), G33 (gate open), G37–G43 (the guard's skips and release
+  semantics), G39/G40 (**natural** expiry after `pg_sleep(61)`), G45–G49 (the sweep's five counters) and G51 (gate
+  closed). So: refusals and privileges are observed; **the owner-bound path, the expiry and the cross-account
+  reference are not**. Roadmap :859 stays `- [ ]`, and the census is unchanged at **798 / 109 / 689 (687
+  applicable)**.
+- **What part (b) would create, for the next approval request.** Six reservations plus one `uploaded` control row in
+  `attachment_objects` (G13, G14, G16, G27, G28, G38a, and the three short-window rows `r1`–`r3`), one
+  `storage.objects` catalog row at `r2`'s exact path, two fixture conversations with three participant rows, one
+  scratch table `public.p06_probe_g`, two or three `manual` references, the gate **open** for the reference tests
+  and closed again, and a sweep that **deletes two registry rows**. §7c then deletes the rest — itself destructive,
+  itself needing its own approval. No byte is uploaded and nothing is promoted to `uploaded` in any of it.
+- **Publication:** commit and push recorded in Git history.
