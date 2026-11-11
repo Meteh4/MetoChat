@@ -213,6 +213,19 @@ class LiveRepositoryTest(unittest.TestCase):
         self.assertEqual((deletes, bypasses), (0, 0))
         self.assertEqual(filename, "20270118122100_account_deletion_registry_queue.sql")
 
+    def test_p06_038_dsar_cleanup_left_the_ratchet_legitimately(self):
+        """Same rule, same evidence: P06-038 retired the DSAR entry by making the function clean.
+
+        Pinned for the same reason as P06-036 — so the allowance cannot be restored while the function
+        stays safe, and so a reintroduction has to bring the entry back with a task named against it.
+        """
+        self.assertNotIn("public.reconcile_user_data_export_jobs", gate.KNOWN_UNSAFE)
+        latest, errors = gate.scan(gate.MIGRATIONS)
+        self.assertEqual(errors, [])
+        filename, deletes, bypasses = latest["public.reconcile_user_data_export_jobs"]
+        self.assertEqual((deletes, bypasses), (0, 0))
+        self.assertEqual(filename, "20270118122200_dsar_export_cleanup_registry_queue.sql")
+
     def test_contained_retention_run_is_not_flagged(self):
         latest, _ = gate.scan(gate.MIGRATIONS)
         filename, deletes, bypasses = latest["public.retention_run"]

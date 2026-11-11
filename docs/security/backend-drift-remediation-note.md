@@ -166,7 +166,7 @@ Per the ratchet baseline in `tools/verify-storage-erasure.py`, judging each func
 | Function | `storage.objects` DELETEs | `allow_delete_query` bypasses | Retiring task |
 | --- | ---: | ---: | --- |
 | `delete_account` | **0** | **0** | **retired by `20270118122100` (P06-036), deployed and verified live 2026-11-11** |
-| `reconcile_user_data_export_jobs` | 1 | 1 | **P06-038** |
+| `reconcile_user_data_export_jobs` | **1** | **1** | **P06-038 — repository fix `20270118122200`, NOT deployed** |
 | `purge_expired_link_previews` | 1 | 1 | **P06-061** |
 | `retention_run` | 0 | 0 | contained by `20270118120300` |
 
@@ -191,7 +191,15 @@ the account's unreferenced registry rows `deletion_eligible` as the last step of
 every relational holder is gone, so the reference check sees the account's real departure. Registry rows
 are never deleted (`attachment_object_references.object_id` is ON DELETE RESTRICT and ADR 0070 requires
 the identity to outlive the account). The ratchet was **tightened, not loosened**: it fails when a listed
-function becomes safe, so the entry had to be removed with P06-036 named in the change. Two consequences
+function becomes safe, so the entry had to be removed with P06-036 named in the change.
+
+`reconcile_user_data_export_jobs` followed on the same day and by the same rule: `20270118122200` releases the
+expired export's reference and queues the archive, and the ratchet entry was removed with P06-038 named, so the
+ratchet now reports **1** baselined. **The table above deliberately still says 1 and 1 for that function**,
+because it describes production, and production has not been pushed: the ratchet judges repository definitions
+while this table judges the running system, and conflating them is precisely the D4 false-drift trap. Until
+`122200` is deployed, an expired DSAR archive is still erased the wrong way in production — and even after it is,
+an expiry queues rather than erases, because delivery of that erasure belongs to the P06-024 worker. Two consequences
 must be stated rather than discovered: unregistered objects that the removed predicates used to delete
 (19 at the last inventory, P06-035) are now left in place, and because the worker is unscheduled and both
 knobs remain `false`, an account deletion now erases nothing at all until the owner opens that path.

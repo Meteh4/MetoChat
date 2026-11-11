@@ -6,7 +6,7 @@ object from the bucket; it orphans the bytes while destroying the path index tha
 findable. INC-001 lost an unknown number of objects this way. INC-002 found the same pattern
 in the live erasure paths, where it silently defeats the right-to-erasure claim.
 
-This gate is a RATCHET, not a clean-bill-of-health. The two functions still carrying the
+This gate is a RATCHET, not a clean-bill-of-health. The one function still carrying the
 pattern are recorded in KNOWN_UNSAFE with the task that must retire them. The gate fails when:
 
   * a NEW function introduces the pattern,
@@ -52,8 +52,13 @@ MIGRATIONS = ROOT / "supabase" / "migrations"
 # instead, so the entry was removed from this list rather than loosened, and the gate above now
 # requires the function to stay clean. That is the only legitimate way an entry leaves this list:
 # the latest definition stops matching the pattern. Editing a count would hide the defect instead.
+#
+# RETIRED 2026-11-11 by P06-038: `public.reconcile_user_data_export_jobs` was (1, 1) — it expired DSAR
+# export archives by deleting their catalog rows after lifting `storage.protect_delete`. Migration
+# 20270118122200_dsar_export_cleanup_registry_queue.sql releases the job's reference and queues the
+# archive as `deletion_eligible`, so the P06-024 worker erases it through the Storage API and
+# `record_attachment_deletion_outcome` writes the result. Entry removed, the function must stay clean.
 KNOWN_UNSAFE: dict[str, tuple[int, int, str]] = {
-    "public.reconcile_user_data_export_jobs": (1, 1, "P06-038"),
     "public.purge_expired_link_previews": (1, 1, "P06-061"),
 }
 

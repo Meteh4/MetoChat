@@ -6538,3 +6538,56 @@ Evidence: live read-back at head `20270118122100` (ledger 95), migration
 `20270118122100_account_deletion_registry_queue.sql`, drift note §D6, `docs/retention` triggers
 `profiles_avatar_reference_capture` / `sticker_pack_items_reference_capture` / `dsar_export_jobs_reference_capture`,
 `public.drop_object_references`, `tools/retention-tests/account-deletion-queue.test.mjs`.
+
+## 2026-11-11 — AUDIT-117: P06-038 staged — DSAR expiry queues instead of deleting, and the ratchet is down to one
+
+**Chosen next, and why.** With P06-036 closed, the drift note listed two functions still erasing bytes through
+SQL. Opening the P06-024 worker before retiring them would put two competing erasure paths into the same system —
+exactly the hazard INC-002 recorded — so the remaining bypasses go first. P06-038 is the more urgent of the two: a
+DSAR export archive is a **full account-data dump with a 24-hour lifetime**, so failing to erase it while deleting
+the row that proved it existed is the worst available outcome.
+
+**Provenance settled before the rewrite, again by content.** Live `pg_get_functiondef` is 1243 bytes / md5
+`8e619fd4…`; live `prosrc` is 1045 / `815dfbd7…`; normalised, the live body is **883** chars / md5
+**`1e16b33a515e11b3b0adb3b49b4972f1`**, which is exactly `20261031120000`'s normalised form — and the live body
+carries **0** line comments. This function was never in D3's list of ten, so that is a new fact rather than a
+correction: `reconcile_user_data_export_jobs` is matched too.
+
+**The migration does two things where the old function did one.** It removes the `allow_delete_query` bypass and the
+catalog DELETE, then replaces them with: release the expired job's reference, and queue the matching `dsar_export`
+registry rows as `deletion_eligible`. The reference release is **explicit** rather than left to the capture trigger,
+because that trigger returns early when `attachment_reference_guard_enabled` is not `'true'` — a sweep that silently
+kept its references whenever a gate was closed would leave archives referenced forever, and
+`claim_queued_attachment_deletions` skips referenced rows while only incrementing a counter nobody reads.
+
+**Where "records physical deletion results" is actually satisfied.** Not in this function: `record_attachment_deletion_outcome`
+already writes `physical_state` and `physical_checked_at`, and it does so for a DSAR archive exactly as for chat
+media. Routing through the queue is therefore what moves the result out of a worker's response body and into the
+registry. The corollary is uncomfortable and stated in the roadmap: **P06-038 cannot close on deployment.** Its
+acceptance asks for recorded results, results are recorded only when the worker runs, and the worker is still
+unscheduled with `retention_attachment_worker_enabled` closed. Deploying `122200` removes the bypass now; the box
+closes when one expiry has been observed to queue *and* its outcome recorded.
+
+**Evidence is behavioural, not just textual.** The 29-check PGlite proof runs the function against the real CHECK
+constraints with a `drop_object_references` stand-in copied from the real implementation, and pins: a registered
+expired archive becomes `deletion_eligible` and its reference disappears; an unregistered expired path is announced
+and **not** deleted; a job that has not expired is untouched; a stale pending job still fails through the untouched
+branch; a second sweep is inert; and the whole stale-job branch is byte-identical to the previous definition once
+normalised.
+
+**The ratchet is now down to one.** `verify-storage-erasure.py` reports **OK (184 functions, 1 known-unsafe
+baselined)** — `purge_expired_link_previews`, which is P06-061 and the only one left. Both retirements followed the
+rule the gate enforces on itself: it fails when a listed function becomes clean, so each entry left with its task
+named, and each has a pin test asserting both halves. Note what this does **not** mean: the drift note's table still
+counts production, and production still runs the deleting version until `122200` is pushed.
+
+**Census unchanged:** P06 **66 / 22 / 44**, total **800 / 125 / 674**. One artifact staged, no box closed — closing
+038 needs a worker result, not a push.
+
+**Owner action:** `supabase db push --linked` (expecting exactly `20270118122200_dsar_export_cleanup_registry_queue.sql`),
+then I read the deployed definition back.
+
+Evidence: live `prosrc`/`pg_get_functiondef` reads at head `20270118122100` (ledger 95),
+`20270118122200_dsar_export_cleanup_registry_queue.sql`, `tools/retention-tests/dsar-export-cleanup.test.mjs`,
+`tools/verify-storage-erasure.py`, `20270118121800_attachment_deletion_worker.sql` (`claim_…`, `record_…`),
+`20270118121000_remaining_media_class_registration.sql:485-521` (`capture_dsar_export_reference`).
