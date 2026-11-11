@@ -6741,3 +6741,44 @@ Evidence: `get_edge_function` source for `delete-queued-attachments` (v2, `ezbr_
 `20270118121800_attachment_deletion_worker.sql:491-570` (`dispatch_attachment_deletion_worker`),
 `20270118122400_attachment_deletion_worker_schedule.sql`, `tools/retention-tests/worker-schedule.test.mjs`,
 `select * from vault.secrets` (names only), `docs/qa/p06-worker-golive-probe-plan.md`.
+
+## 2026-11-11 — AUDIT-121: P06-059 CLOSED, and Stages A0 and C of the go-live probe ran — zero objects involved
+
+**What the owner did, verified rather than taken on trust.** Ledger **98** with `20270118122400` at the head; `cron.job`
+holds exactly one `attachment-deletion-worker` at `*/15 * * * *` whose command is the guarded `case`; `vault.secrets`
+now contains `attachment_deletion_worker_secret`; the Edge function moved to **version 3** (`ezbr_sha256`
+`1a01a838…` → `676155a8…`).
+
+**The first dispatch failed, and the failure is worth keeping.** `net._http_response` id **1185** was
+`401 {"error":"Unauthorized"}`. The cause was established from data, not supposition: `ATTACHMENT_DELETION_WORKER_SECRET`'s
+digest was still `ee5437d2…`, unchanged since 05:10, while the Vault secret had been created with a different value.
+Header names matched on both sides. A 401 is not proof of a broken path — it is proof the path works and the gate
+holds: the endpoint resolved through the push-URL fallback, pg_net reached the function, and the worker rejected the
+wrong secret. After the two values were made equal, the same call returned 200.
+
+**Stage A0 (id 1186, HTTP 200):** `worker_enabled: false, reason: knob_closed, claimed: 0` — the dispatch chain is
+live end to end with the knob closed.
+
+**Stage C (id 1187, HTTP 200), with the knob opened on an empty queue and closed again in the next statement.** The
+worker returned the full summary: `claimed: 0`, `processed: 0`, `objects: []`, `storage_api_called: false`,
+`storage_objects_written: 0`, `registry_rows_deleted: 0`. Baseline and aftermath are identical — catalog **37**,
+eligible **0**, queued **1**, confirmed **1**, registry **25** — captured before the change so the claim is measured
+rather than asserted. The stuck `deletion_queued` row was `examined: 0`, i.e. the claim path never went near it.
+
+**P06-059 closes on that response.** It carried `outcome_semantics_observed: true`,
+`outcome_semantics_observed_status_codes: [200, 400]`, and `outcome_semantics_unobserved_branches` naming 404, 401/403,
+5xx and network failure individually, with the note that everything outside those two codes remains a hypothesis. The
+retired sentence is gone from the *running system*, which was the whole point — the file was already correct, and a
+file is not what callers receive. Two rejected versions make the claim mean something: version 2 emitted the false
+sentence, and the first dispatch of version 3 was refused for the wrong secret.
+
+**What this does not close.** P06-036 and P06-038 still require a recorded physical erasure, which is Stage D, and
+Stage D needs a candidate. Nothing in this run deleted anything, and that is deliberate: the first erasure this
+project performs should be observed on purpose, with its expected fields written down first, not discovered
+afterwards.
+
+**Census recomputed from the task lines:** P06 **66 / 24 / 42**, total **800 / 127 / 673** open — 2 owner N/A, so
+**671** actionable.
+
+Evidence: `net._http_response` ids 1185 (401), 1186 (knob closed), 1187 (knob open, empty queue); `cron.job`;
+`vault.secrets` (names only); `list_edge_functions` v3; `docs/qa/p06-worker-golive-probe-plan.md` §7.

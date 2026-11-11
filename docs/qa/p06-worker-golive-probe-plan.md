@@ -1,8 +1,8 @@
 # P06-024 worker go-live — pre-registered probe plan
 
-**Status:** the schedule is staged, everything else is still plan. `20270118122400` adds the cron job, gated on the
-knob; it is **not deployed**, the knob is `false`, the Vault secret is absent, and no object has ever been erased
-through this worker.
+**Status:** Stages A0 and C have RUN (2026-11-11); Stage B is in place (`20270118122400` deployed, ledger 98); Stage D
+has not run and no object has ever been erased through this worker. The knob is back to `false` and the counts are the
+ones it started with.
 
 **Why this document exists.** Three migrations on 2026-11-11 (95, 96, 97) removed every SQL erasure path from this
 project and replaced each with a `deletion_eligible` transition. The ratchet in `tools/verify-storage-erasure.py` is
@@ -28,7 +28,8 @@ is interpreted after the fact is not evidence.
 | 6b | Worker secret present in **Vault** | **No** — `vault.secrets` holds `notification_push_secret` and `notification_push_url` only. This is the one missing piece (§2). |
 | 7 | Claim RPC works and is closed | `claim_queued_attachment_deletions(5)` → `worker_enabled: false`, `claimed: 0`, `reason: knob_closed`, `storage_api_called: false` |
 | 8 | Queue state | `deletion_eligible` **0**; `deletion_queued` **1** (stuck since the 2026-11-11 probe); registry **25**, catalog **37**; knobs `worker`, `marking`, `orphan_cleanup` all `false` |
-| 9 | Schedule staged | `20270118122400_attachment_deletion_worker_schedule.sql` — one job, `attachment-deletion-worker`, every 15 minutes, **gated on the knob** so a closed knob costs no invocation; not deployed |
+| 9 | Schedule live | `20270118122400` deployed at ledger **98**; `cron.job` holds `attachment-deletion-worker`, `*/15 * * * *`, command exactly the guarded `case` — verified by reading `cron.job.command` |
+| 10 | Worker is version 3 | `ezbr_sha256 1a01a838…` → **`676155a8…`** |
 
 ## 2. The dispatch path already exists — one Vault secret is what is missing
 
@@ -186,3 +187,50 @@ confirmed erasure. The gate line stays as it is: **"This is NOT a claim that era
 ---
 
 **Prepared 2026-11-11. Owner decision required before Stage A0.**
+
+---
+
+## 7. Observations, 2026-11-11 — recorded with the values they had
+
+### A0 and the 401 that preceded it
+
+The first dispatch of version 3 returned **401 `{"error":"Unauthorized"}`** (`net._http_response` id 1185). Cause,
+established from the data rather than guessed: `ATTACHMENT_DELETION_WORKER_SECRET`'s digest was still `ee5437d2…`
+(unchanged since 05:10), while a Vault secret had been created with a different value, so the header the dispatch
+sent could not match. Header names were identical on both sides (`x-metochat-attachment-deletion-secret`).
+
+That 401 is evidence, not noise: it proves the endpoint resolved through the push-URL fallback, that pg_net reached
+the function, and that the worker's authorisation gate actually rejects. After the two values were made equal, the
+same call returned **200** with:
+
+```json
+{"worker_enabled":false,"reason":"knob_closed","claimed":0,"deleted":0,
+ "note":"retention_attachment_worker_enabled is not 'true'; nothing was claimed or deleted"}
+```
+
+### C — the knob opened on an empty queue, then closed
+
+Baseline captured first: knob `false`, catalog **37**, eligible **0**, queued **1**, confirmed **1**, registry **25**.
+
+Knob set to `'true'`, one dispatch, answer read (response id 1187, HTTP **200**):
+
+```json
+{"worker_enabled":true,"batch_limit":25,"examined":0,"claimed":0,"processed":0,
+ "confirmed":0,"missing":0,"failed":0,"outcomes_not_recorded":0,"objects":[],
+ "storage_api_called":false,"storage_objects_written":0,"registry_rows_deleted":0,
+ "generation_verified":false,
+ "generation_reason":"object_generation is unfilled on every registry row, so nothing was matched; populating it is P06-034",
+ "outcome_semantics_observed":true,
+ "outcome_semantics_observed_status_codes":[200,400],
+ "outcome_semantics_unobserved_branches":["404 (never produced: for a missing object the live API answers 400 with a not-found body)","401/403","5xx","network failure"],
+ "outcome_semantics_note":"success was observed as 200 and not-found as 400 with a body naming the object; every other branch is still a hypothesis, so only an explicit 2xx is treated as confirmed and a wrong guess records 'not erased'"}
+```
+
+Knob restored to `'false'` in the next statement. Counts afterwards, identical to baseline: catalog **37**, eligible
+**0**, queued **1**, confirmed **1**, registry **25**.
+
+**What C proves:** enablement alone erases nothing; the stuck `deletion_queued` row was examined `0` times and not
+claimed; the deployed worker emits the corrected P06-059 text; and the knob closes cleanly.
+
+**What C does not prove, and Stage D still owes:** that one byte left Storage and that its result was recorded. Until
+that happens, P06-036 and P06-038 stay open, and this plan's final sentence stands unchanged.
