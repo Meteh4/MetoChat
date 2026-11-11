@@ -159,7 +159,7 @@ deliberately not substituted for the missing server value.
 and the trust-boundary matrix. P00-026c: no custom account-related Edge Function is deployed; Auth is
 Supabase-managed.
 
-### D6 — The erasure defect is gone from the repository; production still carries it in one function (INC-002)
+### D6 — No function erases a Storage object through SQL any more — and nothing has been proven erased (INC-002)
 
 Per the ratchet baseline in `tools/verify-storage-erasure.py`, judging each function's **latest** definition:
 
@@ -167,7 +167,7 @@ Per the ratchet baseline in `tools/verify-storage-erasure.py`, judging each func
 | --- | ---: | ---: | --- |
 | `delete_account` | **0** | **0** | **retired by `20270118122100` (P06-036), deployed and verified live 2026-11-11** |
 | `reconcile_user_data_export_jobs` | **0** | **0** | **retired by `20270118122200` (P06-038), deployed and verified live 2026-11-11** |
-| `purge_expired_link_previews` | **1** | **1** | **P06-061 — repository fix `20270118122300` written, NOT deployed** |
+| `purge_expired_link_previews` | **0** | **0** | **retired by `20270118122300` (P06-061), deployed and verified live 2026-11-11** |
 | `retention_run` | 0 | 0 | contained by `20270118120300` |
 
 Supabase documents that a SQL delete from `storage.objects` does **not** remove the physical object: it
@@ -176,46 +176,42 @@ size, version and owner. For `delete_account` the referencing rows are removed t
 deletion **nothing in SQL knows which paths existed** — from that point only an S3-protocol listing can
 enumerate the bytes, with no owner attribution. That index loss is ongoing and effectively irreversible.
 
-Containment state: the ratchet prevents new offenders and growth (`verify-storage-erasure.py` OK — 184
-functions, **2** baselined after P06-036's retirement), and P00-104 closed the non-SQL surface (no
-client/Edge PostgREST access to the catalog). **Neither fixes the remaining two functions.** SR-21
-(account deletion as erasure) is no longer *bypassed* in production — the deployed function performs no SQL
-erasure at all — but it is not yet *delivered*, because delivery now depends on the P06-024 worker, which is
-unscheduled, and on both attachment knobs, which remain `false`.
+**The three retiring tasks completed on 2026-11-11, one migration each, each deployed and read back.**
 
-`delete_account` was fixed and **deployed** on 2026-11-11 by
-`20270118122100_account_deletion_registry_queue.sql` (ledger 95; live `prosrc` 13 012 chars, md5
-`cb5d8ab89416cbad58be0c091fcfa7e2`, byte-identical to the committed body), which removes both DELETEs and the
-bypass and marks
-the account's unreferenced registry rows `deletion_eligible` as the last step of the transaction — after
-every relational holder is gone, so the reference check sees the account's real departure. Registry rows
-are never deleted (`attachment_object_references.object_id` is ON DELETE RESTRICT and ADR 0070 requires
-the identity to outlive the account). The ratchet was **tightened, not loosened**: it fails when a listed
-function becomes safe, so the entry had to be removed with P06-036 named in the change.
+* **`delete_account`** — `20270118122100` (ledger **95**). Removes both catalog DELETEs and the bypass, and marks the
+  account's unreferenced registry rows `deletion_eligible` as the last statement before `auth.users` — after every
+  relational holder is gone, so the reference check sees the account's real departure rather than its mid-flight
+  state. Live `prosrc` 13 012 chars / `cb5d8ab89416cbad58be0c091fcfa7e2`, byte-identical to the committed body.
+* **`reconcile_user_data_export_jobs`** — `20270118122200` (ledger **96**). Releases the expired export's reference
+  through `drop_object_references` explicitly, so a closed `attachment_reference_guard_enabled` cannot strand it,
+  and queues the archive. Live `prosrc` 5 206 / `d24448a9…`.
+* **`purge_expired_link_previews`** — `20270118122300` (ledger **97**). Derives each thumbnail's path with
+  `attachment_path_from_public_url` instead of a regexp that kept query strings — a thumbnail whose URL carried
+  `?v=2` could never have matched its own registry row, while the catalog delete erased it anyway — releases the
+  cache-side reference explicitly, and queues the thumbnails nothing references. Live `prosrc` 5 266 /
+  `4bbdbbee…`.
 
-`reconcile_user_data_export_jobs` followed on the same day and by the same rule: `20270118122200` releases the
-expired export's reference and queues the archive, and the ratchet entry was removed with P06-038 named, so the
-ratchet now reports **1** baselined. **The table above deliberately still says 1 and 1 for that function**,
-because it describes production, and production has not been pushed: the ratchet judges repository definitions
-while this table judges the running system, and conflating them is precisely the D4 false-drift trap. `122200` is now deployed and
-verified live (ledger 96; `prosrc` 5206 / `d24448a9…`, identical to the committed body), so an expired DSAR
-archive is queued rather than deleted — and it is still not erased, because delivery belongs to the P06-024
-worker.
+**The ratchet tightened by its own rule, three times, and is now EMPTY.** It fails when a listed function becomes
+safe, so each entry could only leave with its task named, and each has a pin test asserting both halves. It now
+reports **OK (184 functions, 0 known-unsafe baselined)**. No count was ever edited, and P00-104 keeps the non-SQL
+surface at zero.
 
-`purge_expired_link_previews` is the last one, and `20270118122300` retires it the same way: the path is derived
-with `attachment_path_from_public_url` instead of a regexp that kept query strings, the cache reference is
-released explicitly, and thumbnails nothing references are queued. **The ratchet is therefore EMPTY: it reports
-OK (184 functions, 0 known-unsafe baselined).** That is a statement about the repository, not about erasure: no
-SQL path erases a Storage object any more, and no object has been proven erased, because the worker that would
-do it is unscheduled and its knob closed. The gate's own summary line says so, and it must keep saying so. Two consequences
-must be stated rather than discovered: unregistered objects that the removed predicates used to delete
-(19 at the last inventory, P06-035) are now left in place, and because the worker is unscheduled and both
-knobs remain `false`, an account deletion now erases nothing at all until the owner opens that path.
+**What that buys, and what it does not.** The defect recorded here was that erasure happened by the wrong
+mechanism: the catalog row was destroyed and the bytes survived, unattributable and unfindable. No SQL path does
+that any more — every path hands its objects to the registry queue. But **no object has been proven erased by any
+path.** The mechanism that erases is the P06-024 worker, which is deployed and **unscheduled**, with
+`retention_attachment_worker_enabled` still `false`; a row in `deletion_queued` cannot even be reclaimed because
+there is no lease recovery (P06-027), and one has been stuck in that state since the 2026-11-11 probe. SR-21
+(account deletion as erasure) is therefore no longer *bypassed* and still not *delivered*.
 
-Two artifacts exist and are **not deployed**: the interim journal `20270118120400` (preserves identity
-before the row disappears; fail-closed, so a journal outage blocks account deletion — owner decision
-P00-097) and the P06-002 registry `20270118120500` (additive `public.attachment_objects`; no worker, no
-deletion path). Neither has ever been executed anywhere.
+**Two consequences, stated rather than discovered.** Unregistered objects that the removed predicates used to
+delete — 19 at the last inventory (P06-035) — are now left in place, because no SQL path may erase bytes no
+registry row accounts for. And until the marking/worker path opens, all three functions queue and erase nothing.
+
+**Registry and journal are deployed, not artefacts.** `20270118120400` (journal) and `20270118120500` (registry) are
+in the ledger and carry live rows (25 registry, 25 journal). The journal is not drained by the owner's
+`registry_only` scope decision and stays `physical_state = 'unknown'`. What is missing is not an artifact; it is a
+schedule, a secret and an open knob.
 
 ### D7 — Containment is verified by definition, not yet by execution
 

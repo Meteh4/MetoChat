@@ -6646,3 +6646,34 @@ Evidence: live reads at head `20270118122200` (ledger 96), `20270118122300_link_
 `tools/retention-tests/link-preview-cleanup.test.mjs`, `tools/verify-storage-erasure.py`,
 `20270118121000_remaining_media_class_registration.sql` (`capture_link_preview_cache_reference`,
 `attachment_path_from_public_url`), drift note §D6.
+
+## 2026-11-11 — AUDIT-119: P06-061 CLOSED — and the question the audit opened with is now inverted
+
+**Deploy confirmed, not assumed.** Ledger **97**, head **`20270118122300`**; live `prosrc` **5 266** chars / md5
+**`4bbdbbee8ea8dd960d703e826ab75ecf`**, byte-identical to the committed body. Read back with comments stripped:
+**0** `storage.objects` writes, **0** `allow_delete_query`, **0** leftover `regexp_replace` on the image URL (the
+defect that made a `?v=2` thumbnail unmatchable), **0** registry-row deletes, the path helper and the queue
+transition present, and the cache table still deleted as it should be. `security definer`, `search_path` pinned,
+ACL `anon` false / `authenticated` false / `service_role` true. Counts unmoved: catalog 37, registry 25, eligible
+0, cache 0.
+
+**The ratchet is empty, and that is the inversion.** This audit began with INC-002: three functions erased bytes by
+destroying the catalog rows that proved they existed, so erasure *happened* and the result was *worse* than doing
+nothing. All three were retired on 2026-11-11 — `delete_account` (95), `reconcile_user_data_export_jobs` (96),
+`purge_expired_link_previews` (97) — each provenance-matched before being touched, each deployed and read back,
+each entry removed from `KNOWN_UNSAFE` by the rule the gate enforces on itself. **No function in this project
+erases a Storage object through SQL any more.** And precisely because of that, **no object has been proven erased
+at all**: the erasing mechanism is now a worker that is deployed, unscheduled, and gated by a knob that is `false`.
+The failure mode moved from "erasure destroys the evidence" to "erasure has not been shown to happen" — which is
+better, and is not a claim of erasure.
+
+**A detail worth keeping.** One registry row has been `deletion_queued` since the 2026-11-11 probe and cannot be
+reclaimed, because lease recovery is P06-027 and does not exist. The reaper that will delete objects is also the
+only thing that could strand them; that is an argument for opening it deliberately, with a pre-registered probe,
+rather than as a side effect of another change.
+
+**Census recomputed from the task lines:** P06 **66 / 23 / 43** (total / closed / open), total **800 / 126 / 674**
+open — of which **2** are the owner's N/A items, so **672** actionable.
+
+Evidence: live read at head `20270118122300` (ledger 97), `20270118122300_link_preview_cleanup_registry_queue.sql`,
+`tools/retention-tests/link-preview-cleanup.test.mjs`, `tools/verify-storage-erasure.py`, drift note §D6.
