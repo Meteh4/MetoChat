@@ -6092,3 +6092,87 @@ remaining −1 — the check that this edit moved a box rather than adding or lo
 Evidence: AUDIT-107, AUDIT-109, AUDIT-110, migration `20270118121800` (`claim_queued_attachment_deletions`,
 `record_attachment_deletion_outcome`), `supabase/functions/delete-queued-attachments/index.ts:314-331`, runbook §8
 N1/N2/N3.4 and §7j.1.
+
+## 2026-11-11 — AUDIT-111: P06-066 staged — a grants-only migration plus a ratchet that fails loudly, and the box deliberately left open
+
+**This is the first new migration since `20270118121800`.** It changes no function, no policy, no data and no
+behaviour, which matters for a specific reason: **probe N's evidence stays valid**. The worker bundle, the two
+knobs and every function probe N exercised are untouched, so nothing has to be re-verified because of this file.
+
+**What was found (AUDIT-109).** `public.retention_config` holds the switches that decide whether physical deletion
+may happen. `authenticated` held `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, `REFERENCES` and `TRIGGER` on it, left
+behind by the platform's default privileges because `20261108120000` revoked only `anon`. The RLS policy
+`"No direct writes to retention config"` (`FOR ALL USING (false) WITH CHECK (false)`) does deny writes, and that was
+verified live — but it was the **only** control, and `TRUNCATE` is not subject to row-level security under any
+circumstances, so for that privilege the policy was never the control it appeared to be. PostgREST cannot issue
+`TRUNCATE`, so this is **not** a reachable vulnerability; it is privilege nobody needs standing between a signed-in
+client and a switch that enables erasure.
+
+**The migration** — `20270118121900_retention_config_least_privilege.sql`, four statements, grants only:
+
+1. `revoke insert, update, delete, truncate, references, trigger … from authenticated`.
+2. `revoke all … from anon`, **re-asserted**, so the file states the intended end state instead of inheriting part of
+   it silently.
+3. `grant select … to authenticated`, **explicit**, because the original defect was exactly an implicit assumption
+   about what a role still held.
+4. A `do` block that **raises and aborts the migration** if any write privilege survives, if `SELECT` was lost, or if
+   `anon` holds anything. It uses `has_table_privilege`, which reports the **effective** privilege, so a write right
+   arriving through role membership is caught as well. A deploy therefore cannot half-succeed quietly.
+
+Every statement is idempotent, and the file can only ever remove privileges and re-add `SELECT`, so re-applying it is
+safe and cannot weaken the table.
+
+**What it deliberately does not do, and why each was considered.**
+* **No change to the deny policy.** It stays, so after this migration the knobs are guarded by **two** independent
+  controls that must both fail instead of one. Removing it would trade defence in depth for tidiness.
+* **Nothing revoked from `postgres` or `service_role`.** Those are the authorized server-side paths and the worker
+  shares them; removing their access would break the only actors meant to change these settings. The new gate fails
+  if a future migration revokes from either.
+* **No `alter default privileges`.** That would silently change the privilege set of every future table in `public` —
+  far beyond this box, and it would reach unrelated client access. The platform default is a footgun worth recording,
+  not something to fix from inside a leaf migration.
+* **No behaviour change to the knobs.** P06-030 and P06-032 are closed on observed behaviour; this file does not
+  revisit them.
+
+**The ratchet.** `tools/verify-retention-config-privileges.py` replays every migration in filename order, tracks the
+grants and revokes that name this one table, and fails if: `authenticated` does not end with exactly `SELECT`; `anon`
+gains anything; `PUBLIC` gains a write privilege; a migration revokes from `postgres`/`service_role`; or the deny
+policy is dropped after being created. `tools/test_verify_retention_config_privileges.py` pins it with **13 tests**,
+including comment handling (a commented-out `grant` must not count) and grant/revoke ordering.
+
+**Proved not vacuous rather than assumed.** Appending `grant update on public.retention_config to authenticated;` to
+the history produced exactly **one finding** naming `update` and **exit 1**; restoring the file returned exit 0. A
+gate that cannot fail is decoration, and this one was made to fail before being trusted.
+
+**The gate's limits are stated in its own output**, because a green run must not be over-read: it is a **text**
+ratchet over migrations, it **cannot see platform default privileges** (which is precisely how the original gap
+appeared), and a grant assembled at run time via dynamic SQL is invisible to it. It prints the authoritative SQL that
+must be run against **production**, and says the box's acceptance requires that query.
+
+**The box stays OPEN, and that is the honest state.** P06-066's acceptance is that the resulting privilege set is read
+back from **production**. Nothing in this sandbox can deploy — no `psql`, no `db push` — so the migration is
+**staged, not applied**. The roadmap note records the exact owner steps: `supabase db push` (ledger **92 → 93**), then
+
+```sql
+select grantee, string_agg(privilege_type, ',' order by privilege_type) as privileges
+from information_schema.role_table_grants
+where table_schema = 'public' and table_name = 'retention_config'
+group by grantee order by grantee;
+```
+
+expecting `authenticated` = **SELECT only** and `anon` = **no row**. When that is in hand the box closes on a live
+read, the same standard applied to P06-025, P06-028, P06-030 and P06-032.
+
+**Measured, not carried forward.** Migrations are now **93 files / 1416 statements / 0 split errors** (up from
+92 / 1412 by exactly this file's four statements). A naive parenthesis-balance check reports three findings in
+**pre-existing** files (`extract_first_http_url`, and two `do $$` blocks) — those are parens inside string literals,
+not defects, and none of the three is in this file; the zero-error figure quoted above is the splitter's, which is
+what this repository has always measured.
+
+**Gates:** `verify-storage-erasure.py` OK (183 functions, 3 baselined) — unchanged, since no function was touched;
+`verify-product-claims.py` OK; `verify-migration-schemas.py` OK (13 ALTER-only verified, 5 rebuilds SKIPPED, 2
+BLOCKED by missing exports — unchanged); `unittest discover` **94 tests OK** (81 before, plus these 13);
+`verify-retention-config-privileges.py` PASS with `authenticated=['select']`, `anon=[]`; `npm test` 445 ok / exit 0.
+
+Evidence: AUDIT-109, AUDIT-111, migration `20270118121900`, `tools/verify-retention-config-privileges.py`,
+`tools/test_verify_retention_config_privileges.py`.
