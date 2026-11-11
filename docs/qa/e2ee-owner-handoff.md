@@ -7717,3 +7717,37 @@ box stays open until a device shows the typed failure.
 functions).
 
 **Census:** P06 **69 / 36 / 33**, total **803 / 139 / 664** open — 2 owner N/A, **662** actionable.
+
+## 2026-11-11 — AUDIT-146: P06-011's retry is idempotent on the server; the client still has to ask for it
+
+**First the deploy of the previous step, checked rather than assumed.** Ledger **106**, head `20270118123200`; the guard's deployed
+`md5(prosrc)` is `32df18c948065d84b45214168f52d9dc`, which is **byte-identical** to the repository body, and the live probe now returns
+`ERROR: MC032: attach_object_reference: upload_not_confirmed (message_attachment)` — the code reaches the caller with the diagnosis intact.
+
+**The P06-011 defect, read out of the code.** `reserve_upload_path` builds `gen_random_uuid()` into every path, so a retry reserves a second
+object for the same intended file. Two `reserved` rows for one upload: both expire, both are swept, and if both uploads land there are two
+objects and two references, one of them orphaned from the user's point of view while perfectly "referenced" from the lifecycle's.
+
+**The fix is additive and keeps validation in one place.** `20270118123300` adds `reservation_key` (nullable, `^[A-Za-z0-9_-]{8,128}$`) and a
+**partial** unique index on `(owner_uuid, object_class, reservation_key)`; the partiality is what keeps every pre-existing null row legal. The
+new `reserve_upload_path_keyed` **calls** the deployed `reserve_upload_path` instead of reimplementing it, so no caller gets a new overload and
+the path/vendor validation has one home.
+
+**Why a key and not a digest.** A digest can only be computed by the holder of the bytes, and in this product that is the client — the server
+never sees plaintext media and should not. The key carries no authority: it is scoped to owner **and** class, so it cannot cross accounts and
+cannot merge an avatar with an attachment.
+
+**Behaviour, 22 checks.** Same key with a live reservation → the same object and path, `reused: true`, row count unchanged. Same key after the
+window lapsed → refreshed, **not duplicated**. Same key after completion → the finished object with `complete: true`, still one row. A key
+pointing at a deletable object is refused; a malformed key is refused; the same key under a second owner is a different object.
+
+**What the test does not do, said plainly:** it stubs `reserve_upload_path`, because the real one needs Storage policies, conversation
+participation and bucket configuration this environment does not have; and it does not execute the concurrent `unique_violation` branch, because
+single-threaded PGlite cannot race two calls. That branch releases the row it just created and returns the winner — fail-safe by construction,
+not by observation.
+
+**Still open:** the client must mint one key per intended upload and reuse it across retries. Kotlin, so it joins P06-069's client work.
+
+**Gates:** 19 retention suites, `unittest` OK, README cross-check OK, product claims OK, ratchet OK (**198** functions), **107** migrations.
+
+**Census:** P06 **69 / 36 / 33**, total **803 / 139 / 664** open — 2 owner N/A, **662** actionable.
