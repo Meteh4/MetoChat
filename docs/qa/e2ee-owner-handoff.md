@@ -8239,3 +8239,28 @@ claiming absent bytes. Their resolution is the worker's confirmation under the p
 closed.
 
 **Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.
+
+## 2026-11-11 — AUDIT-166: the policy migration is deploy-ready; the deploy itself is the owner's
+
+**Approval given** ("deploy at"), but the sandbox has no `supabase` CLI and no access token, and the standing rules forbid both
+`create_migration` through the connector and pasting migrations into the SQL editor — the ledger has to stay honest. So the push is the
+owner's, exactly as the previous two were.
+
+**What I could do instead, and did:** applied the migration to a stubbed schema in PGlite (`storage.objects` with real `foldername`, a real
+`auth.uid()`, the real helper, and the two **live** policies as they stand today), then ran the file. Result:
+
+| check | result |
+| --- | --- |
+| the file applies over the existing policies | **yes** |
+| avatar predicate after the change | `bucket_id = 'avatars' AND foldername[1] = auth.uid() AND NOT catalog_object_is_registered(bucket_id, name)` |
+| sticker predicate after the change | the same, `bucket_id = 'sticker-library'` |
+| policy count | 2 — no leftover wide copy |
+| second run (idempotent) | 2 policies, no error |
+
+So a push cannot fail on the DDL, and cannot leave a duplicate policy behind. That is the only part of a deploy that can be pre-proven here.
+
+**Predictions for after the push, written first:** the ledger shows **111**; both DELETE policies carry the negated registry guard; the
+registry still holds **48** objects; the journal is still **32 rows, max id 40**; the five unreferenced sticker objects and the five avatar
+objects keep their bytes exactly as measured. If any of those moves, something deleted bytes and it was not this migration.
+
+**Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.
