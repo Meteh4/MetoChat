@@ -5962,3 +5962,72 @@ with names instead of a count.
 closed rises by two and remaining falls by two — the check that the edit moved boxes rather than inventing them.
 Evidence: AUDIT-107, AUDIT-108, live `pg_proc` reads (three queries, all read-only), migration `20270118121600`,
 `supabase/functions/delete-queued-attachments/index.ts`, `tools/verify-storage-erasure.py`.
+
+## 2026-11-11 — AUDIT-109: P06-030 and P06-032 closed from the live catalogue — and the inspection found privilege nobody needs, filed as P06-066
+
+**Still no new code.** Two settings boxes, both settled by reading production rather than by reading the
+migrations that were supposed to produce it. The second one produced a genuine hardening finding, which is
+recorded rather than absorbed.
+
+**P06-030 — "deploying code does not automatically resume destructive cleanup."** The property is **structural,
+not procedural**: the migration that creates the worker knob seeds it `'false'` and, on re-application,
+**forces it back to `'false'`** (`on conflict (key) do update set value = 'false'`). The deploy path is therefore
+**monotonic towards safety** — pushing the same migration again can switch cleanup off and can never switch it on.
+Scanning all 92 migrations confirms **no migration ever writes `'true'`** to either attachment knob or to either
+P00 guard flag. **Then probe N proved it under a real deploy:** after `db push` moved the ledger 91 → 92 and
+`functions deploy` published the worker, N0 read `retention_attachment_worker_enabled` **false** and
+`retention_attachment_marking_enabled` **false** — the deploy changed no setting. The knob opened only through an
+explicit, separately approved manual UPDATE (N3.5) and was closed by another (N3.7); N4 read both false again.
+The P00 guards have been `false` and untouched since 2026-11-09 11:39:13Z, across every deploy in this audit.
+
+The second line of defence is the **absence of a driver**: no `pg_cron` job calls
+`dispatch_attachment_deletion_worker` (§6j.3.5), so even a deploy plus an opened knob erases nothing by itself.
+*What this does not establish:* it does not stop a **human** with a privileged session from opening the knob — that
+is the point, and P06-032 governs who may. The owner's eventual decision to enable and schedule the worker remains
+open.
+
+**P06-032 — "only the authorized owner/admin path can open it."** Read from `pg_policies`, not from the migration
+text:
+
+* **RLS is enabled** on `public.retention_config` (`relrowsecurity true`, `force false`), with exactly two policies.
+* `"Authenticated users can read retention config"` — SELECT, `using (true)`.
+* **`"No direct writes to retention config"` — ALL, `using (false)` and `with check (false)`.** Permissive policies
+  are OR-ed, so an ALL policy that denies on both sides denies every write; the read policy is the only one that can
+  ever allow anything.
+* **No SECURITY DEFINER side door.** The four functions that touch either attachment knob —
+  `claim_queued_attachment_deletions`, `mark_attachment_deletion_candidates`, `attachment_deletion_dry_run_report`,
+  `retention_run` — all have EXECUTE **false for both `authenticated` and `anon`**, and **none of them writes the
+  knob**; they read it.
+* The only roles that can write are the ones that bypass RLS: the table owner `postgres` (`force false`, so the
+  owner is not subject to its own policies) and `service_role`. That is exactly how probe N did it — one manual
+  UPDATE under explicit approval, `updated_by null` in this repository's house style, closed again immediately.
+* `anon` holds **no** privilege at all (revoked in `20261108120000`).
+
+**What the inspection also found — filed as P06-066, not waved past.** Supabase's default privileges granted
+`authenticated` **full DML** on `retention_config` at `create table` time, and migration `20261108120000` revoked
+**only `anon`** before granting `SELECT` to `authenticated`. So the knobs today rest on **RLS alone**: one policy
+stands between a signed-in client and `retention_attachment_worker_enabled`. That policy is correct and was verified
+live — this is not a reachable vulnerability. **But `TRUNCATE` is not subject to row-level security at all**, and
+although PostgREST cannot issue `TRUNCATE` (so it is unreachable through the API), it is privilege the role does not
+need: `REFERENCES` and `TRIGGER` likewise. Least privilege would revoke them so that **two independent controls must
+fail instead of one**, and would keep the deny policy as the second control rather than the only one. Filed as
+**P06-066** with an acceptance that requires reading `information_schema.role_table_grants` **in production** — not
+the migration — and explicitly forbids bundling the privilege change into any behaviour change.
+
+**Numbering, stated because it matters:** P06-066 is outside the original 1..65 range because 059 was the last
+unused number there and 060–065 all exist. It is a follow-up, not a renumbering, and the census counts it.
+
+**Census recomputed from the task lines, never by arithmetic:** P06 **66 / 18 / 48**, total **800 / 121 / 677**
+(800 − 121 − 2 = 677, the two owner-approved N/A items being P00-055 and P00-107). Closed rose by two and remaining
+fell by two against an unchanged baseline, while the total rose by one for the new box — the arithmetic that proves
+boxes were moved and one was genuinely added.
+
+**A note on what these closures are worth.** Two boxes closed from a handful of read-only queries may look cheap.
+They are cheap in effort and not in value: both acceptances are **safety properties about who can turn destructive
+behaviour on**, and the audit had until now asserted them from migration text. Reading the deployed policies,
+grants and function privileges is the only way to know that what was written is what enforces — and it is
+precisely how the unneeded grant surfaced.
+
+Evidence: AUDIT-107, AUDIT-108, AUDIT-109, live `pg_policies` / `pg_class` / `pg_proc` / `role_table_grants` /
+`has_function_privilege` reads (all read-only), migrations `20261108120000:39-53`, `20270118121800:165-170`, runbook
+§6j.3.5, N0 and N4.
