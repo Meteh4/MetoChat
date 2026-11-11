@@ -232,6 +232,44 @@ RULES += (
         "form is the required one.",
         negation_scope="sentence",
     ),
+    # P06-018: avatars are public profile metadata and group photos are server-readable objects in a private
+    # bucket. Neither is end-to-end encrypted, so user-facing copy may not pair either with an encryption word.
+    # The negated form is legitimate and expected ("your profile photo is not end-to-end encrypted"), which is why
+    # these rules are negatable.
+    Rule(
+        "avatar-secret",
+        r"\b(?:avatars?|profile (?:photos?|pictures?|images?))\b[^.]{0,40}"
+        r"\b(?:encrypt\w*|end[- ]to[- ]end|e2ee|secret)\b"
+        r"|\b(?:encrypt\w*|end[- ]to[- ]end|e2ee|secret)\b[^.]{0,40}"
+        r"\b(?:avatars?|profile (?:photos?|pictures?|images?))\b",
+        "Avatars live in a public bucket and are deliberately visible; they are not E2EE content "
+        "(P06-018, docs/security/message-kind-security-matrix.md §1).",
+        negation_scope="sentence",
+    ),
+    Rule(
+        "group-photo-secret",
+        r"\bgroup (?:photos?|pictures?|images?)\b[^.]{0,40}"
+        r"\b(?:encrypt\w*|end[- ]to[- ]end|e2ee|secret)\b"
+        r"|\b(?:encrypt\w*|end[- ]to[- ]end|e2ee|secret)\b[^.]{0,40}"
+        r"\bgroup (?:photos?|pictures?|images?)\b",
+        "Group photos are uploaded as plain JPEG into the private, participant-scoped chat-media bucket: access "
+        "controlled, but server-readable (P06-018).",
+        negation_scope="sentence",
+    ),
+    Rule(
+        "avatar-secret-tr",
+        r"\b(?:avatar|profil foto(?:\w+)?)\b[^.]{0,40}\b(?:şifreli|şifrele\w*|uçtan uca|gizli)\b"
+        r"|\b(?:şifreli|şifrele\w*|uçtan uca|gizli)\b[^.]{0,40}\b(?:avatar|profil foto(?:\w+)?)\b",
+        "Avatars are public profile metadata, not E2EE content (P06-018).",
+        negatable=False,
+    ),
+    Rule(
+        "group-photo-secret-tr",
+        r"\b(?:grup fotoğraf\w*|grup resmi)\b[^.]{0,40}\b(?:şifreli|şifrele\w*|uçtan uca|gizli)\b"
+        r"|\b(?:şifreli|şifrele\w*|uçtan uca|gizli)\b[^.]{0,40}\b(?:grup fotoğraf\w*|grup resmi)\b",
+        "Group photos are plain JPEG in a private bucket, not E2EE content (P06-018).",
+        negatable=False,
+    ),
     Rule(
         "media-fs-tr",
         r"\b(?:anahtar|dönem|epoch)\w*\s+(?:sil\w*|yenile\w*)[^.]{0,60}\b(?:medya\w*|ek(?:ler)?\b|foto\w*|dosya\w*)"

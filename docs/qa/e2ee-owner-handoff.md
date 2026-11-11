@@ -7833,3 +7833,28 @@ playback**. ADR 0070 decides grace/expiry, so that decision now has a floor to a
 cache rules, and five operational rules that name where each belongs.
 
 **Census:** P06 **69 / 38 / 31**, total **803 / 141 / 662** open — 2 owner N/A, **660** actionable.
+
+## 2026-11-11 — AUDIT-150: P06-018 decided by looking, and the sentence most likely to be wrong
+
+**The box offered two options: encrypt, or classify explicitly. The measurement decided it.** Encrypting an avatar would require a key story
+for people who are in no conversation with you, and encrypting a group photo would require a per-object key exchange the epoch model does not
+carry for non-message objects. So: classified, and gated.
+
+**The fact that makes the classification necessary:** a group photo is uploaded as a **plain JPEG** with `JPEG_CONTENT_TYPE` —
+`uploadGroupPhoto` compresses it and calls `media.upload` directly; there is no `sealFile`, no file key. It sits in the private,
+participant-scoped `chat-media` bucket, right next to sealed message media that `OfflineFirstMessageRepository.upload` does seal per file key.
+So the same bucket holds objects the server cannot read and objects it can. A reader who generalises from the neighbours is wrong, and this
+is precisely the "accidentally call public profile metadata secret" failure the acceptance names.
+
+**Avatars are the plainer case:** plaintext in a **public** bucket, where RLS is bypassed, so reachability is the URL. Public by design — and
+only honest if the product says so.
+
+**Recorded in three places so it cannot rot:** the classification doc, the two security-matrix rows rewritten from instruction to decision,
+and four new claims-gate rules (17 → **21**: `avatar-secret`, `group-photo-secret`, and their Turkish forms, both word orders). They are
+negatable because the negated sentence — "your profile photo is not end-to-end encrypted" — is the *required* disclosure; a test asserts it is
+not flagged, and the positive forms are asserted to fire. A rule that cannot fire is decoration; a rule that fires on the honest sentence is
+worse.
+
+**Already clean:** all 12 locale string files and the README — checked by the gate, not by eye.
+
+**Census:** P06 **69 / 39 / 30**, total **803 / 142 / 661** open — 2 owner N/A, **659** actionable.
