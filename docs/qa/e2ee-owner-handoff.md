@@ -10768,3 +10768,22 @@ Not yet bound in Koin: it needs the signed-in account id and the installation id
 guesses at them.
 
 **Prediction: 435 tests, 60 classes** — 427 + 8, one new class.
+
+### AUDIT-290: first contact was being swallowed by the order of two lines
+
+Two reds on `435`, and they were different kinds of mistake — worth separating, because only one of them was in the tests.
+
+**The real one.** `aFreshRowIsUnverifiedAndSaysFirstContact` expected `first_contact` and got `unverified`. Cause: `load()` observed the directory *before* building the rows,
+and observation is what puts a checkpoint in the ledger — so by the time a row was rendered, the device was already "known", and the first-contact wording could never appear.
+The label existed in three files and no screen could have shown it.
+
+The fix is not "check earlier" but a small semantic decision: **first contact is the event of discovery, and `unverified` is the standing state afterwards.** The center now
+captures the set of devices known *before* the read, announces `first_contact` for the ones this read discovered, and says `unverified` from the next read on. A row that
+said "first contact" forever would make the phrase meaningless; one that skipped it would let the first sighting look like a state the person had already considered. And it
+now has its own test, which is the only reason the behaviour is pinned at all.
+
+**Mine.** `aRollbackIsAnAlarmAndNotSomethingToApprove` asserted `!canReceive && !isVerified`. A rolled-back device is still `active` in the directory, so it *can* receive —
+what a rollback stops is **sending** under a key nobody expected, which is the banner's `maySendSensitive`, not the row's `canReceive`. The assertion conflated the two and
+is now three separate claims: not verified, still a recipient, banner shows the rollback.
+
+**Prediction: 436 tests, 60 classes** — 435 + 1 (the new event/state test), no new class.

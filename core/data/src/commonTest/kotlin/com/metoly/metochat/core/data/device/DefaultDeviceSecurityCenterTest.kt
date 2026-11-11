@@ -111,6 +111,28 @@ class DefaultDeviceSecurityCenterTest {
     }
 
     @Test
+    fun firstContactIsAnEventAndUnverifiedIsTheStandingState() = runTest {
+        val source = FakeSource(AppResult.Success(listOf(entry(other, "SHA256:OTHER"))))
+        val center = center(source)
+
+        val firstRead = center.load().rows.single()
+        val secondRead = center.load().rows.single()
+
+        assertEquals(
+            ChatSecurityPresenter.firstContactBanner().labelKey,
+            firstRead.assuranceLabelKey,
+            "the read that discovers a device is the one that announces it",
+        )
+        assertEquals(
+            ChatSecurityPresenter.banner(verified = false, change = null).labelKey,
+            secondRead.assuranceLabelKey,
+            "after that it is simply unverified",
+        )
+        assertFalse(firstRead.isVerified)
+        assertFalse(secondRead.isVerified)
+    }
+
+    @Test
     fun approvingSomethingOtherThanWhatWasShownIsRefused() = runTest {
         val repository = KeyHistoryRepository(MemoryStorage())
         val source = FakeSource(AppResult.Success(listOf(entry(other, "SHA256:OLD"))))
@@ -151,7 +173,13 @@ class DefaultDeviceSecurityCenterTest {
         val snapshot = center.load()
 
         assertTrue(snapshot.notices.single().isAlarm)
-        assertFalse(snapshot.rows.single().canReceive || snapshot.rows.single().isVerified)
+        assertFalse(snapshot.rows.single().isVerified, "history moving backwards is not a verified state")
+        // The row is still `active` in the directory, so it can still receive — what a rollback stops is *sending* under an unexpected key.
+        assertTrue(snapshot.rows.single().canReceive)
+        assertEquals(
+            ChatSecurityPresenter.banner(verified = false, change = KeyChangeClass.Rollback(acceptedVersion = 3, answeredVersion = 1)).labelKey,
+            snapshot.rows.single().assuranceLabelKey,
+        )
     }
 
     @Test

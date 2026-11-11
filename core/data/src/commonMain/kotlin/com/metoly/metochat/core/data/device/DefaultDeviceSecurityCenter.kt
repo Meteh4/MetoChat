@@ -36,6 +36,10 @@ internal class DefaultDeviceSecurityCenter(
             )
         }
 
+        // Which devices this installation already knew about *before* this read. Captured first, because observation is what makes a device "known" — and the moment a
+        // device stops being a first contact is the moment somebody learns about it, not the moment the row is rendered.
+        val previouslyKnown = repository.ledger.accepted.value.keys.toSet()
+
         // Observation happens here, in directory order, before any notice is read: the queue's answer must reflect this read, not the previous one.
         if (account != null) {
             entries.forEach { entry ->
@@ -75,13 +79,21 @@ internal class DefaultDeviceSecurityCenter(
                 ledger = repository.ledger,
                 accountId = account,
             ).map { listRow ->
+                // First contact is an event, not a standing state: the device is announced as "first contact" on the read that discovered it, and reads as plain
+                // "unverified" from then on. A row that said "first contact" forever would make the phrase meaningless, and one that skipped it would let the first
+                // sighting look like a state the person had already considered.
+                val discoveredNow = KeyHistoryLedger.key(account, listRow.deviceId) !in previouslyKnown
                 DeviceSecurityRow(
                     deviceId = listRow.deviceId,
                     isCurrentDevice = listRow.isCurrentDevice,
                     keyVersion = listRow.keyVersion,
                     signingKeyFingerprint = listRow.signingKeyFingerprint,
-                    assuranceLabelKey = listRow.banner.labelKey,
-                    maySendSensitive = listRow.banner.maySendSensitive,
+                    assuranceLabelKey = if (discoveredNow) {
+                        ChatSecurityPresenter.firstContactBanner().labelKey
+                    } else {
+                        listRow.banner.labelKey
+                    },
+                    maySendSensitive = if (discoveredNow) true else listRow.banner.maySendSensitive,
                     canReceive = listRow.standing == DeviceStanding.Active,
                     lifecycleLabel = listRow.lifecycle.name,
                     isVerified = listRow.isVerified,
