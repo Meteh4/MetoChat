@@ -10552,3 +10552,15 @@ Approval must name the version **and** fingerprint that were displayed — appro
 Both boxes stay open for one reason each: nothing renders them yet.
 
 **Prediction: 393 tests, 54 classes** — 378 + 15 (7 + 8), two new classes.
+
+### AUDIT-278: the test was wrong, not the code
+
+`noBannerCarriesAPerAccountJudgement` failed on `393` — and it failed for a reason worth writing down, because it is the kind of mistake that gets "fixed" the wrong way.
+
+The test looked for forbidden words among the assurance names and rejected any containing `contact`. `FirstContact` contains `contact`. The idea under it was right (the
+vocabulary must not smuggle in a judgement about *who* the other person is); the implementation was a word-blacklist, and word-blacklists fail on English.
+
+The replacement asserts the **closed set** of five names instead. That is the stronger claim: adding `TrustedFriend` now fails the test and whoever adds it has to say why,
+whereas a blacklist would have passed on `Buddy`. Same idea, and it cannot be satisfied by unlucky spelling.
+
+Nothing in the production code changed. The count stays **393 / 54**: the same tests, one of them rewritten.

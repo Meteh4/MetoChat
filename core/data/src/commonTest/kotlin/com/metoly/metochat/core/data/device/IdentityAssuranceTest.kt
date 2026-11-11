@@ -76,10 +76,15 @@ class IdentityAssuranceTest {
     }
 
     @Test
-    fun noBannerCarriesAPerAccountJudgement() {
-        // The vocabulary describes key material only; there is no "trusted contact" anywhere in it.
-        val names = IdentityAssurance.values().map { it.name.lowercase() }
+    fun theVocabularyIsClosedAndHoldsNoPerAccountJudgement() {
+        // A closed set beats a word-blacklist: my first version of this test looked for "contact" and failed on "firstcontact", which is the wrong lesson from the right
+        // idea. If somebody adds "trustedFriend" to this enum, this test fails and they have to say why.
+        val names = IdentityAssurance.values().map { it.name.lowercase() }.toSet()
 
-        assertFalse(names.any { it.contains("friend") || it.contains("contact") || it.contains("trusted") })
+        assertEquals(
+            setOf("firstcontact", "pinned", "changeunreviewed", "rollbackdetected", "verified"),
+            names,
+            "the assurance vocabulary describes key material, never a relationship between accounts",
+        )
     }
 }
