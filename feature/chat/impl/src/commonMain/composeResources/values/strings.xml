@@ -676,7 +676,7 @@
     <string name="chat_e2ee_scan_unavailable">Camera unavailable. Compare the numbers directly; for a changed or rejected key, enter their full number.</string>
     <string name="chat_e2ee_verify_qr_caption">Show this code to the other person</string>
     <string name="chat_mls_comparison_open">Compare MLS devices</string>
-    <string name="chat_mls_comparison_title">MLS device identity</string>
+    <string name="chat_mls_comparison_dialog_title">MLS device identity</string>
     <string name="chat_mls_comparison_body">These pairwise numbers come from MLS device credentials and are separate from the legacy chat safety number above. Compare the same number on both devices over a trusted channel. First contact is not independent authentication; marking a number compared records only your local attestation, and a match does not prove real-world identity.</string>
     <string name="chat_mls_comparison_device">This device …%1$s (key %2$d) ↔ peer device …%3$s (key %4$d)</string>
     <string name="chat_mls_comparison_number">Pairwise MLS safety number</string>

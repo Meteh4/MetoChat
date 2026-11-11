@@ -58,7 +58,7 @@ internal fun MlsDeviceComparisonDialog(
     }
     MetoAlertDialog(
         onDismissRequest = onDismiss,
-        title = stringResource(Res.string.chat_mls_comparison_title),
+        title = stringResource(Res.string.chat_mls_comparison_dialog_title),
         body = stringResource(Res.string.chat_mls_comparison_body),
         tint = MetoSettingColors.Privacy,
         confirm = when {
