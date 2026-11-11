@@ -9289,3 +9289,26 @@ Escaping is proved for the case that makes it necessary: `("a", "b/c")` and `("a
 **Prediction:** `OwnerBoundVaultTest` **7/7**; `e2ee` package **86** (79 + 7).
 
 **Census:** P01 **60 / 6 / 54**, task lines **793 / 152 / 641**, snapshot **804 / 153 / 651**, **639 actionable**. P01-005 stays `- [ ]`.
+
+### AUDIT-200: 86/86, and "locked" stops meaning "empty"
+
+**Run: `e2ee.*` BUILD SUCCESSFUL → 86/86**, `OwnerBoundVaultTest` **7/7**. P01-005 closes.
+
+**P01-008 written** because the next mistake this design could make is a quiet one: treating a vault that cannot be *read* as a vault that is *empty*, and
+generating an identity into it. That is not a bug with a stack trace — it is a device that silently stops being able to decrypt yesterday's messages.
+
+| state | may create an identity |
+|---|---|
+| `NotProvisioned` (owner, usable vault, nothing stored) | **yes — the only one** |
+| `Locked` | no |
+| `Unavailable` | no |
+| `Corrupt` | no |
+| `NoOwner` | no |
+| `Ready` | no, there is one already |
+
+`VaultAvailability` is a token, not copy: the resource files own the words, so this can neither drift from them nor slip a claim into one. The policy only reads —
+it decides, it repairs nothing — which is why it cannot become the plaintext path the acceptance forbids.
+
+**Prediction:** `VaultAccessPolicyTest` **6/6**; `e2ee` package **92** (86 + 6).
+
+**Census:** P01 **60 / 7 / 53**, task lines **793 / 153 / 640**, snapshot **804 / 154 / 650**, **638 actionable**. P01-008 stays `- [ ]`.
