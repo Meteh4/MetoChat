@@ -44,7 +44,7 @@ class StickerLibraryBackupSynchronizerTest {
     private val liveUpdates = FakeLiveUpdates()
 
     @Test
-    fun aRemovedStickerDeletesItsObjectBeforeItsTombstoneIsWritten() = runTest(dispatcher) {
+    fun aRemovedStickerWritesItsTombstoneAndLeavesTheObjectToTheServer() = runTest(dispatcher) {
         dao.upsertPack(pack())
         dao.upsertItem(sticker(isDeleted = true, backupPending = true))
         remote.packs[PACK_ID] = packDto()
@@ -54,16 +54,17 @@ class StickerLibraryBackupSynchronizerTest {
         start()
         runCurrent()
 
-        // The object goes first: a tombstone that arrives with the object still in the bucket would
-        // make every later pull send a request for something already gone (ADR 0041).
-        assertEquals(listOf("delete:$OBJECT_PATH"), remote.calls.filter { it.startsWith("delete:") })
-        assertTrue(remote.deleted.contains(OBJECT_PATH))
+        // P06-062: the tombstone is the deletion. The server drops the item's reference in the same
+        // transaction, so the client must not erase the object: doing that is what left registry rows
+        // claiming `uploaded` for bytes that were already gone.
+        assertEquals(emptyList<String>(), remote.calls.filter { it.startsWith("delete:") })
+        assertEquals(emptySet<String>(), remote.deleted)
         assertTrue(remote.uploaded.isEmpty(), "a deleted sticker uploads nothing")
         assertTrue(remote.items.getValue(STICKER_ID).isDeleted, "the tombstone reached the backup")
         assertEquals(false, dao.item?.backupPending, "nothing waits for the backup any more")
         assertTrue(
-            remote.calls.indexOf("delete:$OBJECT_PATH") < remote.calls.indexOf("upsertItem:$STICKER_ID"),
-            "the object must be deleted before the tombstone is uploaded: ${remote.calls}",
+            remote.calls.contains("upsertItem:$STICKER_ID"),
+            "the tombstone must still be written: ${remote.calls}",
         )
     }
 

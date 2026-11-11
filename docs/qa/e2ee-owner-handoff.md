@@ -8130,3 +8130,36 @@ registry becomes honest), or keep the reference and accept permanent retention.
 it into a client-only box would have decided it silently.
 
 **Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.
+
+## 2026-11-11 — AUDIT-162: the sticker tombstone now ends the reference (decision A, written, not deployed)
+
+**Owner decision:** A — release the reference on tombstone. Reasoning recorded in `p06-062-sticker-tombstone-decision.md`: keeping it
+retains deleted stickers' bytes forever with no erasure path, which is the permanent "claims present" row this remediation exists to remove.
+
+**The code hid the cause.** The deployed trigger fires on `insert or update of storage_path or delete`. A write that only flips
+`is_deleted` never reached the capture function, so the comment inside it — "a soft delete deliberately does NOT drop the reference" —
+described an outcome **no code produced**. The reference was not kept deliberately; it was never re-examined. Any fix that only edited the
+function body would have been dead code, correct-looking in review, and would not have moved a single row. The migration recreates the
+trigger with `is_deleted` in its column list.
+
+**The rehearsal earned its keep before deploy.** It executes the migration's own DDL, so the trigger column list is a tested fact rather
+than a read one. Its first run failed 4 checks on a case I had not thought about: the "path unchanged → return" guard also swallowed a row
+flipping **back** from tombstoned to live, which would leave a live row whose object is unreferenced — a sweep candidate holding live
+bytes. The guard was narrowed; a revival whose bytes are already gone is now **refused** rather than silently re-registered. Final state
+24/24.
+
+**Measured baseline, before deploy:** 20 sticker items, 4 tombstoned, **4 references held by tombstoned items**, 20 references in total,
+20 `sticker-library` registry objects, **0** unreferenced. All four tombstoned objects are `uploaded` with `physical_state=missing` and no
+bytes — the registry asserting presence for bytes the client deleted. That is the defect, in four rows.
+
+**Predictions, written before the deploy:** references on tombstoned items 4 → **0**; sticker references 20 → **16**; unreferenced
+sticker objects 0 → **4**; registry objects stay **20**, no journal row, nothing deleted.
+
+**Client, done:** all four `deleteRemoteObject` call sites removed (tombstone push, pack-gone-elsewhere, and both relocations), so the
+sticker library no longer erases objects at all. The unit test that asserted the old delete-before-tombstone ordering was rewritten to
+assert the new contract — no delete request, tombstone still written — rather than deleted, so the property stays guarded.
+
+**Not done, deliberately:** the `avatars` and `sticker-library` delete policies are still wide. They get narrowed only after a device pass
+shows the client stops deleting, because an RLS-refused delete is silent and would orphan objects invisibly.
+
+**Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.

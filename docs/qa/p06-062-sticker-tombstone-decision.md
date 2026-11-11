@@ -34,7 +34,55 @@ the shape of claim this whole remediation exists to remove. A also makes the fou
 **What A does not do:** it does not restore anything, does not touch live packs (only `is_deleted` items), and does not change the reference
 model for message attachments, group photos or avatars.
 
-## The question
+## The decision — **A**, 2026-11-11
 
-**A or B?** One word is enough. On A, the next work is one migration (additive, with a PGlite test), the client edit, and a marking run
-under a temporary knob — each with its own approval as usual.
+The owner chose A. What that turned into, and the one thing the code had hidden:
+
+| step | state |
+| --- | --- |
+| `20270118123600_sticker_tombstone_release.sql` | **written, not deployed** |
+| PGlite rehearsal `tools/retention-tests/sticker-tombstone-release.test.mjs` | **24/24 pass**, real DDL executed |
+| client delete removed at all four call sites | **written** |
+| deploy | needs the owner's word |
+| marking run under the knob | after deploy, separately approved |
+
+### The trigger never fired for a tombstone
+
+The deployed trigger is `after insert or update of storage_path or delete`. A write that only flips `is_deleted` never reached the
+function at all — so the old comment ("a soft delete deliberately does NOT drop the reference") described an outcome no code produced.
+The reference was not *kept on purpose*; it was never re-examined. The fix had to recreate the trigger with `is_deleted` in its column
+list, and the rehearsal loads the migration's own DDL so the column list is tested rather than assumed. A function-only change would have
+been dead code that looked correct in review.
+
+### The rehearsal caught a second defect before deploy
+
+The first version narrowed the "path unchanged → return" guard incompletely, which silently swallowed a row flipping **back** from
+tombstoned to live: the row would say live while its object stayed unreferenced, i.e. a sweep candidate holding live bytes. The rehearsal
+failed on that case (4 checks), the guard was narrowed, and it now re-registers — or is **refused** if the object is already on a deletion
+path, because you cannot revive a sticker whose bytes the worker erased.
+
+### Measured before deploy (live, 2026-11-11)
+
+| quantity | value |
+| --- | --- |
+| `sticker_pack_items` | 20 |
+| tombstoned items | 4 |
+| references held by tombstoned items | **4** |
+| `sticker_pack_item` references, total | 20 |
+| `sticker-library` registry objects | 20 |
+| unreferenced `sticker-library` objects | **0** |
+| the 4 tombstoned objects | all `lifecycle_state=uploaded`, `physical_state=missing`, **bytes absent** |
+
+Those four rows are the defect in one line: the registry says `uploaded` for bytes the client already deleted. They are the "claims absent
+bytes" population the sweep counts.
+
+### Predictions for the deploy (written before it runs)
+
+- **P1** references held by tombstoned items: 4 → **0**
+- **P2** `sticker_pack_item` references total: 20 → **16**
+- **P3** unreferenced `sticker-library` objects: 0 → **4**, exactly the four paths measured above
+- **P4** `sticker-library` registry objects stay **20**, no journal row is added, nothing is deleted — the migration drops references and
+  nothing else
+
+If P1 moves and P3 does not, the reference drop happened but the candidate predicate does not see it: a different failure, and one worth
+knowing. If P4 moves, something erased bytes and the migration is not the innocent change it claims to be.

@@ -118,3 +118,12 @@ moves with the profile row and the lifecycle owns the bytes. The path parser tha
 **Sticker: blocked on one decision** — the server keeps a tombstoned sticker's reference forever, so removing the client delete without
 deciding would retain those bytes permanently. `docs/qa/p06-062-sticker-tombstone-decision.md` lays out the two coherent states and
 recommends releasing the reference on tombstone. One word decides it.
+
+**Sticker: decided and written** — the owner chose A on 2026-11-11. `20270118123600_sticker_tombstone_release.sql` releases the
+`sticker_pack_item` reference on the tombstone transition and repairs the four rows that outlived their bytes; the client no longer deletes
+at any of its four call sites. The rehearsal (`sticker-tombstone-release.test.mjs`) passes 24/24 and caught a real defect first — the
+"path unchanged" guard was swallowing a row that flipped back to live. Deploy is pending; the predictions are in
+`p06-062-sticker-tombstone-decision.md`.
+
+**Item 4 is therefore complete as code.** What remains for the class is a device pass on the next build, and only then the policy
+narrowing for `avatars` and `sticker-library` — the order that keeps an RLS-refused delete from orphaning objects silently.
