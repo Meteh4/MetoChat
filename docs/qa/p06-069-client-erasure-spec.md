@@ -96,9 +96,11 @@ historical objects can carry a `message_attachments` row without a registry row,
 the hole the first was written for. Local evidence: **16 checks**, including that an abandoned unregistered upload is still
 deletable and a sent attachment is still refused.
 
-**Scope, deliberately narrow:** only `chat-media`. `avatars` and `sticker-library` have the same pattern, but their clients still
-delete replaced objects directly and narrowing them today would break avatar and sticker replacement in a way nobody has tested.
-They are follow-ups on this box, not silent half-changes.
+**Scope, deliberately narrow:** only `chat-media`. `avatars` and `sticker-library` carry delete policies of the same shape, but whether
+their clients delete replaced objects directly is **unverified** — a search of `core/data` found no `media.delete` call for either, which
+is not the same as proving there is none. Narrowing those policies without that check would risk breaking avatar and sticker replacement
+in a way nobody has tested, so they are follow-ups on this box, not silent half-changes. (The first draft of this paragraph asserted that
+their clients do delete; that was pattern-matching from the group-photo case and was corrected here.)
 
 **The one flow this constrains later:** when the client adopts the reservation path (P06-011), an abandoned upload will have a
 `reserved` row and its delete will be refused. The correct exit is `release_upload_reservation`, not a wider policy — the

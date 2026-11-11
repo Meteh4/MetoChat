@@ -7651,3 +7651,34 @@ erased — one has no bytes (the client deleted them at 10:35:04), the other sti
 decision to open the worker stays where it belongs: with the owner.
 
 **Census:** P06 **69 / 35 / 34**, total **803 / 138 / 665** open — 2 owner N/A, **663** actionable.
+
+## 2026-11-11 — AUDIT-144: P06-060 CLOSED by measurement, and one of my own sentences corrected
+
+**The box asks** that sticker-pack backup objects and references be in the registry lifecycle so a backup cannot be treated as orphaned
+while the account still references it. The implementation already existed — **P06-006** (`20270118121000`) registered the remaining media
+classes including stickers — so this box closes on a read-back of the deployed state rather than on new code, which is the same standard
+used for P06-036 and P06-026.
+
+**Measured.** `sticker-library`: **16** catalog objects, **16** registered (`sticker`, all `uploaded`). Registry-wide: **20** `sticker`
+objects, **20** with a `sticker_pack_item` reference, **0** without one. Nothing in that class is a deletion candidate.
+
+**The decisive case is the soft delete.** **4** of the 20 items are tombstoned (`is_deleted = true`) and **all 4 still hold their
+reference**. That is P06-006's rule working: a sync tombstone is permanent, so it keeps the reference, which is precisely what stops a
+removed pack from becoming an orphan while the account still references it.
+
+**Independent confirmation from today's marking run:** `mark_attachment_deletion_candidates` queued **2** rows, both `group_photo`, and
+**0** sticker objects. The candidate view never offered one, which is stronger than "it was skipped".
+
+**Two observations recorded rather than smoothed over.** First, those four tombstoned items' bytes are already gone (`physical_state =
+missing`, not in the catalog) and they carry **no journal row**, so their disappearance predates the audit trigger; the registry says
+`missing`, so it does not claim bytes it lacks, and `rows_claiming_absent_bytes` is **0**. Second, they will never be queued, because a
+permanent tombstone keeps the reference forever. That is the intended design and is written down here so a later reader does not read
+`uploaded` + `missing` as drift.
+
+**My own sentence corrected.** The P06-069 spec said `avatars` and `sticker-library` clients "still delete replaced objects directly". A
+search of `core/data` found **no** `media.delete` call for either — which is not proof there is none, but it is proof I had not checked.
+The paragraph now says *unverified*, names the search, and records that the first version was pattern-matched from the group-photo case.
+This is the third time this session that a sentence written from pattern rather than from a read turned out to be wrong, and the correction
+belongs in the document rather than only in this log.
+
+**Census:** P06 **69 / 36 / 33**, total **803 / 139 / 664** open — 2 owner N/A, **662** actionable.
