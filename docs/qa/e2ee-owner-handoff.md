@@ -7886,3 +7886,35 @@ six tests that prove it fails on a wrong bound, a missing row, and a silent over
 most of the defects in this project happened. The implementation goes where `:core:data:jvmTest` can run.
 
 **Census:** P06 **69 / 39 / 30**, total **803 / 143 / 660** open — 2 owner N/A, **658** actionable. (Two boxes annotated, none closed.)
+
+## 2026-11-11 — AUDIT-152: a sweep instead of a box, and the row that could never move
+
+**The reason to stop looking at boxes for one turn:** eleven functions changed today and every check had been about one acceptance
+criterion. Nothing had asked whether the tables still agree with each other. `tools/registry-invariant-sweep.sql` asks that in eleven
+read-only queries.
+
+**Ten of eleven were clean**, including the checks that matter most: no dangling references, nothing deletable while referenced, no
+confirmed deletion with bytes still present, every storage object registered, no queue backlog.
+
+**`uploaded_but_absent = 5`.** Four are the sticker tombstones already recorded under P06-060 — permanent by design, not a defect. The
+fifth was new.
+
+**The fifth row could never move, and the reason is structural.** A `dsar_export` row claims `uploaded` while the bucket is empty and
+`physical_state` says `missing`; its export job is `expired` since 2026-10-23, and the archive was erased by the old direct-SQL path with
+no journal row. It is not a deletion candidate, because it still holds a `dsar_export_job` reference — and `20270118122200` releases
+references only for jobs it expires **during its own run**, so a job already expired when it was deployed falls outside every path. The row
+was condemned to report `uploaded` forever.
+
+**Why that matters more than one row:** the "rows claiming absent bytes" count is one of the metrics this project uses to decide whether
+erasure is honest. A permanent false positive in it is not cosmetic.
+
+**Fix written, not deployed:** `20270118123400` — an idempotent pass that releases the references of `expired`/`failed` export jobs through
+the same helper the deployed cleanup uses, and nothing else. No eligibility transition, no queue entry, no Storage call, because lifecycle
+state must keep one writer. Configured by 14 checks: two stale jobs released, the live job's reference untouched, a second run a no-op, and
+the released archive becoming an ordinary candidate.
+
+**Deliverables:** `tools/registry-invariant-sweep.sql` (re-runnable, read-only),
+`docs/qa/registry-invariant-sweep-2026-11-11.md` (table, itemisation, and what the sweep does not prove),
+`supabase/migrations/20270118123400_reconcile_stale_export_references.sql`.
+
+**Census:** P06 **69 / 39 / 30**, total **803 / 143 / 660** open — 2 owner N/A, **658** actionable. (038 annotated; none closed.)
