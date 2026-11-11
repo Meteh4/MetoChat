@@ -6176,3 +6176,56 @@ BLOCKED by missing exports — unchanged); `unittest discover` **94 tests OK** (
 
 Evidence: AUDIT-109, AUDIT-111, migration `20270118121900`, `tools/verify-retention-config-privileges.py`,
 `tools/test_verify_retention_config_privileges.py`.
+
+## 2026-11-11 — AUDIT-112: P06-066 CLOSED on a read-back from production — two controls now, and a standing platform hazard recorded
+
+**The owner pushed and the read-back is in.** The migration ledger moved **92 → 93** with head **`20270118121900`**,
+so the file is applied rather than staged. The `do` block's assertion passed **inside the deploy itself** — by
+construction, had any write privilege survived the revoke, the migration would have raised and aborted, so a
+successful push is itself evidence that the intended state was reached at that moment.
+
+The acceptance was then read from **production**, not from the migration text:
+
+| grantee | privileges after the push |
+|---|---|
+| `authenticated` | **`SELECT`** only |
+| `anon` | **no grant row at all** |
+| `postgres` | `DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE` (unchanged) |
+| `service_role` | `DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE` (unchanged) |
+
+`pg_policies` still shows **both** policies — `"Authenticated users can read retention config"` (SELECT,
+`using true`) and **`"No direct writes to retention config"` (ALL, `using false`, `with check false`)**. Keeping the
+deny policy is the whole point of the box: the knobs are now guarded by **two independent controls that must both
+fail**, instead of one, and the grant-level fix is the one that survives even if a future migration touches the
+policy.
+
+**No behaviour changed with the deploy.** Both `retention_attachment_worker_enabled` and
+`retention_attachment_marking_enabled` are **still `false`** after the push, so P06-030's property held again on a
+second real deploy — the first being probe N's.
+
+**Two things prove different halves, and neither substitutes for the other.** The static ratchet
+(`tools/verify-retention-config-privileges.py`, 13 tests, proved non-vacuous by corrupting the history and getting one
+precise finding plus exit 1) guards the **migration history** against regression. The query above proves the
+**database**. The gate says so in its own output, because a green text check cannot see platform default privileges —
+which is exactly how the original gap appeared.
+
+**What closing this does NOT establish.** It is privilege hygiene, not a vulnerability fix: no exploitation path was
+reachable before, because PostgREST issues only SELECT/INSERT/UPDATE/DELETE, the deny policy refused those writes,
+and `TRUNCATE` was never issuable through the API. `service_role` retains write access **by design** — the worker and
+the owner's tooling share it. And the **platform default privilege that created this gap is untouched**: the same
+grants will appear on every future table created in `public`, so this is fixed for one table and recorded as a
+standing hazard rather than solved. Fixing it properly means `alter default privileges`, which reaches every future
+table and therefore needs its own reviewed decision — deliberately not smuggled into a leaf migration.
+
+**A note on the failed attempt, kept because it is instructive.** The verification query was first pasted into `zsh`,
+which answered `parse error near 'grantee,'` — a shell is not a SQL client. It did not matter in the end: the deploy
+had already happened, and the read-back above was taken through the database itself rather than through the owner's
+terminal, so the evidence never depended on that paste succeeding.
+
+**Census recomputed from the task lines, never by arithmetic:** P06 **66 / 20 / 46**, total **800 / 123 / 675**
+(800 − 123 − 2 = 675, the two owner-approved N/A items being P00-055 and P00-107). Closed +1, remaining −1, total
+unchanged — the check that this edit moved a box rather than adding or losing one.
+
+Evidence: AUDIT-109, AUDIT-111, AUDIT-112, live `information_schema.role_table_grants` / `pg_policies` /
+`retention_config` reads, `supabase_migrations.schema_migrations` (head `20270118121900`), migration
+`20270118121900`, `tools/verify-retention-config-privileges.py`.
