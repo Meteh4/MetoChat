@@ -6304,3 +6304,59 @@ migration, which is the same standard applied to P06-066 before its push.
 Evidence: ADR 0070 `:83`, AUDIT-113, migration `20270118122000`,
 `tools/retention-tests/orphan-inventory.test.mjs`, live `storage.objects` / `attachment_objects` /
 `storage_deletion_journal` reads.
+
+## 2026-11-11 — AUDIT-114: P06-035 CLOSED on the deployed payload — and the 19 unknowns turn out to be three different problems
+
+**Deploy confirmed, not assumed.** Ledger **93 → 94**, head **`20270118122000`**, migration recorded as applied, and
+`has_function_privilege` shows the access shape exactly as designed: **false for `anon`, false for `authenticated`,
+true for `service_role`**.
+
+**The live payload matched the pre-registered expectation exactly.** `basis`: catalog **37**, registry **25**,
+**unregistered 19**, `registry_without_catalog_row` **7**. `summary`: **19 objects / 39,367,022 bytes /
+`in_journal` 0**. `items`: **19 rows, every one `quarantined_unknown`**, with **19 distinct, well-formed 64-hex
+fingerprints** and `items_truncated` **false**. All eight `guarantees` came back as designed and all **5** blind
+spots are present.
+
+**The bucket split is the finding, and it changes the shape of the problem.** The 19 are not one class of unknown:
+
+| bucket | objects | bytes | whose problem it actually is |
+|---|---|---|---|
+| `chat-media` | **13** | 38,858,378 | **the genuine unknown this box was written for** |
+| `link-previews` | **4** | 313,850 | P06-061 (link-preview cache/temporary cleanup) |
+| `avatars` | **2** | 194,794 | P06-036 / the profile + account-deletion policy |
+
+Age bands are `15` under 7 days and `4` in the 7–30 day band, none older — so these are recent uploads that were
+never registered, not ancient residue. The audit had been treating "19 unregistered objects" as a single number; it
+is in fact three populations with three different legitimate owners and three different reasons for having no
+registry row. Only the `chat-media` group is the one nobody has a policy for.
+
+**Read-only was proved live rather than asserted.** After the inventory calls, `storage.objects` was still **37**,
+`attachment_objects` **25**, `storage_deletion_journal` **25**, `retention_run_log` **20**, `deletion_eligible` **0**,
+and both attachment knobs still **false**. The inventory changed nothing, and deploying it changed no behaviour —
+which also means probe N's evidence stays valid.
+
+**What closing this does NOT establish, and must not be softened.** The **19 objects still exist**. Nothing has been
+decided about their disposition. The inventory is explicitly **not a deletion plan**: every row is a quarantined
+unknown, an unregistered object is **not proven orphaned**, and the registry may be incomplete. What the box asked
+for was that unknown historical objects are not bulk-deleted **by assumption**, and that now holds structurally —
+retention touches only registry rows in a deletable state and the worker claims only `deletion_eligible` rows, so
+none of the 19 is reachable by either path. The inventory exists so that stays a checked fact, and so a future change
+that starts treating catalog rows as candidates has something to contradict it. It also cannot see object versions,
+or bytes reachable outside `storage.objects`.
+
+**The environment reset, recorded because it nearly cost work.** The sandbox was re-provisioned mid-conversation: the
+local branch pointed at a **stale base** (`d532c8d`, one commit, roadmap 796/77/719, handoff 1657 lines) with all
+current content present only as **uncommitted working-tree changes** (33 modified, 32 untracked). The remote branch
+was intact at `8555f57` with **153 commits**, so nothing was lost. Repair was the documented one — `git fetch`, then
+`git reset --mixed origin/arena/39eca1a8-metochat` — after which **porcelain was 0**: the working tree matched the
+remote tip exactly, proving no content had been silently lost and none silently introduced. A `git diff <tip>` before
+the reset read as "50 files deleted / 18 770 deletions" and was **wrong**, because files untracked relative to the
+stale base are reported as deleted relative to a commit that contains them; the content check (file lengths, AUDIT
+numbers, census row) is what settled it.
+
+**Census recomputed from the task lines, never by arithmetic:** P06 **66 / 21 / 45**, total **800 / 124 / 674**
+(800 − 124 − 2 = 674, the two owner-approved N/A items being P00-055 and P00-107). Closed +1, remaining −1, total
+unchanged.
+
+Evidence: ADR 0070 `:83`, AUDIT-113, AUDIT-114, live payload and post-call counts at head `20270118122000`, migration
+`20270118122000`, `tools/retention-tests/orphan-inventory.test.mjs`.
