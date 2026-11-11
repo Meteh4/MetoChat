@@ -115,3 +115,23 @@ opposite, which makes the run self-checking: if the outcome matches the old shap
 | bytes of the newly freed object | — | **present** (`physical_state` still `unknown` until reconciliation) |
 | journal | 32 rows, max 40 | **unchanged** — nothing is deleted |
 | the app | — | no crash |
+
+#### The device delete — measured 2026-11-11, every row matched
+
+Owner action: "remove from pack" on one sticker. Build taken after the client change.
+
+| quantity | before | predicted | measured | |
+| --- | --- | --- | --- | --- |
+| `sticker_pack_items` | 20 | 20 | **20** | ✔ |
+| tombstoned items | 4 | 5 | **5** | ✔ |
+| `sticker_pack_item` references | 16 | 15 | **15** | ✔ |
+| unreferenced `sticker-library` objects | 4 | 5 | **5** | ✔ |
+| journal | 32 rows, max 40 | unchanged | **32**, max **40** | ✔ |
+| **bytes of the newly freed object** | — | **present** | `physical_state=unknown`, **bytes_present = true** | ✔ |
+
+The new object is the only one of the five with its bytes intact: the four older ones are `missing` because the **previous** client deleted
+them. That contrast is the whole proof — same class, same table, same registry, two client behaviours, and the difference is visible in one
+column.
+
+It also disambiguates the run: had the newly freed object come back `missing`, the build would not have carried the client change. It came
+back present, so the shipped app no longer erases sticker objects.

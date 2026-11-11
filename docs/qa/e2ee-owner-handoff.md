@@ -8190,3 +8190,30 @@ instead, the build did not include the client change, which is a useful failure 
 `avatars` / `sticker-library` policy narrowing become safe.
 
 **Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.
+
+## 2026-11-11 — AUDIT-164: the device delete matches the prediction, bytes included
+
+Owner action: "remove from pack" on one sticker, on the build taken after the client change.
+
+| quantity | before | predicted | measured |
+| --- | --- | --- | --- |
+| sticker items | 20 | 20 | **20** |
+| tombstoned items | 4 | 5 | **5** |
+| sticker references | 16 | 15 | **15** |
+| unreferenced sticker objects | 4 | 5 | **5** |
+| journal | 32 rows, max 40 | unchanged | **32**, max **40** |
+| bytes of the newly freed object | — | **present** | `physical_state=unknown`, **bytes present** |
+
+**The contrast is the proof.** Five unreferenced objects now exist. Four are `missing` — the ones the **old** client deleted, bytes gone,
+registry none the wiser. The fifth is the one deleted just now, and its bytes are **intact**. Same class, same table, same registry; the
+only difference is which client deleted it. One column separates the defect from the fix.
+
+**It also made the run self-checking.** Had the new object come back `missing`, the build would not have carried the client change, and the
+run would say so instead of leaving it ambiguous. It came back present.
+
+**What this closes:** the sticker half of bundle item 4 — client stops erasing, server releases the reference, the object becomes a
+candidate, and the bytes survive until the worker is allowed to collect them. **What it does not close:** the `sticker-library` and
+`avatars` delete policies are still wide, and narrowing them is the next step for this class — after one avatar measurement, so the policy
+does not go first.
+
+**Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.
