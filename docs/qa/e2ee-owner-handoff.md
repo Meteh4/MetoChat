@@ -9683,7 +9683,7 @@ it was migrated out of. The box was held open across the change that fixes it, w
 new one" — a sealed-set entry alone would turn a lock screen into a silent re-key and a forgotten pin. They need a state-aware consumer like the identity got, or the record
 mechanism. That is recorded in `docs/security/identity-migration-note.md` §Which class goes where.
 
-**Census:** P01 **60 / 21 / 39**, task lines **793 / 168 / 625**, snapshot **804 / 168 / 634**, **622 actionable**.
+**Census:** P01 **60 / 22 / 38**, task lines **793 / 169 / 624**, snapshot **804 / 169 / 633**, **621 actionable**.
 
 ### AUDIT-218: drafts sealed under owner and conversation
 
