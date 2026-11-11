@@ -116,6 +116,12 @@ is identical in substance (D4's comment-stripping), and comparing `prosrc` (**7 
 are different renderings of the same function (D4 again, different axis). Always normalise, and always
 compare like for like.
 
+That provenance was then *re-established*, not merely inherited: P06-036 replaced the body on 2026-11-11 and
+the deployed `prosrc` afterwards is **13 012** characters with md5 **`cb5d8ab89416cbad58be0c091fcfa7e2`**,
+identical to the committed file with no normalisation applied. For this function the question is now closed in
+both directions — what ran before the change was the repository's body with its comments stripped, and what runs
+after the change is the repository's body exactly.
+
 So for the three key functions (`publish_device_key`, `get_peer_device_key`, `save_key_backup`), the three
 group functions (`publish_group_key_deliveries`, `get_group_key_deliveries`, `get_group_key_snapshot`) and
 both enforcement functions (`enforce_group_message_encryption`, `enforce_message_security_on_update`),
@@ -153,13 +159,13 @@ deliberately not substituted for the missing server value.
 and the trust-boundary matrix. P00-026c: no custom account-related Edge Function is deployed; Auth is
 Supabase-managed.
 
-### D6 — The erasure defect is still live in three functions (INC-002, uncontained)
+### D6 — The erasure defect is still live in two functions (INC-002, partly contained)
 
 Per the ratchet baseline in `tools/verify-storage-erasure.py`, judging each function's **latest** definition:
 
 | Function | `storage.objects` DELETEs | `allow_delete_query` bypasses | Retiring task |
 | --- | ---: | ---: | --- |
-| `delete_account` | **0** | **0** | **retired in the repository by `20270118122100` (P06-036), NOT deployed** |
+| `delete_account` | **0** | **0** | **retired by `20270118122100` (P06-036), deployed and verified live 2026-11-11** |
 | `reconcile_user_data_export_jobs` | 1 | 1 | **P06-038** |
 | `purge_expired_link_previews` | 1 | 1 | **P06-061** |
 | `retention_run` | 0 | 0 | contained by `20270118120300` |
@@ -173,11 +179,14 @@ enumerate the bytes, with no owner attribution. That index loss is ongoing and e
 Containment state: the ratchet prevents new offenders and growth (`verify-storage-erasure.py` OK — 184
 functions, **2** baselined after P06-036's retirement), and P00-104 closed the non-SQL surface (no
 client/Edge PostgREST access to the catalog). **Neither fixes the remaining two functions.** SR-21
-(account deletion as erasure) now has a reviewed fix in the repository but **stays unmet in production**
-until it is deployed: the deployed function still deletes catalog rows.
+(account deletion as erasure) is no longer *bypassed* in production — the deployed function performs no SQL
+erasure at all — but it is not yet *delivered*, because delivery now depends on the P06-024 worker, which is
+unscheduled, and on both attachment knobs, which remain `false`.
 
-`delete_account` was fixed in the repository on 2026-11-11 by
-`20270118122100_account_deletion_registry_queue.sql`, which removes both DELETEs and the bypass and marks
+`delete_account` was fixed and **deployed** on 2026-11-11 by
+`20270118122100_account_deletion_registry_queue.sql` (ledger 95; live `prosrc` 13 012 chars, md5
+`cb5d8ab89416cbad58be0c091fcfa7e2`, byte-identical to the committed body), which removes both DELETEs and the
+bypass and marks
 the account's unreferenced registry rows `deletion_eligible` as the last step of the transaction — after
 every relational holder is gone, so the reference check sees the account's real departure. Registry rows
 are never deleted (`attachment_object_references.object_id` is ON DELETE RESTRICT and ADR 0070 requires

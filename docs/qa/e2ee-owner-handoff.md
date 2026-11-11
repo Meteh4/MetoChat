@@ -6483,3 +6483,58 @@ Evidence: drift note §D3 and §D6, ADR 0070 `:83`, live `pg_get_functiondef` / 
 `20270118122000` (ledger 94), `20270118122100_account_deletion_registry_queue.sql`,
 `tools/retention-tests/account-deletion-queue.test.mjs`, `tools/verify-storage-erasure.py`,
 `tools/test_verify_storage_erasure.py`.
+
+## 2026-11-11 — AUDIT-116: P06-036 CLOSED on a read-back — account deletion no longer erases, and the deployed body is the committed body
+
+**Deploy confirmed, not assumed.** `supabase db push` recorded migration **95**, head **`20270118122100`**, with
+`20270118122100` as the latest recorded version. This is the first deployment in this audit where the provenance
+comparison needed **no normalisation at all**: the live `prosrc` is **13 012** characters with md5
+**`cb5d8ab89416cbad58be0c091fcfa7e2`**, and the committed body inside
+`20270118122100_account_deletion_registry_queue.sql` hashes to exactly that. The deployed function is the file's
+body, byte for byte — not a normalised equivalent, an equal.
+
+**The read-back was made against comment-stripped code, because this function's own comments name what it
+removed.** With comments stripped: **0** `delete from storage.objects`, **0** `storage.allow_delete_query`, **0**
+`delete from public.attachment_objects`, the `not exists (… attachment_object_references …)` guard present, and the
+transition sitting after `delete from public.messages` and before `delete from auth.users`. `prosecdef` is still
+true, `search_path` is still pinned to empty, and the ACL is unchanged — `anon` false, `authenticated` true,
+`service_role` true. A rewrite of a `security definer` account-deletion function that quietly dropped `security
+definer` or opened execution to `anon` would have been the worst outcome of this whole audit; both are now checked
+against the deployed catalogue rather than against the diff.
+
+**Nothing else moved, which is itself part of the evidence.** Catalog **37**, registry **25**,
+`deletion_eligible` **0**, journal **25**, run log **20**, both attachment knobs still `false`. Deploying this
+migration changed no behaviour and erased nothing, exactly as designed: an account deletion now queues and returns.
+
+**The read-back corrected an assumption in my own reasoning, and this is the part worth keeping.** I had described
+the transition as queueing "the account's unreferenced objects" while picturing chat attachments. Production holds
+**no `message`-class references at all**: the 23 references are **20 `sticker_pack_item`**, **2 `profile_avatar`**
+and **1 `dsar_export_job`**. That matches the earlier finding that `message_attachments` has no live writer, but it
+moves where the proof has to sit — the queueing now depends on those three classes dropping their references as the
+account's own rows are deleted. All three do, through **enabled** (`O`) `AFTER … DELETE` capture triggers calling
+`drop_object_references`. And `drop_object_references` only deletes reference rows — it deliberately marks nothing
+— so the new transition is the **only** thing that queues an object on account deletion. The migration's placement
+is what makes the avatar case work: it runs after `delete from public.profiles`, so those references are already
+gone when the guard is evaluated.
+
+**What the closure does and does not claim.** The box's acceptance — *account data deletion does not bypass
+physical-object lifecycle* — is met on the deployed definition: account deletion performs no SQL erasure, no catalog
+write, and lifts no protection; every deletion candidate now leaves through the registry queue that P06-024 owns.
+That is what the box forbade and it is now absent from the running system, verified by reading the running system.
+What is **not** established, and must not be folded into the closure: no real account deletion has been executed,
+so **no queued row has been observed**; the queueing is proven by structure and by the wiring above, not by a run.
+The worker remains unscheduled, both knobs remain `false`, and erasure itself — the step P06-024 owns — is
+therefore **pending, not proven**. SR-21 is no longer bypassed; it is not yet delivered. And the 19 unregistered
+objects still exist, untouched by this change and still awaiting per-bucket disposition.
+
+**Owner decisions this leaves open:** when to open the marking/worker path (which is what turns queued rows into
+erased bytes); whether to redeploy `delete-queued-attachments` for P06-059's text alone; and the per-bucket
+disposition of the 19 unregistered objects.
+
+**Census recomputed from the task lines, not by arithmetic:** P06 **66 / 22 / 44** (total / closed / open), total
+**800 / 125 / 674** open questions including the two owner-approved N/A items. Closed +1.
+
+Evidence: live read-back at head `20270118122100` (ledger 95), migration
+`20270118122100_account_deletion_registry_queue.sql`, drift note §D6, `docs/retention` triggers
+`profiles_avatar_reference_capture` / `sticker_pack_items_reference_capture` / `dsar_export_jobs_reference_capture`,
+`public.drop_object_references`, `tools/retention-tests/account-deletion-queue.test.mjs`.
