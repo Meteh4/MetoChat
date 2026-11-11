@@ -1,7 +1,8 @@
 # P06-024 worker go-live — pre-registered probe plan
 
-**Status:** plan only. Nothing here has been executed. The worker knob is `false`, no cron job calls it, and no
-object has ever been erased through it.
+**Status:** the schedule is staged, everything else is still plan. `20270118122400` adds the cron job, gated on the
+knob; it is **not deployed**, the knob is `false`, the Vault secret is absent, and no object has ever been erased
+through this worker.
 
 **Why this document exists.** Three migrations on 2026-11-11 (95, 96, 97) removed every SQL erasure path from this
 project and replaced each with a `deletion_eligible` transition. The ratchet in `tools/verify-storage-erasure.py` is
@@ -27,6 +28,7 @@ is interpreted after the fact is not evidence.
 | 6b | Worker secret present in **Vault** | **No** — `vault.secrets` holds `notification_push_secret` and `notification_push_url` only. This is the one missing piece (§2). |
 | 7 | Claim RPC works and is closed | `claim_queued_attachment_deletions(5)` → `worker_enabled: false`, `claimed: 0`, `reason: knob_closed`, `storage_api_called: false` |
 | 8 | Queue state | `deletion_eligible` **0**; `deletion_queued` **1** (stuck since the 2026-11-11 probe); registry **25**, catalog **37**; knobs `worker`, `marking`, `orphan_cleanup` all `false` |
+| 9 | Schedule staged | `20270118122400_attachment_deletion_worker_schedule.sql` — one job, `attachment-deletion-worker`, every 15 minutes, **gated on the knob** so a closed knob costs no invocation; not deployed |
 
 ## 2. The dispatch path already exists — one Vault secret is what is missing
 

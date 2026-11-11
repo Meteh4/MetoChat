@@ -6677,3 +6677,67 @@ open — of which **2** are the owner's N/A items, so **672** actionable.
 
 Evidence: live read at head `20270118122300` (ledger 97), `20270118122300_link_preview_cleanup_registry_queue.sql`,
 `tools/retention-tests/link-preview-cleanup.test.mjs`, `tools/verify-storage-erasure.py`, drift note §D6.
+
+## 2026-11-11 — AUDIT-120: P06-024 go-live, all three steps — and a blocker of my own that was not there
+
+**What the owner asked for, in order:** redeploy the worker for P06-059, solve how the worker is called, and prove the
+call path. Two of the three turned out to need the owner's hands at the very end (an Edge deploy, a Vault secret);
+the third needed a correction of my own reasoning first.
+
+**A blocker I invented, and the source that refuted it.** The first version of the go-live plan argued that nothing
+could call the worker with credentials: it authorises on a secret header, `pg_cron` reaches HTTP only through
+`pg_net`, and the secret could not live in a migration. I laid out three options to solve a problem that was already
+solved. Reading the deployed source — which is what `get_edge_function` returns, eszip and all — showed the comment
+`dispatch_attachment_deletion_worker()` cites: the function is **already deployed**, reads
+`attachment_deletion_worker_secret` from Vault, derives the endpoint from `notification_push_url` when the URL secret
+is absent, and posts one `net.http_post` with the header `x-metochat-attachment-deletion-secret`. It deliberately adds
+no cron schedule, saying in its own words that production enablement is an open owner decision.
+
+Measured rather than assumed, and side-effect-free precisely because the secret is absent:
+
+```
+select public.dispatch_attachment_deletion_worker();
+→ {"dispatched": false, "reason": "vault_secrets_missing",
+   "endpoint_configured": true, "secret_configured": false}
+```
+
+Vault holds `notification_push_secret` and `notification_push_url` only. So the endpoint already resolves through the
+fallback and **exactly one thing is missing: the Vault secret**, whose value must match the Edge secret
+`ATTACHMENT_DELETION_WORKER_SECRET` (digest `ee5437d2…`; the value is never read by this audit). Building a second
+dispatch path next to a working one would have been the expensive version of that mistake, which is why the plan was
+corrected in its own commit rather than quietly overwritten.
+
+**The schedule is now staged, and it is gated twice over.** `20270118122400` adds one pg_cron job,
+`attachment-deletion-worker`, every 15 minutes, whose command is:
+
+```
+select case
+  when (select value from public.retention_config
+         where key = 'retention_attachment_worker_enabled') = 'true'
+  then public.dispatch_attachment_deletion_worker()
+end;
+```
+
+A closed knob therefore costs **no invocation at all** — not a no-op call, and none of the missing-secret warnings that
+would otherwise fire 96 times a day. Opening the knob starts the path within one interval with no further deployment.
+The guard sits in the command rather than in the migration so it stays visible in `cron.job`, and so closing the knob
+takes effect without touching cron. It carries no secret, no URL, no endpoint, and mutates no config row.
+
+**Evidence, 27 checks, and the second half is the point.** The static assertions are ordinary. The behavioural ones
+extract the command from the migration and execute it: closed knob returns null and the stub worker is **never
+invoked**; `'true'` invokes it exactly once; and `'TRUE'`, `' true'`, `'1'`, `'yes'` and `''` all stay closed — the
+same fail-closed rule `claim_queued_attachment_deletions` applies, so a typo in a config value cannot open an erasure
+path.
+
+**What is still not done, and who can do it.** The worker is **version 2**, which predates P06-059 and still tells
+callers the live Storage API statuses are unobserved; the `index.ts` fix is committed but undeployed. The Vault secret
+does not exist. The schedule is not pushed. Until all three happen, the erasure path is complete in the repository and
+dormant in production — which is exactly the state the plan's Stage A0 expects to find.
+
+**Census unchanged:** P06 **66 / 23 / 43**, total **800 / 126 / 674** open (2 owner N/A, 672 actionable). P06-024
+stays open until Stage D records an erasure.
+
+Evidence: `get_edge_function` source for `delete-queued-attachments` (v2, `ezbr_sha256 1a01a838…`),
+`20270118121800_attachment_deletion_worker.sql:491-570` (`dispatch_attachment_deletion_worker`),
+`20270118122400_attachment_deletion_worker_schedule.sql`, `tools/retention-tests/worker-schedule.test.mjs`,
+`select * from vault.secrets` (names only), `docs/qa/p06-worker-golive-probe-plan.md`.
