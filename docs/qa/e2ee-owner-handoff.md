@@ -5898,3 +5898,67 @@ Edge Function logs — and is labelled that way wherever it appears.
 unchanged because closing a box and adding one cancel out, net of the two owner-approved N/A items P00-055 and
 P00-107). Evidence: ADR 0070 `:100-114`, AUDIT-105, AUDIT-106, AUDIT-107, runbook §2h/§6j/§7j/§8/§9, migration
 `20270118121800`, `supabase/functions/delete-queued-attachments/`.
+
+## 2026-11-11 — AUDIT-108: P06-025 and P06-029 closed on evidence — the work had already landed, and one naive check would have reported a violation that does not exist
+
+**No new code.** Both boxes had been left `[ ]` after the changes that satisfy them had already been written,
+merged and deployed. Closing them is not bookkeeping: leaving a satisfied box open makes the audit understate
+what has been verified, which is the same error as overstating it. Each closure names the evidence and, in the
+same breath, what the evidence does **not** buy.
+
+**P06-025 — "one successful deletion does not mark the entire batch complete."** Satisfied **by construction**,
+not by a guard that could be forgotten. `index.ts` iterates the claims and awaits one deletion per claim
+(`for (const claim of claims) results.push(await deleteOneObject(config, claim))`), and `deleteOneObject` issues a
+`DELETE` to a **single-object** URL, `/storage/v1/object/{bucket}/{encodedPath}`. **The worker never makes a bulk
+call**, so the entire failure class this box was written against is absent rather than handled: there is no bulk
+response whose per-object results could be misread, because there is no bulk response. The summary is computed
+**from the results array** — `confirmed`, `missing` and `failed` are `filter` counts, `processed` is
+`claims.length`, `outcomes_not_recorded` counts `!r.recorded` — so one object's success cannot advance its
+siblings' counters. **Probe N demonstrated it live** (AUDIT-107): one invocation, one batch of two, returning
+`confirmed` 1 and `missing` 1, with N3.8 reading back two rows carrying two different outcomes. A batch-complete
+flag would have had to collapse those into one.
+
+**P06-029 — "source inspection shows retention uses queue + Storage API only."** The acceptance's own verb is
+*source inspection*, so the authoritative source is the **deployed** `pg_proc.prosrc`, not a file on disk. Read at
+head `20270118121800` (ledger 92): `retention_run()` contains **no DML on `storage.objects`** (the regex
+`(from|join|into|update)\s+storage\.objects` returns false) and **calls `mark_attachment_deletion_candidates`**,
+so deletion candidates are queued **inside the retention transaction** and nothing is erased from SQL. Its helpers
+are clean too — `mark_attachment_deletion_candidates` and `claim_queued_attachment_deletions` both return false for
+`touches_storage_objects` — and the repo definition matches the deployed one in substance (4731 vs 4729
+characters, differing only in whitespace the server normalises), so the source a reviewer reads is the source that
+runs.
+
+**The trap worth recording: `prosrc` preserves comments and literals.** The single `storage.objects` string in
+`retention_run()` is a **comment** — *"Storage orphan sweep is intentionally absent. No storage.objects DELETE is
+executed here. The closed `retention_storage_reference_model_verified` flag is not a permission to use the old
+direct-SQL path"* — so `prosrc ~* 'storage\.objects'` returns **true** and would have read as a violation. Only the
+DML-context regex makes the inspection mean anything. This is the same false positive the audit hit once before
+(noted in the retention error log), which is why the closure cites the regex and the comment verbatim rather than a
+boolean.
+
+**A useful cross-check fell out of it.** A live scan for every function whose `prosrc` matches a DML form on
+`storage.objects` returns **exactly three**: `delete_account`, `reconcile_user_data_export_jobs` and
+`purge_expired_link_previews`. Those are **precisely** the three functions `verify-storage-erasure.py` baselines as
+known-unsafe — the ratchet's baseline is therefore verified complete against production rather than accepted as a
+list someone once wrote. They are **not** this box and remain open as P06-036 (account deletion), P06-038 (DSAR
+export cleanup) and P06-061 (link-preview cache), so the audit's remaining direct-SQL erasure is now enumerated
+with names instead of a count.
+
+**What neither closure buys, stated inside each box.**
+* **P06-025: the `failed` outcome has no live evidence.** No 5xx, no network error and no timeout has been produced
+  against the real API; only **200** and **400** were ever observed. The branch that records a failure is covered by
+  unit tests alone.
+* **P06-025: per-object accounting is not durability.** A recording failure is surfaced as `outcomes_not_recorded`,
+  not retried; there is still no audit row, no retry, no backoff and no dead-letter — that is P06-027, which also
+  needs a **new column**, because `attachment_objects` has no queue timestamp.
+* **P06-029: retention queues but does not drain.** Nothing calls `dispatch_attachment_deletion_worker` and no
+  `pg_cron` job is scheduled for it (proved inert in §6j.3.5), so in production a queued candidate waits for a
+  manual invocation. The mechanism is complete; **its driver is absent**, and that is the owner's enablement
+  decision, not an implementation gap.
+* **P06-029: marking stays DISABLED**, so today retention queues nothing at all.
+
+**Census recomputed from the task lines, never by arithmetic:** P06 **65 / 16 / 49**, total **799 / 119 / 678**
+(799 − 119 − 2 = 678, the two owner-approved N/A items being P00-055 and P00-107). The total is unchanged while
+closed rises by two and remaining falls by two — the check that the edit moved boxes rather than inventing them.
+Evidence: AUDIT-107, AUDIT-108, live `pg_proc` reads (three queries, all read-only), migration `20270118121600`,
+`supabase/functions/delete-queued-attachments/index.ts`, `tools/verify-storage-erasure.py`.
