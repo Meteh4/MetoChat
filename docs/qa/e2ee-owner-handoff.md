@@ -10040,3 +10040,14 @@ case needs no gate: an eager scope means the corruption must already be there wh
 
 **Dead end to remember:** do not build tests whose evidence is "the effect showed up after `advanceUntilIdle()`" for work launched from a constructor in this repo — it has
 now silently failed twice in two different modules. Use an eager dispatcher plus a gate when the *not-yet* state matters.
+
+### AUDIT-248: 292/292, and the decision P01-030 needed is now written
+
+The database state machine is green: `LocalDatabaseStateTest` 6/6 and the migration class 7/7, 40 classes in total. P01-037 still stays open — no DI wiring, no screen.
+
+**ADR 0082** answers the question P01-030 could not be coded without: what "erase the vault" removes. The boundary is a **name list per account**, not a prefix rule,
+because a prefix rule silently misses the next fixed name a class adds; it is made exhaustive by a **manifest** written before each secret is created and removed after its
+deletion is verified, because a platform keyring cannot be listed. Device-level trust stays, a name that still reads back is a failed erase folded into P01-029's blocked
+state (no second mechanism), and the server-side backup is explicitly not part of a sign-out.
+
+**No run is needed for this change** — it is a document plus roadmap notes, so the owner's loop is unchanged at 292.
