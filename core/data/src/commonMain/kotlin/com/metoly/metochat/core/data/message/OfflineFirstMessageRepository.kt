@@ -1451,6 +1451,9 @@ internal class OfflineFirstMessageRepository(
                         objectPath = file.remotePath,
                         plainSizeBytes = file.sizeBytes,
                         cipherSha256 = sealedFile.cipherSha256,
+                        // P06-014: the object is authenticated against the conversation it was sealed for, so the same bytes offered
+                        // to another conversation are refused on the manifest's own word rather than on a coincidence of keys.
+                        context = store.conversationId.value,
                     )
                 }
                 store.updateDelivery(clientId) { delivery ->

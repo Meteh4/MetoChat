@@ -625,10 +625,13 @@ public class CryptoPlatform(
         objectPath: String,
         plainSizeBytes: Long,
         cipherSha256: String,
+        context: String? = null,
     ): AttachmentManifest {
         val chunkSize = fileKey.chunkSizeBytes
         val draft = AttachmentManifest(
-            version = AttachmentManifestLimits.VERSION,
+            // The version follows from what is being authenticated: a manifest that names its conversation is v2, and one that does not
+            // is the v1 shape this app still reads. Asking the caller to pick a version would let the two disagree.
+            version = if (context == null) AttachmentManifestLimits.MIN_VERSION else AttachmentManifestLimits.VERSION,
             objectPath = objectPath,
             plainSizeBytes = plainSizeBytes,
             chunkSizeBytes = chunkSize,
@@ -636,6 +639,7 @@ public class CryptoPlatform(
             cipherSizeBytes = AttachmentManifestLimits.cipherSizeFor(plainSizeBytes, chunkSize),
             cipherSha256 = cipherSha256,
             finalTag = "",
+            context = context,
         )
         // The draft has no tag yet; that field is the only thing this shape check may not judge.
         AttachmentManifestLimits.problem(draft.copy(finalTag = ZERO_TAG))?.let { throw AttachmentManifestException(it) }
@@ -654,10 +658,16 @@ public class CryptoPlatform(
         fileKey: FileKey,
         manifest: AttachmentManifest,
         expectedObjectPath: String? = null,
+        expectedContext: String? = null,
     ): AttachmentManifest {
         AttachmentManifestLimits.problem(manifest)?.let { throw AttachmentManifestException(it) }
         if (expectedObjectPath != null && manifest.objectPath != expectedObjectPath) {
             throw AttachmentManifestException(AttachmentManifestProblem.ObjectMismatch)
+        }
+        // P06-014, before the tag: the same object offered to a different conversation is refused on the manifest's own word. A caller
+        // that does not know its conversation passes `null` and keeps the pre-v2 behaviour, which the spec states rather than hides.
+        if (expectedContext != null && manifest.context != null && manifest.context != expectedContext) {
+            throw AttachmentManifestException(AttachmentManifestProblem.ContextMismatch)
         }
         val key = Bytes.decodeOrNull(fileKey.key)
             ?: throw AttachmentManifestException(AttachmentManifestProblem.BadFinalTag, "file key is not decodable")
@@ -706,6 +716,9 @@ public class CryptoPlatform(
         Bytes.lengthPrefixed(manifest.chunkCount.toString().encodeToByteArray()),
         Bytes.lengthPrefixed(manifest.cipherSizeBytes.toString().encodeToByteArray()),
         Bytes.lengthPrefixed(manifest.cipherSha256.encodeToByteArray()),
+        // v2 only, and appended rather than inserted: a v1 manifest's tag must keep verifying byte for byte, because those manifests were
+        // sealed before this change and are in flight and in archives (P06-014).
+        manifest.context?.let { Bytes.lengthPrefixed(it.encodeToByteArray()) } ?: ByteArray(0),
     )
 
     /** The 12-byte nonce of chunk [index]: an 8-byte random prefix and a 4-byte counter. */

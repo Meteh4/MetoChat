@@ -4,7 +4,11 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
- * The encrypted attachment manifest, v1 (`docs/security/attachment-manifest-v1.md`).
+ * The encrypted attachment manifest (`docs/security/attachment-manifest-v1.md`).
+ *
+ * **Two versions are read and one is written.** v1 is the shape described below; v2 adds [context], the conversation the object was
+ * sealed for, so that the same ciphertext offered to another conversation is refused (P06-014). A v1 manifest carries no context and
+ * therefore cannot make that promise — which is why it is still accepted, and why the spec says so in as many words.
  *
  * It travels **inside** the sealed message payload, beside the [FileKey]: the server never sees it, so it cannot be used to learn
  * a file's size or shape, and a server that edits it cannot produce a valid [finalTag].
@@ -34,11 +38,23 @@ public data class AttachmentManifest(
     @SerialName("cipher_sha256") public val cipherSha256: String,
     /** HMAC-SHA256 under the file key over the canonical encoding of every field above, 64 lower-case hex characters. */
     @SerialName("final_tag") public val finalTag: String,
+    /**
+     * The conversation this object was uploaded for (**v2**), or `null` for a v1 manifest.
+     *
+     * This is the field that makes "the same ciphertext in another message context" fail: the object path binds a manifest to one
+     * object, but a path says nothing about *which conversation the object belongs to*. Copied bytes and a copied manifest therefore
+     * used to verify wherever they were put; with [context] in the authenticated bytes, a manifest is only valid in the conversation it
+     * was built for, as long as the reader compares it against the conversation the message actually arrived in.
+     *
+     * `null` is not "unbound by accident": [AttachmentManifestLimits.problem] requires it to be present for v2 and absent for v1, so the
+     * version and the field can never disagree.
+     */
+    @SerialName("ctx") public val context: String? = null,
 )
 
 /** Why a manifest was refused. Each value is a distinct thing a caller may need to log or show differently. */
 public enum class AttachmentManifestProblem {
-    /** `v` is not [AttachmentManifestLimits.VERSION]: refuse, never guess. */
+    /** `v` is outside `MIN_VERSION..VERSION` ([AttachmentManifestLimits]): refuse, never guess. */
     UnsupportedVersion,
 
     /** A field is not the shape it must be — a non-hex digest, an empty object path, a negative size. */
@@ -64,6 +80,14 @@ public enum class AttachmentManifestProblem {
 
     /** The bytes on hand are not the size or the digest the manifest states: truncation or substitution in transport. */
     ContentMismatch,
+
+    /**
+     * The manifest names a different conversation than the message it arrived in (P06-014).
+     *
+     * Distinct from [ObjectMismatch] because the cause is different: the object was sealed for somewhere else, so the bytes are
+     * authentic and still not this message's — and the answer is to refuse rather than to retry.
+     */
+    ContextMismatch,
 }
 
 /** A manifest that must not be used. [problem] is the reason, and it is the only thing a caller should branch on. */
@@ -84,8 +108,16 @@ public class AttachmentManifestException(
  */
 public object AttachmentManifestLimits {
 
-    /** The only version this implementation understands. */
-    public const val VERSION: Int = 1
+    /**
+     * The version this implementation writes: **2**, which authenticates the conversation ([AttachmentManifest.context]).
+     *
+     * v1 is still *read*, because messages sealed before this change are in flight and in archives; [MIN_VERSION] is where the
+     * compatibility line sits, and [problem] enforces that a v1 manifest carries no context and a v2 manifest must.
+     */
+    public const val VERSION: Int = 2
+
+    /** The oldest version still accepted. v1 is unbound to a conversation — see the spec, §7. */
+    public const val MIN_VERSION: Int = 1
 
     /** Smallest legal chunk size: `CryptoPlatform.MIN_FILE_CHUNK`. */
     public const val CHUNK_SIZE_MIN: Int = 65_536
@@ -122,7 +154,19 @@ public object AttachmentManifestLimits {
      * so a manifest claiming an absurd count is refused without any work proportional to that count.
      */
     public fun problem(manifest: AttachmentManifest): AttachmentManifestProblem? {
-        if (manifest.version != VERSION) return AttachmentManifestProblem.UnsupportedVersion
+        if (manifest.version < MIN_VERSION || manifest.version > VERSION) {
+            return AttachmentManifestProblem.UnsupportedVersion
+        }
+        // The version and the context travel together: a v2 manifest without one is malformed, and a v1 manifest that carries one is
+        // lying about what it authenticates. Neither is repaired by guessing.
+        when (manifest.version) {
+            MIN_VERSION -> if (manifest.context != null) return AttachmentManifestProblem.MalformedField
+            else -> {
+                val context = manifest.context
+                if (context.isNullOrBlank()) return AttachmentManifestProblem.MalformedField
+                if (context.length > MAX_CONTEXT_LENGTH) return AttachmentManifestProblem.MalformedField
+            }
+        }
         if (manifest.objectPath.isBlank()) return AttachmentManifestProblem.MalformedField
         if (manifest.objectPath.length > MAX_OBJECT_PATH_LENGTH) return AttachmentManifestProblem.MalformedField
         if (manifest.plainSizeBytes < 0L) return AttachmentManifestProblem.MalformedField
@@ -141,6 +185,12 @@ public object AttachmentManifestLimits {
         if (manifest.cipherSizeBytes > MAX_SEALED_BYTES) return AttachmentManifestProblem.CipherTooLarge
         return null
     }
+
+    /**
+     * The longest conversation binding the canonical encoding carries. A conversation id is a uuid (36 characters) or, in the
+     * tests and fixtures, a short slug; 128 leaves room for both and still refuses a string nobody would send on purpose.
+     */
+    public const val MAX_CONTEXT_LENGTH: Int = 128
 
     /**
      * The longest object path the canonical encoding can carry: its length prefix is two bytes, so anything longer would be

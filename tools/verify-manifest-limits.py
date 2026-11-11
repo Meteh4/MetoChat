@@ -152,7 +152,7 @@ def check(text: str, c: dict[str, int], model: dict[str, int] | None = None,
     # where that duplication is held honest: every manifest constant must equal the value derived from the sources it copies.
     model = model_constants() if model is None else model
     derived = {
-        "VERSION": 1,
+        "VERSION": 2,
         "CHUNK_SIZE_MIN": c["min_chunk"],
         "CHUNK_SIZE_MAX": c["max_chunk"],
         "TAG_SIZE": c["tag"],
@@ -166,6 +166,20 @@ def check(text: str, c: dict[str, int], model: dict[str, int] | None = None,
 
     # A limit that is stated but not enforced is a comment. The refusal must be in the same object that declares the bound.
     source = MODEL.read_text(encoding="utf-8") if model_source is None else model_source
+
+    # P06-014: the written version and the oldest readable version. A floor above the version would refuse what the app writes; a floor
+    # below 1 would accept a manifest shape this code has never described.
+    floor = re.search(r"MIN_VERSION\s*:\s*Int\s*=\s*([0-9_]+)", source)
+    if floor is None:
+        findings.append("AttachmentManifestLimits declares no MIN_VERSION, so the readable range is undefined")
+    elif not (1 <= int(floor.group(1).replace("_", "")) <= model["VERSION"]):
+        findings.append(f"MIN_VERSION {floor.group(1)} is outside 1..VERSION ({model['VERSION']})")
+
+    # The context cap must exist and be enforced, for the same reason every other bound is: a stated limit nobody checks is a comment.
+    if not re.search(r"MAX_CONTEXT_LENGTH\s*:\s*Int\s*=\s*([0-9_]+)", source):
+        findings.append("AttachmentManifestLimits declares no MAX_CONTEXT_LENGTH for the v2 context")
+    if "context.length > MAX_CONTEXT_LENGTH" not in source:
+        findings.append("the manifest declares MAX_CONTEXT_LENGTH but does not enforce it")
     for required in ("ChunkCountOutOfRange", "chunkCount > MAX_CHUNK_COUNT", "chunkSizeBytes !in CHUNK_SIZE_MIN..CHUNK_SIZE_MAX"):
         if required not in source:
             findings.append(f"the manifest does not enforce {required!r}")

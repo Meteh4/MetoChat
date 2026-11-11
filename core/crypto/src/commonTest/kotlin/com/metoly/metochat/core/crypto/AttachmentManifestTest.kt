@@ -68,6 +68,74 @@ public class AttachmentManifestTest {
     }
 
     @Test
+    public fun theConversationIsInsideTheAuthenticatedBytes() {
+        // P06-014. Independent vector again, computed in Python over the v2 canonical encoding (the v1 fields followed by the
+        // length-prefixed conversation), so a change to the shape fails here rather than in somebody's message.
+        val fileKey = FileKey(
+            key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+            noncePrefix = "AAECAwQFBgc",
+            chunkSizeBytes = 65_536,
+        )
+        val manifest = crypto.buildAttachmentManifest(
+            fileKey = fileKey,
+            objectPath = "/a/b.png",
+            plainSizeBytes = 70_000,
+            cipherSha256 = "ab".repeat(32),
+            context = "conv-1",
+        )
+
+        assertEquals(2, manifest.version)
+        assertEquals("06b6657b627582b223525776f048a0f8563b5a93fb3828b9f5fa41c31e28fced", manifest.finalTag)
+        assertEquals(manifest, crypto.verifyAttachmentManifest(fileKey, manifest, "/a/b.png", expectedContext = "conv-1"))
+    }
+
+    @Test
+    public fun theSameObjectOfferedToAnotherConversationIsRefused() {
+        // The acceptance of P06-014: authentic bytes, right object path, and still not this conversation's.
+        val key = crypto.newFileKey()
+        val manifest = crypto.buildAttachmentManifest(key, path, plain, "ab".repeat(32), context = "conv-1")
+
+        val failure = assertFailsWith<AttachmentManifestException> {
+            crypto.verifyAttachmentManifest(key, manifest, path, expectedContext = "conv-2")
+        }
+        assertEquals(AttachmentManifestProblem.ContextMismatch, failure.problem)
+    }
+
+    @Test
+    public fun aVersionOneManifestKeepsVerifyingWhereAContextIsKnown() {
+        // v1 manifests were sealed before the binding existed and are in flight and in archives. They are read, and a reader that knows
+        // its conversation does not refuse them — it simply has nothing to compare. Refusing here would have broken old media.
+        val key = crypto.newFileKey()
+        val v1 = crypto.buildAttachmentManifest(key, path, plain, "ab".repeat(32))
+
+        assertEquals(1, v1.version)
+        assertEquals(null, v1.context)
+        assertEquals(v1, crypto.verifyAttachmentManifest(key, v1, path, expectedContext = "conv-anything"))
+    }
+
+    @Test
+    public fun theVersionAndTheContextCannotDisagree() {
+        val key = crypto.newFileKey()
+        val v1 = crypto.buildAttachmentManifest(key, path, plain, "ab".repeat(32))
+        val v2 = crypto.buildAttachmentManifest(key, path, plain, "ab".repeat(32), context = "conv-1")
+
+        // A version 1 manifest carrying a context would claim a binding its tag does not authenticate.
+        assertEquals(
+            AttachmentManifestProblem.MalformedField,
+            AttachmentManifestLimits.problem(v1.copy(context = "conv-1")),
+        )
+        // And a version 2 manifest without one would claim nothing while looking bound.
+        assertEquals(
+            AttachmentManifestProblem.MalformedField,
+            AttachmentManifestLimits.problem(v2.copy(context = null)),
+        )
+        assertEquals(
+            AttachmentManifestProblem.MalformedField,
+            AttachmentManifestLimits.problem(v2.copy(context = "  ")),
+        )
+    }
+
+    @Test
     public fun aTagFromTheWrongAlphabetIsRefusedAsMalformed() {
         // Base64url of the correct 32-byte tag: 43 characters, and the manifest's contract says 64 hex. Refusing it at the shape check
         // keeps a decoding mistake from being reported as a verification failure.

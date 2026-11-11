@@ -8664,3 +8664,32 @@ authoring was never the blocker; the run was.
 conversation or message, so `ciphertext copied to another message context` is caught only because the key and the object path happen to
 travel with it. Binding the context means a manifest version bump, a sender that knows the ids, a receiver that checks them, and the same
 kind of proof: a unit test that copies a sealed media source into a different conversation and is refused.
+
+## 2026-11-12 — AUDIT-182: the conversation is now inside the tag (P06-014, send half)
+
+**What the box asked for:** "ciphertext copied to another message context fails authentication." What was there before: the manifest bound
+the **object** — path, sizes, chunk count, ciphertext digest, all under a tag keyed by the file key — and nothing said *which conversation*
+the object was sealed for. Authentic bytes offered to a different conversation verified, because everything the manifest named travelled
+with them.
+
+**v2 appends the conversation id to the canonical encoding**, so it is inside the HMAC. Appended rather than inserted, deliberately: v1
+tags must keep verifying byte for byte, because those manifests are in flight and in archives. `buildAttachmentManifest` derives the
+version from the presence of a context instead of letting a caller pick one, and `problem()` refuses the two states that would lie —
+a v2 manifest with no context (looks bound, claims nothing) and a v1 manifest carrying one (claims a binding its tag never authenticated).
+
+**An independent vector pins the new encoding**: the canonical bytes are re-implemented in Python including the context field, and the tag
+`06b6657b…` is asserted in Kotlin. The v1 vector from AUDIT-174 (`d1fdabcd…`) still passes unchanged, which is the compatibility proof
+rather than a comment about it.
+
+**The honest half.** The comparison needs two things: the manifest's context and **the conversation the message actually arrived in**. The
+sender now writes the first. The reader does not pass the second yet, so on a real device the v2 field is currently authenticated but not
+compared — a copied manifest would verify. That is exactly the kind of half-guarantee this project keeps finding in its own notes, so it is
+written down rather than rounded up: **P06-014 stays open**, with the remaining work being to thread the conversation id to
+`ensureDownloaded` (five call sites, from the chat feature down through three use cases) and to assert in a test that a manifest built for
+one conversation is refused in another. The unit tests for the refusal exist; the wiring that makes a device use them does not.
+
+**Predictions for the next run:** the build succeeds; `AttachmentManifestTest` reports **18** tests with the v2 vector green; a photo still
+sends and downloads (a v2 manifest verifies under the v1 comparison rules, which the new test
+`aVersionOneManifestKeepsVerifyingWhereAContextIsKnown` covers from the other side).
+
+**Census:** P06 **69 / 45 / 24**, total **792 / 147 / 645** — 2 owner N/A, **643** actionable.

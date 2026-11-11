@@ -68,6 +68,30 @@ A conformance vector now pins the tag (`theFinalTagMatchesAnIndependentlyCompute
 Python and HMAC-SHA256 is taken there, so a field added to or dropped from the encoding, or a change of alphabet, fails a test instead of
 a user's download.
 
+## 2b. v2: the conversation is inside the tag (P06-014)
+
+v1 binds a manifest to **one object**: the path is in the authenticated bytes, so a manifest lifted to another object fails. What it does
+not bind is *where the object belongs*. Authentic bytes could be offered to a different conversation and the manifest would still verify,
+because everything it names travelled with them.
+
+**v2 appends one field to the canonical encoding — the conversation id, length-prefixed — and therefore to the tag.** The order is
+`domain, object, plain_size, chunk_size, chunk_count, cipher_size, cipher_sha256, context`. Appended, never inserted: a v1 tag must keep
+verifying byte for byte, because those manifests are in flight and in archives.
+
+**What each version promises, stated rather than implied:**
+
+| version | binds | refuses |
+| --- | --- | --- |
+| v1 | domain, object path, sizes, chunk count, ciphertext digest | a manifest lifted to another object, a forged or edited manifest, any transport change |
+| v2 | all of v1 **plus** the conversation | the same object offered to another conversation, **when the reader knows its own conversation** |
+
+**The condition in that last cell is the honest part.** The check is a comparison, so it needs both sides: the manifest's context and the
+conversation the message arrived in. The sender writes it; a reader that does not pass `expectedContext` keeps the v1 behaviour. The spec
+states this instead of claiming a guarantee the call graph does not yet carry.
+
+**The version and the field cannot disagree.** `problem()` refuses a v2 manifest without a context and a v1 manifest that carries one —
+the first would look bound while claiming nothing, the second would claim a binding its tag never authenticated.
+
 ## 3. Verification, in this order, because order is the limit enforcement
 
 | step | check | failure means |
