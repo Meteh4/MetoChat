@@ -8767,3 +8767,13 @@ comment. Nothing ran; it was caught by reading the function back.
 `core:data`.
 
 **Census:** P06 **69 / 45 / 24**, total **792 / 147 / 645** — 2 owner N/A, **643** actionable.
+
+### Run 1 of AUDIT-184's commands: it never compiled
+
+`AttachmentManifestTest.kt:322` — `No value passed for parameter 'fileKey'`, and `:323 No parameter with name 'key' found`. The fixture I had
+just rewritten called `buildAttachmentManifest(key = key, …)`; the parameter is `fileKey`. Fixed, but the fact is worth keeping: this is the
+**second** compile error in two runs, both from writing a signature from memory instead of reading it (the first was two stale expectations).
+The static passes I can run in this sandbox — brace balance, the doc/claims lints, the io-import gate — cannot see a parameter name. What can is
+reading the declaration next to the call, which is what should have happened before the file was committed, not after a build.
+
+No prediction was tested by run 1: a failed compile says nothing about any of the four.

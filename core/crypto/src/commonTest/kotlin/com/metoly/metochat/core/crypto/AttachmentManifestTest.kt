@@ -320,7 +320,7 @@ public class AttachmentManifestTest {
         // plaintext.
         val ciphertext = ByteArray(64) { it.toByte() }
         val manifest = crypto.buildAttachmentManifest(
-            key = key,
+            fileKey = key,
             objectPath = path,
             plainSizeBytes = ciphertext.size.toLong() - AttachmentManifestLimits.TAG_SIZE,
             cipherSha256 = crypto.sha256Hex(ciphertext),
