@@ -9397,3 +9397,26 @@ Two rows are marked **unmeasured** rather than filled in: iOS notification snaps
 a decision can be made while a measurement is outstanding; a claim cannot.
 
 **Census:** P01 **60 / 9 / 51**, task lines **793 / 155 / 638**, snapshot **804 / 156 / 648**, **636 actionable**.
+
+### AUDIT-205: three boxes in one batch, and one command for all of them
+
+**Run this once:** the eleven earlier classes plus the new one, in a single filter.
+
+```
+./gradlew :core:data:cleanTestAndroidHostTest :core:data:testAndroidHostTest --tests "com.metoly.metochat.core.data.e2ee.*"
+```
+
+**Prediction: 108/108** — the 99 from `484a069` plus **9** in `SecretClassMigrationTest`. A green run proves the ordering, not the storage: the vault is a fake here.
+
+**P01-011 — resumable migration.** Seal → **read back and compare** → mark `Pending` → delete the legacy row → mark `Complete`. The two instants that matter are the ones a
+host test cannot reach, so they are named checkpoints behind a `MigrationHooks` seam; production passes `None`. Every crash point lands in a state the next run finishes:
+before the delete both copies exist (the old one still the fallback), after it the new one was already proved readable, so the run resumes instead of re-migrating.
+
+**P01-024 — the marker.** Written in exactly one place, after a read-back that matches byte for byte. A mangled write, a refused write, an absent record and a locked vault
+all leave **no** marker. `Pending` exists so "sealed but incomplete" is distinguishable from "never attempted" — a boolean could not carry that.
+
+**P01-023 — backup.** Android is measured **complete**: `database`, `file`, `external` are excluded from cloud backup *and* device transfer, in both rule files. iOS excludes
+nothing — `isExcludedFromBackup` appears nowhere — so the protection there is an accident of which directory each file happened to land in. That half needs a Swift helper
+and cannot be compiled from here; the box stays open and says so.
+
+Also fixed: **P01-009's box was still `- [ ]`** although AUDIT-204 closed it. It is `- [x]` now.
