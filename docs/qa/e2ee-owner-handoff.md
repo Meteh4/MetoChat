@@ -9981,3 +9981,12 @@ that an erase advances the generation at all.
 **P01-028 stays open, and this change does not answer it:** cancelling owner-scoped observers before the erase *begins* is about awaiting work already running, not about
 rejecting work queued. Nothing here stops an in-flight repository collector from reading a row mid-erase; that needs a job registry the repositories register with, and it
 is the last box of P01-C.
+
+**AUDIT-245a (first run): 286/286 count, 1 red — the control case.** `workQueuedUnderTheCurrentGenerationRuns` failed with the row still present, which is
+consistent with two very different worlds: the drain never ran (a scheduling assumption in the test), or the drain ran and the guard rejected work it should have
+accepted (a bug in the change). The stale case passed either way, and a test that passes for the wrong reason is not evidence, so it was not treated as a quarter of a
+result.
+
+Fix is in the test's shape, not the product: the control case now runs the writer on an eager drain (`UnconfinedTestDispatcher(testScheduler)`) so "it ran" stops being a
+question about the scheduler, and the stale case explicitly starts the loop (`runCurrent`) before queueing, so the operation is queued while the loop is *waiting* and
+the generation moves before it is drained. Same prediction: **286**.

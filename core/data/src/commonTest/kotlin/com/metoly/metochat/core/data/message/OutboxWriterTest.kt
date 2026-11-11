@@ -16,10 +16,14 @@ import com.metoly.metochat.core.model.message.ClientMessageId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
 /**
@@ -28,6 +32,7 @@ import kotlinx.coroutines.test.runTest
  * A user-id comparison cannot carry this: A → sign out → A again publishes the same id while the database, the vault and the files are new, so a queued operation
  * captured before the erase would still match. The generation is what changes at that moment.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class OutboxWriterTest {
 
     @Test
@@ -35,7 +40,8 @@ class OutboxWriterTest {
         val outbox = FakeOutboxDao()
         outbox.rows.value = mapOf(CLIENT_ID to row())
         val owner = TestOwner()
-        val writer = OutboxWriter(outbox, owner, protector(), backgroundScope)
+        // An eager drain: the writer's loop is running before the work is queued, so "it ran" is not a question about the scheduler.
+        val writer = OutboxWriter(outbox, owner, protector(), CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
 
         writer.remove(OWNER, ClientMessageId(CLIENT_ID))
         advanceUntilIdle()
@@ -49,6 +55,7 @@ class OutboxWriterTest {
         outbox.rows.value = mapOf(CLIENT_ID to row())
         val owner = TestOwner()
         val writer = OutboxWriter(outbox, owner, protector(), backgroundScope)
+        runCurrent()
 
         // Queued while the store belongs to generation 0, then the store is erased and rebuilt for the same account. Its id is unchanged; its data is not.
         writer.remove(OWNER, ClientMessageId(CLIENT_ID))
