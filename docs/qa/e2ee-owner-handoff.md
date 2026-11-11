@@ -10065,3 +10065,9 @@ creation site (starting with the group key writes in `E2eeKeyManager`), then a t
 
 **Prediction: 297** — 292 + 4 (`VaultEraserTest`: manifest erase verified, a no-op delete reported incomplete, a pre-manifest install still deletes the fixed names, a name
 recorded once) + 1 (`SessionLocalDataOwnerTest` 8 → 9: an incomplete vault erase blocks the handover).
+
+**AUDIT-249a (compile): one construction site missed.** `No value passed for parameter 'vault'` at `SessionLocalDataOwnerTest.kt:296` — the test file's shared
+`localDataOwner()` helper was the one call site whose indentation differed from the pattern the patch matched, so five of six gained the seam and the sixth did not. Same
+class as 243a: an exact-text patch that reported success while matching a subset. The rule that catches it is counting constructions against arguments afterwards — six
+and six now — not reading the diff. The `E2eeKeyManager` "expression is unused" warning the same run printed was also cleared (`map { Unit }` → `map { }`). Same prediction:
+**297**.

@@ -297,6 +297,7 @@ class SessionLocalDataOwnerTest {
             sessionRepository = session,
             metadata = metadata,
             eraser = recorder(erased),
+            vault = VaultEraser { VaultEraseOutcome.Complete },
             files = files,
             applicationScope = scope,
         ).also { runCurrent() }
