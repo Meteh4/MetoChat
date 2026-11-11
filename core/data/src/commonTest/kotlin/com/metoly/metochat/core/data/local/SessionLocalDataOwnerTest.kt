@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.data.local
 
 import com.metoly.metochat.core.data.fake.FakeMetadataDao
+import com.metoly.metochat.core.data.media.LocalFileStore
 import com.metoly.metochat.core.data.message.FakeLocalFileStore
 import com.metoly.metochat.core.data.message.FakeSessionRepository
 import com.metoly.metochat.core.database.LocalDataEraser
@@ -191,6 +192,43 @@ class SessionLocalDataOwnerTest {
             check(owner.userId.value == null) { "a failed sign-out erase kept an owner: ${owner.userId.value}" }
             check(owner.state.value == LocalOwnerState.EraseFailed(null)) {
                 "a failed erase must be distinguishable from an empty device; state=${owner.state.value}"
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun aFileWipeThatFailsBlocksTheHandoverEvenWhenTheDatabaseWasErased() = runTest {
+        // P01-033: the database erase succeeds and the cache deletion throws. Until this change the failure was a log line and the account switch went ahead,
+        // handing the next account a device that still held the previous one's plaintext.
+        val session = FakeSessionRepository(userId = OTHER)
+        val metadata = FakeMetadataDao()
+        metadata.rows.value = mapOf(MetadataEntity.OWNER_USER_ID to STORED_OWNER)
+        val stored = FakeLocalFileStore()
+        stored.write(stored.downloadsDirectory(), SEALED_PHOTO, BYTES)
+        val files = object : LocalFileStore by stored {
+            override suspend fun delete(path: String) {
+                if (path == stored.downloadsDirectory()) throw IllegalStateException("the cache cannot be written to")
+                stored.delete(path)
+            }
+        }
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        try {
+            val owner = SessionLocalDataOwner(
+                sessionRepository = session,
+                metadata = metadata,
+                eraser = object : LocalDataEraser {
+                    override suspend fun eraseAll() = Unit
+                },
+                files = files,
+                applicationScope = scope,
+            )
+
+            check(owner.userId.value == null) { "a failed file wipe handed the device over: ${owner.userId.value}" }
+            check(owner.state.value == LocalOwnerState.EraseFailed(OTHER)) { "the file failure did not reach the erase outcome: ${owner.state.value}" }
+            check(metadata.rows.value[MetadataEntity.OWNER_USER_ID] == STORED_OWNER) {
+                "a half-finished erase recorded the new owner: ${metadata.rows.value}"
             }
         } finally {
             scope.cancel()

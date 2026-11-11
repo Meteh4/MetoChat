@@ -143,12 +143,21 @@ internal class SessionLocalDataOwner(
      */
     private suspend fun erase(newOwner: String?): Boolean {
         ownerState.value = LocalOwnerState.Erasing(to = newOwner)
-        val result = suspendRunCatching {
-            eraser.eraseAll()
+        val databaseGone = suspendRunCatching { eraser.eraseAll() }
+            .onFailure { log.e(it) { "Erasing the local data failed" } }
+            .isSuccess
+        // P01-033: the files are part of the erase, not a best-effort afterwards. Every directory is still attempted, and the answer counts.
+        val filesGone = wipeAccountFiles(files)
+        if (!databaseGone || !filesGone) {
+            ownerState.value = LocalOwnerState.EraseFailed(to = newOwner)
+            return false
+        }
+        // The owner row is written **after** the wipe, so a failed erase leaves the next decision with no recorded owner and it erases again rather than
+        // trusting a handover that did not finish.
+        val recorded = suspendRunCatching {
             if (newOwner != null) metadata.put(MetadataEntity(MetadataEntity.OWNER_USER_ID, newOwner))
-        }.onFailure { log.e(it) { "Erasing the local data failed" } }
-        wipeAccountFiles(files)
-        if (result.isFailure) {
+        }.onFailure { log.e(it) { "Recording the new owner failed" } }.isSuccess
+        if (!recorded) {
             ownerState.value = LocalOwnerState.EraseFailed(to = newOwner)
             return false
         }

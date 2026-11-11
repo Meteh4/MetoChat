@@ -9683,7 +9683,7 @@ it was migrated out of. The box was held open across the change that fixes it, w
 new one" — a sealed-set entry alone would turn a lock screen into a silent re-key and a forgotten pin. They need a state-aware consumer like the identity got, or the record
 mechanism. That is recorded in `docs/security/identity-migration-note.md` §Which class goes where.
 
-**Census:** P01 **60 / 31 / 29**, task lines **793 / 173 / 620**, snapshot **804 / 173 / 629**, **617 actionable**.
+**Census:** P01 **60 / 33 / 27**, task lines **793 / 175 / 618**, snapshot **804 / 177 / 627**, **619 actionable**.
 
 ### AUDIT-218: drafts sealed under owner and conversation
 
@@ -9929,3 +9929,21 @@ that state is for), the vault's own erase failure (P01-030) is not in this path,
 **AUDIT-242a (compile):** the first compile of AUDIT-242 failed with five `'val' cannot be reassigned` — the writes went to `state` (the read-only `StateFlow` the
 interface exposes) instead of the private `ownerState` it comes from. Exactly the shape of failure 44/219: a patch applied to the name that read correctly in prose.
 The public surface did not change; only the five assignments were renamed. Same prediction stands.
+
+### AUDIT-243: 255/255, P01-026 and P01-029 close, and two more things were already true
+
+**Observed:** 255 tests, 34 classes, 0 failed — the `local` package's 8 cases and the migration class's 7, all green.
+
+The second batch of this block:
+
+- **P01-033 (written)** — `wipeAccountFiles` answered nothing before; each of the five deletion failures was a log line. It now returns whether the device really
+  holds nothing, and `erase` folds it into its result: a failed cache wipe blocks the handover like a failed database erase. The owner row moved **after** the wipe,
+  so a half-finished erase records no owner and the next decision erases again rather than trusting a handover that never finished.
+- **P01-032 (already answered)** — `WidgetSnapshotPublisher` has cleared the previous account's snapshot and avatars on owner mismatch all along, and
+  `WidgetSnapshotPublisherTest` (10 cases) proves it including the load-race case. It had never run because the `widget` package was not in the filter. No production
+  change was made for this box; that is worth being explicit about, because "closed by existing evidence" and "closed by new code" are different claims.
+
+**Prediction: 266** — 255 + 10 (`WidgetSnapshotPublisherTest`) + 1 (the new file-wipe-failure case in `SessionLocalDataOwnerTest`, now 7).
+
+**Still open in P01-C:** P01-027 (generation token at the boundary of queued work) and P01-028 (cancel owner-scoped observers before the erase); P01-030's vault erase
+failure is not in this path at all — the vault erase is elsewhere, and the blocked state still has no screen (P01-037).
