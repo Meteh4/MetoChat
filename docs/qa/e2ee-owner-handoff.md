@@ -9683,7 +9683,7 @@ it was migrated out of. The box was held open across the change that fixes it, w
 new one" — a sealed-set entry alone would turn a lock screen into a silent re-key and a forgotten pin. They need a state-aware consumer like the identity got, or the record
 mechanism. That is recorded in `docs/security/identity-migration-note.md` §Which class goes where.
 
-**Census:** P01 **60 / 22 / 38**, task lines **793 / 169 / 624**, snapshot **804 / 169 / 633**, **621 actionable**.
+**Census:** P01 **60 / 23 / 37**, task lines **793 / 170 / 623**, snapshot **804 / 170 / 632**, **620 actionable**.
 
 ### AUDIT-218: drafts sealed under owner and conversation
 
@@ -9831,3 +9831,20 @@ and both fetch paths used `map { sealRow(...) }`, which cannot call a suspend fu
 **AUDIT-233: the nullable was `withVotes`, and only there.** The compile stopped at `:940` — `withVotes` returns `Message?` ("`null` for anything but a poll") and I
 had chained `.toEntity()` onto it. The reaction sibling takes the safe calls out again because `withReaction` is non-null; leaving them would be a warning that says
 the code does not trust its own signature. Two paths that look alike, two different return types — read the signature, not the neighbouring line.
+
+### AUDIT-234: P01-018 parts 2–3, and a boundary the schema will not let this box cross
+
+**Prediction: 240 tests** — 238 from AUDIT-232 plus **2** in `MessageMetadataProtectorTest` (8 there now).
+
+Part 3 needed no new code: `SealedRecordText` already answers open/legacy/refuse, so a legacy column reads as it is, a refusal shows nothing rather than a fragment,
+and a write that cannot seal leaves the row alone. The two new cases pin the legacy half down.
+
+Part 2 as I wrote it in the plan turned out **not to be implementable as written**, and that is this audit's finding: a message row cannot know whether its
+*conversation* is sealed. `messages` has `is_encrypted` per row; the conversation row has only `last_message_is_encrypted`. Detecting "plaintext row in a sealed
+conversation" therefore needs either a schema change (a conversation-level sealed flag) or a guess, and a guess here means sealing rows of plaintext conversations —
+a product decision this box does not own.
+
+So the box closes on what it can prove — sealed metadata stays readable through the local boundary, before and after migration — and names the leftover: a legacy
+plaintext row in a since-sealed conversation stays plaintext until its next write. Both documents say it; neither hides it.
+
+**Still open until the run:** the checkbox stays `- [ ]`, because the two legacy cases have not been observed yet. Anything else would be AUDIT-216 again.

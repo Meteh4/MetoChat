@@ -74,3 +74,18 @@ The middle two are the finding: a sealed message's ciphertext sits next to the s
 `Message.toEntity()` is called from **eight** places in `OfflineFirstMessageRepository` (`:216`, `:844`, `:865`, `:935`, `:1120`, `:1151`, `:1757`, `:1810`), all
 inside suspend functions, so sealing turns the mapper into a suspend call and touches those eight sites plus the mapper's reader. That is why this box is not one
 commit: the write path, the read path and the legacy migration are three changes that each need their own run.
+
+## P01-018 as delivered — and the boundary it cannot cross
+
+**Delivered 2026-11-12.** The two columns beside a sealed row's ciphertext — the quote (`reply_json`) and the resolved link preview (`link_preview_json`) — are sealed
+under the owner and the message id, and opened again where stored rows are decoded. A row written before that change is read as it is and is sealed on its next write,
+so the migration is the next write and not a pass over the table.
+
+**The boundary, measured and stated rather than assumed:** a message row **cannot tell whether its conversation is sealed**. `messages` carries `is_encrypted` per row;
+the conversation row carries only `last_message_is_encrypted`. So "a plaintext `content_json` inside a since-sealed conversation" is not something a read can detect,
+and this box does not guess. Consequences, all of them intended:
+
+- A plaintext conversation is stored as the user typed it — the product choice this policy already names.
+- A **legacy plaintext row in a conversation that later turned sealed stays plaintext until its next write**, at which point it is stored from the sealed content the
+  app now has.
+- Closing that gap needs a conversation-level sealed flag — a schema change, and the most honest next step to write down rather than a detection heuristic.

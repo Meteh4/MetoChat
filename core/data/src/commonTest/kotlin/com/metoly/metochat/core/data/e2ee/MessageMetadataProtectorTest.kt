@@ -83,6 +83,25 @@ class MessageMetadataProtectorTest {
         assertEquals(row, overLocked.sealEntity(OWNER, row), "an unsealable row is stored as it was, not with its quote deleted")
     }
 
+    @Test
+    fun aRowWrittenBeforeThisChangeIsReadAsItIs() = runTest {
+        // Every row written before P01-018 has its quote and preview in these columns as plain JSON.
+        val legacy = sealedRow()
+
+        val opened = protector.openEntity(OWNER, legacy)
+
+        assertEquals(legacy, opened, "a legacy row is readable without a migration step")
+    }
+
+    @Test
+    fun aLegacyRowIsSealedOnItsNextWrite() = runTest {
+        val legacy = sealedRow()
+
+        val sealed = protector.sealEntity(OWNER, protector.openEntity(OWNER, legacy))
+
+        assertTrue(assertNotNull(sealed.replyJson).startsWith("sealed1:"), "the next write moves it, so the migration needs no pass over the table")
+    }
+
     private fun sealedRow() = MessageEntity(
         id = MESSAGE_ID,
         conversationId = "conversation-1",
