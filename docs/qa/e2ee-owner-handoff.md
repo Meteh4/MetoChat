@@ -9012,3 +9012,26 @@ on. The check that would have caught it is one line — does every use of `backg
 `runTest` body? — and it is now part of how this file is read before it is committed.
 
 Also removed: the `AuthState` import, which survived the rewrite only as a comment reference.
+
+### AUDIT-189: the erase is green, and P06-070 gets its decisive test
+
+**Run: BUILD SUCCESSFUL** for `SessionLocalDataOwnerTest` + `AccountFilesTest` → **5/5**, exactly as predicted. The erase now has two kinds of
+proof, and they do not share a mechanism:
+
+- `AccountFilesTest` (2) calls the wipe directly: five directories, and the case where the outbox refuses to be deleted while the cache still
+  goes;
+- `SessionLocalDataOwnerTest` (3) proves each decision from the **first** emission: signed-out start erases database and cache, stored-owner
+  start erases nothing and keeps the cache, account switch erases once before the new owner is published.
+
+That closes the half of P06-017 that this work added. The box stays open on its last half — no time-based or per-conversation eviction — and the
+roadmap says so.
+
+**P06-070, step (a), written:** `aSignOutWhileTheAppIsRunningErasesTheCache` drives the transition with `UnconfinedTestDispatcher` instead of
+`advanceUntilIdle`. That dispatcher runs the collector as soon as the state changes, so the test asks only what the earlier one could not
+separate: **does the code react to a second emission at all?** A pass means the earlier failure was `advanceUntilIdle` not reaching the resumed
+collector under the standard dispatcher, and a real gap in `SessionLocalDataOwner` is ruled out; a failure makes it a defect and the fixes
+follow.
+
+**Prediction:** `SessionLocalDataOwnerTest` **4/4**, `AccountFilesTest` **2/2** — **6/6**, and no other change.
+
+**Census unchanged:** P06 **70 / 46 / 24**, total **793 / 148 / 645**, 643 actionable.

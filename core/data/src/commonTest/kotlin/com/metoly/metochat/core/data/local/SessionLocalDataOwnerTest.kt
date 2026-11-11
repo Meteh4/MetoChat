@@ -7,10 +7,14 @@ import com.metoly.metochat.core.data.message.FakeLocalFileStore
 import com.metoly.metochat.core.data.message.FakeSessionRepository
 import com.metoly.metochat.core.database.LocalDataEraser
 import com.metoly.metochat.core.database.entity.MetadataEntity
+import com.metoly.metochat.core.model.auth.AuthState
 import kotlin.test.Test
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -93,10 +97,40 @@ class SessionLocalDataOwnerTest {
         )
     }
 
+    @Test
+    fun aSignOutWhileTheAppIsRunningErasesTheCache() = runTest {
+        // P06-070: the transition, driven eagerly. `UnconfinedTestDispatcher` runs the collector as soon as the state changes, so this asks
+        // only whether the code reacts to a second emission — not whether `advanceUntilIdle` reached the resumed collector, which is what the
+        // earlier attempt could not separate from a real gap.
+        val session = FakeSessionRepository(userId = OWNER)
+        val files = FakeLocalFileStore()
+        files.write(files.downloadsDirectory(), SEALED_PHOTO, BYTES)
+        val erased = mutableListOf<String>()
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        try {
+            val owner = localDataOwner(session = session, files = files, erased = erased, scope = scope)
+            check(owner.userId.value == OWNER) { "the stored owner was not published: ${owner.userId.value} erased=$erased" }
+
+            session.authState.value = AuthState.SignedOut
+
+            check(owner.userId.value == null) {
+                "a signed-out device published an owner: ${owner.userId.value} erased=$erased"
+            }
+            check(erased.isNotEmpty()) { "the erase did not run for the transition; erased=$erased" }
+            assertTrue(
+                files.files.keys.none { it.startsWith(files.downloadsDirectory()) },
+                "a sign-out left the decrypted copies behind; files=${files.files.keys}",
+            )
+        } finally {
+            scope.cancel()
+        }
+    }
+
     private fun TestScope.localDataOwner(
         session: FakeSessionRepository,
         files: FakeLocalFileStore,
         erased: MutableList<String>,
+        scope: CoroutineScope = backgroundScope,
     ): SessionLocalDataOwner {
         val metadata = FakeMetadataDao()
         metadata.rows.value = mapOf(MetadataEntity.OWNER_USER_ID to STORED_OWNER)
@@ -105,7 +139,7 @@ class SessionLocalDataOwnerTest {
             metadata = metadata,
             eraser = recorder(erased),
             files = files,
-            applicationScope = backgroundScope,
+            applicationScope = scope,
         ).also { runCurrent() }
     }
 
