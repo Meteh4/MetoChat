@@ -68,7 +68,7 @@ BRANCH="arena/39eca1a8-metochat"
 # or columns.
 UNAPPLIED="$JOURNAL $REGISTRY $REFERENCES $CAPTURE $BACKFILL $GROUP_PHOTO $REMAINING $RESERVATION"
 UNAPPLIED_VERSIONS="20270118120400 20270118120500 20270118120600 20270118120700 20270118120800 20270118120900 20270118121000 20270118121100"
-EXPECTED_TOTAL=85      # production's 77 + journal + P06-002/003/009/004/005/006/007
+EXPECTED_TOTAL=112     # every *.sql on disk; the number had drifted (85 vs 111) before P02-009/010 added one
 EXPECTED_PENDING=77    # exactly production's applied set, ending at the guard
 HOLD_DIR=""
 HELD=""                # space-separated temp paths currently held

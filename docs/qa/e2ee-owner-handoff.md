@@ -10382,3 +10382,35 @@ need a new registration; an active row answers "already approved" rather than tr
 how much they may decide.
 
 **Prediction: 353 tests, 49 classes** — 335 + 18, three new classes.
+
+### AUDIT-269: 353/353 — the claim, the proof and the approval are closed
+
+Prediction exact. P02-004, P02-005 and P02-008 are closed on the run: the binding bytes round-trip and refuse truncation, trailing bytes, an unknown format version and a
+ciphersuite outside ADR 0064's selection; a possession proof is refused when absent, when it answers another challenge, when it belongs to another device and when the
+signature does not verify; activation follows the exact device and key it named and cannot touch a revoked row.
+
+What none of them proves yet is that a **real** leaf signature verifies, because the leaf key does not exist until P02-003 (OpenMLS behind the Rust boundary). The boxes say
+so; the rule is what they settle.
+
+### AUDIT-270: the directory table lands, and stays a hypothesis
+
+`supabase/migrations/20270118123800_mls_device_directory.sql` adds `public.mls_devices` beside the legacy `public.device_keys`, which is not altered, renamed, dropped, or
+copied from. That is P02-009's acceptance read literally: a client that predates this file keeps reading exactly what it reads today.
+
+The new table can hold what the old one could not — key version, ciphersuite, signing-key fingerprint, the signed binding, and ADR 0065 §5's five states with
+`pending_approval` as the **default**, because a row that arrived any other way is a row that skipped the owner's decision. P02-010's invariant is
+`unique (user_id, device_id, key_version)` plus two partial indexes: one active row per device, one open row per **signing key** — a copied key cannot sit in two accounts,
+and a rotation must be a new row. `device_id` is validated against P02-002's v4 form in the database too; the client is not the last line of defence.
+
+Clients get **select and nothing else**. Supabase's default grants hand `authenticated` full DML on a new table in `public`, so the migration revokes explicitly and hands
+back only the read. Writes belong to the RPCs of P02-011…P02-013, which validate a possession proof; until those exist this table is read-only, which fails closed rather
+than open.
+
+**Both boxes stay open.** An unapplied migration is a hypothesis, and this series has closed exactly one thing on a parse, ever: nothing. They close when the owner pushes
+and a probe reads the deployed shape.
+
+Housekeeping worth recording: `tools/setup-dev-environment.sh` and `tools/apply-dev-stage-a.sh` carried `EXPECTED_TOTAL=85` while **111** migration files were present — the
+constant had drifted before this turn. It is now 112 with the drift noted rather than silently re-baselined, so the next reader knows the number is a count of files and not
+a ledger.
+
+**Prediction: 353 unchanged.** SQL and two shell constants; no Kotlin, no test.
