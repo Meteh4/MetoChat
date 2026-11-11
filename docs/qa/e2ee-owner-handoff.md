@@ -8031,3 +8031,26 @@ honest word; "works" would not be. Both boxes stay open until a build and, for t
 **Gates that did run:** product-claims lint (21 rules), compose-resources (1380 values, +1), chat-encryption UI gate — all green.
 
 **Census:** P06 **69 / 39 / 30**, total **803 / 143 / 660** open — 2 owner N/A, **658** actionable.
+
+## 2026-11-11 — AUDIT-158: the device run is now a falsifiable test, not a vibe
+
+**What was measured before asking for a build:** journal **32** rows (max id 40), two `group_photo` registry rows both
+`deletion_eligible` (historical; no conversation currently has a photo), 12 attachments and 13 attachment references.
+
+**One scare, resolved by evidence rather than by argument.** Seeing `group_photo` rows sitting in `deletion_eligible` immediately
+raises the question the retention predicate is supposed to answer: do group photos even have a reference holder? The reference classes
+in use were `dsar_export_job, message_attachment, message_attachment_thumbnail, profile_avatar, sticker_pack_item` — no
+`conversation_group_photo`, which is exactly what "every live group photo is a candidate for deletion" would look like. Checking instead
+of reasoning: the holder exists (`20270118120900`, `reference_class = 'conversation_group_photo'`) and is absent from the live list only
+because **no conversation currently points at a photo**. The two eligible rows are old photos whose reference was correctly dropped when
+they were removed.
+
+**That check turned into a gap in my own sweep:** `deletable_but_referenced` in `tools/registry-invariant-sweep.sql` only joins
+`message_attachments`. It would not have caught a live group photo, avatar or sticker marked for deletion. Recorded as a follow-up rather
+than silently patched, because widening an invariant changes what "clean" means and that deserves its own measurement.
+
+**Deliverable:** `docs/qa/p06-069-device-rerun.md` — baseline, the four device steps, and four **falsifiable** predictions, including
+the one that separates "the app did the right thing" from "the policy silently refused a delete": whether A's bytes are still in the
+bucket. Both states look the same in the registry; only the bucket distinguishes them.
+
+**Census:** P06 **69 / 39 / 30**, total **803 / 143 / 660** open — 2 owner N/A, **658** actionable.
