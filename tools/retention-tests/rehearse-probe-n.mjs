@@ -306,7 +306,7 @@ section("N3.2/N3.3 the fixture rows (locally the catalog row is inserted rather 
 await db.exec(`insert into storage.objects (bucket_id, name, version, owner, metadata)
                values ('chat-media', 'p06-probe-n/throwaway-a.bin',
                        '06024000-0000-4000-8000-00000000aaaa', null,
-                       '{"size": 48, "mimetype": "application/octet-stream"}'::jsonb);`);
+                       '{"size": 49, "mimetype": "application/octet-stream"}'::jsonb);`);
 const n32 = await one(N32[0]);
 okCount("N3.2 fixture_in_catalog", n32.fixture_in_catalog, 1);
 okCount("N3.2 with_version", n32.with_version, 1);
@@ -328,10 +328,10 @@ await db.exec(`
       (id, bucket_id, object_path, object_class, owner_uuid, size_bytes,
        lifecycle_state, created_at, uploaded_at, state_changed_at)
   values ('06024000-0000-4000-8000-000000000003', 'chat-media', 'p06-probe-n/rehearsal-referenced-c.bin',
-          'message_attachment', '06024000-0000-4000-8000-0000000000ff', 48,
+          'message_attachment', '06024000-0000-4000-8000-0000000000ff', 49,
           'deletion_eligible', now(), now(), now()),
          ('06024000-0000-4000-8000-000000000004', 'chat-media', 'p06-probe-n/rehearsal-uploaded-d.bin',
-          'message_attachment', '06024000-0000-4000-8000-0000000000ff', 48,
+          'message_attachment', '06024000-0000-4000-8000-0000000000ff', 49,
           'uploaded', now(), now(), now());
   insert into public.attachment_object_references (object_id, reference_class, reference_id)
   values ('06024000-0000-4000-8000-000000000003', 'message_attachment', 'rehearsal/0');
@@ -527,7 +527,7 @@ const j0 = jrnl[0] ?? {};
 ok("journal row bucket", j0.bucket_id, "chat-media");
 ok("journal row starts unknown", j0.physical_state, "unknown");
 ok("journal row kept the version from old.version", j0.object_version, "06024000-0000-4000-8000-00000000aaaa");
-okCount("journal row read size from metadata", j0.size_bytes, 48);
+okCount("journal row read size from metadata", j0.size_bytes, 49);
 ok("journal row read mimetype from metadata", j0.mime_type, "application/octet-stream");
 note("journal deleted_by_role (production will name whatever role Storage uses — unobserved)",
   j0.deleted_by_role);

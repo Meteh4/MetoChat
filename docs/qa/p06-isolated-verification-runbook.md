@@ -5246,7 +5246,9 @@ curl -sS -X POST "https://wflcfgmqwymgqnuuxwqc.supabase.co/storage/v1/object/cha
 unset SUPABASE_SERVICE_ROLE_KEY
 ```
 
-Expected: the file size (48 bytes), then a JSON body naming the key. The alternative is the dashboard
+Expected: the file size (**49 bytes** — measure it, do not trust a remembered round number: this expectation was
+first written as 48 and was wrong, caught only because `wc -c` was run before the owner was asked to upload),
+then a JSON body naming the key. The alternative is the dashboard
 (Storage → `chat-media` → new folder `p06-probe-n` → upload), which keeps the key off the shell entirely.
 
 Fixture **B** is never uploaded. That is the point: B is the not-found case.
@@ -5278,15 +5280,17 @@ insert into public.attachment_objects
 values
     ('06024000-0000-4000-8000-000000000001', 'chat-media', 'p06-probe-n/throwaway-a.bin', null,
      'message_attachment', '06024000-0000-4000-8000-0000000000ff',
-     'application/octet-stream', 48, 'deletion_eligible', now(), now(), now()),
+     'application/octet-stream', 49, 'deletion_eligible', now(), now(), now()),
     ('06024000-0000-4000-8000-000000000002', 'chat-media', 'p06-probe-n/never-uploaded-b.bin', null,
      'message_attachment', '06024000-0000-4000-8000-0000000000ff',
-     'application/octet-stream', 48, 'deletion_eligible', now(), now(), now())
+     'application/octet-stream', 49, 'deletion_eligible', now(), now(), now())
 on conflict (bucket_id, object_path) do nothing;
 ```
 
 Expected: `INSERT 0 2`. `size_bytes` is recorded from the fixture file, not read from Storage, so it is
-not evidence about Storage. `object_generation` is deliberately **null**: the worker must not be given a
+not evidence about Storage — but it must **match the file the owner actually uploaded**, because §6j.3.8 reads the
+journal row the catalog trigger writes from the real object's metadata, and a mismatch there looks exactly like a
+defect in the middle of the probe. Run `wc -c /tmp/throwaway-a.bin` and use that number if it is not 49. `object_generation` is deliberately **null**: the worker must not be given a
 guessed format, and observing what it does without one is part of the probe.
 
 Then confirm the state, as a separate statement:
