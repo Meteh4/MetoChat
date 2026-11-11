@@ -9265,3 +9265,27 @@ the row" case in miniature.
 **Prediction:** `ProtectedRecordStoreTest` **7/7**; `e2ee` package **79** (72 + 7). `:core:crypto` gains one public function and its own tests are unchanged.
 
 **Census:** P01 **60 / 5 / 55**, task lines **793 / 151 / 642**, snapshot **804 / 152 / 652**, **640 actionable**. P01-007 stays `- [ ]`.
+
+### AUDIT-198 and AUDIT-199: the store is green, and the namespace becomes a boundary
+
+**Run: `e2ee.*` BUILD SUCCESSFUL → 79/79**, `ProtectedRecordStoreTest` **7/7**. P01-007 closes.
+
+**P01-005 written** on top of it, because "one owner cannot address another owner's namespace" is not a naming convention — it is a property of what the
+code can express:
+
+| the caller writes | what the vault receives |
+|---|---|
+| `"record-master-key"` | `vault/<owner>/<installation>/record-master-key` |
+| `"../owner-2/device-a/secret"` | **refused**, `IllegalArgumentException`, before the vault is reached |
+| `"a%2Fb"` | **refused** — the escape character is the other way to cross |
+| (no signed-in owner) | `Failed(OwnerMismatch)`, never `Absent` |
+
+Two design decisions here are about **failing in the useful direction**: the namespace is a **lambda**, so an account switch changes it without the vault being
+rebuilt — otherwise a long-lived vault would keep addressing the previous owner; and a signed-out read is `OwnerMismatch`, because `Absent` is the answer that
+invites a caller to create an identity for nobody, which is the silent regeneration ADR 0066 §4 forbids.
+
+Escaping is proved for the case that makes it necessary: `("a", "b/c")` and `("a/b", "c")` build different prefixes, and the same for `%`.
+
+**Prediction:** `OwnerBoundVaultTest` **7/7**; `e2ee` package **86** (79 + 7).
+
+**Census:** P01 **60 / 6 / 54**, task lines **793 / 152 / 641**, snapshot **804 / 153 / 651**, **639 actionable**. P01-005 stays `- [ ]`.
