@@ -9312,3 +9312,24 @@ it decides, it repairs nothing — which is why it cannot become the plaintext p
 **Prediction:** `VaultAccessPolicyTest` **6/6**; `e2ee` package **92** (86 + 6).
 
 **Census:** P01 **60 / 7 / 53**, task lines **793 / 153 / 640**, snapshot **804 / 154 / 650**, **638 actionable**. P01-008 stays `- [ ]`.
+
+### AUDIT-201: 92/92, and P01-003 half written on purpose
+
+**Run: `e2ee.*` BUILD SUCCESSFUL → 92/92**, `VaultAccessPolicyTest` **6/6**. P01-008 closes: creating an identity is legitimate in exactly one state, and a locked or
+corrupt vault no longer reads as "first run".
+
+**P01-003 is written in the half that can be proved here, and left open in the half that cannot.**
+
+- `WrappingKeyProvider` — L1 with **no method that returns key material**, only `wrap` and `unwrap`. A caller cannot export the key even by accident, which is the
+  only way to make "non-exportable" a property of the interface rather than of a platform promise.
+- `WrappingKeyVault` — everything that decides what a failure *means* lives here, where it is testable: `Locked`, `Unavailable`, `Corrupt` and `OwnerMismatch` map to the
+  vault's typed answers, and `Absent` never asks the key at all.
+- `SecretCiphertextStore` — wrapped bytes only; one case checks that the stored bytes do not contain the plaintext.
+
+**What is not written, and the box says it:** the Android Keystore provider itself (AES-256-GCM `KeyGenerator` on `AndroidKeyStore`, StrongBox with a documented TEE
+fallback, no user-authentication requirement for background receive). Non-exportability is a **device** property; no host test observes it, so the acceptance needs the
+owner's compile plus a device check, and the code does not exist yet to run. Nothing is wired to `DataModule` either — the app still writes its plaintext `crypto:` rows.
+
+**Prediction:** `WrappingKeyVaultTest` **6/6**; `e2ee` package **98** (92 + 6).
+
+**Census:** P01 **60 / 8 / 52**, task lines **793 / 154 / 639**, snapshot **804 / 155 / 649**, **637 actionable**. P01-003 stays `- [ ]`.
