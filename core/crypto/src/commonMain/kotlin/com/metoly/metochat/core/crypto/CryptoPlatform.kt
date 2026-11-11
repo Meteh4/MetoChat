@@ -552,6 +552,18 @@ public class CryptoPlatform(
     }
 
     /**
+     * A per-record key derived from the owner record master key (L3 in ADR 0066 §2): HKDF-SHA256 with [info] as the domain separation.
+     *
+     * No salt, because the master key is already uniform and the separation lives in [info]; the caller names the record, and a record
+     * asking under another name derives a different key rather than being opened. Deriving rather than storing means a per-record key is
+     * never written anywhere.
+     */
+    public fun deriveRecordKey(masterKey: ByteArray, info: String): ByteArray {
+        require(masterKey.size == KEY_SIZE) { "the record master key must be $KEY_SIZE bytes" }
+        return CryptoPrimitives.hkdf(masterKey, salt = ByteArray(0), info = info, sizeBytes = KEY_SIZE)
+    }
+
+    /**
      * Opens a record sealed by [sealRecord], or answers `null` when it does not authenticate — tampered, truncated, written under another
      * key, or **another context**: there is no partial plaintext and no exception for the caller to mistake for a retryable failure
      * (ADR 0066 §3 and §4).

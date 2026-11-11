@@ -9240,3 +9240,28 @@ would have failed silently — `("ab","c")` and `("a","bc")` must not share an a
 untouched.
 
 **Census unchanged:** P01 **60 / 4 / 56**, task lines **793 / 150 / 643**, snapshot **804 / 151 / 653**, **641 actionable**. P01-006 stays `- [ ]`.
+
+### AUDIT-197: the envelope is green, and the key stops being the caller's
+
+**Run: `e2ee.*` BUILD SUCCESSFUL → 72/72**, `ProtectedRecordTest` **9/9**. P01-006 closes on that.
+
+**P01-007 written the same session**, because the envelope was half a mechanism: a record that opens is not a record that *cannot* be opened by the
+wrong device.
+
+| the question | the answer the store gives |
+|---|---|
+| where does the key come from | L2 master key read **from the vault**, `record-master-key`; L3 per-record key derived, never stored |
+| no master key | `NoMasterKey` — **not** generated. Generating would orphan every record sealed under the old one |
+| vault locked / unavailable / corrupt / another owner | `Refused(state)`, one case per state, and nothing written anywhere |
+| tampered, truncated, another label, another master key | `NotAuthenticated`, with no partial plaintext beside it |
+| bytes that cannot be a record | `Unreadable`, and the vault is **not even asked** — proved by counting its reads |
+
+`CryptoPlatform.deriveRecordKey` is the only addition: HKDF-SHA256, no salt (the master key is already uniform, the separation lives in `info` = label and
+record key name). Deriving rather than storing means a per-record key is never written anywhere, which is the point of L3.
+
+**Seven cases**, including one that would have been invisible: a record sealed under master key `7…` does not open under `9…`, which is the "attacker copied
+the row" case in miniature.
+
+**Prediction:** `ProtectedRecordStoreTest` **7/7**; `e2ee` package **79** (72 + 7). `:core:crypto` gains one public function and its own tests are unchanged.
+
+**Census:** P01 **60 / 5 / 55**, task lines **793 / 151 / 642**, snapshot **804 / 152 / 652**, **640 actionable**. P01-007 stays `- [ ]`.
