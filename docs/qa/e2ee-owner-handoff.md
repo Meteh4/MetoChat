@@ -9177,3 +9177,44 @@ throttle, and the test reused the instance. The fix is one fresh manager and a c
 **The lesson is about coverage, not about this test:** filtering runs by package means the rest of `:core:data` has no evidence at all in this
 campaign, and pre-existing red will keep surfacing one filter at a time. A full `:core:data:testAndroidHostTest` run is the honest next
 command — it may be red, and that redness is information the roadmap currently lacks.
+
+### AUDIT-195: 63/63 for the vault, and the module's real state is nine red
+
+**Run 1 — the filter: BUILD SUCCESSFUL.** `e2ee` package **63/63**, `ProtectedSecretVaultTest` **7/7**, and `E2eeKeyManagerTest` **22/22** after the
+throttle fix. P01-002 is closed on that.
+
+**Run 2 — the whole module: 477 tests, 9 failed.** This is the first unfiltered `:core:data` evidence in the campaign, and it matters more than
+the vault:
+
+| class | failures |
+|---|---|
+| `OfflineFirstMessageRepositoryTest` | 6 (`:422`, `:797`, `:864`, `:1900`, `:1954`, `:1975`) |
+| `OfflineFirstMessageRepositoryLinkPreviewTest` | 2 (`:121`, `:173`) |
+| `OfflineFirstRichPushPreviewTest` | 1 (`:68`) |
+
+**Not recorded anywhere before** — no handoff entry, no roadmap box, no changelog row mentioned them. Every previous `:core:data` run in this
+campaign was filtered to a package, so the module's real state was never in evidence. That is the finding; the nine are its symptom.
+
+**Not this session's work, by inspection:** the three failing classes construct `FakeLocalFileStore` and nothing else this branch touched — no
+`SupabaseMediaRepository`, no sweep, no vault, no `entries` caller. The `NoSuchElementException`s are `single()` on an empty list inside the
+tests, i.e. the optimistic message never landed, which is a message-path question, not a file-store one.
+
+**Probably stale, and here is the structural reason rather than a hunch:** since the branch base the three **test files have zero commits**,
+while `OfflineFirstMessageRepository.kt` moved **3** times (last `537114e`, the conversation moved inside the sealed tag) and
+`SealedAttachments.kt` once (`cfd3051`, the manifest travelling with the message). Tests unchanged against a repository that changed under them
+is the same shape as `E2eeKeyManagerTest`'s throttle failure. **The rich-push one is the exception** — its production file has not moved, so
+"stale" explains eight of nine and does not explain that one.
+
+**Not called stale until it is shown to be.** The settling command is one run at the commit before this session's changes:
+
+```
+git switch --detach d45478a
+./gradlew :core:data:testAndroidHostTest --tests "com.metoly.metochat.core.data.message.OfflineFirstMessageRepositoryTest" --tests "com.metoly.metochat.core.data.message.OfflineFirstMessageRepositoryLinkPreviewTest" --tests "com.metoly.metochat.core.data.notification.OfflineFirstRichPushPreviewTest"
+git switch arena/39eca1a8-metochat
+```
+
+**Prediction: the same 9 fail there.** If fewer do, the difference belongs to this branch and I will measure it before anything else. If all
+nine fail there too, they are inherited red from the sealing work and get their own record — either fixed or boxed — instead of quietly
+sitting under a green-looking subset.
+
+**Census:** P01 **60 / 4 / 56**, task lines **793 / 150 / 643**, snapshot **804 / 151 / 653**, **641 actionable**.
