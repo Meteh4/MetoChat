@@ -7178,3 +7178,48 @@ produces evidence and cannot erase. That is the difference between a procedure a
 baselined)`, migration-schemas OK, product-claims OK, **101** migrations.
 
 **Census unchanged:** P06 **67 / 27 / 40**, total **801 / 130 / 671** open (2 owner N/A, 669 actionable).
+
+## 2026-11-11 — AUDIT-132: I pinned 13 objects forever, and found it by checking my own work
+
+**What I was doing.** Reading back P06-040 (attachment removal/expiration through reference transitions), whose
+acceptance is "a still-referenced album/document cannot be deleted because one message view was hidden". The read-back
+is reassuring: hiding a message inserts into `message_hidden` and touches no attachment row; `cleared_at` is a
+per-participant timestamp with the same property; only `delete_message` deletes `message_attachments` rows, and the
+AFTER DELETE trigger then drops **only** that subject's references.
+
+**What I checked next, and what it found.** Since references are what protect objects, I asked whether every reference
+points at a subject that exists. Answer: **no.** All 13 `message_attachment`/`message_attachment_thumbnail` references
+written by P06-067's backfill have missing subjects — `message_attachments` is empty, which is exactly the defect that
+box was answering.
+
+**Why that is worse than what it replaced.** An object with a reference is never a deletion candidate, and the only
+trigger that drops a reference fires on a delete of a row that does not exist. Those 13 objects could never become
+candidates and no event would ever release them. Before P06-067 they were invisible; after it they were **visible and
+immortal**. The registry looked healthy while holding a permanent lock — which is why this survived the box's own
+closure and had to be found by suspicion rather than by a failing gate.
+
+**The mistake in reasoning, stated plainly.** P06-067's note said: "it does not fabricate `message_attachments` rows …
+the lifecycle needs a registry identity and a reference." The first half was right and the second was incomplete: a
+reference is only a reference if its subject exists. I optimised for not inventing client semantics (width, height,
+duration) and produced something worse than an invented field — a claim nothing can revoke.
+
+**The fix, forward.** New migration `20270118122800_dangling_reference_repair.sql`: a read-only
+`attachment_dangling_reference_report` (per class, six known classes, unknown fail closed) and
+`restore_message_attachment_rows`, which re-creates the missing rows from the conventional path, filling only provable
+fields and leaving geometry **NULL** rather than guessing — the original concern, satisfied properly this time. A
+thumbnail object is never restored as a primary, because that would create a second message view of the same bytes.
+Dry by default, idempotent, per-row failure isolation, `service_role` only.
+
+**Gates.** 14 retention suites green; the new one has **31 checks** — three dangling and one healthy classified, a dry
+run that writes nothing, two primaries restored with the poster frame attached to the video row, geometry null, the
+thumbnail not promoted, dangling **0** afterwards, and a second run inserting 0. `unittest` OK; ratchet
+`OK (193 functions, 0 known-unsafe baselined)`; migration-schemas OK; product-claims OK; **102** migrations.
+
+**Two of my own test defects, recorded.** The "geometry is never invented" check matched the function's own
+documentation instead of the INSERT's column list, and the idempotency expectation counted a skip that no longer
+applies after the first run. Both were fixed in the test, neither by relaxing the assertion.
+
+**P06-040 stays open**, now with its read-back recorded and with the reason it cannot close yet: it needs a live
+observation, and the defect next door (P06-068) is the one that actually blocked the lifecycle.
+
+**Census:** P06 **68 / 27 / 41** (P06-068 added), total **802 / 130 / 672** open — 2 owner N/A, **670** actionable.
