@@ -29,7 +29,9 @@ import com.metoly.metochat.core.data.e2ee.OutboxPayloadProtector
 import com.metoly.metochat.core.data.e2ee.MetadataMigrationJournal
 import com.metoly.metochat.core.data.e2ee.MetadataSecretCiphertextStore
 import com.metoly.metochat.core.data.e2ee.MigrationJournal
+import com.metoly.metochat.core.data.e2ee.ManifestVaultEraser
 import com.metoly.metochat.core.data.e2ee.ProtectedSecretVault
+import com.metoly.metochat.core.data.e2ee.VaultEraser
 import com.metoly.metochat.core.data.e2ee.SecretCiphertextStore
 import com.metoly.metochat.core.data.e2ee.VaultCryptoKeyStore
 import com.metoly.metochat.core.data.e2ee.WrappingKeyVault
@@ -173,6 +175,7 @@ public val dataModule: Module = module {
             sessionRepository = get(),
             metadata = get(),
             eraser = get(),
+            vault = get(),
             files = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
         )
@@ -185,6 +188,8 @@ public val dataModule: Module = module {
     single<SecretCiphertextStore> { MetadataSecretCiphertextStore(metadata = get()) }
     single<ProtectedSecretVault> { WrappingKeyVault(provider = get(), store = get()) }
     single<MigrationJournal> { MetadataMigrationJournal(metadata = get()) }
+    // P01-030 / ADR 0082: the account's protected secrets are erased with its tables and files, verified by read-back.
+    single<VaultEraser> { ManifestVaultEraser(vault = get(), metadata = get()) }
     single { ProtectedRecordStore(vault = get(), crypto = get()) }
     single { ComposerDraftProtector(records = get()) }
     single { OutboxPayloadProtector(records = get()) }

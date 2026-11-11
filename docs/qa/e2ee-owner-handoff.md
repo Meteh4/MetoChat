@@ -10051,3 +10051,17 @@ deletion is verified, because a platform keyring cannot be listed. Device-level 
 state (no second mechanism), and the server-side backup is explicitly not part of a sign-out.
 
 **No run is needed for this change** — it is a document plus roadmap notes, so the owner's loop is unchanged at 292.
+
+### AUDIT-249: the vault erase is real, verified — and still cannot see the group keys
+
+Implemented against ADR 0082: `ManifestVaultEraser` deletes every name in the account's manifest and then **reads each name back**, requiring `Absent`; a delete that did
+nothing is `Incomplete`, never success. `SessionLocalDataOwner.erase` calls it **first**, before the tables, because the manifest lives in the table the next step clears —
+and an incomplete vault erase now publishes the same `EraseFailed` that a failed table or file erase does, so it blocks the handover instead of logging.
+
+**The box stays open, and the reason matters more than the code:** nothing in production calls `recordVaultName` yet. A real installation therefore has no manifest, the
+shaped classes (`group-sender-key:…`, `group-member-key:…`) cannot be enumerated, and the erase would report `Complete` after deleting the fixed names while this account's
+group sender keys are still in the keyring. That is precisely the claim ADR 0082 exists to make honest, so it is not being claimed today. Remaining: record the name at each
+creation site (starting with the group key writes in `E2eeKeyManager`), then a test that creates a secret through the production path, signs out, and requires it absent.
+
+**Prediction: 297** — 292 + 4 (`VaultEraserTest`: manifest erase verified, a no-op delete reported incomplete, a pre-manifest install still deletes the fixed names, a name
+recorded once) + 1 (`SessionLocalDataOwnerTest` 8 → 9: an incomplete vault erase blocks the handover).

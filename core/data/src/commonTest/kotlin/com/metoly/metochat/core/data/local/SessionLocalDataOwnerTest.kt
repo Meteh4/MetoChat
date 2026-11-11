@@ -3,6 +3,8 @@
 package com.metoly.metochat.core.data.local
 
 import com.metoly.metochat.core.data.fake.FakeMetadataDao
+import com.metoly.metochat.core.data.e2ee.VaultEraser
+import com.metoly.metochat.core.data.e2ee.VaultEraseOutcome
 import com.metoly.metochat.core.data.media.LocalFileStore
 import com.metoly.metochat.core.data.message.FakeLocalFileStore
 import com.metoly.metochat.core.data.message.FakeSessionRepository
@@ -85,6 +87,7 @@ class SessionLocalDataOwnerTest {
             sessionRepository = session,
             metadata = metadata,
             eraser = recorder(erased),
+            vault = VaultEraser { VaultEraseOutcome.Complete },
             files = files,
             applicationScope = backgroundScope,
         ).also { runCurrent() }
@@ -147,6 +150,7 @@ class SessionLocalDataOwnerTest {
                 sessionRepository = session,
                 metadata = metadata,
                 eraser = eraser,
+                vault = VaultEraser { VaultEraseOutcome.Complete },
                 files = files,
                 applicationScope = scope,
             )
@@ -182,6 +186,7 @@ class SessionLocalDataOwnerTest {
                 sessionRepository = session,
                 metadata = metadata,
                 eraser = eraser,
+                vault = VaultEraser { VaultEraseOutcome.Complete },
                 files = FakeLocalFileStore(),
                 applicationScope = scope,
             )
@@ -221,6 +226,7 @@ class SessionLocalDataOwnerTest {
                 eraser = object : LocalDataEraser {
                     override suspend fun eraseAll() = Unit
                 },
+                vault = VaultEraser { VaultEraseOutcome.Complete },
                 files = files,
                 applicationScope = scope,
             )
@@ -247,6 +253,33 @@ class SessionLocalDataOwnerTest {
             session.authState.value = AuthState.SignedOut
 
             check(owner.generation.value == before + 1) { "an erase left the generation unchanged: ${before} -> ${owner.generation.value}" }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun aVaultEraseThatCannotVerifyEveryNameBlocksTheHandover() = runTest {
+        // P01-030: the tables and files are erasable; the secrets are what a sign-out most needs to be sure about. A name that does not read back as absent is a failed
+        // erase, not a warning in a log.
+        val session = FakeSessionRepository(userId = OTHER)
+        val metadata = FakeMetadataDao()
+        metadata.rows.value = mapOf(MetadataEntity.OWNER_USER_ID to STORED_OWNER)
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        try {
+            val owner = SessionLocalDataOwner(
+                sessionRepository = session,
+                metadata = metadata,
+                eraser = object : LocalDataEraser {
+                    override suspend fun eraseAll() = Unit
+                },
+                vault = VaultEraser { VaultEraseOutcome.Incomplete(listOf("record-master-key")) },
+                files = FakeLocalFileStore(),
+                applicationScope = scope,
+            )
+
+            check(owner.userId.value == null) { "a failed vault erase handed the device over: ${owner.userId.value}" }
+            check(owner.state.value == LocalOwnerState.EraseFailed(OTHER)) { "the vault failure did not reach the erase outcome: ${owner.state.value}" }
         } finally {
             scope.cancel()
         }

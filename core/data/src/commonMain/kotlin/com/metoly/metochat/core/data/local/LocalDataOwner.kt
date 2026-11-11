@@ -4,6 +4,8 @@ package com.metoly.metochat.core.data.local
 
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.suspendRunCatching
+import com.metoly.metochat.core.data.e2ee.VaultEraser
+import com.metoly.metochat.core.data.e2ee.VaultEraseOutcome
 import com.metoly.metochat.core.data.media.LocalFileStore
 import com.metoly.metochat.core.database.LocalDataEraser
 import com.metoly.metochat.core.database.dao.MetadataDao
@@ -92,6 +94,7 @@ internal class SessionLocalDataOwner(
     private val sessionRepository: SessionRepository,
     private val metadata: MetadataDao,
     private val eraser: LocalDataEraser,
+    private val vault: VaultEraser,
     private val files: LocalFileStore,
     applicationScope: CoroutineScope,
 ) : LocalDataOwner {
@@ -159,8 +162,17 @@ internal class SessionLocalDataOwner(
      */
     private suspend fun erase(newOwner: String?): Boolean {
         ownerState.value = LocalOwnerState.Erasing(to = newOwner)
-        // P01-027: the generation advances as soon as an erase starts, so anything queued against the store that is being destroyed is stale whether or not the
-        // erase goes on to succeed — a half-erased store is not one an older operation may write to.
+        // P01-030 / ADR 0082: the departing account's protected secrets go first, because the manifest that makes the erase exhaustive lives in the table the next
+        // step clears. A name that does not read back as absent blocks the handover exactly like a failed table or file erase.
+        val departing = storedOwner()
+        val vaultOutcome = vault.erase(departing)
+        if (vaultOutcome !is VaultEraseOutcome.Complete) {
+            log.e { "Erasing the vault did not complete: $vaultOutcome" }
+            ownerState.value = LocalOwnerState.EraseFailed(to = newOwner)
+            return false
+        }
+        // P01-027: the generation advances the moment this erase starts destroying the store, so anything queued against it is stale whether or not the rest of the
+        // erase goes on to succeed — a half-erased store is not one an older operation may write to. It deliberately stays put when only the vault erased nothing.
         ownerGeneration.value += 1
         val databaseGone = suspendRunCatching { eraser.eraseAll() }
             .onFailure { log.e(it) { "Erasing the local data failed" } }
