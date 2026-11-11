@@ -10197,3 +10197,6 @@ database is `null` rather than assumed fine.
 
 **What is left of P01-037:** one composable and its copy in `values` and `values-tr`. Nothing else. The gate, the retry, the probe and the DI are done, and the box stays
 open until a person can see the screen.
+
+**AUDIT-259a (compile): one parameter left without a default.** `No value passed for parameter 'ownerState'` in the retry case — the helper's `ownerState` was
+required even when the caller passed its own `owner` and never needed it. Defaulted to `LocalOwnerState.Inactive`; no test semantics changed. Same prediction: **313**.

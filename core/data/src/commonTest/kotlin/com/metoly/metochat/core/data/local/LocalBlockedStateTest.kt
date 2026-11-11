@@ -81,7 +81,7 @@ class LocalBlockedStateTest {
 
     private fun TestScope.gate(
         database: LocalDatabaseState?,
-        ownerState: LocalOwnerState,
+        ownerState: LocalOwnerState = LocalOwnerState.Inactive,
         owner: TestOwner = TestOwner(ownerState),
     ): LocalBlockedState {
         // A `null` measurement is expressed as a probe that never answers: the gate must read that as "not measured", not as a failure.
