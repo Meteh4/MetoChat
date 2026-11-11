@@ -19,6 +19,8 @@ kotlin {
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.koin.core)
+            // The schema probe logs why the file did not open (P01-037); a corrupt database should leave a trace before any screen exists.
+            implementation(libs.kermit)
             // Platform directory for the database file (Android, iOS and Desktop).
             implementation(libs.filekit.core)
         }

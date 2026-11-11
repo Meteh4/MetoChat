@@ -10023,3 +10023,7 @@ probe that throws becomes `Corrupt`, because silence and `Ready` are the two dan
 **Why the box stays open:** nothing constructs `LocalDatabaseAvailability` yet. `:core:database` cannot see the application scope (that `single` lives in
 `:core:data`), so the wiring belongs one module up, and the screen belongs in the feature layer and must be shared with P01-029/030. Writing a holder and calling the box
 closed would be the failure this roadmap exists to avoid: the acceptance is that a person *sees* the state, and no person sees anything yet.
+
+**AUDIT-247a (compile): `Unresolved reference 'co'`.** `:core:database` did not have Kermit on its classpath — every other module that logs does, and this is the first file
+in the database module that wanted a log line. Rather than delete the two diagnostics (a file that will not open is exactly the thing worth a trace, especially before
+any screen exists), the dependency is declared: `implementation(libs.kermit)` in `core/database/build.gradle.kts` commonMain. Same prediction: **292**.
