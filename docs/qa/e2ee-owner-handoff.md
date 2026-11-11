@@ -9467,3 +9467,27 @@ that never had the secret; and a locked vault during resume that must not claim 
 arrive with the Room-backed store — that is P01-019, and P01-025 reads this marker to decide what may be deleted.
 
 **Census:** P01 **60 / 11 / 49**, task lines **793 / 157 / 636**, snapshot **804 / 158 / 646**, **634 actionable**.
+
+### AUDIT-207: scratch plaintext gets an owner and a lifetime
+
+**Prediction: 171 tests** — 108 `e2ee` + 50 already in `media` + **13** new in `ScratchFilesTest`. `scripts/selftest` now runs both packages.
+
+**P01-020 — naming.** A work directory is `<outboxRoot>/<owner>/<clientId>`. Each segment is the sanitised id **plus a fingerprint of the original**, because
+sanitising alone merges `a/b` and `a_b` into the same directory — the difference between a readable name and a name that quietly joins two owners. A separator can
+never survive into a segment, so a hostile owner id cannot climb out of the scratch root.
+
+**P01-020 — triggers.** One `decide()` for all four outcomes: handed over → delete, cancelled → delete, failed and not retryable → delete, failed and retryable →
+keep.
+
+**P01-021 — cancellation.** The owner-switch path in `init` cancelled every job of the leaving account and left whatever it had half-written. It now cancels and
+deletes each work directory. The discard path already cleaned up; it now names the **owner-bound** directory the send actually wrote to, since
+`outboxDirectory(clientId)` no longer describes it.
+
+**P01-022 — failure and the bound.** `fail()` keeps scratch only for failures a retry could change (network, session expiry, unclassified) — for the others the
+sealed object is worthless and the plaintext is deleted. The bound on the kept case is the sweep: an owner's scratch root is walked on every owner change, and any
+directory no live delivery claims and older than **seven days** goes.
+
+**What this run will not prove.** The thirteen tests are the policy — pure decisions over names and timestamps. The wiring (owner-bound `prepare`, `cleanUp`,
+`discardScratch`, `sweepOrphanedScratch`, `fail`) is **compile-only** evidence: the repository's own test class is outside the filter, and six of its tests are red
+for reasons AUDIT-196 keeps separate. Two existing assertions in that class were widened from `outboxDirectory("client-1")` to `outboxRoot()`, which is stricter and
+would otherwise have become vacuously true.

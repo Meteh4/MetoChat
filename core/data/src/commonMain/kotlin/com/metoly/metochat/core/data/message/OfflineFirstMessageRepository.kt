@@ -18,6 +18,9 @@ import com.metoly.metochat.core.data.connectivity.awaitOnline
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.toEpochMicros
 import com.metoly.metochat.core.data.media.LocalFileStore
+import com.metoly.metochat.core.data.media.ScratchDisposition
+import com.metoly.metochat.core.data.media.ScratchFiles
+import com.metoly.metochat.core.data.media.ScratchOutcome
 import com.metoly.metochat.core.data.paging.KeysetPager
 import com.metoly.metochat.core.data.paging.NewestFirst
 import com.metoly.metochat.core.data.paging.PagedLocalSource
@@ -265,7 +268,13 @@ internal class OfflineFirstMessageRepository(
                 // Nothing of a previous user survives a sign-out or an account switch.
                 val dropped = stores.getAndUpdate { current -> current.filterValues { it.userId == userId } }
                     .values.filter { it.userId != userId }
-                for (store in dropped) store.jobs.value.values.forEach { it.cancel() }
+                for (store in dropped) {
+                    val jobs = store.jobs.value
+                    jobs.values.forEach { it.cancel() }
+                    if (jobs.isNotEmpty()) applicationScope.launch { discardScratch(store.userId, jobs.keys) }
+                }
+                // The retry window is bounded even when nobody comes back for the message (P01-022).
+                applicationScope.launch { sweepOrphanedScratch() }
                 if (userId != resumedFor) {
                     unfurlCache.clear()
                     attemptedUnfurlMessageIds.value = emptySet()
@@ -683,7 +692,7 @@ internal class OfflineFirstMessageRepository(
         store.jobs.value[clientId]?.cancel()
         store.outgoing.update { current -> current.filterNot { it.clientId == clientId } }
         outbox.remove(store.userId, clientId)
-        applicationScope.launch { cleanUp(clientId, delivery) }
+        applicationScope.launch { cleanUp(store.userId, clientId, delivery) }
     }
 
     override suspend fun editMessage(messageId: MessageId, text: String?): EmptyResult<MessageError> =
@@ -1337,7 +1346,7 @@ internal class OfflineFirstMessageRepository(
     private suspend fun prepare(store: ConversationStore, clientId: ClientMessageId, draft: MessageDraft): DeliveryPlan? {
         val folder = "${store.conversationId.value}/${store.userId}/${clientId.value}"
         var reported = -SEND_PROGRESS_STEP_PERCENT
-        val plan = preparer.prepare(draft, remoteFolder = folder, workDirectory = files.outboxDirectory(clientId.value)) { progress ->
+        val plan = preparer.prepare(draft, remoteFolder = folder, workDirectory = scratchDirectory(store.userId, clientId)) { progress ->
             val percent = (progress * PERCENT).toInt().coerceIn(0, PERCENT)
             if (percent != reported && (percent == PERCENT || percent - reported >= SEND_PROGRESS_STEP_PERCENT)) {
                 reported = percent
@@ -1412,7 +1421,7 @@ internal class OfflineFirstMessageRepository(
                 // retry reuses the scratch a completed pass left behind — sealing writes a `.sealing` file and moves it into
                 // place only when the last chunk is out, so a scratch that exists is a complete object — and when the previous
                 // pass was interrupted, the key it used is spent and a fresh one is written to the delivery before it seals.
-                val scratch = sealedScratchPath(clientId, file)
+                val scratch = sealedScratchPath(store.userId, clientId, file)
                 val existingScratch = if (fileKey == null) null else scratch.takeIf { files.exists(it) }
                 if (fileKey != null && existingScratch == null && files.exists("$scratch$SEALING_SUFFIX")) {
                     val fresh = crypto.newFileKey()
@@ -1493,8 +1502,8 @@ internal class OfflineFirstMessageRepository(
     private class SealedScratch(val path: String, val cipherSha256: String)
 
     /** Where the sealed copy of [file] lives inside the message's work directory. */
-    private fun sealedScratchPath(clientId: ClientMessageId, file: PendingUpload): String = files.child(
-        files.outboxDirectory(clientId.value),
+    private fun sealedScratchPath(ownerId: String, clientId: ClientMessageId, file: PendingUpload): String = files.child(
+        scratchDirectory(ownerId, clientId),
         "${file.remotePath.substringAfterLast('/')}$SEALED_SUFFIX",
     )
 
@@ -1510,7 +1519,7 @@ internal class OfflineFirstMessageRepository(
         file: PendingUpload,
         fileKey: FileKey,
     ): SealedScratch {
-        val scratch = sealedScratchPath(clientId, file)
+        val scratch = sealedScratchPath(store.userId, clientId, file)
         val sealing = "$scratch$SEALING_SUFFIX"
         val result = files.open(file.localUri).buffered().use { source ->
             files.create(sealing).use { sink -> EncryptedFiles.seal(crypto, fileKey, source, sink) }
@@ -1833,6 +1842,9 @@ internal class OfflineFirstMessageRepository(
         store.updateDelivery(clientId) { it.copy(committing = false) }
         store.updateOutgoing(clientId) { it.copy(status = OutgoingMessageStatus.Failed(error)) }
         persist(store, clientId)
+        if (ScratchFiles.decide(ScratchOutcome.Failed(retryable = isRetryableAfterFailure(error))) == ScratchDisposition.Delete) {
+            applicationScope.launch { discardScratch(store.userId, listOf(clientId)) }
+        }
     }
 
     /** A synchronous outbox barrier before sending direct ciphertext under a particular key. */
@@ -1850,9 +1862,9 @@ internal class OfflineFirstMessageRepository(
     }
 
     /** Removes what a discarded message left behind. Best effort: failures are only logged. */
-    private suspend fun cleanUp(clientId: ClientMessageId, delivery: Delivery) {
-        delivery.plan?.let { deleteScratchFiles(clientId, it) } ?: run {
-            files.delete(files.outboxDirectory(clientId.value))
+    private suspend fun cleanUp(ownerId: String, clientId: ClientMessageId, delivery: Delivery) {
+        delivery.plan?.let { deleteScratchFiles(ownerId, clientId, it) } ?: run {
+            files.delete(scratchDirectory(ownerId, clientId))
             (delivery.draft as? MessageDraft.VoiceNote)?.let { files.delete(it.recording.file.uri) }
         }
         if (delivery.uploadedPaths.isNotEmpty()) {
@@ -1861,10 +1873,50 @@ internal class OfflineFirstMessageRepository(
         }
     }
 
-    private suspend fun deleteScratchFiles(clientId: ClientMessageId, plan: DeliveryPlan) {
-        for (path in plan.scratchFiles + files.outboxDirectory(clientId.value)) {
+    private suspend fun deleteScratchFiles(ownerId: String, clientId: ClientMessageId, plan: DeliveryPlan) {
+        for (path in plan.scratchFiles + scratchDirectory(ownerId, clientId)) {
             suspendRunCatching { files.delete(path) }.onFailure { log.w(it) { "Deleting a temporary file failed" } }
         }
+    }
+
+    /** The work directory of [clientId], bound to the owner that created it (P01-020). */
+    private fun scratchDirectory(ownerId: String, clientId: ClientMessageId): String =
+        ScratchFiles.directoryFor(files.outboxRoot(), ownerId, clientId.value)
+
+    /** Deletes the work directories of [clientIds] for [ownerId]; used when a job is cancelled rather than discarded (P01-021). */
+    private suspend fun discardScratch(ownerId: String, clientIds: Collection<ClientMessageId>) {
+        for (clientId in clientIds) {
+            suspendRunCatching { files.delete(scratchDirectory(ownerId, clientId)) }
+                .onFailure { log.w(it) { "Deleting the work directory of a cancelled send failed" } }
+        }
+    }
+
+    /**
+     * Deletes work directories that no live delivery claims and that are older than the retry window (P01-022).
+     *
+     * A failed send keeps its scratch on purpose: the sealed object in it is what makes the retry cheap instead of a second transcode. This is the other
+     * half of that decision — a directory nobody retried and nobody discarded does not get to hold plaintext for ever.
+     */
+    private suspend fun sweepOrphanedScratch() {
+        val ownerId = owner.userId.value ?: return
+        val claimed = stores.value.values.flatMapTo(mutableSetOf()) { store -> store.deliveries.value.keys.map { it.value } }
+        val entries = suspendRunCatching {
+            files.entries(ScratchFiles.ownerDirectory(files.outboxRoot(), ownerId), recursive = false)
+        }.getOrNull() ?: return
+        val stale = ScratchFiles.staleDirectories(entries, claimed, clock.now().toEpochMilliseconds())
+        for (path in stale) {
+            suspendRunCatching { files.delete(path) }.onFailure { log.w(it) { "Deleting an orphaned work directory failed" } }
+        }
+        if (stale.isNotEmpty()) log.i { "Deleted ${stale.size} orphaned work ${if (stale.size == 1) "directory" else "directories"}" }
+    }
+
+    /**
+     * Errors a retry can change without the user doing anything: the network, the session, or something we could not classify. Everything else is a
+     * decision — too large, unreadable, the key changed mid-send — and keeping its plaintext would only hold on to a message that cannot go.
+     */
+    private fun isRetryableAfterFailure(error: MessageError): Boolean = when (error) {
+        MessageError.Network, MessageError.SessionExpired, MessageError.Unknown -> true
+        else -> false
     }
 
     /** Updates the delivery of [clientId]; `false` when there is none (discarded or delivered). */

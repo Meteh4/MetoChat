@@ -609,7 +609,7 @@ class OfflineFirstMessageRepositoryTest {
         })
         assertTrue(album.images.all { (it.source as MediaSource.Remote).key != null })
         assertEquals(3, media.uploadedPaths.size)
-        assertTrue(files.files.keys.none { it.startsWith(files.outboxDirectory("client-1")) })
+        assertTrue(files.files.keys.none { it.startsWith(files.outboxRoot()) })
     }
 
     @Test
@@ -1351,7 +1351,7 @@ class OfflineFirstMessageRepositoryTest {
 
         // The ciphertext scratch copy is gone; the picked file stays for the outgoing bubble only
         // until the message is stored, and the work directory is cleaned with it.
-        assertTrue(files.files.keys.none { it.startsWith(files.outboxDirectory("client-1")) })
+        assertTrue(files.files.keys.none { it.startsWith(files.outboxRoot()) })
     }
 
     /**

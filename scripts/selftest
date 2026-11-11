@@ -15,6 +15,7 @@ RESULTS="core/data/build/test-results/testAndroidHostTest"
 status=0
 ./gradlew :core:data:cleanTestAndroidHostTest :core:data:testAndroidHostTest \
     --tests "com.metoly.metochat.core.data.e2ee.*" \
+    --tests "com.metoly.metochat.core.data.media.*" \
     --no-build-cache \
     "$@" || status=$?
 
@@ -39,7 +40,7 @@ for path in files:
     name = suite.get("name", os.path.basename(path))
     rows.append((name.rsplit(".", 1)[-1], t, f, e, s))
 
-print("\n== e2ee results ==")
+print("\n== e2ee + media results ==")
 for name, t, f, e, s in rows:
     flag = "" if f == e == 0 else "  <-- FAILED"
     print(f"{name:<32} {t:>3} tests  {f} failed  {e} errors  {s} skipped{flag}")

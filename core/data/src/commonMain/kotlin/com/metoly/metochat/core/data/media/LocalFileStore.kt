@@ -55,6 +55,10 @@ internal interface LocalFileStore {
      * discarded. Inside [outboxRoot], which is persistent (not a cache): messages waiting for a
      * connection survive app restarts and the system clearing caches.
      */
+    /**
+     * `outbox/<clientId>`, the pre-P01-020 shape. Sends no longer use it: a work directory is `<outboxRoot>/<owner>/<clientId>`
+     * ([ScratchFiles.directoryFor]), because a directory that names only the client id is one an owner switch can inherit.
+     */
     fun outboxDirectory(clientId: String): String
 
     /** Parent of every [outboxDirectory]. */
