@@ -10690,3 +10690,26 @@ longer controls. A fake of the real interface proves the acceptance — a replac
 Still open for a small, named reason: no Koin binding and no startup `load()`. Both belong with the screens, because nothing currently reads a ledger that no UI shows.
 
 **Prediction: 418 tests, 58 classes** — 413 + 5 (`PreferencesKeyHistoryStorageTest`). The PGlite harness is not part of `selftest`'s count; it passed locally with 25 groups.
+
+### AUDIT-286: pushed, measured, and closed
+
+`db push` landed **`20270118124000`**; ledger is **114** rows. Local run before it: **418/418, 58 classes**, prediction exact.
+
+**Live shape.** `mls_device_key_history` exists, one trigger on it (`UPDATE` = the append-only refusal), two on `mls_devices` (the recorder plus whatever already stamped
+`updated_at`). `authenticated` holds **SELECT only**, `anon` holds **nothing**, RLS on, **two policies** (own account, conversation peer).
+
+**Live behaviour, probed:**
+
+| step | result |
+| --- | --- |
+| register a probe device | one `registered` entry, `pending_approval`, fingerprint recorded |
+| approve the row | second entry `approved`, **first entry unchanged** |
+| `update` a history row | **`EE023 key_history_append_only`** |
+| cleanup | devices 0, history 0, challenges 0, `device_keys` **9** |
+
+**One thing done differently, and it matters:** this probe was **compensated, not rolled back**. The connector runs each statement in its own session, so a
+`begin; … rollback;` spanning the registration is not available here — the rows were created and then deleted, and the final counts prove the tables are empty. Previous
+probes were rolled back; this one is cleaned up. Both leave production as it was found, but only one of them is the same trick, and the note should not imply otherwise.
+
+**P02-015 is closed.** What is *not* claimed: this is not transparency logging, and the operator can still delete rows. P02-021 remains open for the Koin binding and the
+startup `load()`, which belong with the screens.
