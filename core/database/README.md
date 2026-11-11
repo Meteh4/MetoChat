@@ -25,14 +25,16 @@ An upgrade must fail loudly rather than delete rows. `createMetoDatabase()` regi
 upgrade: a missing or failing migration fails in development and in a migration test instead of silently dropping a queued message or a sticker whose only copy is
 the local file (ADR 0012).
 
-## Downgrade: the one case we cannot migrate honestly
+## Downgrade: no destructive path either
 
-A newer schema may hold data this build has no column for, so a downgrade is the single case where the app cannot migrate. Today that case calls
-`fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)` (`DatabaseFactory.kt`), which **recreates** the database and loses the data.
+A newer schema may hold data this build has no column for, so a downgrade is the one case the app cannot migrate honestly. It used to call
+`fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)`, which **recreated** the database and lost the rows a user cannot get back. **P01-036 removed that
+call** (2026-11-12): `createMetoDatabase()` now configures migrations and nothing else, so an unsupported downgrade fails instead of erasing.
 
-That is a known, still-open boundary: **P01-036** removes it in favour of a user-visible incompatible state (**P01-037**), and **P01-049** is the manual check that a
-disposable installation refuses the downgrade instead of erasing. Until those land, a developer must not read this file as promising a non-destructive downgrade — the
-promise is about upgrades only.
+What a failing downgrade looks like **today**: Room throws on the first query — visible, and not silent data loss, but not yet a screen. **P01-037** is what turns it
+into a typed `LocalDatabaseState.Incompatible` that the app can show and offer recovery from, and **P01-049** is the manual check on a disposable installation that
+the refusal really happens and the original file is intact in a preserved copy. Until P01-037 lands, the honest statement is: *the app will not delete the data, and it
+will also not yet explain itself.*
 
 ## Any entity change: the manual checklist
 

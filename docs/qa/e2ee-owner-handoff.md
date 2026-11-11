@@ -9848,3 +9848,19 @@ So the box closes on what it can prove — sealed metadata stays readable throug
 plaintext row in a since-sealed conversation stays plaintext until its next write. Both documents say it; neither hides it.
 
 **Still open until the run:** the checkbox stays `- [ ]`, because the two legacy cases have not been observed yet. Anything else would be AUDIT-216 again.
+
+### AUDIT-237: the downgrade path stops erasing, and P01-037 gets a design instead of a half-screen
+
+**Prediction: 240 tests — unchanged.** This change removes a call and adds no tests; the run's job is to prove nothing else moved.
+
+`createMetoDatabase()` no longer calls `fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)` (P01-036). With no fallback registered, Room cannot
+recreate the file to satisfy a schema it cannot open: it throws on the first query. That makes the opening policy incapable of erasing a queued message, a sticker
+whose only copy is local, and — since P01-015/P01-016 — drafts and outbox payloads.
+
+**No test is claimed for it**, and that is stated rather than papered over: the property is "the builder is configured without a fallback", which is a fact about a
+configuration call and not an observable of the built object. The observational check is **P01-049** (a disposable installation refuses the downgrade with its
+original file intact), and the honest description of today's behaviour is "the app will not delete the data, and will not yet explain itself".
+
+P01-037 therefore stays open with a **design**, not code: `LocalDatabaseState` (`Ready`, `Incompatible(stored, supported)`, `Corrupt`) produced by an eager probe,
+because Room validates on first use and DI has nowhere to report a failure. Two obstacles named for the next session: the probe is suspend and Koin's `single` is
+not; and the screen it needs is the same one P01-029/030 need for "erase failed" — so those should land together.
