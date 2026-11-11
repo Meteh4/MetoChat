@@ -128,7 +128,9 @@ class ScratchFilesTest {
 
     private companion object {
         const val ROOT = "files/outbox"
-        const val OWNER = "files/outbox/owner"
+
+        /** The owner root as the writer names it, segment and fingerprint included — a fixture that spells it by hand tests nothing. */
+        val OWNER = ScratchFiles.ownerDirectory(ROOT, "owner")
         const val RETENTION = ScratchFiles.DEFAULT_RETENTION_MILLIS
         const val NOW = 1_700_000_000_000L
     }
