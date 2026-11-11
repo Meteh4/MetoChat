@@ -519,9 +519,11 @@ class ChatViewModelTest {
         conversations.conversation.value = AppResult.Success(preview().copy(peerLastReadAt = null))
         runCurrent()
 
+        val reopenedBody = viewModel.state.value.items.filterIsInstance<MessageItemUi>().single().body
         assertEquals(
             "hello without a QR scan",
-            (viewModel.state.value.items.filterIsInstance<MessageItemUi>().single().body as MessageBodyUi.Text).text,
+            (reopenedBody as? MessageBodyUi.Text)?.text,
+            "Expected late peer resolution to open the message; body=$reopenedBody, effects=$effects",
         )
         assertEquals(1, effects.size)
     }
@@ -547,9 +549,11 @@ class ChatViewModelTest {
         runCurrent()
         advanceTimeBy(1.seconds)
         runCurrent()
+        val reopenedBody = viewModel.state.value.items.filterIsInstance<MessageItemUi>().single().body
         assertEquals(
             "hello without a QR scan",
-            (viewModel.state.value.items.filterIsInstance<MessageItemUi>().single().body as MessageBodyUi.Text).text,
+            (reopenedBody as? MessageBodyUi.Text)?.text,
+            "Expected an online first-contact retry to open the message; body=$reopenedBody, effects=$effects",
         )
         assertEquals(listOf<ChatEffect>(ChatEffect.ShowDecryptionError(MessageError.KeyUnavailable)), effects)
     }
