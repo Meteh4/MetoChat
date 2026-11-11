@@ -5338,6 +5338,40 @@ is one knob-flip away from erasure, which is precisely what this probe exists to
 
 #### 6j.3.5 Open ONLY the worker knob (WRITE — enablement, its own approval)
 
+**Pre-flight, read-only: prove nothing can call the worker on its own.** Opening the knob is only safe
+because no scheduler and no other function reaches the worker. Do not take that from the migration's header
+comment — read it from production, since a comment describes an intention and `pg_proc` describes what is
+deployed:
+
+```sql
+reset role;
+select (select string_agg(jobname || ' | ' || schedule || ' | ' || command, ' ;; ' order by jobname)
+          from cron.job)                                                        as cron_jobs,
+       (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+          where n.nspname = 'public'
+            and p.proname <> 'dispatch_attachment_deletion_worker'
+            and p.prosrc like '%dispatch_attachment_deletion_worker%')          as callers_of_dispatch,
+       (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+          where n.nspname = 'public'
+            and p.proname <> 'claim_queued_attachment_deletions'
+            and p.prosrc like '%claim_queued_attachment_deletions%')            as callers_of_claim,
+       (select prosrc like '%retention_attachment_worker_enabled%'
+          from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+          where n.nspname = 'public' and p.proname = 'retention_run')           as retention_run_reads_worker_knob;
+```
+
+Expected: `callers_of_dispatch` **0**, `callers_of_claim` **0**, `retention_run_reads_worker_knob`
+**false**, and `cron_jobs` containing no job whose command names the worker or `claim_queued_attachment_
+deletions`. Observed live on 2026-11-11, before the knob was opened: exactly three jobs —
+`metochat-reconcile-user-presence` (`* * * * *`), `purge_revoked_device_sessions` (`30 4 * * *`) and
+`retention-daily` (`0 3 * * *` → `SELECT public.retention_run();`) — with **0** callers of each worker
+function and `retention_run()` not even reading the worker knob.
+
+**If `callers_of_dispatch` or `callers_of_claim` is not 0, stop and report before opening anything.** It
+would mean an open knob could erase autonomously, and the window between N3.5 and N3.6 would no longer be
+inert. With all three at zero, that window is provably safe: the only way the worker runs is an explicit
+HTTP call to the Edge Function, which is why N3.6 is the owner's to make.
+
 ```sql
 reset role;
 update public.retention_config

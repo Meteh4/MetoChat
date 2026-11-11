@@ -94,6 +94,19 @@ const N38 = blocksUnder("#### 6j.3.8 What the worker wrote, per object", "### 6j
 const C71 = blocksUnder("#### 7j.1 Verify (read-only)", "#### 7j.2");
 const C72 = blocksUnder("#### 7j.2 Contingency — only if the worker knob is still open", "#### 7j.3");
 
+// Selecting a block by POSITION is how this suite broke once already: §6j.3.5 gained a pre-flight read
+// ahead of its UPDATE, so `N35[0]` silently became a SELECT, the knob never opened, and 38 assertions
+// cascaded. Pick by content instead and fail loudly if the shape changes again.
+function pickBlock(blocks, re, label) {
+  const hit = blocks.filter((b) => re.test(b));
+  if (hit.length !== 1) {
+    checks++; failures++;
+    console.log(`  FAIL ${label}: expected exactly 1 matching block, found ${hit.length}`);
+    return blocks[0] ?? "";
+  }
+  return hit[0];
+}
+
 section("runbook extraction");
 ok("N0 blocks extracted", N0.length, 1);
 ok("N1 blocks extracted", N1.length, 1);
@@ -101,7 +114,9 @@ ok("N2 blocks extracted (call + separate re-read)", N2.length, 2);
 ok("N3.2 blocks extracted", N32.length, 1);
 ok("N3.3 blocks extracted (insert + grouped state)", N33.length, 2);
 ok("N3.4 blocks extracted", N34.length, 1);
-ok("N3.5 blocks extracted", N35.length, 1);
+ok("N3.5 blocks extracted (pre-flight + open)", N35.length, 2);
+const N35_PRE  = pickBlock(N35, /from cron\.job/i, "N3.5 pre-flight block");
+const N35_OPEN = pickBlock(N35, /update\s+public\.retention_config/i, "N3.5 open-knob block");
 ok("N3.7 blocks extracted (close + re-read)", N37.length, 2);
 ok("N3.8 blocks extracted (registry + catalog/journal)", N38.length, 2);
 ok("7j.1 blocks extracted", C71.length, 1);
@@ -167,6 +182,20 @@ await db.exec(`
             array['image/jpeg','image/png','image/webp','image/gif'], 'DISABLED'),
          ('sticker-library', 'sticker-library', false, 5242880,
             array['image/png','image/webp','image/gif'], 'DISABLED');
+`);
+// `cron.job` is stubbed EMPTY because §6j.3.5's pre-flight block reads it, and the real migrations never
+// create it here: 20261108120000 guards its `cron.schedule` behind "if pg_cron is not installed", which is
+// the case under PGlite. Production has three jobs (reconcile-user-presence, purge_revoked_device_sessions,
+// retention-daily) and none of them names the worker; that is a production-only fact, so the rehearsal
+// asserts the two caller counts and the knob read, and treats `cron_jobs` as note-only.
+await db.exec(`
+  create schema if not exists cron;
+  create table if not exists cron.job (
+    jobid bigint primary key,
+    jobname text,
+    schedule text,
+    command text
+  );
 `);
 for (const name of CHAIN) {
   try {
@@ -346,7 +375,15 @@ ok("N3.4 worker knob still closed", n34.worker_knob, "false");
 
 // --------------------------------------------------------------------------- N3.5 + the claim
 section("N3.5 knob open, then the lease — every condition re-verified under the lock");
-const n35 = await q(N35[0]);
+// The pre-flight proves an open knob cannot erase autonomously. Under PGlite `cron_jobs` is NULL because
+// cron.job is an empty stub, so only the three structural facts are asserted.
+const pre35 = await one(N35_PRE);
+okCount("N3.5 pre-flight: nothing calls dispatch_attachment_deletion_worker", pre35.callers_of_dispatch, 0);
+okCount("N3.5 pre-flight: nothing calls claim_queued_attachment_deletions", pre35.callers_of_claim, 0);
+ok("N3.5 pre-flight: retention_run() does not read the worker knob", pre35.retention_run_reads_worker_knob, false);
+note("N3.5 pre-flight cron_jobs (production: three jobs, none naming the worker)", [pre35.cron_jobs]);
+
+const n35 = await q(N35_OPEN);
 reportError(n35);
 ok("N3.5 update wrote one row", n35.affected, 1);
 ok("N3.5 knob now reads true", (await one(`select value from public.retention_config
