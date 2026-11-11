@@ -7808,3 +7808,28 @@ depends on whether shared stickers are re-read from the bucket, which is **not v
 boundaries with the box each belongs to.
 
 **Census:** P06 **69 / 37 / 32**, total **803 / 140 / 663** open — 2 owner N/A, **661** actionable.
+
+## 2026-11-11 — AUDIT-149: P06-020's revocation answer is "none", and the two numbers that never met
+
+**The acceptance wanted one sentence:** an issued URL is not individually revocated because a database row changes. The mechanism makes that
+true for a stronger reason than the box assumed — a signed URL is a bearer JWT checked against **nothing**, so no row change revokes it. Not
+a deleted message, not a registry transition, not a narrowed policy, and **not removing the participant who was handed the link**. What does
+end access: expiry, physical deletion of the object (a 404 even with a valid token — deleting bytes is stronger than revoking a link), and
+signing-key rotation.
+
+**The lifetimes, read from their sources rather than remembered:** playback **6 h** (`SIGNED_URL_VALIDITY`, chosen so a long video can be
+range-fetched for its playtime), DSAR links **24 h** (`EXPORT_TTL_SECONDS`). The client cache hands a URL out only with **≥30 min** remaining,
+drops expired entries, and on `forceRefresh` invalidates **before** re-signing so a failed refresh cannot leave a rejected URL for the next
+caller — the right order, and the source says why.
+
+**What the reading turned up that the box did not ask for:** the export archive's inner `signed_url` fields carry the same 24-hour expiry, so
+an archive opened on day three has dead links and intact `storage_path` values. Recorded as behaviour, not fixed — the paths are what make it
+recoverable, and re-signing is an authorization question.
+
+**And the number that has never been compared with another number:** a retention grace period **shorter than 6 hours can cut off an in-flight
+playback**. ADR 0070 decides grace/expiry, so that decision now has a floor to argue against instead of a blank page.
+
+**Deliverable:** `docs/qa/p06-020-signed-url-lifetime.md` — mechanism, what ends access and what does not, both lifetimes with sources, the
+cache rules, and five operational rules that name where each belongs.
+
+**Census:** P06 **69 / 38 / 31**, total **803 / 141 / 662** open — 2 owner N/A, **660** actionable.
