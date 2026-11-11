@@ -42,3 +42,18 @@ the thing that has to change.
 
 Whether the identity is finally *generated* on a locked device (a fresh install) or **refused** with a user-visible state. That is a product decision with a support
 cost either way, and it belongs to whoever owns the recovery story — the vault can report `Locked` honestly, but only a human can say what the screen should offer.
+
+## Which class goes where (written once, before the next five boxes)
+
+Two mechanisms exist now, and they are not interchangeable:
+
+| mechanism | what it can say | a class belongs here when |
+|---|---|---|
+| `VaultCryptoKeyStore` (a `CryptoKeyStore` over the vault) | `Value` / `Absent` / `Unreadable(Locked, Corrupt, Unavailable)` through `readState`; the plain `read` still collapses them to `null` | its consumer **asks for the state**, or its absence only means "derive or fetch a new one" — the identity does, because `ensureIdentityOrRefuse` exists |
+| `ProtectedRecordStore` (sealed records with an owner/label context, P01-007) | `Plaintext` / `NoMasterKey` / `Refused(state)` / `Unreadable` to a caller that must handle each | it is a **record** the app reads to display or to retry — drafts (P01-015) and outbox payloads (P01-016) |
+
+**The trap to avoid for P01-013 and P01-014.** Moving a class into the sealed set of `VaultCryptoKeyStore` while its consumer still reads through plain `CryptoKeyStore.read`
+means a locked vault answers `null`, and `PersistentGroupKeySessionStore` and `PersistentGroupMemberKeyPins` both treat `null` as *"there is nothing, make a new one"* — which
+for a sender key means quietly minting a new epoch and, for a pin, forgetting that a member's key was seen before. **Those two boxes therefore need either a state-aware
+consumer (like the identity got) or the record mechanism; a sealed-set entry alone would turn a lock screen into a re-key.** That is a finding, not a plan: it is why
+P01-013 and P01-014 are still open while the vault itself is done.

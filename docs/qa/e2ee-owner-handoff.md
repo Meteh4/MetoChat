@@ -9667,3 +9667,20 @@ and a sign-out would leave the identity it had just removed sitting in the plain
 `- [ ]` and waits for the next run (prediction **205**).
 
 **Census:** P01 **60 / 17 / 43**, task lines **793 / 164 / 638**, snapshot **804 / 166 / 639**, **627 actionable**.
+
+### AUDIT-217: 205/205 — P01-019 closed, and the next two boxes get a rule instead of a hunch
+
+```
+VaultCryptoKeyStoreTest           11 tests  0 failed
+TOTAL                            205 tests  0 failed  0 errors  0 skipped  (25 classes)
+```
+
+**P01-019 closed** on the run it was waiting for: deleting a migrated name removes both the sealed copy and the legacy row, so the identity cannot be resurrected from the row
+it was migrated out of. The box was held open across the change that fixes it, which is the whole point of the evidence gate.
+
+**P01 group: 18 of 60.** Before starting P01-013 and P01-014 I wrote down the rule they need, because the vault being finished does not make those two safe:
+`VaultCryptoKeyStore`'s plain `read` still collapses `Locked` to `null`, and both `PersistentGroupKeySessionStore` and `PersistentGroupMemberKeyPins` treat `null` as "make a
+new one" — a sealed-set entry alone would turn a lock screen into a silent re-key and a forgotten pin. They need a state-aware consumer like the identity got, or the record
+mechanism. That is recorded in `docs/security/identity-migration-note.md` §Which class goes where.
+
+**Census:** P01 **60 / 18 / 42**, task lines **793 / 165 / 628**, snapshot **804 / 165 / 637**, **625 actionable**.
