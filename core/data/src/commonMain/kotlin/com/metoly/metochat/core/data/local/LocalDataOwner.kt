@@ -104,12 +104,12 @@ internal class SessionLocalDataOwner(
                         is Decision.Own -> {
                             val previous = storedOwner()
                             if (previous != decision.userId) {
-                                state.value = LocalOwnerState.Switching(from = previous, to = decision.userId)
+                                ownerState.value = LocalOwnerState.Switching(from = previous, to = decision.userId)
                                 // A failed erase leaves the device blocked: publishing the new owner here is exactly what would let one account read another's rows.
                                 if (!erase(newOwner = decision.userId)) return@collectLatest
                             }
                             owner.value = decision.userId
-                            state.value = LocalOwnerState.Active(decision.userId)
+                            ownerState.value = LocalOwnerState.Active(decision.userId)
                         }
                     }
                 }
@@ -142,17 +142,17 @@ internal class SessionLocalDataOwner(
      * either way — a failed database erase must not also leave the plaintext media of the departing account behind.
      */
     private suspend fun erase(newOwner: String?): Boolean {
-        state.value = LocalOwnerState.Erasing(to = newOwner)
+        ownerState.value = LocalOwnerState.Erasing(to = newOwner)
         val result = suspendRunCatching {
             eraser.eraseAll()
             if (newOwner != null) metadata.put(MetadataEntity(MetadataEntity.OWNER_USER_ID, newOwner))
         }.onFailure { log.e(it) { "Erasing the local data failed" } }
         wipeAccountFiles(files)
         if (result.isFailure) {
-            state.value = LocalOwnerState.EraseFailed(to = newOwner)
+            ownerState.value = LocalOwnerState.EraseFailed(to = newOwner)
             return false
         }
-        state.value = if (newOwner == null) LocalOwnerState.Inactive else LocalOwnerState.Active(newOwner)
+        ownerState.value = if (newOwner == null) LocalOwnerState.Inactive else LocalOwnerState.Active(newOwner)
         return true
     }
 }

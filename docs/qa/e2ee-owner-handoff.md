@@ -9925,3 +9925,7 @@ sign-out is `EraseFailed(null)` rather than looking like an empty device.
 
 **Still open in this block:** `Erasing`/`Switching` are published but no consumer reads them yet (P01-027's generation token and P01-028's observer cancellation are what
 that state is for), the vault's own erase failure (P01-030) is not in this path, and the blocked state has no screen — that is P01-037's shared screen.
+
+**AUDIT-242a (compile):** the first compile of AUDIT-242 failed with five `'val' cannot be reassigned` — the writes went to `state` (the read-only `StateFlow` the
+interface exposes) instead of the private `ownerState` it comes from. Exactly the shape of failure 44/219: a patch applied to the name that read correctly in prose.
+The public surface did not change; only the five assignments were renamed. Same prediction stands.
