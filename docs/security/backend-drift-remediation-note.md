@@ -159,15 +159,15 @@ deliberately not substituted for the missing server value.
 and the trust-boundary matrix. P00-026c: no custom account-related Edge Function is deployed; Auth is
 Supabase-managed.
 
-### D6 — The erasure defect is still live in two functions (INC-002, partly contained)
+### D6 — The erasure defect is gone from the repository; production still carries it in one function (INC-002)
 
 Per the ratchet baseline in `tools/verify-storage-erasure.py`, judging each function's **latest** definition:
 
 | Function | `storage.objects` DELETEs | `allow_delete_query` bypasses | Retiring task |
 | --- | ---: | ---: | --- |
 | `delete_account` | **0** | **0** | **retired by `20270118122100` (P06-036), deployed and verified live 2026-11-11** |
-| `reconcile_user_data_export_jobs` | **1** | **1** | **P06-038 — repository fix `20270118122200`, NOT deployed** |
-| `purge_expired_link_previews` | 1 | 1 | **P06-061** |
+| `reconcile_user_data_export_jobs` | **0** | **0** | **retired by `20270118122200` (P06-038), deployed and verified live 2026-11-11** |
+| `purge_expired_link_previews` | **1** | **1** | **P06-061 — repository fix `20270118122300` written, NOT deployed** |
 | `retention_run` | 0 | 0 | contained by `20270118120300` |
 
 Supabase documents that a SQL delete from `storage.objects` does **not** remove the physical object: it
@@ -197,9 +197,17 @@ function becomes safe, so the entry had to be removed with P06-036 named in the 
 expired export's reference and queues the archive, and the ratchet entry was removed with P06-038 named, so the
 ratchet now reports **1** baselined. **The table above deliberately still says 1 and 1 for that function**,
 because it describes production, and production has not been pushed: the ratchet judges repository definitions
-while this table judges the running system, and conflating them is precisely the D4 false-drift trap. Until
-`122200` is deployed, an expired DSAR archive is still erased the wrong way in production — and even after it is,
-an expiry queues rather than erases, because delivery of that erasure belongs to the P06-024 worker. Two consequences
+while this table judges the running system, and conflating them is precisely the D4 false-drift trap. `122200` is now deployed and
+verified live (ledger 96; `prosrc` 5206 / `d24448a9…`, identical to the committed body), so an expired DSAR
+archive is queued rather than deleted — and it is still not erased, because delivery belongs to the P06-024
+worker.
+
+`purge_expired_link_previews` is the last one, and `20270118122300` retires it the same way: the path is derived
+with `attachment_path_from_public_url` instead of a regexp that kept query strings, the cache reference is
+released explicitly, and thumbnails nothing references are queued. **The ratchet is therefore EMPTY: it reports
+OK (184 functions, 0 known-unsafe baselined).** That is a statement about the repository, not about erasure: no
+SQL path erases a Storage object any more, and no object has been proven erased, because the worker that would
+do it is unscheduled and its knob closed. The gate's own summary line says so, and it must keep saying so. Two consequences
 must be stated rather than discovered: unregistered objects that the removed predicates used to delete
 (19 at the last inventory, P06-035) are now left in place, and because the worker is unscheduled and both
 knobs remain `false`, an account deletion now erases nothing at all until the owner opens that path.

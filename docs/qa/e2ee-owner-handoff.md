@@ -6591,3 +6591,58 @@ Evidence: live `prosrc`/`pg_get_functiondef` reads at head `20270118122100` (led
 `20270118122200_dsar_export_cleanup_registry_queue.sql`, `tools/retention-tests/dsar-export-cleanup.test.mjs`,
 `tools/verify-storage-erasure.py`, `20270118121800_attachment_deletion_worker.sql` (`claim_…`, `record_…`),
 `20270118121000_remaining_media_class_registration.sql:485-521` (`capture_dsar_export_reference`).
+
+## 2026-11-11 — AUDIT-118: P06-061 staged — the last SQL erasure path retires, and the ratchet reaches zero
+
+**P06-038's deploy was verified first, because a push is not evidence.** Ledger **96**, head
+`20270118122200`, live `prosrc` **5206** chars / md5 **`d24448a990f5dff634e402019fbd3107`** — byte-identical to
+the committed body. With comments stripped: **0** catalog writes, **0** bypasses, the reference release present,
+`deletion_eligible` present, release before queue, and no registry-row deletion. ACL as designed (`anon` false,
+`authenticated` false, `service_role` true). P06-038 remains **open by its own terms** — its acceptance asks for
+recorded physical deletion results, and only the unscheduled worker records them.
+
+**P06-061 was chosen next because it is the last one.** With `delete_account` and the DSAR sweep retired, the
+ratchet listed a single offender, and the P06-024 worker cannot honestly be described as the only path bytes take
+while a third function still writes the catalog. The box also turns out to be live rather than hypothetical: the
+P06-035 inventory counts **4** unregistered link-preview thumbnails, and the class has had a capture path
+(`20270118121000`) since P06-006.
+
+**Provenance, again by content.** Live `prosrc` is **1683** bytes — the same length as the committed body,
+comments included — and normalised it is **1301** chars / md5 **`082f4678701d175943ebe46a866845ce`**, exactly
+`20261106120100`'s normalised form. Four of four rewritten functions have now been provenance-matched before
+being touched.
+
+**The purge's real defect was subtler than a `DELETE`.** Its two guards re-implemented, by matching a URL
+substring, what the reference table answers exactly — and the P06-006 capture function says so in its own comment
+("exactly what a reference count answers and what `purge_expired_link_previews` currently re-implements with two
+not-exists subqueries"). The old regexp also kept any query string, so an expired preview whose URL carried
+`?v=2` could never have matched its own registry row: the guard would have said "no registry row" forever while
+the catalog delete erased the object anyway. `20270118122300` derives the path with
+`attachment_path_from_public_url` — the shipping helper, which strips query strings and fragments and refuses
+anything outside the first-party bucket — releases the cache reference explicitly, and queues the thumbnails
+nothing references. The batch bound, `for update skip locked` and the return value are unchanged.
+
+**The ratchet is now empty:** `verify-storage-erasure.py` reports **OK (184 functions, 0 known-unsafe
+baselined)**, and a pin test asserts the baseline is empty and that no function in the repository matches the
+pattern. **That is a statement about the repository, not about erasure.** No object has been proven erased; the
+worker is unscheduled, both attachment knobs remain `false`, and queued rows keep their bytes. The gate's summary
+line still ends "This is NOT a claim that erasure works", and it must.
+
+**Evidence is behavioural.** The 33-check PGlite proof executes the function with the **real** path helper
+extracted from its own migration, and pins the cases that matter: plain expiry queues; `?v=2` expiry queues (the
+case the regexp could never handle); an unregistered path is announced and **not** deleted; a thumbnail a live
+message still shows keeps its `link_preview_message` reference and stays `uploaded`; unexpired rows and their
+references are untouched; the return value still counts deleted cache rows; the batch bound still clamps; and a
+second sweep is inert. One expectation of mine was wrong on first run — I had expected the unexpired cache row's
+reference to be dropped as well, which would have been a bug, not a stricter test.
+
+**Census unchanged:** P06 **66 / 22 / 44**, total **800 / 125 / 674**. Staged, not closed.
+
+**Owner action:** `supabase db push --linked`, expecting exactly
+`20270118122300_link_preview_cleanup_registry_queue.sql`; I read the deployed definition back, and P06-061 can
+close on that read-back (its acceptance asks for owner, expiry and a cleanup path — all three then exist).
+
+Evidence: live reads at head `20270118122200` (ledger 96), `20270118122300_link_preview_cleanup_registry_queue.sql`,
+`tools/retention-tests/link-preview-cleanup.test.mjs`, `tools/verify-storage-erasure.py`,
+`20270118121000_remaining_media_class_registration.sql` (`capture_link_preview_cache_reference`,
+`attachment_path_from_public_url`), drift note §D6.

@@ -226,6 +226,22 @@ class LiveRepositoryTest(unittest.TestCase):
         self.assertEqual((deletes, bypasses), (0, 0))
         self.assertEqual(filename, "20270118122200_dsar_export_cleanup_registry_queue.sql")
 
+    def test_p06_061_retired_the_last_entry_and_the_baseline_is_empty(self):
+        """The end of the ratchet's own history: no function in the repository erases a Storage object.
+
+        This is the strongest form the gate can take, and also the easiest to misread. An empty baseline
+        says every SQL path in the repository goes through the queue; it says nothing about bytes having
+        been erased, which is the P06-024 worker's job and remains unproven.
+        """
+        self.assertEqual(gate.KNOWN_UNSAFE, {})
+        latest, errors = gate.scan(gate.MIGRATIONS)
+        self.assertEqual(errors, [])
+        filename, deletes, bypasses = latest["public.purge_expired_link_previews"]
+        self.assertEqual((deletes, bypasses), (0, 0))
+        self.assertEqual(filename, "20270118122300_link_preview_cleanup_registry_queue.sql")
+        unsafe = {name for name, value in latest.items() if value[1] or value[2]}
+        self.assertEqual(unsafe, set())
+
     def test_contained_retention_run_is_not_flagged(self):
         latest, _ = gate.scan(gate.MIGRATIONS)
         filename, deletes, bypasses = latest["public.retention_run"]

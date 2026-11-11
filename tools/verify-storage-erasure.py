@@ -6,8 +6,8 @@ object from the bucket; it orphans the bytes while destroying the path index tha
 findable. INC-001 lost an unknown number of objects this way. INC-002 found the same pattern
 in the live erasure paths, where it silently defeats the right-to-erasure claim.
 
-This gate is a RATCHET, not a clean-bill-of-health. The one function still carrying the
-pattern are recorded in KNOWN_UNSAFE with the task that must retire them. The gate fails when:
+This gate is a RATCHET, not a clean-bill-of-health. Every function that ever carried the
+pattern has been retired, so KNOWN_UNSAFE is now EMPTY. It stays a ratchet: the gate fails when:
 
   * a NEW function introduces the pattern,
   * a known-unsafe function's count INCREASES,
@@ -58,8 +58,17 @@ MIGRATIONS = ROOT / "supabase" / "migrations"
 # 20270118122200_dsar_export_cleanup_registry_queue.sql releases the job's reference and queues the
 # archive as `deletion_eligible`, so the P06-024 worker erases it through the Storage API and
 # `record_attachment_deletion_outcome` writes the result. Entry removed, the function must stay clean.
+#
+# RETIRED 2026-11-11 by P06-061 — the list is now empty, which is a different claim from "erasure works".
+# `public.purge_expired_link_previews` was (1, 1): it expired link-preview cache rows and then deleted the
+# thumbnails' catalog rows after lifting `storage.protect_delete`. Migration
+# 20270118122300_link_preview_cleanup_registry_queue.sql derives each thumbnail's path with
+# `attachment_path_from_public_url`, releases the cache reference explicitly, and queues the thumbnails
+# nothing references as `deletion_eligible`. An empty baseline means no SQL path in the repository erases a
+# Storage object any more. It does NOT mean any object has been erased: that is the P06-024 worker's job, and
+# until it is scheduled and its knob opened, queued rows keep their bytes. Read the summary line as
+# "no offenders left to baseline", never as "erasure verified" — the line itself still says so.
 KNOWN_UNSAFE: dict[str, tuple[int, int, str]] = {
-    "public.purge_expired_link_previews": (1, 1, "P06-061"),
 }
 
 FUNCTION_START = re.compile(
