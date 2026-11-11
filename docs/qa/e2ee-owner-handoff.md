@@ -7682,3 +7682,38 @@ This is the third time this session that a sentence written from pattern rather 
 belongs in the document rather than only in this log.
 
 **Census:** P06 **69 / 36 / 33**, total **803 / 139 / 664** open — 2 owner N/A, **662** actionable.
+
+## 2026-11-11 — AUDIT-145: P06-010's guard was right and mute; it now speaks a code the client can hear
+
+**The probe first.** Inserting a `message_attachments` row whose object was never registered was stopped at insert time by the capture
+trigger (`attach_object_reference: upload_not_confirmed (message_attachment)`), inside the transaction — so the message never commits and
+never becomes visible as sent. The half of the acceptance about *when* it fails was already true.
+
+**The half that was not.** The exception was `P0001` with a human sentence. The Kotlin side maps codes — `RemoteErrorCodes` carries
+`MC001`…`MC031` — and has no entry for a sentence, so the user's failure went down the generic path.
+
+**The fix, and why one code rather than six.** `20270118123200` adds `using errcode = 'MC032'` to every commit-boundary raise: one in
+`attach_object_reference` and ten in `enforce_message_attachment_registration` (five reasons across the attachment and thumbnail classes).
+All six diagnoses impose the same client obligation — this attachment cannot be committed, retry only after the upload is confirmed, do not
+mark the message sent — so a single stable code is the contract, and the specific reason stays in the message text where an operator can
+read it. `MC032` is new: `MC001`–`MC031` are taken and `MC401` is the auth code.
+
+**Provenance before rewriting, and the check was exact rather than approximate.** `md5(prosrc)` of both deployed functions matched the
+repository bodies once the two newlines that live inside `prosrc` were accounted for: `attach_object_reference` 2312 + 2 = 2314 chars,
+`f0fac502188e61683ad3c6502929dcad`; `enforce_message_attachment_registration` 3879 + 2 = 3881 chars, `a31ae38c125c4f40faa4a7d22d9d34c2`.
+So the rewrite replaces code the repository actually describes, and the two-character difference is a delimiter artefact rather than drift —
+the trap recorded in the §7b/D4 notes.
+
+**Surgical, and proven so.** `tools/retention-tests/attachment-guard-error-codes.test.mjs` (**8 checks**) strips the new clause from both
+functions and compares the result to the previous migration's text character for character; it also proves `MC032` is unused across all 106
+migrations and that the code survives as a real SQLSTATE through PGlite (`code == "MC032"` with the diagnosis still in the message). One of
+its own checks was written as a hardcoded `true` on the first pass and replaced with an actual scan — a gate that cannot fail is not a gate.
+
+**What remains, and it is the acceptance's other half:** the client must know `MC032`. That means a `RemoteErrorCodes` entry and a mapped
+message ("attachment not ready, message not sent") instead of the generic path. Kotlin, so it belongs with P06-069's client work, and this
+box stays open until a device shows the typed failure.
+
+**Gates:** 18 retention suites, `unittest` OK, README cross-check OK (56 names, 106 migrations), product claims OK, ratchet OK (197
+functions).
+
+**Census:** P06 **69 / 36 / 33**, total **803 / 139 / 664** open — 2 owner N/A, **662** actionable.
