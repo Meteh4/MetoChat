@@ -86,3 +86,32 @@ bytes" population the sweep counts.
 
 If P1 moves and P3 does not, the reference drop happened but the candidate predicate does not see it: a different failure, and one worth
 knowing. If P4 moves, something erased bytes and the migration is not the innocent change it claims to be.
+
+### The deploy — measured 2026-11-11, all four predictions correct
+
+Migration **110** on the ledger (`20270118123600_sticker_tombstone_release`).
+
+| prediction | expected | measured | |
+| --- | --- | --- | --- |
+| P1 references held by tombstoned items | 4 → 0 | **0** | ✔ |
+| P2 `sticker_pack_item` references, total | 20 → 16 | **16** | ✔ |
+| P3 unreferenced `sticker-library` objects | 0 → 4 | **4** | ✔ |
+| P4 registry objects / journal | 20 / 32 rows, max id 40, nothing deleted | **20** / **32**, max **40** | ✔ |
+
+And the four freed objects are **exactly** the four measured before deploy — same paths, all still `lifecycle_state=uploaded`,
+`physical_state=missing`, bytes still absent. That is the honest end state for them: the registry no longer claims they are in use, and
+the worker will confirm their deletion rather than the client having done it behind the registry's back.
+
+### The device half — the prediction that tells us the build took
+
+The four objects above have **no bytes** because the old client deleted them. A sticker deleted **now** must therefore look like the exact
+opposite, which makes the run self-checking: if the outcome matches the old shape, the build did not include the client change.
+
+| quantity | before | predicted after one sticker delete |
+| --- | --- | --- |
+| `sticker_pack_items` | 20 | **20** (the tombstone flips a row, it does not remove it) |
+| `sticker_pack_item` references | 16 | **15** |
+| unreferenced `sticker-library` objects | 4 | **5** |
+| bytes of the newly freed object | — | **present** (`physical_state` still `unknown` until reconciliation) |
+| journal | 32 rows, max 40 | **unchanged** — nothing is deleted |
+| the app | — | no crash |

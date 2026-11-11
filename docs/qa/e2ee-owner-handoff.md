@@ -8163,3 +8163,30 @@ assert the new contract — no delete request, tombstone still written — rathe
 shows the client stops deleting, because an RLS-refused delete is silent and would orphan objects invisibly.
 
 **Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.
+
+## 2026-11-11 — AUDIT-163: sticker tombstone release deployed, all four predictions met
+
+Migration **110** (`20270118123600_sticker_tombstone_release`) is on the ledger and the measurement matched the prediction written before
+it ran, field for field:
+
+| prediction | expected | measured |
+| --- | --- | --- |
+| references on tombstoned items | 4 → 0 | **0** |
+| sticker references total | 20 → 16 | **16** |
+| unreferenced sticker objects | 0 → 4 | **4** |
+| registry objects / journal | 20 / 32 rows, max 40, nothing deleted | **20** / **32**, max **40** |
+
+The four freed objects are exactly the four measured beforehand, and all four still hold **no bytes** with `physical_state=missing`. That
+is the correction working as intended: the registry stopped claiming those bytes are in use, and the worker — not the client — will
+confirm their deletion. Nothing was erased to achieve it.
+
+**Why the deploy alone was worth measuring separately:** it proves the trigger now fires for a tombstone-only write. Before, the same
+`update ... set is_deleted = true` reached no function at all, and no row would have moved. P1 going 4 → 0 is the direct evidence that the
+column list in the recreated trigger is doing the work.
+
+**What is left for this class:** one device delete on the build the owner just took, with the prediction in the decision page — bytes
+**present** on the newly freed object, references 16 → 15, unreferenced 4 → 5, journal untouched. If the newly freed object loses its bytes
+instead, the build did not include the client change, which is a useful failure rather than an ambiguous one. Only after that does the
+`avatars` / `sticker-library` policy narrowing become safe.
+
+**Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.
