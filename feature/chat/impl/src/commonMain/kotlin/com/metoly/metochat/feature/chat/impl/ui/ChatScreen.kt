@@ -1741,7 +1741,7 @@ internal fun ChatScreen(
             isLoaded = securityUi.isMlsComparisonsLoaded,
             hasError = securityUi.isMlsComparisonsError,
             markingPeerDeviceId = securityUi.markingMlsPeerDeviceId,
-            canScan = securityUi.canScanSafetyNumber,
+            canScan = securityUi.security?.canScanSafetyNumber == true,
             onRetry = { onAction(ChatAction.OpenMlsComparisonDialog) },
             onScan = onScanMlsSafetyNumber,
             onMarkCompared = { comparison ->
