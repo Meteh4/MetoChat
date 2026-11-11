@@ -40,7 +40,7 @@ internal object KeyHistoryCodec {
         for (line in text.split("\n")) {
             if (line.isBlank()) continue
             val checkpoint = decodeLine(line) ?: continue
-            decoded["${checkpoint.accountId}:${checkpoint.deviceId}"] = checkpoint
+            decoded[KeyHistoryLedger.key(checkpoint.accountId, checkpoint.deviceId)] = checkpoint
         }
         return decoded
     }

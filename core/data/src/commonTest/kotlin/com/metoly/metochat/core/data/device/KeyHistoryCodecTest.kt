@@ -19,7 +19,7 @@ class KeyHistoryCodecTest {
     private fun checkpoint(deviceId: String, version: Int, fingerprint: String, approved: Map<Int, String> = emptyMap()) =
         KeyHistoryCheckpoint(account, deviceId, version, fingerprint, approved)
 
-    private fun key(c: KeyHistoryCheckpoint) = "${c.accountId}:${c.deviceId}"
+    private fun key(c: KeyHistoryCheckpoint) = KeyHistoryLedger.key(c.accountId, c.deviceId)
 
     @Test
     fun aCheckpointSurvivesTheRoundTripIncludingItsApprovals() {

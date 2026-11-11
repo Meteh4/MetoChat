@@ -94,7 +94,7 @@ class KeyHistoryRepositoryTest {
 
         // A stale store left behind by a previous install claims version 1.
         storage.text = KeyHistoryCodec.encode(
-            mapOf("$account:$device" to KeyHistoryCheckpoint(account, device, 1, "SHA256:A")),
+            mapOf(KeyHistoryLedger.key(account, device) to KeyHistoryCheckpoint(account, device, 1, "SHA256:A")),
         )
         repository.load()
 

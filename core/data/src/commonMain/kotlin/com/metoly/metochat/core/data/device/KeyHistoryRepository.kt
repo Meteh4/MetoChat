@@ -28,10 +28,8 @@ internal class KeyHistoryRepository(
     /** Restores what was previously accepted. Safe to call more than once; later loads do not undo a newer in-session acceptance. */
     fun load() {
         val stored = KeyHistoryCodec.decode(storage.read())
-        val current = ledger.accepted.value
         stored.values.forEach { checkpoint ->
-            val key = "${checkpoint.accountId}:${checkpoint.deviceId}"
-            val existing = current[key]
+            val existing = ledger.checkpointFor(checkpoint.accountId, checkpoint.deviceId)
             // A store older than this session must not roll the checkpoint back; the ledger's ordering rule applies to restores too.
             if (existing == null || checkpoint.keyVersion > existing.keyVersion) ledger.restore(checkpoint)
         }

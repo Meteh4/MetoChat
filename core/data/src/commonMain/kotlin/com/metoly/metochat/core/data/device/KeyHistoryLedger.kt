@@ -132,5 +132,14 @@ internal class KeyHistoryLedger {
         return current.approved[current.keyVersion] == current.signingKeyFingerprint
     }
 
-    private fun key(accountId: String, deviceId: String): String = "$accountId/$deviceId"
+    internal companion object {
+        /**
+         * The one place that formats a device's identity for a map key.
+         *
+         * It is a companion function because it was *not* one for one commit: the repository built its own `":$deviceId"` string while the ledger used `"/"`, and the
+         * mismatch made `load()` believe the ledger had never seen the device — so a stale store overwrote a newer checkpoint. The test caught it; the fix is not a
+         * corrected second format but a single format.
+         */
+        fun key(accountId: String, deviceId: String): String = "$accountId/$deviceId"
+    }
 }

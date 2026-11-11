@@ -10597,3 +10597,19 @@ reconstructed from whatever happened to be persisted.
 yet across a real restart, and the box stays open saying exactly that.
 
 **Prediction: 408 tests, 56 classes** — 402 + 6, one new class.
+
+### AUDIT-281: the test failed, and this time the code was wrong
+
+`anOlderStoreCannotRollTheCheckpointBackOnLoad` failed on `408`: expected version 3, got 1. That is the test doing its job, and the bug is worth naming precisely.
+
+The repository built its map key as `"$accountId:$deviceId"`. The ledger builds `"$accountId/$deviceId"`. Two formats for one identity, in two files, neither of them wrong
+on its own. The consequence was not cosmetic: `load()` looked up the ledger with the wrong key, found nothing, concluded the device was **unknown**, and restored the stale
+`version 1` over the live `version 3` — precisely the rollback the test exists to prevent, arriving through a typo.
+
+The fix is not a corrected second format, it is a **single** one: `KeyHistoryLedger.key` is now a companion function used by the ledger, the codec and the repository, so the
+next person cannot introduce a third.
+
+Worth recording because the previous failure (AUDIT-278) was my test being wrong and this one was my code being wrong, and both looked identical from the outside: one red
+line in a long green list. The difference was found by reading which assertion failed, not by rerunning.
+
+**Prediction: 408 tests, 56 classes, 0 failed** — count unchanged, no new tests.
