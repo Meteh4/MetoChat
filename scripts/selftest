@@ -48,6 +48,14 @@ status=0
     --no-build-cache \
     "$@" || status=$?
 
+# iosMain is compiled by nothing in this loop either, and the iOS half of the vault (P01-004) is written there. Kotlin/Native needs the Apple toolchain, so
+# this step runs only on the macOS host the owner builds on.
+if [ "$(uname -s)" = "Darwin" ]; then
+    ./gradlew :core:data:compileKotlinIosSimulatorArm64 \
+        --no-build-cache \
+        "$@" || status=$?
+fi
+
 # The Android panel (P01-031) lives in :androidApp, which no test task compiles either.
 ./gradlew :androidApp:compileDebugKotlin \
     --no-build-cache \

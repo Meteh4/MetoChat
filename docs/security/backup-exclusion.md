@@ -20,17 +20,31 @@ also why **restoring a backup could never open a vault sealed on the old device*
 **Consequence worth stating plainly:** with `database` and `file` excluded, an Android restore brings back **settings only**. History returns from the server as
 ciphertext, and readability returns through the password-sealed key backup — the one path that is allowed to, because the user chose it and supplied the password.
 
-## iOS — **not measured, and the gap is active**
+## iOS — measured, and implemented (corrected 2026-11-12)
 
-`grep -rn "isExcludedFromBackup" iosApp` returns **nothing**. So:
+The earlier reading of this box (**at `0317a8e`**) said `grep -rn "isExcludedFromBackup" iosApp` returned nothing and called the iOS half an active gap. **That
+reading is stale and is corrected here:** the protection exists in Kotlin, not Swift, so a grep of `iosApp` could never have found it.
 
-- `Library/Caches` is excluded by the system, which covers the decrypted media cache (`Caches/downloads`) and scratch areas by construction;
-- `Documents` and `Application Support` are **backed up to iCloud**, and that is where kept media and the outbox copy live;
-- Keychain items are copied only inside an **encrypted** local backup — iCloud backup does not carry them.
+`core/data/src/iosMain/.../media/IosBackupExclusions.kt` — `excludeAppDataFromBackup()` sets `NSURLIsExcludedFromBackupKey` on two paths:
 
-So the iOS state is not "unprotected", it is "protected by accident of which directory was chosen", and nothing in the code says which directories must stay out. The
-fix is one helper that sets `URLResourceValues.isExcludedFromBackup` on the two directories that hold plaintext media, called where those directories are created —
-and it is not written, because it cannot be compiled or run from here. **P01-023 stays open until it is.**
+| path | what it holds |
+|---|---|
+| `FileKit.databasesDir` | the Room database, including the `crypto:` identity key and the group sender-key rows |
+| `FileKit.filesDir` | the decrypted copies of sealed media, the outbox and the sticker library |
+
+It is called from `shared/src/iosMain/.../di/IosKoinInitializer.kt`, **before** `initKoin` and therefore before anything opens the database — the order matters,
+because a path excluded after the first write is excluded a moment too late in exactly the case that matters (an interrupted first launch).
+
+What is protected by something other than those two paths:
+
+- `Library/Caches` is excluded by the system, which covers the download cache and the scratch areas written there;
+- the wrapping key (P01-004) is a Keychain item with `ThisDeviceOnly` accessibility, which the platform keeps out of both iCloud and local backups;
+- the App Group container (widget snapshot) holds sealed bytes and public profile pictures, and its sealing key is `ThisDeviceOnly` as well, so a restored copy is
+  inert — it is not marked excluded, and that is a deliberate "costs nothing to leave, buys nothing to add" judgement rather than an oversight.
+
+**What was measured, and what was not.** Source and call order are read; the compile is covered by `scripts/selftest`'s `:core:data:compileKotlinIosSimulatorArm64`
+step on a macOS host. **No device restore has been performed** — that is the owner-side behaviour P01-047/P01-048 cover, and this box (whose acceptance is the
+documented per-platform policy) does not claim it.
 
 ## What this policy does not claim
 

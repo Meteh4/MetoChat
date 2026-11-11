@@ -10261,3 +10261,21 @@ nowhere in this loop. Adding the whole package would make the count unpredictabl
 is written into the script's header instead of being discovered later.
 
 **Prediction: 318 tests, 44 classes** — 313 + 5, one new class.
+
+### AUDIT-263/264: P01-031 closes, and P01-023 closes on a note that had gone stale
+
+**318/318, 44 classes** — P01-031's prediction held exactly. The in-app half is the one a test can hold (five cases); the Android panel clearing was compiled, not
+observed on a device, and the box says so.
+
+**P01-023's "iOS gap is active" was wrong, and how it went wrong is the useful part.** The note said `grep -rn "isExcludedFromBackup" iosApp` returned nothing — and it
+does, because the exclusion is Kotlin: `core/data/src/iosMain/.../media/IosBackupExclusions.kt` sets `NSURLIsExcludedFromBackupKey` on `databasesDir` and `filesDir`, and
+`IosKoinInitializer` calls it **before** `initKoin`, so before anything opens the database. A grep over the Swift tree could never have found it. The box is closed and the
+document that repeated the stale claim (`docs/security/backup-exclusion.md`) is corrected rather than left to mislead the next reader.
+
+A grep that answers "nothing" is evidence about the grep, not about the system.
+
+**Loop coverage now includes `iosMain`** — `:core:data:compileKotlinIosSimulatorArm64`, macOS-only because Kotlin/Native needs the Apple toolchain. This is the gate that
+makes P01-004 (the iOS Keychain provider) worth writing at all: without it, iOS code is unverifiable in this loop and a mistake would sit in the repository looking
+finished. The step only has to prove it compiles this round; the vault is the next box.
+
+**Prediction: 318 unchanged.** Remaining P01 IMPL work is P01-004 (iOS Keychain) and P01-003's device half; the rest of P01 is owner/device.
