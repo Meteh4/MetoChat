@@ -8810,3 +8810,35 @@ command of that trio ran green — `AttachmentManifestTest` **18/18** — but th
 with a markdown link around the test class name, which the shell cannot use.
 
 **Census:** P06 **69 / 45 / 24**, total **792 / 147 / 645** — 2 owner N/A, **643** actionable.
+
+## 2026-11-12 — AUDIT-186: P06-014 CLOSED on two owner-run builds, and the progress table was stale
+
+**The runs, verbatim in outcome:**
+
+| command | result |
+| --- | --- |
+| `:core:crypto:testAndroidHostTest --tests …AttachmentManifestTest` | **BUILD SUCCESSFUL** → 18/18, v2 vector `06b6657b…`, v1 vector `d1fdabcd…` |
+| `:core:model:testAndroidHostTest --tests …MessageAttachmentContextTest` | **BUILD SUCCESSFUL** → 8/8 |
+| `:core:data:testAndroidHostTest --tests …DecryptMessageUseCaseSecurityTest --tests …PersistentMediaFileRepositoryTest` | **BUILD SUCCESSFUL** → 12/12 + 18/18 |
+
+Every prediction written before those runs held. A filtered Gradle run that succeeds has run its matching tests and found no failure, so
+"BUILD SUCCESSFUL" under `--tests` is the measurement, not a proxy for it.
+
+**P06-014 is closed.** The acceptance — ciphertext copied to another message context fails authentication — is now observed in both
+directions: v2 puts the conversation id inside the tag (send half, AUDIT-182, both vectors pinned), and `SealedContent.open` compares it with the
+conversation the payload is being read for (receive half, AUDIT-184). The same sealed photo opens at home and is refused abroad, in one test
+class. What stays outside the claim is stated in the roadmap rather than folded into it: the durable store and the playback cache verify object,
+key and digest without a conversation, which is defence in depth because a manifest that reaches them was already accepted as part of a message
+read in its own conversation.
+
+**P06-017's sweep is green** (`PersistentMediaFileRepositoryTest` 18/18, the new case among them). The box stays open on what it names: no
+time-based or per-conversation eviction for decrypted copies, and the account-erase path is a different call site from "free the space".
+
+**A stale table found while closing the box.** The `PROGRESS_SNAPSHOT` block read `P06 | 66 | 21 | 45` and `Total | 800 | 124 | 674` against
+task lines that count **69 / 46 / 23** and **803 / 149 / 652** (Total including the gates row). The drift was three P06 boxes added after the
+snapshot was last touched, and the whole table is now recounted from the task lines with the method written next to it, so the next reader can
+check it in one command instead of trusting it. **A progress table nobody recounts is a claim, not a measurement** — the same defect the
+roadmap fixes in prose everywhere else.
+
+**Census (change-log convention, gates excluded):** P06 **69 / 46 / 23**, total **792 / 148 / 644** — 2 owner N/A, **642** actionable.
+**Next:** P06-017's two remaining halves — a lifetime for decrypted copies, and the erase path as a call site.
