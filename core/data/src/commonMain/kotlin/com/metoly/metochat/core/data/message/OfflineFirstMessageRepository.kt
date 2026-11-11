@@ -1435,7 +1435,7 @@ internal class OfflineFirstMessageRepository(
                 val sealedFile = when {
                     effectiveKey == null -> null
                     existingScratch != null -> SealedScratch(existingScratch, ciphertextSha256(crypto, files, existingScratch))
-                    else -> sealFile(clientId, file, effectiveKey)
+                    else -> sealFile(store.userId, clientId, file, effectiveKey)
                 }
                 val source = sealedFile?.path
                 val localPath = source ?: file.localUri
@@ -1515,11 +1515,12 @@ internal class OfflineFirstMessageRepository(
      * must, because a key seals one pass and the second encryption is refused.
      */
     private suspend fun sealFile(
+        ownerId: String,
         clientId: ClientMessageId,
         file: PendingUpload,
         fileKey: FileKey,
     ): SealedScratch {
-        val scratch = sealedScratchPath(store.userId, clientId, file)
+        val scratch = sealedScratchPath(ownerId, clientId, file)
         val sealing = "$scratch$SEALING_SUFFIX"
         val result = files.open(file.localUri).buffered().use { source ->
             files.create(sealing).use { sink -> EncryptedFiles.seal(crypto, fileKey, source, sink) }
@@ -1763,7 +1764,7 @@ internal class OfflineFirstMessageRepository(
                 optimisticFallback = outgoingPreview,
             )
         }
-        withContext(NonCancellable) { deleteScratchFiles(clientId, plan) }
+        withContext(NonCancellable) { deleteScratchFiles(store.userId, clientId, plan) }
     }
 
     /**
@@ -1899,7 +1900,7 @@ internal class OfflineFirstMessageRepository(
      */
     private suspend fun sweepOrphanedScratch() {
         val ownerId = owner.userId.value ?: return
-        val claimed = stores.value.values.flatMapTo(mutableSetOf()) { store -> store.deliveries.value.keys.map { it.value } }
+        val claimed = stores.value.values.flatMapTo(mutableSetOf<String>()) { store -> store.deliveries.value.keys.map { it.value } }
         val entries = suspendRunCatching {
             files.entries(ScratchFiles.ownerDirectory(files.outboxRoot(), ownerId), recursive = false)
         }.getOrNull() ?: return
