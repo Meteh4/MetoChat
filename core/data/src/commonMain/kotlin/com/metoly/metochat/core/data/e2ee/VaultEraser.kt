@@ -25,6 +25,12 @@ internal sealed interface VaultEraseOutcome {
     data class Failed(val reason: String) : VaultEraseOutcome
 }
 
+/** Told about a name **before** the secret under it exists, so an erase can later be exhaustive (ADR 0082 §2). */
+internal fun interface VaultNameRecorder {
+
+    suspend fun record(name: String)
+}
+
 /** Deletes the protected secrets an account owns (P01-030). Seam, so the erase path can be tested without a keyring. */
 internal fun interface VaultEraser {
 

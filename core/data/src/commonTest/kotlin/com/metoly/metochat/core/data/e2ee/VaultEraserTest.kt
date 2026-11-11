@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.data.e2ee
 
+import com.metoly.metochat.core.crypto.InMemoryCryptoKeyStore
 import com.metoly.metochat.core.data.fake.FakeMetadataDao
 import com.metoly.metochat.core.database.entity.MetadataEntity
 import kotlin.test.Test
@@ -86,7 +87,46 @@ class VaultEraserTest {
         assertEquals(listOf("group-sender-key:g1:u1"), names, "the manifest recorded the name twice or not at all")
     }
 
+    @Test
+    fun aSealedNameIsRecordedByTheStoreThatWritesItAndIsThenErasable() = runTest {
+        // The production path, not a hand-built manifest: the name reaches the manifest because it passed through the one place every sealed write passes through,
+        // and the erase that follows can therefore find it, delete it and prove it gone.
+        val ciphertext = RecordTestVault.store()
+        val vault = WrappingKeyVault(VaultForTest(ciphertext), ciphertext)
+        val metadata = FakeMetadataDao()
+        val store = VaultCryptoKeyStore(
+            vault = vault,
+            sealedNames = setOf(GROUP_KEY),
+            plain = InMemoryCryptoKeyStore(),
+            journal = Journal(),
+            recorded = VaultNameRecorder { name -> recordVaultName(metadata, OWNER, name) },
+        )
+
+        store.writeState(GROUP_KEY, "a group sender key")
+
+        assertEquals(
+            listOf(GROUP_KEY),
+            metadata.rows.value[ManifestVaultEraser.manifestKey(OWNER)]?.lines()?.filter { it.isNotBlank() },
+            "the write did not record the name it will need to erase",
+        )
+
+        assertEquals(VaultEraseOutcome.Complete, ManifestVaultEraser(vault, metadata).erase(OWNER))
+        assertIs<ProtectedSecretRead.Absent>(vault.read(GROUP_KEY), "the group secret outlived its account")
+    }
+
+    private class Journal : MigrationJournal {
+
+        private val markers = mutableMapOf<String, MigrationMarker>()
+
+        override suspend fun marker(name: String): MigrationMarker? = markers[name]
+
+        override suspend fun mark(name: String, marker: MigrationMarker) {
+            markers[name] = marker
+        }
+    }
+
     private companion object {
         const val OWNER = "user-1"
+        const val GROUP_KEY = "group-sender-key:g1:u1"
     }
 }

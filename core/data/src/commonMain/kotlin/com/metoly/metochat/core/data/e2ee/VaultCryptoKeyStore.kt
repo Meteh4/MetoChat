@@ -32,6 +32,12 @@ internal class VaultCryptoKeyStore(
     private val plain: CryptoKeyStore,
     private val journal: MigrationJournal,
     private val sealedPrefixes: Set<String> = emptySet(),
+    /**
+     * Told every sealed name before it is written (P01-030, ADR 0082 §2). This is the **single** place every vault-sealed name passes through, which is why the
+     * manifest is recorded here and not at each caller: a call site that forgets would produce a secret nothing can ever name again, and nothing would notice until a
+     * sign-out left it behind.
+     */
+    private val recorded: VaultNameRecorder? = null,
 ) : StatefulCryptoKeyStore {
 
     private fun isSealed(name: String): Boolean = name in sealedNames || sealedPrefixes.any { name.startsWith(it) }
@@ -90,6 +96,8 @@ internal class VaultCryptoKeyStore(
 
     override suspend fun writeState(name: String, value: String) {
         if (!isSealed(name)) return plain.write(name, value)
+        // Recorded before the secret exists: a crash between the two may leave a name for a secret that was never written (harmless), never a secret nobody could name.
+        recorded?.record(name)
         when (val wrote = vault.write(name, SecretMaterial(value.encodeToByteArray()))) {
             ProtectedSecretWrite.Stored -> Unit
             is ProtectedSecretWrite.Refused -> throw IllegalStateException("The vault refused to seal $name: ${wrote.state}")

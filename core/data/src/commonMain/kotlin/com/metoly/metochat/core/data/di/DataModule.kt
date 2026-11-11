@@ -31,6 +31,10 @@ import com.metoly.metochat.core.data.e2ee.MetadataSecretCiphertextStore
 import com.metoly.metochat.core.data.e2ee.MigrationJournal
 import com.metoly.metochat.core.data.e2ee.ManifestVaultEraser
 import com.metoly.metochat.core.data.e2ee.ProtectedSecretVault
+import com.metoly.metochat.core.data.e2ee.VaultNameRecorder
+import com.metoly.metochat.core.data.e2ee.recordVaultName
+import com.metoly.metochat.core.database.dao.MetadataDao
+import com.metoly.metochat.core.database.entity.MetadataEntity
 import com.metoly.metochat.core.data.e2ee.VaultEraser
 import com.metoly.metochat.core.data.e2ee.SecretCiphertextStore
 import com.metoly.metochat.core.data.e2ee.VaultCryptoKeyStore
@@ -195,6 +199,8 @@ public val dataModule: Module = module {
     single { OutboxPayloadProtector(records = get()) }
     single { MessageMetadataProtector(records = get()) }
     single<CryptoKeyStore> {
+        // P01-030: every sealed name is recorded in the owner's manifest before it is written, so a sign-out can delete it by name and verify it is gone.
+        val metadataForManifest = get<MetadataDao>()
         VaultCryptoKeyStore(
             vault = get(),
             sealedNames = setOf(IDENTITY_KEY_NAME, TRUSTED_DEVICES_KEY_NAME),
@@ -202,6 +208,11 @@ public val dataModule: Module = module {
             journal = get(),
             // Group sender keys and member pins are named per group and member, so their class is described by prefix (P01-014).
             sealedPrefixes = GROUP_SECRET_PREFIXES,
+            recorded = VaultNameRecorder { name ->
+                metadataForManifest.get(MetadataEntity.OWNER_USER_ID)?.let { owner ->
+                    recordVaultName(metadataForManifest, owner, name)
+                }
+            },
         )
     }
     single { CryptoPlatform(keyStore = get()) }
