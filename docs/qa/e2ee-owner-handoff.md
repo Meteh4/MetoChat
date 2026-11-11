@@ -10613,3 +10613,18 @@ Worth recording because the previous failure (AUDIT-278) was my test being wrong
 line in a long green list. The difference was found by reading which assertion failed, not by rerunning.
 
 **Prediction: 408 tests, 56 classes, 0 failed** — count unchanged, no new tests.
+
+### AUDIT-282: the digits and the pin must come from the same place
+
+408/408 was exact. P02-020 starts with the half that can be tested without a screen: the number itself.
+
+`safety number = SHA-256(accountId ‖ deviceId ‖ leaf fingerprint)`, formatted as twelve groups of five digits. The important property is not the formatting, it is the
+**input tuple**: it is exactly what `KeyHistoryPolicy` classifies. A safety number derived from anything else — the MLS group id, the device public key, a nickname —
+would let two people compare, both see a match, and still pin different keys, which is worse than having no number at all.
+
+There is deliberately **no `isPhysicalProof` flag** anywhere in this code. A match means the two devices hold the same bytes. It does not mean the person is who they say, and
+scanning a QR code is not physical verification unless the two people looked at each other's screens in the same room.
+
+The box stays open: `compute` has no caller, and the QR payload does not exist yet.
+
+**Prediction: 413 tests, 57 classes** — 408 + 5, one new class.
