@@ -10301,3 +10301,12 @@ ciphertext.
 P01-047 is the device check. This is the same split P01-003's Android half got, and calling it closed here would be the exact error this series keeps recording.
 
 **Prediction: 318 unchanged.** iOS code has no host test; the only thing that can move is the `:core:data:compileKotlinIosSimulatorArm64` step.
+
+**AUDIT-265a (compile): two CoreFoundation details, and what they cost.** `:core:data:compileKotlinIosSimulatorArm64` failed on `IosWrappingKeyProvider` with
+`Unresolved reference '__CFData'` and a `reinterpret` whose type parameter could not be named. The fix is not a different API but a different habit: **the destination
+type names the cast** — `val data: CFDataRef = ref.reinterpret()` — so no private CoreFoundation struct has to be spelled out, and `CFTypeRef` from
+`SecItemCopyMatching` converts to `CFDataRef` through the parameter type itself. Both errors were the same mistake twice: naming a C type that cinterop does not expose
+under that name, instead of letting the expected type pick it.
+
+This is exactly the trade the iOS compile step was added for. Ten lines of cinterop are not reviewable by reading; a compile is the cheapest possible evidence, and it
+arrived in fifteen seconds. **Prediction: 318 unchanged** — only the compile can move.

@@ -23,7 +23,6 @@ import platform.CoreFoundation.CFMutableDictionaryRef
 import platform.CoreFoundation.CFRelease
 import platform.CoreFoundation.CFStringCreateWithCString
 import platform.CoreFoundation.CFTypeRefVar
-import platform.CoreFoundation.__CFData
 import platform.CoreFoundation.kCFAllocatorDefault
 import platform.CoreFoundation.kCFBooleanTrue
 import platform.CoreFoundation.kCFStringEncodingUTF8
@@ -135,7 +134,9 @@ internal class IosWrappingKeyProvider(
         when {
             status.toInt() == errSecSuccess.toInt() -> {
                 val ref = result.value ?: return@memScoped KeychainRead.Failed(VaultState.Corrupt)
-                val data = ref.reinterpret<__CFData>()
+                // The Keychain hands back a `CFTypeRef`; the query asked for data, so the destination type names the cast and no private
+                // CoreFoundation struct has to be referenced by name.
+                val data: CFDataRef = ref.reinterpret()
                 val length = CFDataGetLength(data).toInt()
                 val bytes = CFDataGetBytePtr(data)
                 val copy = if (bytes == null || length <= 0) {
