@@ -10010,3 +10010,16 @@ P01-C is now **4 of 6**. The remaining two were measured before anything was wri
 **Recommendation for the next turn:** P01-037's blocked screen (design already on the roadmap) is the one open box whose surface is a UI + a state that now exists
 (`LocalOwnerState.Incompatible` is still missing, but `EraseFailed` is published and unconsumed), and it is the box the erase failures now make worth showing. P01-028
 wants a dedicated round with the cancellation-ignoring fake; P01-030 wants the ADR first.
+
+### AUDIT-247: P01-037's state machine, without the screen
+
+Half of the box, deliberately labelled half. In `:core:database`: `LocalDatabaseState` (`Ready` / `Incompatible(storedVersion, supportedVersion)` / `Corrupt(detail)`),
+`localDatabaseStateOf` (searches the cause chain for Room's `A migration from X to Y was required` sentence), `RoomSchemaProbe` (probes by making a real `metadata` read —
+Room validates against what the *build* expects, not against what the file stamps), and `LocalDatabaseAvailability` (publishes `null` until measured, then the answer; a
+probe that throws becomes `Corrupt`, because silence and `Ready` are the two dangerous answers).
+
+**Prediction: 292** — 286 + 6 (`LocalDatabaseStateTest`, in the same `jvmTest` section as the migration class).
+
+**Why the box stays open:** nothing constructs `LocalDatabaseAvailability` yet. `:core:database` cannot see the application scope (that `single` lives in
+`:core:data`), so the wiring belongs one module up, and the screen belongs in the feature layer and must be shared with P01-029/030. Writing a holder and calling the box
+closed would be the failure this roadmap exists to avoid: the acceptance is that a person *sees* the state, and no person sees anything yet.

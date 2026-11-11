@@ -35,6 +35,7 @@ status=0
 
 ./gradlew :core:database:cleanJvmTest :core:database:jvmTest \
     --tests "*MetoDatabaseMigrationTest" \
+    --tests "*LocalDatabaseStateTest" \
     --no-build-cache \
     "$@" || status=$?
 
