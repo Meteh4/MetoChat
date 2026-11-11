@@ -45,6 +45,8 @@ class SessionLocalDataOwnerTest {
             files = files,
             applicationScope = backgroundScope,
         ).also { runCurrent() }
+        // Both, not just one: `runCurrent` starts the collector, `advanceUntilIdle` lets the decision it took finish suspending work.
+        advanceUntilIdle()
 
         // A start as the stored owner is not a reason to erase: the data is theirs and showing it at once is the point of keeping it.
         // If this is the line that fails, the message carries the state, and the question is whether the metadata seed or the decision is

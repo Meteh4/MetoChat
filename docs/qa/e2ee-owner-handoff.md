@@ -8938,3 +8938,30 @@ implicating production. **The next run distinguishes those two, and I am not goi
 
 **Predictions:** `AccountFilesTest` **2/2** (unchanged, still deterministic); `SessionLocalDataOwnerTest` **2/2** *or* **1/2 with a message naming
 `owner`, `erased`, `metadata.rows` and the surviving files**.
+
+### AUDIT-187, run 3: the instrument works, the console still hides it
+
+The failure's type changed from `AssertionError` to **`IllegalStateException`** — so the failing point is one of the `check`s I added, not the
+test framework. What did not change is the console: Gradle's summary prints `class at file:line` and never the message, so the state the check
+carries is in the HTML/XML report and nowhere else. **Lesson for this handoff: a diagnostic that only reaches the HTML report is not a diagnostic
+when the reader is reading a console paste.**
+
+Run 3 also restored `advanceUntilIdle()` before the first check — `runCurrent()` starts the collector, and the decision it takes does suspending
+work that only `advanceUntilIdle()` finishes. If the failure was the collector not having completed, that is now fixed; if it was not, the report
+says which.
+
+**The one command that answers it:**
+
+```
+grep -o 'message="[^"]*"' core/data/build/reports/tests/testAndroidHostTest/TEST-com.metoly.metochat.core.data.local.SessionLocalDataOwnerTest.xml
+```
+
+What each answer would mean:
+
+| message says | reading |
+| --- | --- |
+| `owner=null erased=[]` | the collector had not run: the test's scheduling, nothing about the app |
+| `erased=[database]` with `metadata={owner_user_id=owner}` | the metadata seed was read and the decision still erased — a real defect in `SessionLocalDataOwner`, and the app would wipe itself on every launch |
+| `erased=[database]` with `metadata={}` | the seed did not take: the fake, not the app |
+
+I am not going to pick one of those three before the output says which.
