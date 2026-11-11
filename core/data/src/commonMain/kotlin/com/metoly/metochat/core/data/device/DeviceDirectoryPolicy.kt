@@ -33,6 +33,11 @@ internal enum class DeviceLifecycle {
 internal data class DeviceDirectoryEntry(
     val binding: DeviceBinding,
     val lifecycle: DeviceLifecycle,
+    /**
+     * Which generation of this device's leaf key the row describes (P02-014). A rotated key is a new version of the same device, so it is part of the row rather than
+     * of the binding: the binding names the key, the version orders the keys.
+     */
+    val version: Int = 1,
 )
 
 /** What this installation may do, given its own row. */

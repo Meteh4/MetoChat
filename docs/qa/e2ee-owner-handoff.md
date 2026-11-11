@@ -10520,3 +10520,17 @@ outcome exists so the UI can say "unverified" instead of authenticating a key no
 **What is not done, said plainly:** the checkpoint lives in memory. Persistence across launches is the next step, and until it lands P02-016 is a rule, not a guarantee.
 
 **Prediction: 370 tests, 51 classes** — 353 + 17, two new classes.
+
+### AUDIT-275: 370/370 — the four classes close, and the device list starts
+
+Prediction exact. P02-016, P02-017 and P02-018 are closed on the observed run. The one thing P02-016 still does not do is survive a restart, and its note says so
+rather than letting a green run imply otherwise.
+
+**The device list model (P02-019) keeps three facts in three fields.** Which row is mine, what state that device is in, and whether anybody ever compared its key. A list
+that shows "active" and lets the reader infer "verified" is reassuring instead of informative; the honest row for most devices in the world is *active and unverified*,
+and the model can finally say it. A pending key change is attached to the row it belongs to, the current device sorts first, devices that can receive sort above devices
+that cannot, and **every** directory row appears — including revoked and legacy-only ones, because this is an inventory and not a recipient set.
+
+The box stays **open**: the acceptance is that a person can tell their device from the others, and a model that no screen renders has not shown anybody anything.
+
+**Prediction: 378 tests, 52 classes** — 370 + 8, one new class.
