@@ -91,6 +91,8 @@ import com.metoly.metochat.core.data.widget.WidgetPreviewOpener
 import com.metoly.metochat.core.data.widget.WidgetSnapshotPublisher
 import com.metoly.metochat.core.database.dao.ConversationDao
 import com.metoly.metochat.core.database.dao.MessageDao
+import com.metoly.metochat.core.database.LocalDatabaseAvailability
+import com.metoly.metochat.core.database.RoomSchemaProbe
 import com.metoly.metochat.core.database.di.databaseModule
 import com.metoly.metochat.core.domain.auth.AuthCallbackHandler
 import com.metoly.metochat.core.domain.auth.repository.EmailAuthRepository
@@ -194,6 +196,14 @@ public val dataModule: Module = module {
     single<MigrationJournal> { MetadataMigrationJournal(metadata = get()) }
     // P01-030 / ADR 0082: the account's protected secrets are erased with its tables and files, verified by read-back.
     single<VaultEraser> { ManifestVaultEraser(vault = get(), metadata = get()) }
+    // P01-037: the database file's state, measured once at start so a screen can tell "this build is older than the file" from "the file cannot be read" — and
+    // offer the retry instead of a crash. Constructed here because the application scope lives in this module; `:core:database` only describes the state.
+    single(createdAtStart = true) {
+        LocalDatabaseAvailability(
+            probe = RoomSchemaProbe(get()),
+            scope = get(named(APPLICATION_SCOPE)),
+        )
+    }
     single { ProtectedRecordStore(vault = get(), crypto = get()) }
     single { ComposerDraftProtector(records = get()) }
     single { OutboxPayloadProtector(records = get()) }

@@ -21,16 +21,16 @@ import kotlinx.coroutines.launch
  * The rule the classification follows is fail-closed: anything that is not recognisably a version mismatch is [Corrupt], never [Ready]. Guessing "probably fine" about a
  * file the app could not read is how history gets erased by the next code path that tries harder.
  */
-internal sealed interface LocalDatabaseState {
+public sealed interface LocalDatabaseState {
 
     /** The file opens and validates: reads and writes may proceed. */
-    data object Ready : LocalDatabaseState
+    public data object Ready : LocalDatabaseState
 
     /** Room refused to open the file because it holds a different schema version than this build supports. Nothing has been erased. */
-    data class Incompatible(val storedVersion: Int, val supportedVersion: Int) : LocalDatabaseState
+    public data class Incompatible(val storedVersion: Int, val supportedVersion: Int) : LocalDatabaseState
 
     /** The file exists but is not a database this build can read. Recovering from this is a decision for the person, never for the code. */
-    data class Corrupt(val detail: String) : LocalDatabaseState
+    public data class Corrupt(val detail: String) : LocalDatabaseState
 }
 
 /**
@@ -40,9 +40,9 @@ internal sealed interface LocalDatabaseState {
  * screen needs, so they are read from the message rather than from a second source that could disagree with what Room actually did. The message is searched through the
  * cause chain because Room wraps the driver's failure more than once on some platforms.
  */
-internal fun localDatabaseStateOf(
+public fun localDatabaseStateOf(
     failure: Throwable,
-    supportedVersion: Int = MetoDatabase.VERSION,
+    supportedVersion: Int = supportedSchemaVersion(),
 ): LocalDatabaseState {
     val messages = generateSequence(failure) { it.cause }.mapNotNull { it.message }.toList()
     for (message in messages) {
@@ -60,13 +60,13 @@ internal fun localDatabaseStateOf(
 }
 
 /** `true` only for [LocalDatabaseState.Ready]: every caller that writes should ask with this rather than compare itself. */
-internal val LocalDatabaseState.isUsable: Boolean
+public val LocalDatabaseState.isUsable: Boolean
     get() = this == LocalDatabaseState.Ready
 
 /** Something that answers what the database file is; a seam, so the state machine can be tested without a file. */
-internal fun interface LocalSchemaProbe {
+public fun interface LocalSchemaProbe {
 
-    suspend fun probe(): LocalDatabaseState
+    public suspend fun probe(): LocalDatabaseState
 }
 
 /**
@@ -75,14 +75,14 @@ internal fun interface LocalSchemaProbe {
  * The query is a `metadata` read rather than a `PRAGMA`, because a `PRAGMA` on a connection Room has not validated would answer about the file and not about the schema
  * this build expects — and the question here is "can this build use this file", not "what version is stamped in it".
  */
-internal class RoomSchemaProbe(
+public class RoomSchemaProbe(
     private val database: MetoDatabase,
-    private val supportedVersion: Int = MetoDatabase.VERSION,
+    private val supportedVersion: Int = supportedSchemaVersion(),
 ) : LocalSchemaProbe {
 
     private val log = Logger.withTag("RoomSchemaProbe")
 
-    override suspend fun probe(): LocalDatabaseState {
+    public override suspend fun probe(): LocalDatabaseState {
         val opened = runCatching { database.metadataDao().get(MetadataEntity.OWNER_USER_ID) }
         return opened.fold(
             onSuccess = { LocalDatabaseState.Ready },
@@ -101,7 +101,7 @@ internal class RoomSchemaProbe(
  * probe is suspend while Koin's `single` is not, which is why this is a holder that starts work rather than a `single<LocalDatabaseState>` — and why [state] is allowed to
  * be `null` instead of defaulting to a value nobody measured.
  */
-internal class LocalDatabaseAvailability(
+public class LocalDatabaseAvailability(
     private val probe: LocalSchemaProbe,
     scope: CoroutineScope,
 ) {
@@ -110,7 +110,7 @@ internal class LocalDatabaseAvailability(
     private val current = MutableStateFlow<LocalDatabaseState?>(null)
 
     /** `null` = not measured yet. Anything else is a measurement, including "this file cannot be used". */
-    val state: StateFlow<LocalDatabaseState?> = current.asStateFlow()
+    public val state: StateFlow<LocalDatabaseState?> = current.asStateFlow()
 
     init {
         scope.launch {
@@ -120,5 +120,8 @@ internal class LocalDatabaseAvailability(
         }
     }
 }
+
+/** The schema version this build writes. A function rather than the constant, so the public API does not leak an internal one. */
+public fun supportedSchemaVersion(): Int = MetoDatabase.VERSION
 
 private val MIGRATION_REQUIRED = Regex("""A migration from (\d+) to (\d+) was required""")

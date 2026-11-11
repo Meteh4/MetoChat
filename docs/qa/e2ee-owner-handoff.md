@@ -10164,3 +10164,22 @@ cancellation, blocked-on-failed-erase, vault erase failure, notifications/widget
 **Recommended next:** P01-037. The state machine, the probe and the retry are done; what remains is exposing the availability type from `:core:database` to `:core:data`,
 wiring it in DI, and giving P01-029/030 a single screen for "blocked: erase failed / incompatible schema" that offers the retry. It is the first change in this whole series
 that a user would actually see.
+
+### AUDIT-258: the database state is measured in production, and the screen has a decided shape
+
+The two obstacles the original design note named are both gone: the public surface (`LocalDatabaseState`, `LocalSchemaProbe`, `RoomSchemaProbe`,
+`LocalDatabaseAvailability`, `supportedSchemaVersion()` — the internal schema constant stays internal behind the function) and the DI wiring (`DataModule` constructs the
+availability **eagerly** with the application scope, in the module that owns that scope). Until now the probe existed and nothing called it; a state nobody measures is
+the same as no state.
+
+The screen's shape is now decided rather than deferred:
+
+- **Full-screen and non-dismissible**, not a modal. While the local store's state is unknown the app must not be usable, and a dismissible dialog would let a person into a
+  database whose contents nobody verified.
+- **Two different messages.** `Incompatible(stored, supported)` names both versions and says the history is intact and this build is the older one; `EraseFailed` says the
+  erase did not finish and therefore nothing was handed over.
+- **Retry, never "delete everything".** The action is `LocalDataOwner.retryErase()`. Deleting to get past a screen is exactly what P01-036 removed from the code, and the
+  screen must not reintroduce it as a button.
+
+**No test-count change:** the wiring is compile-checked, not behaviour-tested, so the expected total stays **307**. P01-037 stays open until the screen exists — the
+acceptance is that a person sees the state, and no person sees anything yet.
