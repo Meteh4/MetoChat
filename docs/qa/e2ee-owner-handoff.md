@@ -6940,3 +6940,35 @@ unreferenced object is genuinely unreferenced. P06-067 removed the concrete inst
 question.
 
 **Census:** P06 **67 / 25 / 42**, total **801 / 128 / 673** open — 2 owner N/A, **671** actionable.
+
+## 2026-11-11 — AUDIT-126: the last five unregistered objects erased; the inventory is empty for the first time
+
+**Owner authorisation:** "çöpse sil artık" — after the disposition note named exactly what the five were (three dead
+link-preview thumbnails, two superseded avatar versions: 0 message references, 0 cache references, 0 profile
+references between them).
+
+**The erasure went through the worker, not through SQL.** The five were registered from their real catalog metadata
+(`avatar` for the avatars, `link_preview` for the thumbnails, `uploaded`, `uploaded_at` = the catalog `created_at`),
+moved to `deletion_eligible`, and then claimed by the deployed worker with the knob open for one dispatch. **No
+`delete from storage.objects` was ever run.**
+
+**Result** (`net._http_response` id **1189**, HTTP 200): `examined 5, claimed 5, processed 5, confirmed 5, missing 0,
+failed 0, outcomes_not_recorded 0`; each of the five objects reported `outcome: "confirmed"`, `http_status: 200`,
+`recorded: true`; `storage_objects_written: 0`, `registry_rows_deleted: 0`.
+
+**State after:** catalog **36 → 31**; `link-previews` now holds **zero** objects; `avatars` holds **2**, which are the
+accounts' current avatars and both carry a `profile_avatar` reference. Registry **39 → 44** rows, all kept — deleting
+a registry row is forbidden, and the erasure is recorded in the row rather than by its removal:
+`deleted_confirmed` / `physical_state = 'confirmed'` went **2 → 7**, and `storage_deletion_journal` **26 → 31**, one
+row per erasure. `deletion_eligible` back to **0**; the one stuck `deletion_queued` fixture is untouched, still
+P06-027's problem. Knob back to **`false`** in the same statement that closed the window.
+
+**The inventory is now empty — 0 objects, 0 bytes — and, for the first time, that is a statement about the data
+rather than about the query.** Every object in the project is registered: 31 catalog objects, 44 registry rows (the
+surplus is the recorded history of erasures and the rows whose catalog object is gone, P06-034). There is nothing
+left for an orphan sweep to wonder about, and nothing left that an erasure would walk past.
+
+**Nothing else closed.** This is cleanup completing a disposition, not a new capability: P06-027 (lease recovery),
+P06-034 (`physical_state` / `object_generation`), P06-038 (export expiry end to end) and the gate
+`retention_storage_reference_model_verified` are all unchanged, and the census does not move — P06 **67 / 25 / 42**,
+total **801 / 128 / 673** open (2 owner N/A, 671 actionable).

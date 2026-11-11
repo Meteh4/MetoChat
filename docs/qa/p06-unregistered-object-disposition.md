@@ -87,3 +87,31 @@ The disposition above was carried out, in the order it was written:
 What changed is not the byte count — it is who can name them. An erasure now walks past these 13 and finds them; an
 orphan sweep can no longer call them unknown. The five that remain unregistered are unreachable by every deletion
 path, which is the correct state for objects nobody has decided about.
+
+---
+
+## Final resolution — 2026-11-11 (AUDIT-126): the owner authorised erasure, and the inventory is empty
+
+The five remaining objects were erased through the same path as everything else — registered, queued, and deleted by
+the **worker calling the Storage API**, not by SQL:
+
+| | before | after |
+| --- | --- | --- |
+| `storage.objects` | 36 | **31** |
+| objects in `avatars` + `link-previews` | 7 | **2** (`avatars` only; `link-previews` is empty) |
+| registry rows | 39 | **44** (rows kept — ADR 0070 forbids deleting them) |
+| `deleted_confirmed` / `physical_state = confirmed` | 2 | **7** |
+| `storage_deletion_journal` | 26 | **31** (one row per erasure) |
+| `deletion_eligible` / `deletion_queued` | 0 / 1 | 0 / 1 |
+| **P06-035 orphan inventory** | 5 objects / 502,666 B | **0 objects / 0 B** |
+
+Worker answer (`net._http_response` id **1189**, HTTP 200): `examined 5, claimed 5, processed 5, confirmed 5, missing 0,
+failed 0, outcomes_not_recorded 0`, every object `http_status 200` with `recorded: true`; `storage_objects_written 0`,
+`registry_rows_deleted 0`.
+
+**The two surviving `avatars` objects are the accounts' current avatars**, and both have a `profile_avatar`
+reference — they were never orphans and were never candidates.
+
+**Every object in this project is now accounted for.** 18 unregistered objects became: 13 known and protected
+(live media), 5 erased with a recorded result. No object sits outside the registry, so for the first time the
+orphan inventory is empty because the state is clean rather than because the question was not asked.
