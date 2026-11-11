@@ -10828,3 +10828,18 @@ local refuse/dismiss affordance. P02-020 still awaits the QR/safety-number compa
 presenter.
 
 **Census:** P02 **63 / 20 / 43**; roadmap snapshot **804 / 207 / 595**.
+
+
+### AUDIT-293: the QR is there, but it compares the other key
+
+I rechecked the visible surfaces instead of carrying forward “no QR UI” from an earlier inventory. There **is** a chat safety-number dialog, QR renderer/scanner, changed-key flow,
+and explicit warning copy. It is the legacy E2EE path: `ConversationSecurityUseCase` and `CryptoPlatform.safetyNumberOf(peerPublicKey)` over the pairwise identity-key material.
+The new `core:data` `SafetyNumber.compute` has no call sites (repository-wide search). It binds account, device and the MLS directory's leaf-signature fingerprint, which the
+legacy dialog never reads. The current `MlsDeviceDirectorySource` is only wired for the signed-in account in the Devices screen. The deployed directory/history migration does have a conversation-participant peer SELECT policy; what is missing is a chat-level client reader/use case that consumes it and combines peer/local MLS device credentials.
+
+Similarly, `ChatScreen` does render legacy security warnings and a dialog. Its header labels encryption as “Encrypted,” not “Verified,” and the dialog says a match does not
+prove real-world identity. It still does not render the MLS `ChatSecurityPresenter`/ledger state, so the two protocols' assurances can differ. That is the actual P02-022 gap;
+“no chat security UI” was inaccurate.
+
+No acceptance box moves and no test run is needed for this doc-only audit. P02-020 and P02-022 remain open for the **MLS-specific** binding/reader, not because legacy QR or chat
+security surfaces do not exist. No migration or `db push` was made. The peer-read policy is already deployed; the missing part is its client-side MLS pairing/comparison path.
