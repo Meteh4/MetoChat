@@ -6031,3 +6031,64 @@ precisely how the unneeded grant surfaced.
 Evidence: AUDIT-107, AUDIT-108, AUDIT-109, live `pg_policies` / `pg_class` / `pg_proc` / `role_table_grants` /
 `has_function_privilege` reads (all read-only), migrations `20261108120000:39-53`, `20270118121800:165-170`, runbook
 §6j.3.5, N0 and N4.
+
+## 2026-11-11 — AUDIT-110: P06-028 closed — idempotency is structural, and the one thing the code defers is not this box
+
+**No new code.** P06-028 asks for two different things and both were settled by reading the state machine rather
+than by adding a reconciliation pass.
+
+**"Already deleted objects are reconciled."** This is a property of the **state machine**, not of a guard that has
+to remember something. The claim's input set is **exactly** `lifecycle_state = 'deletion_eligible'`, and claiming
+moves each row **one way** to `'deletion_queued'`. Scanning the repository finds **no transition from
+`deletion_queued` back to `deletion_eligible` anywhere**, so a second invocation examines nothing, claims 0, calls
+no Storage API and writes no row. Probe N's closing sweep shows the consequence in production: `eligible` **0**
+moments after a batch that had just claimed 2 — the rows it processed had left the input set entirely.
+
+An object that is already gone is still handled honestly. The API returns its not-found answer, the row is recorded
+`missing` and `physical_state` advances — **without** promotion to `deleted_confirmed`, because this call did not
+observe bytes being erased. Duplicate outcome reports are inert by the same discipline: a row not in
+`deletion_queued` gets `recorded: false, reason: 'not_claimed'` and **nothing is written**; an unknown id gets
+`object_not_in_registry` and **nothing is written**, deliberately as a return rather than an exception so the worker
+can report it and continue.
+
+**"Without deleting a different object's reference."** Defended in four independent places:
+
+1. The claim **skips** any row that has a row in `attachment_object_references`, and reports it in
+   `skipped_referenced` instead of deleting it.
+2. It re-reads the row's state under `FOR UPDATE`, so a row that changed after the cursor was read is skipped.
+3. `attach_object_reference`'s foreign key takes **`FOR KEY SHARE`**, which conflicts with `FOR UPDATE` — a
+   concurrent attach therefore **waits for the claim transaction** instead of racing it, which is ADR 0070 step 3's
+   requirement that claiming an object for deletion must prevent new references to it.
+4. The `UPDATE` **repeats** the guards, so a lost race writes zero rows rather than overwriting the winner.
+
+Separately, `isSafeObjectPath` **refuses** a path containing `..` before any request is issued — because
+`split('/')` runs before URL normalisation, `fetch` would resolve the dot-segments into a **different bucket**, and
+percent-encoding cannot fix that ordering. Refusal is the only safe answer and it is pinned by a regression test.
+
+**The caveat that is most important not to misread.** The function's own comment says *"Full idempotency
+reconciliation is P06-028"* — and that deferred work is **not** a missing piece of this acceptance. It is the
+**stuck-row** problem: precisely *because* the transition is one-way, a crash between claiming a row and recording
+its outcome leaves that row parked in `deletion_queued` **forever**, with nothing to pick it up, because there is no
+lease, no expiry, and **no queue timestamp column to express one**. That is P06-027 (bounded retry / backoff /
+dead-letter). Closing P06-028 must not be read as closing it, and the closure text says so in the box itself.
+
+The same limit explains the other parked states: `missing` and `failed` rows stay `deletion_queued` and are **never
+re-attempted**. That is deliberate — what they imply for the lifecycle is ADR 0070's still-open permanent-failure
+decision, and choosing it here would smuggle a decision in as a default.
+
+**Live evidence is partial, and the gaps are named rather than implied.** The reconciliation path was exercised by
+fixture B, an object that had **never existed** rather than one somebody deleted. From the worker's side the API
+answers identically — 400 with a not-found body, which *was* observed — so the code path is the same, but the
+literal scenario has not been run. The reference guard **never fired in production**: both fixtures had zero
+references (`claimable_referenced` 0), so it is covered by unit tests only. The `..` refusal has **no live
+evidence** either, and it is the security-relevant one. And no probe or test has run **two simultaneous
+invocations**, so the `FOR UPDATE` vs `FOR KEY SHARE` argument rests on PostgreSQL's documented lock semantics
+rather than on an observation.
+
+**Census recomputed from the task lines, never by arithmetic:** P06 **66 / 19 / 47**, total **800 / 122 / 676**
+(800 − 122 − 2 = 676, the two owner-approved N/A items being P00-055 and P00-107). Total unchanged, closed +1,
+remaining −1 — the check that this edit moved a box rather than adding or losing one.
+
+Evidence: AUDIT-107, AUDIT-109, AUDIT-110, migration `20270118121800` (`claim_queued_attachment_deletions`,
+`record_attachment_deletion_outcome`), `supabase/functions/delete-queued-attachments/index.ts:314-331`, runbook §8
+N1/N2/N3.4 and §7j.1.
