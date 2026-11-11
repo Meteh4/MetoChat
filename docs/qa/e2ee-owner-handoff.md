@@ -8906,3 +8906,35 @@ class carries the `@OptIn` the compiler asked for instead of leaving the warning
   with a diagnostic attached: if it fails again the message names the value, and I will say what it was rather than rewriting the test.
 
 Either way, **P06-017's erase-path half no longer depends on this test**: the wipe is proved directly.
+
+### AUDIT-187, run 2: the wipe is proved; one phase still fails without saying why
+
+**4 tests completed, 1 failed.**
+
+| case | result |
+| --- | --- |
+| `AccountFilesTest.wipingRemovesEveryDirectoryOfTheAccountIncludingTheDecryptedCache` | **passed** |
+| `AccountFilesTest.aDirectoryThatCannotBeDeletedDoesNotSaveTheOthers` | **passed** |
+| `SessionLocalDataOwnerTest.switchingAccountsErasesTheCacheBeforeTheNewOwnerIsPublished` | **passed** |
+| `SessionLocalDataOwnerTest.signingOutErasesTheDecryptedCopiesTheCacheHeld` | **failed** |
+
+So the separation worked: the promise P06-017 is about — the five directories, including the cache, and the cache surviving a directory that
+refuses to be deleted — is **proved deterministically**. The collector also works, because the account-switch case passes, which means the
+`AuthState` flow publishes, erases exactly once and takes the cache with it.
+
+**What still fails is the one phase that asserts the opposite direction:** that a start as the stored owner erases *nothing*. That is the
+suspicion, not a measurement — an `AssertionError` at the test's entry line names the test and no more, and Gradle printed no message. Two
+runs have now produced that same uninformative failure, so the third changes the instrument rather than the guess:
+
+- every failure in this file is thrown as `check { "…observed state…" }`, i.e. an `IllegalStateException` whose text Gradle **does** print;
+- the sign-out assertions no longer depend on how many times the eraser ran or on the "nothing erased at start" phase having passed, so one
+  unknown cannot cascade into three red lines;
+- the fixture keeps the path `write` returned instead of recomputing it.
+
+**Why this phase matters beyond the test.** If a start as the stored owner really erases, the app would wipe its own data on every launch —
+the metadata row naming the owner would not be read, or would be read as nothing. Production reads it from Room (`storedOwner()`), and the
+decision is `if (storedOwner() != decision.userId) erase(...)`; a test-only fake that seeds the row differently would explain the failure without
+implicating production. **The next run distinguishes those two, and I am not going to call it either way before it does.**
+
+**Predictions:** `AccountFilesTest` **2/2** (unchanged, still deterministic); `SessionLocalDataOwnerTest` **2/2** *or* **1/2 with a message naming
+`owner`, `erased`, `metadata.rows` and the surviving files**.
