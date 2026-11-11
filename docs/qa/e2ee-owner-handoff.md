@@ -10339,3 +10339,26 @@ key is treated as a device whose identity must be **replaced**, not one to keep 
 
 **Prediction: 318 unchanged.** One document, one compile step, no new tests — and the desktop compile step is the only new thing that could move, by failing on
 pre-existing desktop breakage rather than on anything this turn wrote.
+
+### AUDIT-267: a device is a name and a standing, not a session
+
+Three boxes, one idea: the thing that speaks for an account is not the session, the identifier or the mailbox — it is a **device with a state**, and every earlier
+convenience in this area came from those being the same object.
+
+**P02-002 — the identifier.** The shipping form is a canonical lowercase UUID **v4**, and every other UUID version is refused for a reason worth writing down: v1 carries a
+timestamp and a MAC address (hardware-derived bits in the field that must be per-install random), v3/v5 are hashes of a name (precisely the "derived from the account"
+shape ADR 0065 §3 forbids), and uppercase is a different string to every store — two identifiers for one installation, a collision with a formatting bug for a cause.
+`bind()` refuses malformed identifiers before consulting any row, and refuses an identifier already bound to a **different signing key** instead of adopting it: a copied
+identifier or a restored container is a different device, and adopting the row would let two keys speak as one.
+
+**P02-006 — the five states.** `PendingApproval`, `Active`, `Revoked`, `Replaced`, `LegacyOnly`; the recipient set keeps **active only**, dropping the rest rather than
+downgrading them. `Replaced` is separate from `Revoked` because a reinstall did not lose the person a device — a distinction that matters exactly when the person is
+confused.
+
+**P02-007 — the pending device.** `maySend()` is true for `Active` and nothing else, and `DeviceStanding` names every blocker (`Revoked` / `Replaced` / `LegacyOnly` /
+`NotRegistered`) instead of one generic failure. This is the acceptance in one line: authentication does not activate a device.
+
+No consumer yet — P03 wires the directory — and that is said in the boxes rather than implied. What exists is the rule and its seventeen cases, which is what makes the
+rule reviewable before anything depends on it.
+
+**Prediction: 335 tests, 46 classes** — 318 + 17, two new classes.
