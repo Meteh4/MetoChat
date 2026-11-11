@@ -16,6 +16,9 @@ import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.connectivity.RealtimeLiveUpdatesRepository
 import com.metoly.metochat.core.data.conversation.OfflineFirstConversationRepository
 import com.metoly.metochat.core.data.conversation.SealedPreviewOpener
+import com.metoly.metochat.core.data.device.KeyHistoryRepository
+import com.metoly.metochat.core.data.device.KeyHistoryStorage
+import com.metoly.metochat.core.data.device.PreferencesKeyHistoryStorage
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
 import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
@@ -195,6 +198,15 @@ public val dataModule: Module = module {
     single<SecretCiphertextStore> { MetadataSecretCiphertextStore(metadata = get()) }
     single<ProtectedSecretVault> { WrappingKeyVault(provider = get(), store = get()) }
     single<MigrationJournal> { MetadataMigrationJournal(metadata = get()) }
+
+    // P02-021: the verification store. Loaded once at construction so the first frame can say "verified" or "unverified" instead of flickering through both.
+    single<KeyHistoryStorage> { PreferencesKeyHistoryStorage(preferences = get()) }
+    single {
+        KeyHistoryRepository(storage = get<KeyHistoryStorage>()).also { repository ->
+            // Seeding happens before anything can observe: an empty ledger would read as first contact for a device already compared.
+            repository.load()
+        }
+    }
     // P01-030 / ADR 0082: the account's protected secrets are erased with its tables and files, verified by read-back.
     single<VaultEraser> { ManifestVaultEraser(vault = get(), metadata = get()) }
     // P01-037: the database file's state, measured once at start so a screen can tell "this build is older than the file" from "the file cannot be read" — and

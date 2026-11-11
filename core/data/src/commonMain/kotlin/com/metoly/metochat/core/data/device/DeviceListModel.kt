@@ -20,6 +20,11 @@ internal data class DeviceListRow(
     val isVerified: Boolean,
     /** A change nobody has reviewed yet, if the directory currently presents one. */
     val pendingChange: KeyChangeClass?,
+    /**
+     * What the row says about the key, in the same five words the chat surface uses (P02-022). Sharing the vocabulary is the point: a device list that
+     * called something "unverified" while the conversation called it "verified" would make one of the two screens a lie.
+     */
+    val banner: SecurityBanner,
 )
 
 /**
@@ -41,6 +46,8 @@ internal object DeviceListModel {
         return entries
             .map { entry ->
                 val deviceId = entry.binding.deviceId
+                val verified = ledger.isVerified(accountId, deviceId)
+                val pending = pendingChangeOf(accountId, deviceId, entry, ledger)
                 DeviceListRow(
                     isCurrentDevice = currentDevice != null && currentDevice.deviceId == deviceId,
                     deviceId = deviceId,
@@ -48,8 +55,14 @@ internal object DeviceListModel {
                     signingKeyFingerprint = entry.binding.signingKeyFingerprint,
                     lifecycle = entry.lifecycle,
                     standing = DeviceDirectoryPolicy.standing(entry),
-                    isVerified = ledger.isVerified(accountId, deviceId),
-                    pendingChange = pendingChangeOf(accountId, deviceId, entry, ledger),
+                    isVerified = verified,
+                    pendingChange = pending,
+                    banner = if (ledger.checkpointFor(accountId, deviceId) == null) {
+                        // Nothing pinned yet: this is first contact, and its copy differs from "still unverified after weeks".
+                        ChatSecurityPresenter.firstContactBanner()
+                    } else {
+                        ChatSecurityPresenter.banner(verified = verified, change = pending)
+                    },
                 )
             }
             // The current device first, then the ones that can receive, then the rest in directory order: the row a person looks for is theirs.

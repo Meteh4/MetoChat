@@ -10713,3 +10713,19 @@ probes were rolled back; this one is cleaned up. Both leave production as it was
 
 **P02-015 is closed.** What is *not* claimed: this is not transparency logging, and the operator can still delete rows. P02-021 remains open for the Koin binding and the
 startup `load()`, which belong with the screens.
+
+### AUDIT-287: the store is bound, and the list speaks the chat's words
+
+Two small changes with one idea behind them: **the pieces must not disagree at the seams.**
+
+**P02-021 closes.** `DataModule` now registers `PreferencesKeyHistoryStorage` and a `KeyHistoryRepository` whose constructor calls `load()`. That last part is the whole
+point: without it, an installation that compared a key yesterday would present that device as *first contact* today, because an unloaded ledger looks exactly like a new
+one. The acceptance therefore holds end to end in the data layer — bound to version **and** fingerprint, surviving process death, invalidated by a replacement.
+
+**P02-019's rows now carry the chat's banner.** `DeviceListRow.banner` is the same `SecurityBanner` the conversation will show, computed from the same ledger and the same
+classification. A device list that said "unverified" while the chat said "verified" about one key would make one of the two screens a lie, and the way to prevent that is
+not a copy review, it is one function.
+
+P02-019 stays open for the screen itself. That is now the only thing standing between these models and a person.
+
+**Prediction: 420 tests, 58 classes** — 418 + 2, no new class.

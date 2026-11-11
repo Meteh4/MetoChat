@@ -117,6 +117,37 @@ class DeviceListModelTest {
     }
 
     @Test
+    fun aRowWithoutACheckpointSaysFirstContact() {
+        val rows = DeviceListModel.build(
+            entries = listOf(entry(other, "SHA256:OTHER", DeviceLifecycle.Active)),
+            currentDevice = null,
+            ledger = ledgerWith(),
+            accountId = account,
+        )
+
+        assertEquals(IdentityAssurance.FirstContact, rows.single().banner.assurance)
+        assertTrue(rows.single().banner.maySendSensitive)
+    }
+
+    @Test
+    fun aRowWhoseKeyIsBeingReplacedUsesTheSameWordsAsTheChat() {
+        val ledger = ledgerWith(DeviceKeyRecord(account, other, 1, "SHA256:OLD"))
+        ledger.approve(account, other, 1, "SHA256:OLD")
+
+        val rows = DeviceListModel.build(
+            entries = listOf(entry(other, "SHA256:NEW", DeviceLifecycle.Active, version = 2)),
+            currentDevice = null,
+            ledger = ledger,
+            accountId = account,
+        )
+
+        // The list and the conversation must not disagree about the same key.
+        assertEquals(ChatSecurityPresenter.banner(verified = false, change = rows.single().pendingChange), rows.single().banner)
+        assertEquals(IdentityAssurance.ChangeUnreviewed, rows.single().banner.assurance)
+        assertFalse(rows.single().banner.maySendSensitive)
+    }
+
+    @Test
     fun aPendingDeviceIsListedButNotAsActive() {
         val rows = DeviceListModel.build(
             entries = listOf(entry(other, "SHA256:OTHER", DeviceLifecycle.PendingApproval)),
