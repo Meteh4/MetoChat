@@ -109,3 +109,12 @@ current `chat-media` policy still permits.
 **After items 1 and 2, run:** `docs/qa/p06-044-group-photo-procedure.md` (expect no journal row on replace) and
 `catalog_deletion_trigger_status()` (expect `rows_claiming_absent_bytes = 0`). Both are cheap and both catch the failure
 mode this bundle exists to close.
+
+## Item 4 status, 2026-11-11
+
+**Avatar: done** — `OfflineFirstProfileRepository` no longer deletes the previous photo on replace or remove; the `profile_avatar` reference
+moves with the profile row and the lifecycle owns the bytes. The path parser that existed only to feed that delete went with it.
+
+**Sticker: blocked on one decision** — the server keeps a tombstoned sticker's reference forever, so removing the client delete without
+deciding would retain those bytes permanently. `docs/qa/p06-062-sticker-tombstone-decision.md` lays out the two coherent states and
+recommends releasing the reference on tombstone. One word decides it.

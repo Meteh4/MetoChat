@@ -8108,3 +8108,25 @@ without a stable path adopts it.
 reason and the conditional that would revive it.
 
 **Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.
+
+## 2026-11-11 — AUDIT-161: avatar erasure removed from the client; stickers need a decision first
+
+**Avatar, done.** `OfflineFirstProfileRepository` no longer deletes the previous photo, on either path — replacing it or removing it. The
+`profile_avatar` reference follows the profile row, the old object loses its last reference, and the registry lifecycle owns the bytes. The
+small `avatarPathOf` parser existed only to feed that delete, so it went with it (and its test, whose subject no longer exists). The cleanup
+of an **uncommitted** upload stays: a failed profile update leaves an object with no registry row, which is the case the policy still permits.
+
+**Stickers, stopped on purpose, because the two halves of the system disagree.** The client deletes sticker objects at four call sites; the
+server keeps a `sticker_pack_item` reference when `is_deleted` flips true (measured under P06-060: 4 tombstoned items, all 4 still
+referenced). So the reference says "keep" while the client deletes, and the result is a registry row that says `uploaded` for bytes that are
+gone — the four permanent "claims absent bytes" rows in the sweep are exactly this.
+
+**Removing the client delete without deciding would make it worse, not better:** with the reference permanent, those bytes would be retained
+**forever**, with no erasure path, and the registry would keep claiming they exist. So the choice goes to the owner, written out with its
+costs in `docs/qa/p06-062-sticker-tombstone-decision.md`: release the reference on tombstone (recommended — bytes become collectable, the
+registry becomes honest), or keep the reference and accept permanent retention.
+
+**Why this is P06-062's question and not P06-069's:** it changes what a tombstone means, which is the sticker lifecycle's subject. Smuggling
+it into a client-only box would have decided it silently.
+
+**Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.

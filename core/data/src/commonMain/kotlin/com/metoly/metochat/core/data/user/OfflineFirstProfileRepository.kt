@@ -68,10 +68,10 @@ internal class OfflineFirstProfileRepository(
     }
 
     override suspend fun removeAvatar(): EmptyResult<ProfileError> = mutate { userId ->
-        val previous = profiles.observe(userId).firstOrNull()?.avatarUrl
-        val stored = remote.updateAvatarUrl(userId, avatarUrl = null)
-        deletePreviousAvatar(previous)
-        stored
+        // P06-069: removing the photo does not delete its object. The `profile_avatar` reference is what
+        // keeps an avatar alive, and dropping it is the server's job; the object then becomes a deletion
+        // candidate and the worker erases it. A client delete here would be refused by policy anyway.
+        remote.updateAvatarUrl(userId, avatarUrl = null)
     }
 
     override suspend fun checkUsernameAvailability(username: String): AppResult<UsernameAvailability, ProfileError> {
@@ -146,7 +146,6 @@ internal class OfflineFirstProfileRepository(
         }.getOrElse { throw ProfileOperationException(ProfileError.InvalidPhoto, it) }
         if (jpeg.isEmpty()) throw ProfileOperationException(ProfileError.InvalidPhoto)
 
-        val previous = profiles.observe(userId).firstOrNull()?.avatarUrl
         val path = "$userId/${Uuid.random()}.jpg"
         val url = remote.uploadAvatar(path = path, bytes = jpeg, contentType = JPEG_CONTENT_TYPE)
         val stored = try {
@@ -158,15 +157,10 @@ internal class OfflineFirstProfileRepository(
             }
             throw error
         }
-        deletePreviousAvatar(previous)
+        // P06-069: the previous photo is not deleted here either. Updating the profile row moves the
+        // `profile_avatar` reference to the new object, the old one loses its last reference, and the
+        // registry lifecycle owns the rest — the same shape the group photo already uses.
         return stored
-    }
-
-    /** Only photos the app uploaded live in the bucket; OAuth avatars are foreign URLs and stay. */
-    private suspend fun deletePreviousAvatar(previousUrl: String?) {
-        val path = previousUrl?.let(::avatarPathOf) ?: return
-        suspendRunCatching { remote.deleteAvatars(listOf(path)) }
-            .onFailure { log.w(it) { "Deleting the previous profile photo failed" } }
     }
 
     private companion object {
@@ -176,13 +170,3 @@ internal class OfflineFirstProfileRepository(
     }
 }
 
-/**
- * The object path inside the `avatars` bucket a public URL points at, or `null` when the URL is
- * not one of ours (e.g. a Google profile picture). Public URLs look like
- * `https://<project>.supabase.co/storage/v1/object/public/avatars/<user_id>/<photo_id>.jpg`.
- */
-internal fun avatarPathOf(url: String): String? {
-    val marker = "/object/public/${StorageBuckets.AVATARS}/"
-    val start = url.indexOf(marker).takeIf { it >= 0 } ?: return null
-    return url.substring(start + marker.length).substringBefore('?').takeIf { it.isNotEmpty() }
-}
