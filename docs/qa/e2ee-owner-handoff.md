@@ -10581,3 +10581,19 @@ The box stays open on one concrete gap: there is no Room column, no preferences 
 verification *across launches* — is not claimable.
 
 **Prediction: 402 tests, 55 classes** — 393 + 9, one new class.
+
+### AUDIT-280: only what a person accepted gets written down
+
+402/402 was exact. P02-021 now has a repository, and the rule it enforces is the one that matters: **only accepted checkpoints are persisted.**
+
+If an unreviewed change were written, the next launch would start from a key nobody approved — the silent switch arriving through the back door, one restart later. So
+`observe` persists only when the accepted set actually changed, and `load` refuses to roll the checkpoint back: a store left behind by an older install cannot undo a newer
+acceptance, which is P02-014's ordering rule applied to restoration as well.
+
+The port is one method, `read`/`write` over a string. That is deliberate: a storage abstraction that also knew about devices would invite the verification to be
+reconstructed from whatever happened to be persisted.
+
+**What is still missing, precisely:** the port has no production adapter — no preferences key, no file, no Room row. The acceptance therefore holds against a fake and not
+yet across a real restart, and the box stays open saying exactly that.
+
+**Prediction: 408 tests, 56 classes** — 402 + 6, one new class.
