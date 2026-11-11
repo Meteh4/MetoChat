@@ -9683,7 +9683,7 @@ it was migrated out of. The box was held open across the change that fixes it, w
 new one" — a sealed-set entry alone would turn a lock screen into a silent re-key and a forgotten pin. They need a state-aware consumer like the identity got, or the record
 mechanism. That is recorded in `docs/security/identity-migration-note.md` §Which class goes where.
 
-**Census:** P01 **60 / 33 / 27**, task lines **793 / 175 / 618**, snapshot **804 / 177 / 627**, **619 actionable**.
+**Census:** P01 **60 / 35 / 25**, task lines **793 / 177 / 616**, snapshot **804 / 179 / 625**, **617 actionable**.
 
 ### AUDIT-218: drafts sealed under owner and conversation
 
@@ -9952,3 +9952,15 @@ failure is not in this path at all — the vault erase is elsewhere, and the blo
 never landed: the closing-brace replacement was written against text that the five earlier replacements had already changed, and it matched nothing while reporting
 success. Third instance of the same class (44/219, 242a): a patch whose last step is an exact-text match against a block it just rewrote. The check that would have caught
 it — does the file end with the new line — was not run; it is now part of the routine for any return-type change.
+
+### AUDIT-244: 283/283, and the prediction was 17 short for a countable reason
+
+Observed **283 tests, 38 classes, 0 failed**. The prediction said 266: 255 + 10 + 1. The arithmetic was fine; the input was not. The widget package holds **four** test
+classes (**27** cases: `WidgetSnapshotPublisherTest` 10, `WidgetSnapshotMapperTest` 10, `WidgetAvatarRefTest` 3, `DefaultPendingMessageJumpTest` 4) and I counted the one
+whose name I could recall from the box's description. A package-wide filter has to be predicted from the package's files, not from the files that came to mind — the
+same "measure the surface" rule the roadmap is built on, applied to the prediction itself.
+
+P01-033 and P01-032 close: 35 of 60.
+
+**Left in P01-C:** P01-027 (generation at the boundary of queued local work) and P01-028 (await owner-scoped observer cancellation before the new owner activates);
+P01-030 (vault erase failure) is in a different path.
