@@ -867,7 +867,9 @@ internal class OfflineFirstMessageRepository(
         val viewerId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
         val before = messages.get(messageId.value)
-        val previewed = before?.let { row -> row.toDomain().withReaction(UserId(viewerId), emoji).toEntity().keepingMetadataOf(row) }
+        val previewed = before?.let { row ->
+            row.toDomain().withReaction(UserId(viewerId), emoji).toEntity().keepingMetadataOf(row)
+        }
         if (previewed != null) messages.upsert(listOf(previewed))
         suspendRunCatching { remote.setReaction(messageId.value, emoji).toDomain() }
             .onSuccess { updated ->
@@ -937,7 +939,9 @@ internal class OfflineFirstMessageRepository(
         if (stored?.content is MessageContent.Encrypted) {
             return voteEncryptedPoll(conversationId, stored, optionIds)
         }
-        val previewed = before?.let { row -> row.toDomain().withVotes(optionIds).toEntity().keepingMetadataOf(row) }
+        val previewed = before?.let { row ->
+            row.toDomain().withVotes(optionIds)?.toEntity()?.keepingMetadataOf(row)
+        }
         if (previewed != null) messages.upsert(listOf(previewed))
         suspendRunCatching { remote.votePoll(messageId.value, optionIds) }.onFailure { error ->
             log.w(error) { "Voting on a poll failed" }

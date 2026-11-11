@@ -9827,3 +9827,7 @@ as it was rather than storing it without its quote — recorded in the test name
 
 **Two compile hazards were caught by reading before asking for the run:** `metadata` was already the `MetadataDao` parameter (the protector is `metadataProtector`),
 and both fetch paths used `map { sealRow(...) }`, which cannot call a suspend function.
+
+**AUDIT-233: the nullable was `withVotes`, and only there.** The compile stopped at `:940` — `withVotes` returns `Message?` ("`null` for anything but a poll") and I
+had chained `.toEntity()` onto it. The reaction sibling takes the safe calls out again because `withReaction` is non-null; leaving them would be a warning that says
+the code does not trust its own signature. Two paths that look alike, two different return types — read the signature, not the neighbouring line.
