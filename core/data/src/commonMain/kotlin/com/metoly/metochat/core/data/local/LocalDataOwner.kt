@@ -141,6 +141,8 @@ internal class SessionLocalDataOwner(
                             }
                             owner.value = decision.userId
                             ownerState.value = LocalOwnerState.Active(decision.userId)
+                            // P01-028: what the erase cancelled comes back for this owner — and only now, after the store belongs to them again.
+                            ownerWork.restartAll()
                         }
                     }
                 }

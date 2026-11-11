@@ -22,12 +22,26 @@ internal interface OwnerWork {
     /** Registers a job to be cancelled and awaited before the next erase touches any data. */
     fun track(job: Job)
 
+    /**
+     * Registers work that can be started again for the owner that follows.
+     *
+     * This is the half an erase forces: cancelling an observer that never restarts does not protect the next account, it removes a feature from it. A restartable
+     * registration is a factory — start, cancel, start again — rather than a job, because the job the erase cancels is by definition finished afterwards (P01-028).
+     */
+    fun trackRestartable(work: RestartableWork) = Unit
+
     /** A registry for implementations that track nothing; every call is a no-op. */
     companion object {
         val None: OwnerWork = object : OwnerWork {
             override fun track(job: Job) = Unit
         }
     }
+}
+
+/** Owner-scoped work that survives an erase by being started again once the new owner is active (P01-028). */
+internal fun interface RestartableWork {
+
+    fun start(): Job
 }
 
 /**
@@ -43,6 +57,8 @@ internal class OwnerWorkRegistry(
 
     private val log = Logger.withTag("OwnerWorkRegistry")
     private val tracked = MutableStateFlow<List<Job>>(emptyList())
+    private val restartable = MutableStateFlow<List<RestartableWork>>(emptyList())
+    private val running = MutableStateFlow<List<Job>>(emptyList())
 
     override fun track(job: Job) {
         // Finished jobs are dropped as they are noticed: a registry that only grows would make every erase wait on work that ended hours ago.
@@ -69,6 +85,20 @@ internal class OwnerWorkRegistry(
             return false
         }
         return true
+    }
+
+    override fun trackRestartable(work: RestartableWork) {
+        restartable.value += work
+        running.value += work.start()
+    }
+
+    /**
+     * Starts every restartable registration again, for the owner that has just become active. Called after the handover, never before: work started earlier would be
+     * work started against a store that is still being erased.
+     */
+    fun restartAll() {
+        if (restartable.value.isEmpty()) return
+        running.value = restartable.value.map { it.start() }
     }
 
     internal companion object {

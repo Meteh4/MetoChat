@@ -10097,3 +10097,14 @@ real device the erase finds nothing to cancel and completes — the mechanism is
 must **restart** for the next owner, or a single account switch silently kills the widget publisher. That restart is the next change, not a footnote.
 
 **Prediction: 302** — 298 + 3 (`OwnerWorkRegistryTest`) + 1 (`SessionLocalDataOwnerTest` 9 → 10).
+
+### AUDIT-253: 302/302, and the restart half of P01-028
+
+The mechanism now includes the part that makes it safe to use: `RestartableWork` is a **factory** rather than a job — `start()` returns the job an erase will cancel, and
+`OwnerWorkRegistry.restartAll()` starts every registered factory again once the new owner is `Active` (which the owner publishes only after `erase` returned true). A
+cancel that is never undone removes a feature from the next account; the case `workCancelledByAnEraseIsStartedAgainForTheNextOwner` states exactly that, counting starts.
+
+**Prediction: 303** — 302 + 1 (`OwnerWorkRegistryTest` 3 → 4).
+
+**Still open:** no production observer registers, so the wait still finds nothing to cancel on a real device. The next change wires `WidgetSnapshotPublisher` first —
+it already owns an application-scoped collector and is the one a user would notice disappearing.

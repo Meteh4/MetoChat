@@ -70,6 +70,29 @@ class OwnerWorkRegistryTest {
     }
 
     @Test
+    fun workCancelledByAnEraseIsStartedAgainForTheNextOwner() = runTest {
+        // The half that keeps a feature alive: an observer cancelled by the erase must come back, or a single account switch silently removes it.
+        val registry = OwnerWorkRegistry()
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        try {
+            var starts = 0
+            registry.trackRestartable(
+                RestartableWork {
+                    starts += 1
+                    scope.launch { delay(60.seconds) }
+                },
+            )
+            assertTrue(registry.cancelAndAwait(), "the registered work was not awaited")
+
+            registry.restartAll()
+
+            assertTrue(starts == 2, "the work was started $starts times; a cancel must be followed by a start for the next owner")
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun anEraseWithNothingToCancelDoesNotWait() = runTest {
         assertTrue(OwnerWorkRegistry().cancelAndAwait(), "an empty registry reported work it did not have")
     }
