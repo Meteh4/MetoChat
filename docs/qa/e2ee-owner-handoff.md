@@ -10646,3 +10646,19 @@ Two things were wrong and both are fixed:
 A one-bit flip always changes its group: the value moves by ±2^k and 2^k is never a multiple of 100 000. So the guarantee is real, not probabilistic.
 
 Count unchanged: **413 / 57** — the same five tests, two of them rewritten.
+
+### AUDIT-284: 413 green, and what the next batch is for
+
+Observed: **413 tests, 57 classes, 0 failed.** P02-020's number is trustworthy now — two of its twelve groups had never carried data, and the per-byte test that caught it
+is in the suite.
+
+Where the work is: five boxes are open for one shared reason — **no surface**. P02-019 has a list model, P02-020 a number, P02-021 a repository, P02-022 five labels,
+P02-023 a notice queue; none of them is rendered, and P02-021 additionally has no production storage adapter. Adding a sixth model would make the count grow and the
+product unchanged, so the next batch does the opposite:
+
+1. **`KeyHistoryStorage` production adapter** — the smallest thing that turns "verified" into something that survives a restart, and the thing 019/022/023 need to render.
+2. **P02-015 append-only server history** — the only item in this group that is genuinely server-side, and the one the roadmap's honesty rule has been deferring: the
+   client checkpoint is not a transparency log and must not be described as one. It needs a migration and an owner `db push`; I will ask for that by name rather than
+   assume it.
+
+Nothing to run right now beyond the gate that just passed.
