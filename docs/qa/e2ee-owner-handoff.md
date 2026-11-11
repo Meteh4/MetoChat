@@ -8054,3 +8054,30 @@ the one that separates "the app did the right thing" from "the policy silently r
 bucket. Both states look the same in the registry; only the bucket distinguishes them.
 
 **Census:** P06 **69 / 39 / 30**, total **803 / 143 / 660** open — 2 owner N/A, **658** actionable.
+
+## 2026-11-11 — AUDIT-159: the device run passed four predictions, and P06-069 closes
+
+**The owner did the hardest thing in this project so far:** added, replaced and removed a group photo on a real phone, without a crash. The
+baseline was taken before the run and the four predictions were written down first, which is what turns a device session into evidence.
+
+| prediction | measured |
+| --- | --- |
+| journal stays at 32 / max id 40 | **32 / 40 — unchanged** |
+| the new photo is registered | two new `group_photo` rows at 11:38, both `uploaded` |
+| the old photo is a candidate, not `deleted_confirmed` | both `uploaded`, `refs=0`, **candidates = 2** |
+| the bytes are still in the bucket | **`bytes=yes` for both** |
+
+**So the app no longer erases group-photo bytes.** Replacement and removal both leave the object registered, unreferenced and queued for
+the lifecycle, and the unchanged journal is the independent confirmation that nothing was deleted behind the registry's back. That is the
+acceptance criterion, and P06-069 is **closed**.
+
+**Another correction, and it was mine:** the note that `removeGroupPhoto` had no UI surface was wrong — `GroupsViewModel` injects
+`RemoveGroupPhotoUseCase`, and the owner removed the photo from the app during this run. The mistake: the search stopped at repository call
+sites instead of following the use case to its wiring. Recorded in the rerun page rather than quietly deleted.
+
+**P06-010:** the run also settles the build. An app that launches is an app that compiled, so the `MC032` mapping, the new
+`MessageError.AttachmentNotReady`, both exhaustive `when`s and the string are all live; the earlier `Unresolved reference` was a stale
+generated-resource class, cleared by a clean build. **One link is still unobserved:** a real *refused* send reaching the screen. The server
+raises the code (measured), the mapping is compiled and unit-tested, but nobody has watched it land. The box stays open for that.
+
+**Census:** P06 **69 / 40 / 29**, total **803 / 144 / 659** open — 2 owner N/A, **657** actionable.

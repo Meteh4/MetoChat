@@ -38,3 +38,23 @@ leave the registry looking similar; only the bucket tells them apart.
 A live group photo is protected from retention by a `conversation_group_photo` reference row, written when the photo is set. That
 class was absent from every class list taken earlier in the day only because **no conversation currently has a photo** — not because
 the holder is missing. If prediction 2 fails, that absence was the real signal and not an artefact.
+
+## Result — device run 2026-11-11, added → replaced → removed, no crash
+
+| # | prediction | measured | verdict |
+| --- | --- | --- | --- |
+| 1 | journal stays at 32 rows, max id 40 | **32 / 40** | **the client deleted nothing** |
+| 2 | the new photo is registered and referenced | two new rows at 11:38, both `uploaded` | registration worked; the reference is gone because the photo was then **removed**, which is the correct end state |
+| 3 | the previous photo is not `deleted_confirmed`, has no reference, and is a candidate | both new rows `uploaded`, `refs=0`, and `group_photo` candidates = **2** | **retention owns them now, not the client** |
+| 4 | the bytes are still in the bucket | both new rows `bytes=yes` | **no client delete happened** |
+
+Final `group_photo` registry state: four rows — the two historical ones from earlier (`deletion_eligible`), and the two from this
+run, both `uploaded`, unreferenced and therefore candidates. No conversation points at a photo, which matches the removal.
+
+**What this proves:** the app no longer erases group-photo bytes. The replacement and the removal both leave the object registered,
+unreferenced and queued for the lifecycle — which is the acceptance criterion — and the absence of a new journal row is the
+independent confirmation that nothing was deleted behind the registry's back.
+
+**A correction, again.** The earlier claim in this project's notes that `removeGroupPhoto` had no UI surface was **wrong**:
+`GroupsViewModel` injects `RemoveGroupPhotoUseCase`. The owner removed the photo from the app in this very run. The mistake came from
+searching for repository call sites and stopping there, instead of following the use case to its wiring.
