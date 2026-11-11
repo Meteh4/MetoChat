@@ -9153,3 +9153,27 @@ write leaves the value **nowhere** (checked by making the vault usable afterward
 print itself, including inside a container; wipe leaves zeros; and a caller's copy cannot mutate what the vault holds.
 
 **Census unchanged:** P01 **60 / 3 / 57**, total **793 / 149 / 644**, **642 actionable**. P01-002 stays `- [ ]`.
+
+### AUDIT-194: the prediction was wrong, and the red was already there
+
+**Run: `e2ee.*` — 62 of 63 passed; `E2eeKeyManagerTest.sendingUsesTheFirstAccountBoundPinButBlocksRejectionsAndRotationsAcrossRestarts`
+failed at `:369`:** `assertNull` got `BNXPXtTX…`, a key that should not have been pending.
+
+**Not mine, and checkable rather than argued:** the branch does not touch `E2eeKeyManager.kt` — the only file this branch adds under `e2ee/` is
+`ProtectedSecretVault.kt` — and the failure is deterministic from the code, not from timing luck:
+
+- `refreshPeerKey` is throttled per instance for `REFRESH_INTERVAL = 30.seconds`;
+- the test calls it on `restarted` at `:353` (which stores `CHANGED = replacement`) and **again on the same instance** at `:369`;
+- inside the window the function never asks the directory. It answers `pendingPeerKey(...)` — the value cached seconds earlier — and that is the
+  non-null the assertion saw.
+
+The class had never been run in this campaign (every previous run was filtered to `local.*` or `media.*`), so this is a stale test, not a
+regression. **The test also says what it meant:** *"…remains blocked after reopening the app"*. Reopening is what clears a per-instance
+throttle, and the test reused the instance. The fix is one fresh manager and a comment that names the throttle, so the next reader does not
+"fix" the assertion instead.
+
+**Prediction, second attempt:** `e2ee` package **63/63**.
+
+**The lesson is about coverage, not about this test:** filtering runs by package means the rest of `:core:data` has no evidence at all in this
+campaign, and pre-existing red will keep surfacing one filter at a time. A full `:core:data:testAndroidHostTest` run is the honest next
+command — it may be red, and that redness is information the roadmap currently lacks.
