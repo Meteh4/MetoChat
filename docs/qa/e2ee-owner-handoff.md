@@ -9599,3 +9599,21 @@ correctly reads `null` as "no identity yet" — which on a locked device means a
 migration can be honest.
 
 **Census:** P01 **60 / 15 / 45**, task lines **793 / 161 / 632**, snapshot **804 / 162 / 642**, **630 actionable**.
+
+### AUDIT-214: the identity can refuse now
+
+**Prediction: 200 tests** — 189 from AUDIT-213 plus **6** in `VaultCryptoKeyStoreTest` and **5** in `VaultIdentityLoadTest`.
+
+The obstacle in `docs/security/identity-migration-note.md` was that `CryptoKeyStore.read` cannot say "locked". Two pieces remove it:
+
+- **`StatefulCryptoKeyStore`** (core/crypto) adds `readState` with `Value`/`Absent`/`Unreadable(Locked|Corrupt|Unavailable)`, and `writeState` that is allowed to fail.
+- **`CryptoPlatform.ensureIdentityOrRefuse()`** uses it to **refuse instead of creating**. A record that does not parse is refused too — an unreadable identity is not a
+  fresh install. A store that does not implement the new interface keeps the old behaviour, so nothing else changed.
+- **`VaultCryptoKeyStore`** (core/data) seals the names it is told to seal, leaves the rest plain for a one-name-at-a-time migration, and **throws** when the vault
+  refuses, because `CryptoKeyStore.write` returns `Unit` and a silent refusal means the identity exists only in memory.
+
+**Two things are still missing and are named in the box:** the legacy-decrypt-only adapter (P01-010) and the startup migration + DI switch, without which no identity has
+actually moved. Those are the next step and they close P01-010, P01-012 and P01-019 together.
+
+**Why the identity tests live in `core:data`:** the types under test are public, so the tests can sit beside the rest of the vault tests instead of needing a second
+module's test task name guessed at. The module boundary is not what those cases are about.

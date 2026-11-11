@@ -121,16 +121,48 @@ public class CryptoPlatform(
      */
     public suspend fun ensureIdentity(): DeviceIdentity = identityMutex.withLock {
         cachedIdentity?.let { return@withLock it }
+        completeLoad(loadOrCreateIdentity())
+    }
 
+    /**
+     * The same load, but allowed to say **no** (P01-012).
+     *
+     * [ensureIdentity] cannot tell `Absent` from `Locked`, because [CryptoKeyStore.read] answers `null` for both — and it then does the only thing a caller can do
+     * with `null`: creates an identity. Against a store that can tell the difference ([StatefulCryptoKeyStore]) this method refuses instead, so a locked device
+     * keeps the key that seals its history rather than being handed a replacement that cannot open it. **A record that does not parse is also refused**, because an
+     * unreadable identity is not a fresh install.
+     */
+    public suspend fun ensureIdentityOrRefuse(): IdentityLoad = identityMutex.withLock {
+        cachedIdentity?.let { return@withLock IdentityLoad.Loaded(it) }
+        val stateful = keyStore as? StatefulCryptoKeyStore ?: return@withLock IdentityLoad.Loaded(completeLoad(loadOrCreateIdentity()))
+
+        when (val read = stateful.readState(IDENTITY_KEY)) {
+            is KeyStoreRead.Unreadable -> IdentityLoad.Refused(read.reason)
+            KeyStoreRead.Absent -> IdentityLoad.Loaded(completeLoad(createStoredIdentity()))
+            is KeyStoreRead.Value -> {
+                val decoded = runCatching { json.decodeFromString(DeviceIdentity.serializer(), read.value) }.getOrNull()
+                    ?: return@withLock IdentityLoad.Refused(KeyStoreUnreadable.Corrupt)
+                IdentityLoad.Loaded(completeLoad(decoded))
+            }
+        }
+    }
+
+    /** The pre-vault load: `null` means "create one", because this store cannot mean anything else. */
+    private suspend fun loadOrCreateIdentity(): DeviceIdentity {
         val stored = keyStore.read(IDENTITY_KEY)
             ?.let { value -> runCatching { json.decodeFromString(DeviceIdentity.serializer(), value) }.getOrNull() }
-        val identity = stored ?: createIdentity().also { fresh ->
-            keyStore.write(IDENTITY_KEY, json.encodeToString(DeviceIdentity.serializer(), fresh))
-        }
+        return stored ?: createStoredIdentity()
+    }
 
+    private suspend fun createStoredIdentity(): DeviceIdentity = createIdentity().also { fresh ->
+        val encoded = json.encodeToString(DeviceIdentity.serializer(), fresh)
+        (keyStore as? StatefulCryptoKeyStore)?.writeState(IDENTITY_KEY, encoded) ?: keyStore.write(IDENTITY_KEY, encoded)
+    }
+
+    private suspend fun completeLoad(identity: DeviceIdentity): DeviceIdentity {
         loadTrustRecords()
         cachedIdentity = identity
-        identity
+        return identity
     }
 
     /** Load trust on both normal sign-in and key import, never treating a damaged record as TOFU. */
