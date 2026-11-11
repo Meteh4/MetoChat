@@ -3,7 +3,8 @@
 package com.metoly.metochat.core.data.e2ee
 
 /**
- * The wrapping-key provider of a platform whose vault is not written yet (P01-004 is the iOS Keychain; the desktop target has no story at all).
+ * The wrapping-key provider of a platform whose vault is not written yet. **iOS no longer uses this** — P01-004 binds `IosWrappingKeyProvider`, a device-only
+ * Keychain item. What remains is the desktop target, which has no story at all until P01-057.
  *
  * It answers **`Unavailable`**, and it does so without pretending: no key is created, nothing is sealed, and every attempt reports the one true thing. The vault on
  * top of it refuses writes instead of falling back to plaintext (ADR 0066 §4), and a class migration against it fails while leaving the legacy record where it is —

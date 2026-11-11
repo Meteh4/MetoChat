@@ -10279,3 +10279,25 @@ makes P01-004 (the iOS Keychain provider) worth writing at all: without it, iOS 
 finished. The step only has to prove it compiles this round; the vault is the next box.
 
 **Prediction: 318 unchanged.** Remaining P01 IMPL work is P01-004 (iOS Keychain) and P01-003's device half; the rest of P01 is owner/device.
+
+### AUDIT-265: the iOS vault gets a root
+
+The iOS build of this app had a vault that answered `Unavailable` — honest, but it meant E2EE could not be provisioned there at all. `IosWrappingKeyProvider` replaces that with a
+real root: a 32-byte Keychain item, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, and **no `kSecAttrAccessGroup`**.
+
+Each attribute is a decision and is written down as one:
+
+- **after first unlock** rather than "when unlocked": background receive must keep working, which is the same reasoning ADR 0066 §5 records for Android's key needing no user
+  authentication;
+- **ThisDeviceOnly**: the key is the reason a backup cannot be read elsewhere, so it must not travel — consistent with P01-023's directory exclusions;
+- **no access group**: an access group is exactly what would let the notification service or widget extension reach the E2EE wrapping key. Their absence is the boundary, not an
+  omission to be "tidied up" later.
+
+`OSStatus` maps to `VaultState` explicitly, because the distinction that matters is the one Android's provider also makes: an item that exists but cannot be read is `Locked`,
+never "nothing was ever written" — that reading starts a new identity on a device that merely has not been unlocked yet. A wrapping key is never regenerated over existing
+ciphertext.
+
+**The box stays open.** The acceptance is about what the platform does with those attributes, and no host test can observe the Keychain; the iOS compile step proves it builds, and
+P01-047 is the device check. This is the same split P01-003's Android half got, and calling it closed here would be the exact error this series keeps recording.
+
+**Prediction: 318 unchanged.** iOS code has no host test; the only thing that can move is the `:core:data:compileKotlinIosSimulatorArm64` step.
