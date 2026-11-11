@@ -9491,3 +9491,21 @@ directory no live delivery claims and older than **seven days** goes.
 `discardScratch`, `sweepOrphanedScratch`, `fail`) is **compile-only** evidence: the repository's own test class is outside the filter, and six of its tests are red
 for reasons AUDIT-196 keeps separate. Two existing assertions in that class were widened from `outboxDirectory("client-1")` to `outboxRoot()`, which is stricter and
 would otherwise have become vacuously true.
+
+### AUDIT-208: 171/171 — P01-020 closed, and the other two kept open on purpose
+
+```
+TOTAL                            171 tests  0 failed  0 errors  0 skipped  (21 classes)
+```
+
+The prediction from AUDIT-207 held exactly: 108 `e2ee` + 50 pre-existing `media` + 13 new. The `media` package had never been in this filter before and is green — worth
+knowing on its own, since it is the package the scratch policy now governs.
+
+**P01-020 closed.** Its acceptance is naming, lifetime and a deletion trigger per outcome; all four outcomes and both naming properties are covered by the 13 tests.
+
+**P01-021 and P01-022 stayed `- [ ]`, and that is deliberate.** Their acceptance is behavioural: a cancelled job leaving nothing behind, `fail()` deleting or keeping a
+real directory, the sweep firing on an owner change. The run compiles those call sites, and compiling is not observing. What would close them is one repository-level test
+method — send, cancel, assert `outboxRoot()` is empty — runnable on its own with
+`--tests "*OfflineFirstMessageRepositoryTest.<name>"`, so the six known reds in that class stay out of the way.
+
+**Census:** P01 **60 / 12 / 48**, task lines **793 / 158 / 635**, snapshot **804 / 159 / 645**, **633 actionable**.
