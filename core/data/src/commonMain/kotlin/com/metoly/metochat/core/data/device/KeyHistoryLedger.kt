@@ -45,6 +45,25 @@ internal class KeyHistoryLedger {
         checkpoints.value[key(accountId, deviceId)]
 
     /**
+     * Restores an accepted checkpoint read back from storage (P02-021).
+     *
+     * Restoration is not observation: nothing about the directory is learned here, so it cannot justify an outcome either — what it restores is the pair "this
+     * version, this fingerprint, compared by a person", and the rules from then on are the same as if the approval had happened in this session.
+     */
+    fun restore(checkpoint: KeyHistoryCheckpoint) {
+        val storageKey = key(checkpoint.accountId, checkpoint.deviceId)
+        checkpoints.value = checkpoints.value + (storageKey to checkpoint)
+        lastSeen.value = lastSeen.value + (
+            storageKey to DeviceKeyRecord(
+                accountId = checkpoint.accountId,
+                deviceId = checkpoint.deviceId,
+                keyVersion = checkpoint.keyVersion,
+                signingKeyFingerprint = checkpoint.signingKeyFingerprint,
+            )
+        )
+    }
+
+    /**
      * Compares [incoming] with what was accepted and answers what may happen next.
      *
      * Only [KeyChangeClass.FirstSeen], [KeyChangeClass.Unchanged] and [KeyChangeClass.Approved] move the checkpoint; the other two leave it untouched and expect the

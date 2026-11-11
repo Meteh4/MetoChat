@@ -10564,3 +10564,20 @@ The replacement asserts the **closed set** of five names instead. That is the st
 whereas a blacklist would have passed on `Buddy`. Same idea, and it cannot be satisfied by unlucky spelling.
 
 Nothing in the production code changed. The count stays **393 / 54**: the same tests, one of them rewritten.
+
+### AUDIT-279: a store that fails closed
+
+393/393 was exact. P02-021 moves from "the rule exists in memory" to "the rule has a representation that can be written down" — and stops there, deliberately, because
+nothing writes it yet.
+
+**The decoder refuses rather than repairs.** A checkpoint read back wrong is worse than no checkpoint, because it can read as *verified*. So an unknown schema tag, a line
+with the wrong number of fields, a zero or negative version, or an approval list that cannot be parsed exactly all drop **that device**, and the device falls back to first
+contact — loud — instead of inheriting an approval nobody made. One bad line does not take the other devices with it.
+
+**`restore` is not `observe`.** Putting a checkpoint back learns nothing about the directory, so it cannot justify an outcome either; what it restores is the pair "this
+version, this fingerprint, compared by a person", and the rules from that moment are the same as if the approval had happened in this session.
+
+The box stays open on one concrete gap: there is no Room column, no preferences key and no call site. Until there is, the acceptance — a replacement invalidating the old
+verification *across launches* — is not claimable.
+
+**Prediction: 402 tests, 55 classes** — 393 + 9, one new class.
