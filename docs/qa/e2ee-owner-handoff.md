@@ -6229,3 +6229,78 @@ unchanged — the check that this edit moved a box rather than adding or losing 
 Evidence: AUDIT-109, AUDIT-111, AUDIT-112, live `information_schema.role_table_grants` / `pg_policies` /
 `retention_config` reads, `supabase_migrations.schema_migrations` (head `20270118121900`), migration
 `20270118121900`, `tools/verify-retention-config-privileges.py`.
+
+## 2026-11-11 — AUDIT-113: P06-035 staged — the inventory that makes 19 invisible objects visible, and is deliberately not a to-do list
+
+**The measurement that motivated it.** Read from production at ledger 93: `storage.objects` holds **37** rows,
+`attachment_objects` holds **25**, and **19 catalog objects have no registry row at all** — **13 of them in
+`chat-media`** — totalling **39,367,022 bytes** (≈39 MB), oldest **2026-10-23**, newest **2026-11-10**. **Zero** of
+the 19 has a `storage_deletion_journal` row, so nothing has ever attempted to erase them.
+
+That number is the audit's blind spot stated plainly. Every safety artifact built so far — the P06-022 predicate,
+the P06-023 marking step, the P06-031 dry-run report, the P06-024 worker — is defined over **registry rows**. An
+object that was never registered is not "excluded" by them; it is **invisible** to all of them, and no report could
+have shown the owner that 19 objects and 39 MB sit outside the model. (19 is not 37 − 25 = 12 because the registry
+also keeps rows whose catalog object is **gone** — the confirmed deletions. Those seven are the opposite case, and
+they belong to P06-034.)
+
+**ADR 0070 already said what to do, and had no artifact to do it with:** *"Historical or unclassifiable objects are
+unknown/quarantined, not deletion candidates. Backfill must preserve independently discoverable references, never
+guess ownership or assume a missing catalog row proves bytes are gone."* P06-031's own header names the missing
+piece — *"a per-object inventory is a different, separately reviewed artifact (P06-035)"* — and this is it.
+
+**What the artifact is.** `public.attachment_orphan_candidate_inventory(p_limit integer default 500)`, `RETURNS
+jsonb`, `LANGUAGE sql`, `STABLE`, `SECURITY DEFINER`, `search_path = ''`, **service_role only** (EXECUTE revoked from
+`public`, `anon` and `authenticated`, so a client `rpc()` call gets 42501 — the same shape as every other P06
+function). It reports the basis (`catalog_total`, `registry_total`, `unregistered_total`, and separately
+`registry_without_catalog_row`), per-bucket totals, age bands, and a per-object list.
+
+**Redaction is the point of a *per-object* inventory, so it is enforced rather than promised.** Each item carries a
+**stable sha256 fingerprint** of bucket and name — reproducible across invocations so two reviews can be compared —
+plus bucket, size, age in days and whether a journal row exists. The object path, the owner uuid and the content type
+never leave the function. Bucket ids do appear, because a bucket is a category, not an identifier.
+
+**The acceptance is structural, not discretionary.** "Unknown historical objects are not bulk-deleted by
+assumption" is satisfied by the fact that **no code path reaches them**: retention (`20270118121600`) touches only
+registry rows in a deletable lifecycle state, and the worker (`20270118121800`) claims only `deletion_eligible` rows.
+An object with no registry row cannot be claimed, marked or deleted by either. It is not that someone judged it safe
+— it is that the deletion cannot be expressed. The inventory exists so this stays a checked fact rather than an
+accident, and so a future change that starts treating catalog rows as candidates would have something to contradict
+it.
+
+**It cannot be read as a to-do list.** Every item's disposition is `quarantined_unknown`; there is **no field named
+`deletable`, `safe_to_delete` or `candidate`**; the payload carries its own `guarantees` (`deletes_nothing`,
+`marks_nothing`, `queues_nothing`, `writes_no_audit_row`, `consumed_by_retention: false`, `consumed_by_worker:
+false`, `is_a_deletion_plan: false`, `requires_separate_owner_decision: true`) and its own `blind_spots`, the first of
+which says plainly that **an unregistered object is NOT proven orphaned** — the registry may be incomplete, and a
+missing registry row is not evidence that no reference exists.
+
+**The rehearsal caught a real defect, which is the reason to write one.** `tools/retention-tests/orphan-inventory.test.mjs`
+runs the actual function in PGlite (**59 checks**): redaction, truncation, every guarantee flag, stability of
+fingerprints, the P06-034 split, and that two consecutive calls change nothing. On its first honest run it failed:
+with an explicit `NULL` `p_limit` the function clamped to **1**, so a review would have looked complete while showing
+a single row. The clamp now treats `NULL` as "use the default" and only `p_limit < 1` as one. The test also had two
+faults of its own, corrected rather than worked around: it searched for the word `candidate`, which appears in the
+report's own name, and it matched `deletes_nothing` with a permission-shaped regex — both are now **key** checks, so
+the test means what it claims.
+
+**Nothing consumes it.** Exactly one migration file mentions the function name — the one that defines it — asserted
+by scanning every migration, and the body performs no DML (asserted against `prosrc`).
+
+**The box stays OPEN.** Its acceptance needs the deployed function's output read back from production, and nothing
+in this sandbox can deploy. Owner step: `supabase db push` (**ledger 93 → 94**), then read
+`select public.attachment_orphan_candidate_inventory()::jsonb;` and close the box citing the live payload — the
+expected shape at the time of writing is `unregistered_total` **19**, `by_bucket` summing to 19 with `chat-media` 13,
+`summary.bytes` **39367022**, and `items` listing nineteen `quarantined_unknown` fingerprints.
+
+**Measured, not carried forward:** migrations **94 files / 1422 statements / 0 split errors** (up from 93 / 1416 by
+this file's six statements); `npm test` **504 ok / exit 0** (445 + these 59); `verify-storage-erasure.py` now sees
+**184** functions (183 + this one) with the same 3 baselined; `verify-retention-config-privileges.py` replays **94**
+migrations and still reports `authenticated=['select']`, `anon=[]`; `unittest discover` OK.
+
+**Census unchanged by staging:** P06 **66 / 20 / 46**, total **800 / 123 / 675** — a box is not closed by writing a
+migration, which is the same standard applied to P06-066 before its push.
+
+Evidence: ADR 0070 `:83`, AUDIT-113, migration `20270118122000`,
+`tools/retention-tests/orphan-inventory.test.mjs`, live `storage.objects` / `attachment_objects` /
+`storage_deletion_journal` reads.
