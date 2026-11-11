@@ -9054,3 +9054,48 @@ the state change run the code).
 checklist rather than kept as a second list, because it is one observation, not a second mechanism.
 
 **Census unchanged:** P06 **70 / 46 / 24**, total **793 / 148 / 645**, 643 actionable.
+
+### AUDIT-191: an age for the decrypted copies, and why not the conversation
+
+The owner left the policy to me, so the choice is stated with its reason rather than assumed:
+
+| | age bound (chosen) | per-conversation eviction (not chosen) |
+|---|---|---|
+| trigger | a cache write, once an hour | deleting a conversation's local records |
+| holds when | the device stays signed in and never frees space | the user deletes a conversation |
+| works today | **yes** | **no** — nothing deletes those records yet (P06-011, P06-065) |
+
+Per-conversation eviction is the more precise rule and it is the one that belongs with the forward-secrecy tie, but today it would be code that
+runs never. The gap it leaves is a device that never signs out and never deletes anything — exactly the device the age bound covers. So:
+**seven days**, in one named constant, described as a security bound and not as cache tuning.
+
+**What was written**
+
+- `LocalFileStore.entries(directory, recursive)` — the one capability an age needs, on FileKit 0.16.0's `list()` and `lastModified()` (both
+  read from the library's own source at the pinned tag before use). A file whose time cannot be read is **omitted**, so the sweep is never
+  offered something it cannot date; a missing directory is empty, not an error.
+- `DecryptedCopyRetention` in `media/DecryptedCopies.kt` — `MAX_AGE = 7.days`, `SWEEP_INTERVAL = 1.hours`, and the reason it is a bound.
+- `evictDecryptedCopiesOlderThan(cutoffMillis, log)` — the unit is the **cache entry** (one object's directory), not a file: an entry survives
+  while any file in it was written at or after the cutoff, because a sealed download leaves a partial beside its target and a half-deleted entry
+  is how a later read finds something that looks complete.
+- `SupabaseMediaRepository.sweepExpiredCopies()` — called on a cache write, guarded by a mutex and the interval, and never allowed to fail the
+  download it precedes. A device that stays signed in spends nothing on retention except the moment it was already writing to disk.
+- Both fakes implement `entries`; the message-package one keeps a `modifiedAtMillis` map so a test states every time, and the sticker fake
+  refuses with `error(...)` like its other unneeded members.
+
+**The one thing that could have bitten every existing test** is a sweep deleting what a test wrote. It cannot: the fakes date nothing unless the
+test does, undated files are not listed, and a copy must be *older than the cutoff* to go.
+
+**Prediction:** `DecryptedCopySweepTest` **7/7** (expired copy goes; a copy exactly at the cutoff stays; an entry with one fresh file survives;
+an undatable copy is never deleted; a missing cache directory is not an error; the persistent media directory is not swept; and the wiring —
+a download sweeps the cache it writes to, with the clock fixed by hand).
+
+Plus the classes the interface change touches, run together so the compile is shared:
+
+- `media` package: **50** (PersistentMediaFileRepositoryTest 18, FileNamesTest 7, EncryptedFilesTest 7, DecryptedCopySweepTest 7,
+  ImageDimensionsTest 5, SupabaseMediaPlaybackUrlTest 4, StorageErrorMappingTest 2)
+- `local` package: **6** (SessionLocalDataOwnerTest 4, AccountFilesTest 2)
+
+**Total prediction: 56.** Gates re-run in the sandbox and green: io-imports 1556 files, product-claims 21 rules, media-fs 5 tests.
+
+**Census unchanged:** P06 **70 / 46 / 24**, total **793 / 148 / 645**, 643 actionable. P06-017 stays `- [ ]`.

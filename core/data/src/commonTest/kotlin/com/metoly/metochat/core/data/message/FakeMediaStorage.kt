@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.data.message
 
 import com.metoly.metochat.core.data.media.ImageCompressor
+import com.metoly.metochat.core.data.media.LocalFileEntry
 import com.metoly.metochat.core.data.media.LocalFileStore
 import com.metoly.metochat.core.data.media.VideoDetails
 import com.metoly.metochat.core.data.media.VideoInspector
@@ -57,6 +58,17 @@ internal class FakeLocalFileStore : LocalFileStore {
 
     override suspend fun delete(path: String) {
         files.keys.removeAll { it == path || it.startsWith("$path/") }
+    }
+
+    /** When each file was last written (epoch milliseconds). A file with no entry here cannot be dated and is not listed. */
+    val modifiedAtMillis = mutableMapOf<String, Long>()
+
+    override suspend fun entries(directory: String, recursive: Boolean): List<LocalFileEntry> {
+        val prefix = "$directory/"
+        return files.keys
+            .filter { it.startsWith(prefix) }
+            .filter { recursive || !it.removePrefix(prefix).contains('/') }
+            .mapNotNull { path -> modifiedAtMillis[path]?.let { LocalFileEntry(path, it) } }
     }
 
     override fun outboxDirectory(clientId: String): String = "${outboxRoot()}/$clientId"

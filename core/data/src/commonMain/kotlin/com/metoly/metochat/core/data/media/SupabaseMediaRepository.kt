@@ -53,6 +53,10 @@ internal class SupabaseMediaRepository(
     private class SigningLock(val mutex: Mutex = Mutex(), var users: Int = 0)
     private val signingLocks = mutableMapOf<String, SigningLock>()
     private val signingLocksGuard = Mutex()
+    // P06-017: the age bound for the decrypted copies. A mutex and an interval, so a burst of downloads pays for one
+    // directory read rather than one each.
+    private val cacheSweepGuard = Mutex()
+    private var lastCacheSweepAt: Instant? = null
 
     override fun authorizedUrl(path: String): AuthorizedUrl =
         AuthorizedUrl(url = remote.authenticatedUrl(path), headers = remote.authorizationHeaders())
@@ -151,6 +155,28 @@ internal class SupabaseMediaRepository(
     }
 
     /**
+     * Deletes the decrypted copies last written more than [DecryptedCopyRetention.MAX_AGE] before now (P06-017).
+     *
+     * Signing out and "free the space" empty this cache, but neither runs on a device that stays signed in and never
+     * frees space — where a decrypted copy of a protected photo used to live until the OS happened to evict it. This
+     * runs at most once per [DecryptedCopyRetention.SWEEP_INTERVAL], on a cache write, and never fails the download it
+     * precedes: a sweep that cannot list the directory costs a re-fetch of something, not a message that will not open.
+     */
+    private suspend fun sweepExpiredCopies() {
+        cacheSweepGuard.withLock {
+            val now = clock.now()
+            val last = lastCacheSweepAt
+            if (last != null && now - last < DecryptedCopyRetention.SWEEP_INTERVAL) return@withLock
+            lastCacheSweepAt = now
+            suspendRunCatching {
+                val cutoff = (now - DecryptedCopyRetention.MAX_AGE).toEpochMilliseconds()
+                val deleted = files.evictDecryptedCopiesOlderThan(cutoff, log)
+                if (deleted > 0) log.i { "Deleted $deleted decrypted cache copies older than ${DecryptedCopyRetention.MAX_AGE}" }
+            }.onFailure { log.w(it) { "Sweeping the decrypted copies in the cache failed" } }
+        }
+    }
+
+    /**
      * Copies a stored file into the cache once, so reading it again is a file read.
      *
      * A sealed object ([key]) is downloaded as ciphertext into a partial file and opened into the
@@ -167,6 +193,9 @@ internal class SupabaseMediaRepository(
         manifest: AttachmentManifest? = null,
     ): AppResult<String, MediaError> =
         withContext(ioDispatcher) {
+            // P06-017: give the copies already in this cache an age before adding to it — the moment the app is already
+            // paying for disk, and the only moment a device that stays signed in ever spends anything on retention.
+            sweepExpiredCopies()
             // One download per file; a second request waits and then finds the finished copy.
             lockFor(path).withLock {
                 val directory = files.child(files.downloadsDirectory(), path.replace('/', '_'))

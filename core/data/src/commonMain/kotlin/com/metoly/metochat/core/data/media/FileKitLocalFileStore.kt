@@ -12,6 +12,9 @@ import io.github.vinceglb.filekit.delete
 import io.github.vinceglb.filekit.div
 import io.github.vinceglb.filekit.exists
 import io.github.vinceglb.filekit.filesDir
+import io.github.vinceglb.filekit.isDirectory
+import io.github.vinceglb.filekit.lastModified
+import io.github.vinceglb.filekit.list
 import io.github.vinceglb.filekit.parent
 import io.github.vinceglb.filekit.path
 import io.github.vinceglb.filekit.readBytes
@@ -61,6 +64,29 @@ internal class FileKitLocalFileStore : LocalFileStore {
         val destination = PlatformFile(to)
         destination.parent()?.createDirectories()
         PlatformFile(from) copyTo destination
+    }
+
+    override suspend fun entries(directory: String, recursive: Boolean): List<LocalFileEntry> {
+        val root = PlatformFile(directory)
+        if (!root.exists()) return emptyList()
+        val entries = mutableListOf<LocalFileEntry>()
+        val pending = ArrayDeque(listOf(root))
+        while (pending.isNotEmpty()) {
+            val folder = pending.removeFirst()
+            for (child in runCatching { folder.list() }.getOrNull().orEmpty()) {
+                if (child.isDirectory()) {
+                    if (recursive) pending.addLast(child)
+                } else {
+                    // An entry can vanish between the listing and the read, and a file whose time cannot be read is not
+                    // offered at all: what is offered may be deleted.
+                    val entry = runCatching {
+                        LocalFileEntry(child.path, child.lastModified().toEpochMilliseconds())
+                    }.getOrNull() ?: continue
+                    entries += entry
+                }
+            }
+        }
+        return entries
     }
 
     override suspend fun delete(path: String) {
