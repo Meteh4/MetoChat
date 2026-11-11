@@ -3,14 +3,13 @@
 - **Roadmap:** P06-012 (versioned manifest with object digest, size, chunk count, finalization tag) and P06-021 (upload/download
   size and chunk-count limits). Acceptance for P06-012: *truncation/reordering/missing chunks are detectable.* Acceptance for
   P06-021: *malformed manifests cannot cause unbounded storage, memory, or decryption work.*
-- **Status (2026-11-11, third revision):** **implemented on both sides; one build and one observation away from the acceptance.**
-  `AttachmentManifest` + `AttachmentManifestLimits` (model), `build` / `verify` / `verifyManifestContent` / `sha256Hex` /
-  `newSha256Digest` (crypto), the manifest carried in `MediaSource.Remote`, built during upload and persisted in the delivery, and
-  verified in **both** download paths — `PersistentMediaFileRepository` (the stored copy) and `SupabaseMediaRepository` (image and
-  decrypted-copy paths) — before the object is fetched.
-  **Not yet proven:** no compiler has seen the wiring and no device has downloaded a sealed file since; the box closes on a build plus a
-  media download that still works, not on this paragraph.
-
+- **Status (2026-11-12, fourth revision): implemented and observed on a device.** Both halves are wired: the manifest is built while
+  the sender seals, persisted atomically with the uploaded path, carried on `MediaSource.Remote`, and verified — shape, bounds, size, object,
+  tag, then digest — before a chunk is decrypted, in both receive paths. **P06-012 closed on a real download** (2026-11-12); P06-021 keeps
+  its refusal half as code plus unrun tests, so it stays open until `PersistentMediaFileRepositoryTest` executes.
+  **Two defects the device found first, both recorded in the handoff:** a hex final tag decoded as Base64url (64 hex characters are also
+  valid Base64url, so it failed silently with 48 nonsense bytes) and a streaming digest finalised after the block that closed it. Neither
+  could be caught here — this environment has no JDK — and both were covered by tests that had never been run.
 ## 1. What already exists, so the manifest does not duplicate it
 
 | mechanism | where | property it already gives |

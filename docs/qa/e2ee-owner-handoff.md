@@ -8459,3 +8459,29 @@ instead it now says `ContentMismatch`, then the sender's stored digest disagrees
 digest rather than in the download path — that is a different failure and I would want the exact message.
 
 **Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.
+
+## 2026-11-12 — AUDIT-174: P06-012 closes on a download that worked
+
+**Owner testimony, third attempt:** "şimdi düzeldi" — the same photo downloaded and decrypted with no exception.
+
+**What that proves, precisely.** The receiver hashed the ciphertext on its own disk and compared it with the digest the sender computed
+while sealing, and they matched. That equality is the load-bearing one: the manifest's tag only binds a *claim* about the bytes, and the
+digest is what ties the claim to what actually arrived. It also proves the sender's digest is over what was written (not what was read),
+because the two sides compute it from different files.
+
+**Why the three attempts matter more than the success.** Attempt 1: `BadFinalTag` — `finalTag` is hex and was read with the Base64url
+decoder, which accepts 64 hex characters and returns 48 nonsense bytes, so nothing failed until the tag did. Attempt 2: `Already closed`
+— the streaming digest was finalised on the line after the `finally` that closed it. Both were in code this session wrote, and both in
+code written **twice**: the same eight lines in both download paths, the same missing import in two files, the same reach for the decoder
+that was already there. **A compiler would have caught neither**; the owner's device caught both, and the tests that would have caught them
+had never run because this environment cannot run them.
+
+**P06-012 is closed** — truncation, reordering and a missing tail are all a different byte string, hence a digest that cannot match, hence
+a refusal at step 8 *before* decryption; the gate that a modified object fails is the gate that ran green here. The per-chunk AEAD, which
+binds the index in nonce and AAD, remains what protects messages written before manifests existed.
+
+**P06-021 stays open, deliberately.** The bound is enforced before the fetch, but the two tests asserting `downloadAttempts == 0` on refusal
+have never executed. One run of `PersistentMediaFileRepositoryTest` in Android Studio closes it; calling it closed on code that has been
+read rather than run is the exact habit this project keeps paying for.
+
+**Census:** P06 **69 / 42 / 27**, total **792 / 144 / 648** open from the task lines — 2 owner N/A, **646** actionable.
