@@ -10310,3 +10310,10 @@ under that name, instead of letting the expected type pick it.
 
 This is exactly the trade the iOS compile step was added for. Ten lines of cinterop are not reviewable by reading; a compile is the cheapest possible evidence, and it
 arrived in fifteen seconds. **Prediction: 318 unchanged** — only the compile can move.
+
+**AUDIT-265b (compile): a nullable pointer and a capturing lambda.** The remaining error was `bytes[index].toByte()` inside the `ByteArray(length) { … }` initialiser: `bytes`
+came from `CFDataGetBytePtr`, which is nullable, and the compiler would not smart-cast a captured nullable inside the initialiser lambda. The fix removes the question instead of
+arguing with it — `CFDataGetBytePtr(data)?.let { bytes -> bytes.reinterpret<ByteVar>().readBytes(length) }` — the `let` parameter is non-null by construction, and `readBytes`
+replaces the per-element conversion entirely.
+
+Both iOS compile rounds had the same shape: the errors were about what Kotlin could prove, not about what CoreFoundation does. **Prediction: 318 unchanged.**

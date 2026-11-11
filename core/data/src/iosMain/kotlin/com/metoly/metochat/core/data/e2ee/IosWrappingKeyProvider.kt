@@ -8,8 +8,10 @@ import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.cstr
+import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
+import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
@@ -138,11 +140,10 @@ internal class IosWrappingKeyProvider(
                 // CoreFoundation struct has to be referenced by name.
                 val data: CFDataRef = ref.reinterpret()
                 val length = CFDataGetLength(data).toInt()
-                val bytes = CFDataGetBytePtr(data)
-                val copy = if (bytes == null || length <= 0) {
-                    null
-                } else {
-                    ByteArray(length) { index -> bytes[index].toByte() }
+                // `readBytes` rather than a per-element loop: it takes the pointer as non-null inside `let`, which is the form the compiler can
+                // check without a smart cast on a captured nullable.
+                val copy = CFDataGetBytePtr(data)?.let { bytes ->
+                    if (length <= 0) null else bytes.reinterpret<ByteVar>().readBytes(length)
                 }
                 CFRelease(ref)
                 when {
