@@ -5,6 +5,8 @@ package com.metoly.metochat.core.data.di
 import com.metoly.metochat.core.common.di.APPLICATION_SCOPE
 import com.metoly.metochat.core.crypto.CryptoKeyStore
 import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.crypto.IDENTITY_KEY_NAME
+import com.metoly.metochat.core.crypto.TRUSTED_DEVICES_KEY_NAME
 import com.metoly.metochat.core.data.auth.ExternalAuthErrorBus
 import com.metoly.metochat.core.data.auth.SupabaseAuthCallbackHandler
 import com.metoly.metochat.core.data.auth.SupabaseAuthRepository
@@ -19,6 +21,13 @@ import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
 import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
 import com.metoly.metochat.core.data.e2ee.GroupSenderKeyDistributor
 import com.metoly.metochat.core.data.e2ee.MetadataCryptoKeyStore
+import com.metoly.metochat.core.data.e2ee.MetadataMigrationJournal
+import com.metoly.metochat.core.data.e2ee.MetadataSecretCiphertextStore
+import com.metoly.metochat.core.data.e2ee.MigrationJournal
+import com.metoly.metochat.core.data.e2ee.ProtectedSecretVault
+import com.metoly.metochat.core.data.e2ee.SecretCiphertextStore
+import com.metoly.metochat.core.data.e2ee.VaultCryptoKeyStore
+import com.metoly.metochat.core.data.e2ee.WrappingKeyVault
 import com.metoly.metochat.core.data.e2ee.PersistentGroupKeySessionStore
 import com.metoly.metochat.core.data.e2ee.PersistentGroupMemberKeyPins
 import com.metoly.metochat.core.data.e2ee.SupabaseDeviceLinkRepository
@@ -165,7 +174,20 @@ public val dataModule: Module = module {
     }
     // E2EE (ADR 0048): the device key lives in the local database, so it is erased with the
     // account it belongs to; the manager publishes it and pins conversation peer keys.
-    single<CryptoKeyStore> { MetadataCryptoKeyStore(metadata = get()) }
+    //
+    // The vault behind it (ADR 0066, P01-012): the identity and the trust list are sealed with a Keystore-wrapped key, and the legacy
+    // `crypto:` rows are migrated the first time a read needs them. Everything else stays plain until its own box moves it.
+    single<SecretCiphertextStore> { MetadataSecretCiphertextStore(metadata = get()) }
+    single<ProtectedSecretVault> { WrappingKeyVault(provider = get(), store = get()) }
+    single<MigrationJournal> { MetadataMigrationJournal(metadata = get()) }
+    single<CryptoKeyStore> {
+        VaultCryptoKeyStore(
+            vault = get(),
+            sealedNames = setOf(IDENTITY_KEY_NAME, TRUSTED_DEVICES_KEY_NAME),
+            plain = MetadataCryptoKeyStore(metadata = get()),
+            journal = get(),
+        )
+    }
     single { CryptoPlatform(keyStore = get()) }
     // Group sender keys (ADR 0057): stored beside the identity key, distributed per member, and
     // used only for a group the server has switched on.

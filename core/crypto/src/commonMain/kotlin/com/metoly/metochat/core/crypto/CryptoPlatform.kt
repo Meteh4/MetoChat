@@ -883,8 +883,8 @@ public class CryptoPlatform(
     )
 
     private companion object {
-        const val IDENTITY_KEY = "e2ee_identity"
-        const val TRUSTED_KEY = "e2ee_trusted_devices"
+        const val IDENTITY_KEY = IDENTITY_KEY_NAME
+        const val TRUSTED_KEY = TRUSTED_DEVICES_KEY_NAME
         const val TRUST_RECORD_PREFIX = "v2:"
         const val REJECTED_RECORD_PREFIX = "rejected:"
         const val MESSAGE_INFO = "MetoChat E2EE v1 message"

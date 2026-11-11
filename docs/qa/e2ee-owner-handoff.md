@@ -9628,3 +9628,20 @@ module's test task name guessed at. The module boundary is not what those cases 
 
 Both are fixed the way `WrappingKeyVaultTest` already does it: a transforming fake that transforms both ways, and the claim measured against the **stored bytes**
 (`stored.decodeToString().contains(VALUE)` false) rather than against a bookkeeping map. The product code did not change.
+
+### AUDIT-215: the identity moves — lazily, and only after a read-back
+
+**Prediction: 203 tests** — 200 from AUDIT-214a plus **3** in `VaultCryptoKeyStoreTest` (9 tests there now).
+
+**What changed.** `DataModule` binds `MetadataSecretCiphertextStore` → `WrappingKeyVault` → `MigrationJournal`, and `CryptoPlatform` now receives `VaultCryptoKeyStore` with
+`e2ee_identity` and `e2ee_trusted_devices` as the sealed names. Each platform module supplies the wrapping key: Android the Keystore provider from P01-003, iOS and the
+JVM target an `UnprovisionedWrappingKeyProvider` that answers `Unavailable` rather than pretending to seal something.
+
+**Why there is no startup hook.** The migration runs inside `VaultCryptoKeyStore` on the first read that needs a sealed name: the vault answers `Absent`, the plain store
+still has the row, and `SecretClassMigration` moves it — seal, read back, `Pending`, delete, `Complete`. Ordering belongs to the migration class and not to the DI graph, so
+a locked device keeps its plaintext row **and** its key, and a device that never reads a sealed name changes nothing at all.
+
+**Three cases, three claims:** the legacy row moves and is deleted only after the sealed one reads back; a locked vault leaves the row where it is and starts nothing; a
+second read after a legacy row reappears seals nothing again.
+
+**What the code cannot prove and the run will not either:** whether the Android Keystore provider on a real device produces a key at all. That stays P01-003's device check.

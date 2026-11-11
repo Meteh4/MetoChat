@@ -22,7 +22,8 @@ class VaultCryptoKeyStoreTest {
 
     private val vault = FakeVault()
     private val plain = InMemoryCryptoKeyStore()
-    private val store = VaultCryptoKeyStore(vault, setOf(SEALED), plain)
+    private val journal = RecordingJournal()
+    private val store = VaultCryptoKeyStore(vault, setOf(SEALED), plain, journal)
 
     @Test
     fun aSealedNameNeverReachesThePlainStore() = runTest {
@@ -86,9 +87,53 @@ class VaultCryptoKeyStoreTest {
         assertEquals(VALUE, plain.read(OTHER))
     }
 
+    @Test
+    fun theLegacyRecordMovesOnTheFirstReadThatNeedsIt() = runTest {
+        // The pre-vault world: the identity is a plaintext row and the vault has never heard of it.
+        plain.write(SEALED, VALUE)
+
+        assertEquals(VALUE, assertIs<KeyStoreRead.Value>(store.readState(SEALED)).value)
+        assertNull(plain.read(SEALED), "the plaintext row goes only after the sealed one read back")
+        assertEquals(MigrationMarker.Complete, journal.markers[SEALED])
+    }
+
+    @Test
+    fun aLockedVaultLeavesTheLegacyRecordWhereItIs() = runTest {
+        plain.write(SEALED, VALUE)
+        vault.locked = true
+
+        assertEquals(KeyStoreRead.Unreadable(KeyStoreUnreadable.Locked), store.readState(SEALED))
+        assertEquals(VALUE, plain.read(SEALED), "a migration that cannot seal must not delete the only copy there is")
+        assertTrue(journal.markers.isEmpty(), "and it must not claim to have started")
+    }
+
+    @Test
+    fun aCompletedClassIsNotMigratedASecondTime() = runTest {
+        plain.write(SEALED, VALUE)
+        store.readState(SEALED)
+        val writesAfterMigration = vault.writes
+        // A restored file or a downgrade puts the legacy row back.
+        plain.write(SEALED, VALUE)
+
+        assertEquals(VALUE, assertIs<KeyStoreRead.Value>(store.readState(SEALED)).value)
+        assertEquals(writesAfterMigration, vault.writes, "a completed migration seals nothing again")
+    }
+
+    private class RecordingJournal : MigrationJournal {
+
+        val markers = mutableMapOf<String, MigrationMarker>()
+
+        override suspend fun marker(name: String): MigrationMarker? = markers[name]
+
+        override suspend fun mark(name: String, marker: MigrationMarker) {
+            markers[name] = marker
+        }
+    }
+
     private class FakeVault : ProtectedSecretVault {
 
         var locked = false
+        var writes = 0
         private val sealed = mutableMapOf<String, ByteArray>()
 
         fun stored(name: String): ByteArray? = sealed[name]
@@ -101,6 +146,7 @@ class VaultCryptoKeyStoreTest {
 
         override suspend fun write(name: String, material: SecretMaterial): ProtectedSecretWrite {
             if (locked) return ProtectedSecretWrite.Refused(VaultState.Locked)
+            writes++
             // A provider transforms, and a transforming fake has to undo it on the way back — otherwise no round trip is being tested.
             sealed[name] = transform(material.bytes())
             return ProtectedSecretWrite.Stored

@@ -23,6 +23,7 @@ internal class VaultCryptoKeyStore(
     private val vault: ProtectedSecretVault,
     private val sealedNames: Set<String>,
     private val plain: CryptoKeyStore,
+    private val journal: MigrationJournal,
 ) : StatefulCryptoKeyStore {
 
     override suspend fun read(name: String): String? = when (val state = readState(name)) {
@@ -34,8 +35,42 @@ internal class VaultCryptoKeyStore(
         if (name !in sealedNames) return plain.read(name)?.let { KeyStoreRead.Value(it) } ?: KeyStoreRead.Absent
         return when (val result = vault.read(name)) {
             is ProtectedSecretRead.Available -> KeyStoreRead.Value(result.material.bytes().decodeToString())
-            ProtectedSecretRead.Absent -> KeyStoreRead.Absent
             is ProtectedSecretRead.Failed -> KeyStoreRead.Unreadable(result.state.unreadable())
+            // Nothing sealed under this name. That is either a device that never had it, or one whose record is still in the
+            // legacy store — and the read that needs the value is a good moment to move it (P01-011, P01-012).
+            ProtectedSecretRead.Absent -> migrateThenRead(name)
+        }
+    }
+
+    /**
+     * Moves [name] out of the plain store on first use, or reports why it cannot.
+     *
+     * The ordering is [SecretClassMigration]'s and not this class's: seal, read it back, mark `Pending`, delete the legacy record, mark `Complete`. So a locked vault
+     * leaves the legacy record **exactly where it was** and reports `Locked`, which is what stops a migration from being the thing that loses a key.
+     */
+    private suspend fun migrateThenRead(name: String): KeyStoreRead {
+        if (plain.read(name) == null) return KeyStoreRead.Absent
+        return when (val outcome = SecretClassMigration(vault, PlainLegacySource(plain), journal).migrate(name)) {
+            is MigrationOutcome.Migrated, is MigrationOutcome.Resumed -> sealedValue(name)
+            is MigrationOutcome.AlreadyMigrated -> sealedValue(name)
+            is MigrationOutcome.Failed -> KeyStoreRead.Unreadable(outcome.state.unreadable())
+            is MigrationOutcome.Interrupted -> sealedValue(name)
+            is MigrationOutcome.NothingToMigrate -> KeyStoreRead.Absent
+        }
+    }
+
+    private suspend fun sealedValue(name: String): KeyStoreRead = when (val result = vault.read(name)) {
+        is ProtectedSecretRead.Available -> KeyStoreRead.Value(result.material.bytes().decodeToString())
+        ProtectedSecretRead.Absent -> KeyStoreRead.Absent
+        is ProtectedSecretRead.Failed -> KeyStoreRead.Unreadable(result.state.unreadable())
+    }
+
+    private class PlainLegacySource(private val store: CryptoKeyStore) : LegacySecretSource {
+
+        override suspend fun read(name: String): ByteArray? = store.read(name)?.encodeToByteArray()
+
+        override suspend fun delete(name: String) {
+            store.delete(name)
         }
     }
 
