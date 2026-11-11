@@ -9099,3 +9099,31 @@ Plus the classes the interface change touches, run together so the compile is sh
 **Total prediction: 56.** Gates re-run in the sandbox and green: io-imports 1556 files, product-claims 21 rules, media-fs 5 tests.
 
 **Census unchanged:** P06 **70 / 46 / 24**, total **793 / 148 / 645**, 643 actionable. P06-017 stays `- [ ]`.
+
+### AUDIT-192: 56/56, and P06-017 closes with its boundary named
+
+**Run: BUILD SUCCESSFUL** for `media.*` + `local.*` → **56/56**, exactly as predicted, including `DecryptedCopySweepTest` **7/7** on its first
+execution. The interface change broke nothing in the six other classes that share the fake.
+
+P06-017 is **CLOSED**, and the closing paragraph says what "closed" covers rather than letting the check mark imply more:
+
+- the cache of decrypted copies is emptied by **both** actions that empty the device — signing out or switching accounts, and "free the space";
+- what is left has an **age**: a copy last written more than seven days before a later cache write is deleted by that write, one cache **entry** at a
+  time, never anything undatable, never the persistent media directory;
+- **per-conversation eviction is not implemented** and cannot be until the client media path deletes a conversation's local records (P06-011,
+  P06-065). The seven-day number is a policy decision recorded in the roadmap, not a constant to tune quietly.
+
+**Census, recounted from the task lines rather than adjusted** (Failure 15 is the reason): P06 **70 / 47 / 23**; task lines **793 / 149 / 644**;
+snapshot table **804 / 150 / 654** (it includes the 11 gate boxes); prose **793 / 149 / 644**, minus the 2 owner-N/A boxes = **642 actionable**.
+
+**What P06 has left, and why none of it is sandbox work now:**
+
+| box | what it waits for |
+|---|---|
+| P06-010 | the screen-level `MC032` fixture — needs the UI surface, and an observation |
+| P06-013, P06-065 | the client media path (P06-012…016); the forward-secrecy tie has nowhere to attach yet |
+| P06-038 | one real export expiry queueing through the deployed `122200`, and its outcome recorded |
+| P06-070 | the production `stateIn(Eagerly)` shape, on a device, inside the sign-out checklist |
+| P06-043…058, P06-062…064 | owner manual procedures and the deployment decision |
+
+Every remaining P06 `[IMPL]` box is either blocked on a path that does not exist or waiting for an observation I cannot make from here.
