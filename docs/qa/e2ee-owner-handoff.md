@@ -8637,3 +8637,30 @@ reordered and duplicated cases need one run of `EncryptedFilesTest` — the same
 executions instead of two plus a compile.
 
 **Census:** P06 **69 / 43 / 26**, total **792 / 145 / 647** — 2 owner N/A, **645** actionable.
+
+## 2026-11-12 — AUDIT-181: P06-015 and P06-016 close on three executions
+
+**`EncryptedFilesTest` ran 7/7 green** (the unfiltered class, on the owner's machine). With the earlier 17/17 repository run, both boxes now
+rest on executions rather than on reading:
+
+**P06-015 — dropped / reordered / duplicate chunks.** One case per word of the acceptance: `aTruncatedObjectDoesNotOpen` and
+`aSealedFileTruncatedOnAChunkBoundaryIsRefused` for **dropped**; `reorderedChunksDoNotOpen`, two valid chunks exchanged, for **reordered**;
+`aDuplicatedChunkDoesNotOpen` for **duplicate**, where the object's length stays **exactly right** and it is refused anyway — which is the
+interesting one, because it shows length is not the check. The mechanism is the chunk index bound in the nonce **and** the associated data,
+with the manifest's chunk count and digest as the outer bound.
+
+**P06-016 — digest and size before exposure.** Steps 1–7 run before the request (refusals measured at `downloadAttempts == 0`), step 8 —
+the digest of the downloaded ciphertext against `cipher_sha256` — before `EncryptedFiles.open`, and the plaintext size comes from the verified
+manifest rather than the caller. Incomplete media is temporary by construction: `.part`, then `move` only after the last chunk, with every
+refusal test asserting no plaintext and no leftover. A real photo went through this path on a device the same day.
+
+**What that means for the two boxes' honesty.** Neither needed new cryptography. They needed to stop being one-line titles that described
+work already done under a different name, and to have the missing cases written and **run**. The pattern from AUDIT-178 held again: the
+authoring was never the blocker; the run was.
+
+**Census:** P06 **69 / 45 / 24**, total **792 / 147 / 645** — 2 owner N/A, **643** actionable.
+
+**Next, and why:** P06-014 is the last open box in this cluster that is genuinely unbuilt — the manifest binds the **object** but not the
+conversation or message, so `ciphertext copied to another message context` is caught only because the key and the object path happen to
+travel with it. Binding the context means a manifest version bump, a sender that knows the ids, a receiver that checks them, and the same
+kind of proof: a unit test that copies a sealed media source into a different conversation and is refused.
