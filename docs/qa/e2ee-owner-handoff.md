@@ -10241,3 +10241,23 @@ unmeasured state (AUDIT-259) one level up.
 What P01-037 does not buy: the screen has no test of its own — it is one `when` over a sealed type — and no device has rendered it.
 
 **P01 is now 38 of 60.** Remaining in P01: 003 (device half), 004 (iOS), 023 (iOS half), 031, and the owner/device items 042–055.
+
+### AUDIT-262: P01-031 written — two channels, one owner
+
+The old account's content reaches a person two ways, so the box needed two halves.
+
+**Inside the app.** `InAppNotification` carries a message, not a session, and that was the hole: an announcement decided while A was signed in could still be in the buffer
+when B's session started, and would be drawn over B's chat list. Announcements are now `OwnedAnnouncement(ownerId, notification)`, and `forCurrentOwner { owner.userId.value }`
+compares at **collection** time — the hazard is never an announcement decided for the wrong person, it is one decided for the right person and collected after that session
+ended. `announce()` also refuses to emit when the owner moved during its fetch, so a slow request cannot post the previous account's message into the next account's session.
+A `SharedFlow` cannot be cleared, which is exactly why the guard is at collection.
+
+**On Android.** `PushHousekeeping` cleared the panel only on `AuthState.SignedOut`. An account switch need not pass through SignedOut, so A's notifications could stay on the
+lock screen after B signed in. It now clears when the signed-in identity **changes**.
+
+**Loop coverage, and a gap named.** `scripts/selftest` gained `:androidApp:compileDebugKotlin` — the panel lives in the app module, which no test task compiles. It also
+gained `*OwnerScopedAnnouncementsTest`, and here the honest part: the rest of `core.data.notification` (four classes) is **still** not in the filter, so those tests run
+nowhere in this loop. Adding the whole package would make the count unpredictable on this run, and a count nobody can predict is what this series has been avoiding; the gap
+is written into the script's header instead of being discovered later.
+
+**Prediction: 318 tests, 44 classes** — 313 + 5, one new class.
