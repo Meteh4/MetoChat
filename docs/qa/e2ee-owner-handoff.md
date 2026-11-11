@@ -9560,3 +9560,22 @@ clock thirty days ahead. A directory written at epoch zero is swept on the next 
 would delete a directory that still contains a file being written right now. It now groups by directory and takes the **newest** file as the directory's age, so an old
 leftover beside a fresh one keeps the whole directory. Two tests in `ScratchFilesTest` were added for exactly that case and for a stray file sitting directly under the
 owner root.
+
+### AUDIT-212: 179/179 — P01-022 closed, and the P01 group's first phase is done
+
+```
+ScratchFilesTest                  15 tests  0 failed
+OfflineFirstMessageRepositoryTest   6 tests  0 failed
+TOTAL                            179 tests  0 failed  0 errors  0 skipped  (22 classes)
+```
+
+The previous run's single red was a fixture that spelled the owner root by hand instead of asking the function the repository calls. The policy did not change to make a
+test pass — the test changed to compare against the real naming.
+
+**P01-022 closed** with all four claims watched: keep on a retryable failure, nothing left after a delivered retry, delete on a permanent storage refusal (through the
+mapper, as `FileTooLarge`), and the seven-day sweep on an owner change measured against a clock that moves.
+
+**Where the P01 group stands: 14 of 60.** The remaining boxes are the migrations themselves — a durable store and journal (P01-019), then one class at a time
+(P01-012 identity, P01-013 metadata keys, P01-014 group keys, P01-015 drafts, P01-016 outbox), with P01-023's iOS half and P01-017/018's cache policy still behind them.
+
+**Census:** P01 **60 / 14 / 46**, task lines **793 / 160 / 633**, snapshot **804 / 161 / 643**, **631 actionable**.
