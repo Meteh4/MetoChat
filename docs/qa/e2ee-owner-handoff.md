@@ -9420,3 +9420,14 @@ nothing — `isExcludedFromBackup` appears nowhere — so the protection there i
 and cannot be compiled from here; the box stays open and says so.
 
 Also fixed: **P01-009's box was still `- [ ]`** although AUDIT-204 closed it. It is `- [x]` now.
+
+### AUDIT-205a: the run that proved nothing, and the script that stops it happening again
+
+The pasted output shows `BUILD SUCCESSFUL` with **76 actionable tasks, 8 executed**, no `> Task :core:data:testAndroidHostTest` line and **no test count**. The
+filter also arrived as `[com.metoly.metochat.core.data](http://com.metoly.metochat.core.data).e2ee.*` — a chat client had turned the package name into a markdown
+link, so what Gradle received was not the filter that was written. **A build that runs no tests is not evidence about any box**, and AUDIT-205's prediction of 108
+therefore stays a prediction.
+
+`scripts/e2ee-tests.sh` now holds the filter, so it is never typed again: `./scripts/e2ee-tests.sh`. Extra arguments pass through (`--rerun-tasks`, `--info`).
+
+What a countable run must contain: the line `> Task :core:data:testAndroidHostTest`, and a terminal count of **108** tests.
