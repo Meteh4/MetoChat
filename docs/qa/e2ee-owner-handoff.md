@@ -6972,3 +6972,41 @@ left for an orphan sweep to wonder about, and nothing left that an erasure would
 P06-034 (`physical_state` / `object_generation`), P06-038 (export expiry end to end) and the gate
 `retention_storage_reference_model_verified` are all unchanged, and the census does not move — P06 **67 / 25 / 42**,
 total **801 / 128 / 673** open (2 owner N/A, 671 actionable).
+
+## 2026-11-11 — AUDIT-127: P06-027 artifact — retry, backoff, dead letter, and no replacement of the claim
+
+**The defect, in one sentence.** `record_attachment_deletion_outcome` leaves a failed deletion at `deletion_queued` with
+an honest `physical_state` **deliberately** — what a permanent failure implies is ADR 0070's open decision — and
+`claim_queued_attachment_deletions` only ever selects `deletion_eligible`. The row is therefore never examined again.
+It does not loop; it sits there forever, which is the other half of the same defect.
+
+**The live instance:** `06024000-0000-4000-8000-000000000002`, chat-media, `physical_state = 'missing'`, queued since
+05:50 on 2026-11-11 and untouched since. It is a throwaway probe fixture whose bytes never existed — which makes it the
+right demonstration and a useless loss.
+
+**Design, and why it is additive.** `20270118122600` adds three columns, a partial index and two functions. It
+**replaces no deployed function**: retry works by moving a row back to `deletion_eligible`, which is precisely what the
+deployed claim already accepts, and the backoff lives on the row (`next_deletion_attempt_at`) so it cannot be undone by
+a change to how the worker is scheduled. Inventing a new lifecycle state was avoided too — `quarantined` already exists
+and is already refused by every capture path.
+
+**Visibility and termination, both required by the acceptance.** `deletion_attempts`, `next_deletion_attempt_at`,
+`deletion_dead_lettered_at`, `physical_state` and `physical_checked_at` all remain on the row after a dead letter; the
+state is terminal for every automatic path. The one-way CHECK (`deletion_dead_lettered_at` not null ⇒ `quarantined`)
+makes the timestamp unable to lie about the state; the converse is deliberately unconstrained and recorded as such,
+because `quarantined` is a state other code may set and a new column must not break it.
+
+**The way back is a decision, never a timer.** `requeue_quarantined_attachment_deletion` refuses anything that is not
+`quarantined`, resets the budget, and is `service_role` only.
+
+**Gates.** 11 retention suites green, the new one at **50 checks** — the behavioural half covers a dry run that writes
+nothing, a real run that requeues, a second call inside the backoff window that refuses to re-offer and explains
+itself, a budget-limit call that dead-letters, a dead letter that is never re-offered, and a requeue that refuses a
+non-quarantined row. `unittest` OK; ratchet `OK (189 functions, 0 known-unsafe baselined)`; migration-schemas OK;
+product-claims OK; **100** migrations.
+
+**Not acceptance.** Order, each needing its own approval: `db push` (ledger 99 → 100), then `recover_stuck_attachment_deletions()`
+as a dry run, then for real on the stuck fixture, then a second call inside the window to show the backoff refusing, then
+a budget-limit call to produce the dead letter. The box closes when that sequence is observed on the live project.
+
+**Census unchanged:** P06 **67 / 25 / 42** (P06-027 open), total **801 / 128 / 673** open (2 owner N/A, 671 actionable).
