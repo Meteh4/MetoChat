@@ -9379,3 +9379,21 @@ says exactly that, and nothing is wired to `DataModule` yet.
 **Prediction for the next run:** still **99/99** — no new tests — with the new evidence being that `:core:data:compileAndroidMain` accepts the provider.
 
 **Census unchanged:** P01 **60 / 8 / 52**, task lines **793 / 154 / 639**, snapshot **804 / 155 / 649**, **637 actionable**.
+
+### AUDIT-204: the inventory, and the box it created
+
+No build: this box is a source measurement, and it says so in its own first line.
+
+**`docs/security/p01-secret-inventory.md`** lists fifteen classes with the file and line that shows where each lives, what protects it today, and one of four decisions. The tally is
+protect 7, minimize 3, retain 4, delete 4.
+
+What the measurement found that the roadmap did not already say:
+
+- the device identity, group sender-key material, drafts and outbox payloads are **plaintext** in an unencrypted Room table;
+- **widget snapshots are already encrypted** under an `AndroidKeyStore` AES-GCM key — so P01-003 followed an existing pattern in this repository rather than inventing one;
+- the outbox **media** copy is a plaintext file created on purpose and left waiting for a network, and **no box covered it**. P01-020 now does.
+
+Two rows are marked **unmeasured** rather than filled in: iOS notification snapshot protection, and whether an unsent photo waits in plaintext on the iOS outbox. Both have decisions anyway —
+a decision can be made while a measurement is outstanding; a claim cannot.
+
+**Census:** P01 **60 / 9 / 51**, task lines **793 / 155 / 638**, snapshot **804 / 156 / 648**, **636 actionable**.
