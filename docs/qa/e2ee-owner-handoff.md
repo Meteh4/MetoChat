@@ -8693,3 +8693,26 @@ sends and downloads (a v2 manifest verifies under the v1 comparison rules, which
 `aVersionOneManifestKeepsVerifyingWhereAContextIsKnown` covers from the other side).
 
 **Census:** P06 **69 / 45 / 24**, total **792 / 147 / 645** — 2 owner N/A, **643** actionable.
+
+## 2026-11-12 — AUDIT-183: the crypto suite's first run, and two of its own cases were wrong
+
+**18 tests ran, 2 failed, both mine and both in the test file — not in the change.** This was the **first time `AttachmentManifestTest` had
+ever executed**: it was written in AUDIT-169 and only ever compiled. Two of its cases were defective from the day they were written.
+
+**1. `malformedFieldsAreRefusedBeforeAnythingElse` expected `UnsupportedVersion` for `version = 2`.** That assertion encoded "2 is a
+version this app has never described", which stopped being true the moment v2 was written. It now uses `3` and `0` — versions that cannot
+become valid by the same accident.
+
+**2. `contentOfTheWrongSizeOrDigestIsRefused` had the ciphertext and the plaintext the wrong way round.** It built a manifest with
+`plainSizeBytes = 64` and then passed 64 **ciphertext** bytes to the verifier, so the manifest claimed 80 bytes for a 64-byte object and its
+first assertion threw "size differs from the manifest". The fixture now says what it means: 64 bytes of ciphertext holding 48 bytes of
+plaintext, with an assertion that pins the relationship so it cannot drift again.
+
+**What this says about the v2 change.** Both failures are the *tests around* it being stale, not the change being wrong: the v1 vector, the
+context refusal, the version/context pairing and the compatibility case all passed. But the run also proves something the earlier
+"compiler-verified" claim did not: **writing twelve tests and compiling them is not evidence about any of them.** Two of twelve were wrong,
+and both would have been found by the first execution.
+
+**Predictions for the next run:** `AttachmentManifestTest` **18/18** green; nothing else changes.
+
+**Census:** P06 **69 / 45 / 24**, total **792 / 147 / 645** — 2 owner N/A, **643** actionable.

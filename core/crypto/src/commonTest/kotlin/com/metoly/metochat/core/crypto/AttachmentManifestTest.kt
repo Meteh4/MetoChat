@@ -250,9 +250,15 @@ public class AttachmentManifestTest {
     @Test
     public fun malformedFieldsAreRefusedBeforeAnythingElse() {
         val base = manifestFor()
+        // A version this implementation has never described, on either side of the readable range. `2` used to be here and stopped
+        // being wrong when v2 was written (P06-014); `3` and `0` cannot become valid by the same accident.
         assertEquals(
             AttachmentManifestProblem.UnsupportedVersion,
-            AttachmentManifestLimits.problem(base.copy(version = 2)),
+            AttachmentManifestLimits.problem(base.copy(version = 3)),
+        )
+        assertEquals(
+            AttachmentManifestProblem.UnsupportedVersion,
+            AttachmentManifestLimits.problem(base.copy(version = 0)),
         )
         assertEquals(
             AttachmentManifestProblem.MalformedField,
@@ -308,18 +314,28 @@ public class AttachmentManifestTest {
     @Test
     public fun contentOfTheWrongSizeOrDigestIsRefused() {
         val key = crypto.newFileKey()
-        val bytes = ByteArray(64) { it.toByte() }
-        val manifest = crypto.buildAttachmentManifest(key, path, bytes.size.toLong(), crypto.sha256Hex(bytes))
+        // A manifest describes a **sealed** object: one chunk is its plaintext plus a 16-byte tag. This test passed the ciphertext's
+        // length as the plaintext length, so the manifest claimed 80 bytes for a 64-byte object and its very first assertion failed the
+        // first time it was ever run (AUDIT-183). The fixture now says what it means: 64 bytes of ciphertext holding 48 bytes of
+        // plaintext.
+        val ciphertext = ByteArray(64) { it.toByte() }
+        val manifest = crypto.buildAttachmentManifest(
+            key = key,
+            objectPath = path,
+            plainSizeBytes = ciphertext.size.toLong() - AttachmentManifestLimits.TAG_SIZE,
+            cipherSha256 = crypto.sha256Hex(ciphertext),
+        )
+        assertEquals(ciphertext.size.toLong(), manifest.cipherSizeBytes)
 
-        crypto.verifyManifestContent(manifest, bytes)
+        crypto.verifyManifestContent(manifest, ciphertext)
 
         val truncated = assertFailsWith<AttachmentManifestException> {
             // A missing tail: the first 32 bytes are still well-formed ciphertext-shaped bytes, but not the file.
-            crypto.verifyManifestContent(manifest, bytes.copyOf(32))
+            crypto.verifyManifestContent(manifest, ciphertext.copyOf(32))
         }
         assertEquals(AttachmentManifestProblem.ContentMismatch, truncated.problem)
 
-        val substituted = bytes.copyOf()
+        val substituted = ciphertext.copyOf()
         substituted[0] = (substituted[0].toInt() xor 0x01).toByte()
         assertEquals(
             AttachmentManifestProblem.ContentMismatch,
