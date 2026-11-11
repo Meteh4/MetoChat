@@ -9763,3 +9763,7 @@ caller honestly: no key for this call, not "no key exists".
 
 `aPlaintextSenderKeyMovesOnItsFirstRead` writes the record through the old plain store first, so the migration is exercised against the shape a real upgrade leaves
 behind, not against a shape invented for the test.
+
+**AUDIT-226 (read, not run):** `sealedPrefixes.any(name::startsWith)` was written first and corrected before the run — a callable reference to
+`startsWith(prefix, ignoreCase = false)` carries the optional second parameter, so it does not fit `(String) -> Boolean`; defaults are not applied to references.
+Now `any { name.startsWith(it) }`. Recorded because this is the third compile-only mistake of the same kind: a line that *reads* correctly and is not.

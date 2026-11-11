@@ -34,7 +34,7 @@ internal class VaultCryptoKeyStore(
     private val sealedPrefixes: Set<String> = emptySet(),
 ) : StatefulCryptoKeyStore {
 
-    private fun isSealed(name: String): Boolean = name in sealedNames || sealedPrefixes.any(name::startsWith)
+    private fun isSealed(name: String): Boolean = name in sealedNames || sealedPrefixes.any { name.startsWith(it) }
 
     override suspend fun read(name: String): String? = when (val state = readState(name)) {
         is KeyStoreRead.Value -> state.value
