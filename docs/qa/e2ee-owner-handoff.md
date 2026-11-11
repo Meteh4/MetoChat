@@ -8620,3 +8620,20 @@ the check.
 finding about the format rather than about the test.
 
 **Census:** P06 **69 / 43 / 26**, total **792 / 145 / 647** — 2 owner N/A, **645** actionable.
+
+## 2026-11-12 — AUDIT-180: green with a filter, which is not the same as green
+
+**Result:** `:core:data:testAndroidHostTest --tests …PersistentMediaFileRepositoryTest` → **BUILD SUCCESSFUL**. All 17 repository tests pass,
+and the whole `commonTest` source set compiled — so the two new chunk tests (`reorderedChunksDoNotOpen`, `aDuplicatedChunkDoesNotOpen`) are
+**known to compile**.
+
+**What it does not prove, and why the prediction was half wrong.** The `--tests` filter ran only that one class. The new tests live in
+`EncryptedFilesTest`, which the filter excluded: they compiled and did not execute. My prediction said "`EncryptedFilesTest` reports 7 tests"
+as though this run would show it — it could not, because the command I asked for was narrower than the claim I made. **A green build with a
+filter is a green build of the filtered set**, and this project has paid for that distinction before.
+
+**So P06-015 and P06-016 stay annotated, not closed.** The dropped-chunk case is already proven (it ran, in the repository class). The
+reordered and duplicated cases need one run of `EncryptedFilesTest` — the same class, unfiltered — and then the box closes on three
+executions instead of two plus a compile.
+
+**Census:** P06 **69 / 43 / 26**, total **792 / 145 / 647** — 2 owner N/A, **645** actionable.
