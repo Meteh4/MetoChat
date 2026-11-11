@@ -43,11 +43,20 @@ class WrappingKeyVaultTest {
 
     @Test
     fun aLockedDeviceRefusesBothDirectionsAndStoresNothing() = runTest {
-        val vault = WrappingKeyVault(FakeWrappingKey(state = VaultState.Locked), store)
+        WrappingKeyVault(FakeWrappingKey(), store).write(NAME, SecretMaterial(MATERIAL))
+        val locked = WrappingKeyVault(FakeWrappingKey(state = VaultState.Locked), store)
 
-        assertEquals(ProtectedSecretWrite.Refused(VaultState.Locked), vault.write(NAME, SecretMaterial(MATERIAL)))
-        assertEquals(VaultState.Locked, stateOf(vault.read(NAME)))
-        assertTrue(store.entries.isEmpty(), "a locked device wrote something to the store")
+        assertEquals(VaultState.Locked, stateOf(locked.read(NAME)))
+        assertEquals(ProtectedSecretWrite.Refused(VaultState.Locked), locked.write("second", SecretMaterial(MATERIAL)))
+        assertEquals(1, store.entries.size, "a locked device wrote something to the store: ${store.entries.keys}")
+    }
+
+    @Test
+    fun anEmptyStoreOnALockedDeviceIsLockedRatherThanAbsent() = runTest {
+        // The reading that starts a new identity: a device that cannot be unlocked yet looked like one that has never been set up.
+        val locked = WrappingKeyVault(FakeWrappingKey(state = VaultState.Locked), store)
+
+        assertEquals(VaultState.Locked, stateOf(locked.read(NAME)))
     }
 
     @Test
@@ -59,11 +68,12 @@ class WrappingKeyVaultTest {
     }
 
     @Test
-    fun anUnwrittenNameIsAbsentAndTheKeyIsNotAsked() = runTest {
+    fun anUnwrittenNameIsAbsentWhenTheKeyIsUsable() = runTest {
         val provider = FakeWrappingKey()
         val vault = WrappingKeyVault(provider, store)
 
         assertEquals(ProtectedSecretRead.Absent, vault.read(NAME))
+        assertEquals(1, provider.usabilityChecks, "the key's usability was not asked, so Absent could not be told apart from Locked")
         assertEquals(0, provider.unwraps, "the platform key was asked to unwrap a name that was never written")
     }
 
@@ -96,15 +106,26 @@ private class FakeWrappingKey(
 
     var unwraps: Int = 0
         private set
+    var usabilityChecks: Int = 0
+        private set
 
+    override fun usability(): VaultState? {
+        usabilityChecks++
+        return state
+    }
+
+    /**
+     * Transforms rather than prefixes: a fake that prepended a nonce would leave the plaintext in the store and could not carry a claim about
+     * its absence, which is half of what these cases are for.
+     */
     override fun wrap(plaintext: ByteArray): WrappingResult =
-        state?.let { WrappingResult.Failed(it) } ?: WrappingResult.Bytes(byteArrayOf(0x5A) + plaintext)
+        state?.let { WrappingResult.Failed(it) } ?: WrappingResult.Bytes(byteArrayOf(0x5A) + plaintext.map { (it.toInt() xor 0xAA).toByte() }.toByteArray())
 
     override fun unwrap(wrapped: ByteArray): WrappingResult {
         unwraps++
         state?.let { return WrappingResult.Failed(it) }
-        if (unwrapFails || wrapped.isEmpty()) return WrappingResult.Failed(VaultState.Corrupt)
-        return WrappingResult.Bytes(wrapped.copyOfRange(1, wrapped.size))
+        if (unwrapFails || wrapped.size <= 1) return WrappingResult.Failed(VaultState.Corrupt)
+        return WrappingResult.Bytes(wrapped.copyOfRange(1, wrapped.size).map { (it.toInt() xor 0xAA).toByte() }.toByteArray())
     }
 }
 

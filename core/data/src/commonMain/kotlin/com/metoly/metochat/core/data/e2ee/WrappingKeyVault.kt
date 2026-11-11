@@ -19,6 +19,15 @@ internal sealed interface WrappingResult {
  */
 internal interface WrappingKeyProvider {
 
+    /**
+     * Whether the key can be used right now: `null` when it can, otherwise the state that stops it.
+     *
+     * Cheap and side-effect free, and the vault asks it **before** it looks at the store. Without this question an empty entry on a locked device
+     * is indistinguishable from an entry that was never written, and that is exactly the reading that starts a new identity on a device that
+     * merely cannot be unlocked yet.
+     */
+    fun usability(): VaultState?
+
     /** Wraps [plaintext] under the device's wrapping key with a fresh nonce. */
     fun wrap(plaintext: ByteArray): WrappingResult
 
@@ -51,6 +60,7 @@ internal class WrappingKeyVault(
 ) : ProtectedSecretVault {
 
     override suspend fun read(name: String): ProtectedSecretRead {
+        provider.usability()?.let { return ProtectedSecretRead.Failed(it) }
         val wrapped = store.read(name) ?: return ProtectedSecretRead.Absent
         return when (val unwrapped = provider.unwrap(wrapped)) {
             is WrappingResult.Bytes -> ProtectedSecretRead.Available(SecretMaterial(unwrapped.bytes))
@@ -59,6 +69,7 @@ internal class WrappingKeyVault(
     }
 
     override suspend fun write(name: String, material: SecretMaterial): ProtectedSecretWrite {
+        provider.usability()?.let { return ProtectedSecretWrite.Refused(it) }
         return when (val wrapped = provider.wrap(material.bytes())) {
             is WrappingResult.Bytes -> {
                 store.write(name, wrapped.bytes)

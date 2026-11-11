@@ -9333,3 +9333,24 @@ owner's compile plus a device check, and the code does not exist yet to run. Not
 **Prediction:** `WrappingKeyVaultTest` **6/6**; `e2ee` package **98** (92 + 6).
 
 **Census:** P01 **60 / 8 / 52**, task lines **793 / 154 / 639**, snapshot **804 / 155 / 649**, **637 actionable**. P01-003 stays `- [ ]`.
+
+### AUDIT-202: two red, one of them a real gap underneath
+
+**Run: 98 tests, 2 failed** — both in `WrappingKeyVaultTest`, and both instructive.
+
+**1. `theStoreNeverHoldsThePlaintext` — my fake could not carry the claim.** The fake "wrapped" by prefixing a nonce byte and appending the plaintext, so the stored
+bytes contained the plaintext by construction and the assertion was right to fail. A fake that prefixes is not a fake of a wrapping key; it now XORs, so the absence
+claim means something.
+
+**2. `aLockedDeviceRefusesBothDirectionsAndStoresNothing` — a gap, not a test bug.** Reading an empty store returned `Absent` **without asking the key**, so a locked
+device reported "nothing was ever written here". That is the P01-008 hazard one layer lower: the reading that starts a new identity on a device that merely cannot be
+unlocked yet. Fixed in the design rather than the assertion:
+
+- `WrappingKeyProvider.usability()` — cheap, side-effect free, `null` when usable;
+- `WrappingKeyVault` asks it **before** it looks at the store, so `Locked` wins over `Absent`, in `read` and in `write`.
+
+The service of the red: the first version would have passed every case except the two that mattered, and one of them was a real hole.
+
+**Prediction:** `WrappingKeyVaultTest` **7/7** (one case added for the empty-store-on-a-locked-device reading); `e2ee` package **99** (92 + 7).
+
+**Census unchanged:** P01 **60 / 8 / 52**, task lines **793 / 154 / 639**, snapshot **804 / 155 / 649**, **637 actionable**. P01-003 stays half written.
