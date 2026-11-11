@@ -9683,7 +9683,7 @@ it was migrated out of. The box was held open across the change that fixes it, w
 new one" — a sealed-set entry alone would turn a lock screen into a silent re-key and a forgotten pin. They need a state-aware consumer like the identity got, or the record
 mechanism. That is recorded in `docs/security/identity-migration-note.md` §Which class goes where.
 
-**Census:** P01 **60 / 37 / 23**, task lines **793 / 179 / 614**, snapshot **804 / 181 / 623**, **615 actionable**.
+**Census:** P01 **60 / 38 / 22**, task lines **793 / 180 / 613**, snapshot **804 / 182 / 622**, **614 actionable**.
 
 ### AUDIT-218: drafts sealed under owner and conversation
 
@@ -10151,3 +10151,16 @@ Both halves the last note named are written.
 
 **What stays open, plainly:** P01-028 closes on this run if 307 arrives with no reds — three consumers and the full cycle are proved. **P01-037 does not:** there is no screen,
 `LocalDatabaseAvailability` is still unconstructed in DI, and nothing a person sees has changed. That is the next piece of work and it belongs in the feature layer.
+
+### AUDIT-257: 307/307 — P01-028 closes and P01-C is complete
+
+The prediction was exact. Cancellation is awaited and bounded, three production consumers register their owner-scoped work, a missed deadline refuses the handover, and
+every cancelled registration restarts for the next owner. The block that started with P01-026 (owner states) now has all six boxes closed: states, generation, awaited
+cancellation, blocked-on-failed-erase, vault erase failure, notifications/widgets/media scoped to the departing owner.
+
+**What is left in P01: 22 boxes.** Code-shaped: **P01-037** (DI wiring of `LocalDatabaseAvailability` + the shared blocked screen — the retry API it needs now exists),
+**P01-004/P01-023** (iOS halves), **P01-003** (device half). The rest are owner/device (042-055) or desktop (057-060) work.
+
+**Recommended next:** P01-037. The state machine, the probe and the retry are done; what remains is exposing the availability type from `:core:database` to `:core:data`,
+wiring it in DI, and giving P01-029/030 a single screen for "blocked: erase failed / incompatible schema" that offers the retry. It is the first change in this whole series
+that a user would actually see.
