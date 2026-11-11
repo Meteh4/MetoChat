@@ -56,3 +56,32 @@ reference untouched, a second run a no-op, and the released archive becomes an o
 
 It compares tables to each other and to `storage.objects`. It does not verify that any byte is intact, that a ciphertext decrypts,
 or that a URL is still valid. Zero rows here means the *model* is consistent, never that the content is.
+
+## Post-run state (after `20270118123400` was deployed and the pass was run once)
+
+Deploy verified rather than assumed: ledger **108**, head `20270118123400`, function present, and its live `md5(prosrc)`
+`4083d61671628aa5a4ec70d67a13ad07` is **byte-identical** to the repository body.
+
+| measurement | before | after |
+| --- | --- | --- |
+| `stale_export_references` | 1 | **0** |
+| pass result | — | `jobs_reconciled 1, references_released 1, remaining 0` |
+| second run | — | `0 / 0 / 0` — idempotent, confirmed live |
+| deletion candidates | 0 | **1** (the released archive) |
+| `uploaded_but_absent` | 5 | **5** |
+
+**The last row is a prediction of mine that was wrong, and the reason is worth keeping.** Releasing a reference does not change
+`lifecycle_state`. The row is still `uploaded`, so the counter that counts `uploaded`-and-absent rows still counts it. I expected
+5 → 4 at this step; the drop belongs to the *marking* step, which transitions the row to `deletion_eligible` and is gated by
+`retention_attachment_marking_enabled` (closed by standing rule).
+
+**What actually changed is the thing that mattered:** the row went from *permanently invisible to every lifecycle mechanism* to an
+ordinary candidate. The repair removed an impossibility; it did not move a counter. The counter will follow whenever marking next
+runs, and until then the row costs nothing — its bytes are already gone.
+
+**Checked, not assumed:** `mark_attachment_deletion_candidates` reads `retention_storage_reference_model_verified` but only
+**reports** it; the single gate is the marking knob. So a future marking run needs one knob, not two.
+
+**Not verified:** what the worker does when it is asked to delete an object that is already absent for this row. The expected honest
+outcome is `deleted_confirmed` plus a journal row recording "not found", which is precisely the record the old direct-SQL path never
+wrote. That expectation is P06-034/P06-050 territory and stays a claim until a run observes it.

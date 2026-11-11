@@ -7918,3 +7918,30 @@ the released archive becoming an ordinary candidate.
 `supabase/migrations/20270118123400_reconcile_stale_export_references.sql`.
 
 **Census:** P06 **69 / 39 / 30**, total **803 / 143 / 660** open — 2 owner N/A, **658** actionable. (038 annotated; none closed.)
+
+## 2026-11-11 — AUDIT-153: the pass ran, and the number I promised did not move
+
+**Deploy first, as always by measurement:** ledger **108**, head `20270118123400`, and the function's live `md5(prosrc)`
+`4083d61671628aa5a4ec70d67a13ad07` is byte-identical to the repository body.
+
+**The run:** `jobs_reconciled 1, references_released 1, remaining_stale_references 0`, and the single path reported is the export archive
+the sweep had found. A second call returned `0/0/0`, so the idempotency claim is now an observed fact rather than a test result.
+
+**Then the honest part.** I told the owner the sweep would show `uploaded_but_absent` drop from 5 to 4. It stayed **5**. Releasing a
+reference does not change `lifecycle_state`; the row is still `uploaded`, and the counter counts exactly that. The drop belongs to the
+marking step, which is gated by `retention_attachment_marking_enabled` — closed by standing rule — so it will happen the next time marking
+runs, not now.
+
+**What did change is the part that mattered:** candidates went **0 → 1**. The row is no longer permanently invisible to every lifecycle
+mechanism; it is an ordinary candidate that the existing machinery will pick up. The repair removed an impossibility and left a counter
+alone, which is the correct split — the counter was never the disease.
+
+**One thing checked rather than assumed:** `mark_attachment_deletion_candidates` reads `retention_storage_reference_model_verified` but only
+reports it. The marking knob is the single gate, so a future run needs one switch, not two.
+
+**Left as a claim:** what the worker does for an object that is already absent. The expected honest outcome is `deleted_confirmed` plus a
+journal row recording "not found" — the record the old direct-SQL path never wrote. P06-034/P06-050 territory; no run has observed it.
+
+**Gates unchanged:** 110 python tests, 20 retention suites, 21 claim rules, ratchet 198 functions, 108 migrations.
+
+**Census:** P06 **69 / 39 / 30**, total **803 / 143 / 660** open — 2 owner N/A, **658** actionable.
