@@ -58,7 +58,7 @@ class StickerLibraryBackupSynchronizerTest {
         // transaction, so the client must not erase the object: doing that is what left registry rows
         // claiming `uploaded` for bytes that were already gone.
         assertEquals(emptyList<String>(), remote.calls.filter { it.startsWith("delete:") })
-        assertEquals(emptySet<String>(), remote.deleted)
+        assertTrue(remote.deleted.isEmpty(), "a tombstone deletes no object: ${remote.deleted}")
         assertTrue(remote.uploaded.isEmpty(), "a deleted sticker uploads nothing")
         assertTrue(remote.items.getValue(STICKER_ID).isDeleted, "the tombstone reached the backup")
         assertEquals(false, dao.item?.backupPending, "nothing waits for the backup any more")

@@ -8485,3 +8485,29 @@ have never executed. One run of `PersistentMediaFileRepositoryTest` in Android S
 read rather than run is the exact habit this project keeps paying for.
 
 **Census:** P06 **69 / 42 / 27**, total **792 / 144 / 648** open from the task lines — 2 owner N/A, **646** actionable.
+
+## 2026-11-12 — AUDIT-175: the sticker test never compiled either
+
+**A fourth defect, and the first one that predates the manifest work — mine, from `9f59aea` (P06-062).** Running
+`PersistentMediaFileRepositoryTest` compiled the whole `commonTest` source set first, and it failed on
+`StickerLibraryBackupSynchronizerTest.kt:61`: `assertEquals(emptySet<String>(), remote.deleted)` where `remote.deleted` is a
+`MutableList<String>`. `Set` and `List` have no inferred common `T`, so the file never compiled — which means **not one assertion in it
+has ever run**, including the four that were written to prove the tombstone behaviour behind P06-062.
+
+**What that changes about the closure.** Nothing about the box: P06-062 closed on live behaviour (AUDIT-164 — the owner removed a
+sticker and the object stayed, the reference went), not on that test. What it changes is the record: the roadmap's P06-062 line should never
+be read as "tests prove it". The proof was the measurement; the tests were decoration that did not compile.
+
+**Fixed:** `assertTrue(remote.deleted.isEmpty(), "a tombstone deletes no object: …")` — the intent, with the actual list in the message when
+it fails. A sweep of every `assertEquals(emptySet<>/emptyList<>)` in `core/data` found two more, both genuinely lists.
+
+**Why I keep finding these.** Four defects this session, and a compiler finds all four. This environment has none, so every one of them
+arrived as an owner-run build or a device crash: two missing imports, a hex tag read as Base64, a digest closed before it was read, and now
+a set compared with a list. **The measure is not "be careful"** — it is that after each fix I now look for the same shape elsewhere, and the
+sweeps are catching their siblings.
+
+**Prediction for the next run:** `:core:data:testAndroidHostTest` compiles and `PersistentMediaFileRepositoryTest` runs its **20** tests
+green. If it fails to compile, expect either one of the three recorded pre-existing defects surfacing (`kind` default, `toSortedMap`,
+backtick commas — all owner-`leave_recorded` and not mine) or a further error in the code I added this session, which I would want verbatim.
+
+**Census:** P06 **69 / 42 / 27**, total **792 / 144 / 648** — 2 owner N/A, **646** actionable.
