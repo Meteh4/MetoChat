@@ -8382,3 +8382,26 @@ guess. `EncryptedFilesTest` now asserts `result.cipherSha256 == sha256Hex(cipher
 green `:core:data:jvmTest` plus one media download that still works, not on this entry.
 
 **Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.
+
+## 2026-11-11 — AUDIT-171: two missing imports, and a gate for the mistake that hid them
+
+**What the build said, and what it meant.** `:core:data:compileAndroidMain` failed in both files I had just changed, at the `.buffered()`
+call I added: *"none of the following candidates is applicable — `fun InputStream.buffered(...)` … receiver type mismatch"*, followed by a
+cascade of "cannot infer type" errors. A missing `import kotlinx.io.buffered` does not report a missing import; it reports that the
+stdlib's `buffered()` almost fits. The `readAtMostTo` / `use` errors were downstream of the same failure and needed no separate fix.
+
+**Fixed:** `import kotlinx.io.buffered` in `PersistentMediaFileRepository` and `SupabaseMediaRepository`. Nothing else in the change was
+wrong — the reasoning held, the import did not.
+
+**A gate for this shape of mistake.** `tools/verify-kotlin-io-imports.py` flags an ambiguous extension call (`.buffered()`,
+`.readByteArray()`, `.readString()`, `.writeString()`) that has no matching import, in files that already use kotlinx-io. Its own test
+(`test_verify_kotlin_io_imports.py`, 5 cases) covers the catch, the pass, the `java.io` false positive, a mention inside a comment, and
+the repository itself. **Proven against the real defect:** a copy of the file with the import stripped is caught with the exact message,
+so the gate is not merely described as able to fail.
+
+**Two things this cost, both worth recording.** First, I introduced the same missing import twice in one change while writing two nearly
+identical blocks — repetition without a shared helper. Second, the first version of the checker produced a false positive on
+`JvmVoiceRecorder`'s legitimate `java.io.OutputStream.buffered()`, so it now only judges files that already import kotlinx-io. A gate
+that fires on correct code gets switched off, which is worse than no gate.
+
+**Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.

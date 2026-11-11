@@ -31,6 +31,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.io.Buffer
+import kotlinx.io.buffered
 import kotlinx.io.RawSink
 import kotlinx.io.readByteArray
 
