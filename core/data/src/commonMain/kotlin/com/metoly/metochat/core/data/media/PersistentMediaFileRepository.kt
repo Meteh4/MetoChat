@@ -102,6 +102,13 @@ internal class PersistentMediaFileRepository(
                 .onFailure { log.w(it) { "Deleting the media directory failed" } }
             suspendRunCatching { files.delete(files.exportsDirectory()) }
                 .onFailure { log.w(it) { "Deleting the exports directory failed" } }
+            // P06-017: the cache holds **decrypted** copies of protected objects — what an image loader needed to draw a sealed
+            // photo or a sealed video's poster frame (`SupabaseMediaRepository.downloadToCache`). No record of the media store
+            // names them, so until this line "free the space" left the plaintext of every protected photo this device had
+            // rendered sitting in the cache directory. They are cache, not a copy the app promises: removing them costs a
+            // re-fetch and nothing else.
+            suspendRunCatching { files.delete(files.downloadsDirectory()) }
+                .onFailure { log.w(it) { "Deleting the download cache failed" } }
             suspendRunCatching { records.deleteAll() }
                 .onFailure { log.w(it) { "Forgetting every downloaded file failed" } }
         }

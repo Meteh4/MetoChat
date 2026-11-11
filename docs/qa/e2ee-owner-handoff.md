@@ -8777,3 +8777,36 @@ The static passes I can run in this sandbox — brace balance, the doc/claims li
 reading the declaration next to the call, which is what should have happened before the file was committed, not after a build.
 
 No prediction was tested by run 1: a failed compile says nothing about any of the four.
+
+## 2026-11-12 — AUDIT-185: P06-017 measured — the cache that "free the space" forgot
+
+**Measured before changing anything.** Outgoing paths were already right: a photo/video/sticker thumbnail is written into the message's
+outbox directory and removed with it (`plan.scratchFiles`, `OfflineFirstMessageRepository:1865`), a group photo's compressed temp file is
+deleted in a `finally`, and a sealed video's poster frame is uploaded as its own sealed object (`SealedAttachments`), so a recipient's copy of it
+is ciphertext like the video.
+
+**The gap was on the render side.** `SupabaseMediaRepository.downloadToCache` writes a **decrypted** copy of a sealed photo — and of a sealed
+video's poster frame — into `files.downloadsDirectory()`, which `FileKitLocalFileStore` maps to `cacheDir/DOWNLOADS`. Nothing in the media
+store's records names those files, and `PersistentMediaFileRepository.deleteAll()` (the storage screen's "free the space", via
+`DeleteAllStoredMediaUseCase`) deleted the media directory, the exports directory and the records — **not** that cache.
+
+So the one action whose whole purpose is to free the device left the plaintext of every protected photo it had ever rendered on disk, until the
+OS happened to evict the cache. That is exactly what P06-017's acceptance calls an unreviewed plaintext cache.
+
+**Fixed in one place.** `deleteAll()` now deletes the download cache too, with the reason on the **interface** as well as the implementation, so
+the next repository that writes there inherits the expectation rather than the surprise. Cost of the sweep is a re-fetch; nothing the app
+promises is lost.
+
+**Proved by:** `PersistentMediaFileRepositoryTest.freeingTheSpaceAlsoRemovesTheDecryptedCopiesLeftInTheCache` (18th case in that class).
+The test puts a file in `cache/downloads`, calls `deleteAll()`, and asserts nothing under that prefix survives.
+
+**Prediction:** `:core:data` `PersistentMediaFileRepositoryTest` **18/18**.
+
+**Still open, and said in the roadmap rather than implied:** there is no time-based or per-conversation eviction for those decrypted copies,
+and the account-erase path is a different call site from "free the space". Both belong to P06-017; neither is claimed.
+
+**Also pending from AUDIT-184 (not measured yet):** `MessageAttachmentContextTest` (8) and `DecryptMessageUseCaseSecurityTest` (12). The first
+command of that trio ran green — `AttachmentManifestTest` **18/18** — but the other two did not appear in the output, and the third was pasted
+with a markdown link around the test class name, which the shell cannot use.
+
+**Census:** P06 **69 / 45 / 24**, total **792 / 147 / 645** — 2 owner N/A, **643** actionable.

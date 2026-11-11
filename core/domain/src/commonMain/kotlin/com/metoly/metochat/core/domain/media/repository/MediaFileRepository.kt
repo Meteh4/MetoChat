@@ -65,7 +65,13 @@ public interface MediaFileRepository {
     /** Deletes the copy of the file at [path] and forgets it. A file that is not there is ignored. */
     public suspend fun delete(path: String)
 
-    /** Deletes every copy and forgets them all: the storage list's "free the space". */
+    /**
+     * Deletes every copy and forgets them all: the storage list's "free the space".
+     *
+     * Includes the cache of decrypted copies this device rendered — the plaintext of protected photos and poster frames that
+     * an image loader needed and kept (P06-017). They are not copies the app promises to keep, so nothing is lost but a
+     * re-fetch, and leaving them would mean "free the space" freed everything except what was protected.
+     */
     public suspend fun deleteAll()
 
     /** Records that the file at [path] was saved to the device gallery, so it is not offered again. */

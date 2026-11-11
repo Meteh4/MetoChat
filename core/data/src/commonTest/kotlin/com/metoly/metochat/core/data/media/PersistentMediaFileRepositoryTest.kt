@@ -365,6 +365,22 @@ class PersistentMediaFileRepositoryTest {
     }
 
     @Test
+    fun freeingTheSpaceAlsoRemovesTheDecryptedCopiesLeftInTheCache() = runTest {
+        // P06-017: an image loader draws a sealed photo through a decrypted copy in the cache, and nothing in the media
+        // store's records names it. Before this, "free the space" freed every copy except the protected ones it had rendered.
+        val store = store()
+        val cached = files.write(files.downloadsDirectory(), "sealed-photo.png", ByteArray(4) { it.toByte() })
+        assertTrue(files.files.containsKey(cached), "the fixture has to put something in the cache first")
+
+        store.deleteAll()
+
+        assertTrue(
+            files.files.keys.none { it.startsWith(files.downloadsDirectory()) },
+            "a decrypted copy is cache, not a copy the app promises to keep",
+        )
+    }
+
+    @Test
     fun deletingEverythingFreesTheWholeMediaDirectory() = runTest {
         val store = store()
         remote.objects[VOICE] = ByteArray(4) { it.toByte() }
