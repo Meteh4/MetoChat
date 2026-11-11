@@ -8878,3 +8878,31 @@ and I will say which it was.
 them until "free the space" or the OS evicts the cache. The roadmap says that instead of implying the cache now has a lifetime it does not have.
 
 **Census unchanged** (the two new tests are evidence inside an open box): P06 **69 / 46 / 23**, total **792 / 148 / 644**, 642 actionable.
+
+### AUDIT-187, run 1: both tests failed, and the test was measuring its own scheduling
+
+`SessionLocalDataOwnerTest` → **2 tests completed, 2 failed**, `AssertionError` reported at the test's function lines (28 and 53) rather than
+at any assertion — the frame of `runTest`, not of the thing that failed. So the run told us *that* something disagreed and nothing about
+*what*, which is the least useful failure a test can produce.
+
+I had written the risk down in advance ("the collector runs in `backgroundScope`; the fix is the test's scheduling, not the erase"). Two things
+follow, and I did both instead of guessing again:
+
+**1. The erase was separated from the collector.** `wipeAccountFiles(files)` is now a function of its own — outbox, sticker library, media,
+exports, and the decrypted-copy cache — that `SessionLocalDataOwner.erase()` calls. The promise is about directories on disk, so it is now
+proved by calling it with no coroutine scheduling in between (`AccountFilesTest`, deterministic), and the two cases include one where the outbox
+**refuses** to be deleted while the cache still goes: each directory is attempted on its own, and a `LocalFileStore` decorator proves it.
+
+**2. Every assertion in the owner test now carries the observed values.** `owner`, `erased` and the surviving file keys are in the messages, so
+the next failure says which one and with what, and Gradle prints the message even when the HTML report is not opened. The helper also uses the
+pattern the rest of this codebase uses for flow-driven classes (`.also { runCurrent() }`, as in `RealtimeLiveUpdatesRepositoryTest`), and the
+class carries the `@OptIn` the compiler asked for instead of leaving the warning.
+
+**Predictions, and where each one rests:**
+
+- `AccountFilesTest` **2/2** — high confidence: no scheduling, no collector, the fake deletes by prefix and the decorator only makes one
+  directory fail.
+- `SessionLocalDataOwnerTest` **2/2** — *not* the same confidence. I could not explain run 1's failure from the source, so this one is a guess
+  with a diagnostic attached: if it fails again the message names the value, and I will say what it was rather than rewriting the test.
+
+Either way, **P06-017's erase-path half no longer depends on this test**: the wipe is proved directly.

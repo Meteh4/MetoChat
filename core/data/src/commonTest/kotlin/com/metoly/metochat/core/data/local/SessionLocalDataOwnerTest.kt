@@ -11,8 +11,10 @@ import com.metoly.metochat.core.model.auth.AuthState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
 /**
@@ -22,6 +24,7 @@ import kotlinx.coroutines.test.runTest
  * promises to hold nothing of that account, and until this change the decrypted copies an image loader had left in the cache stayed behind
  * — the plaintext of protected photos, kept after the account it belonged to was gone.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class SessionLocalDataOwnerTest {
 
     @Test
@@ -34,19 +37,19 @@ class SessionLocalDataOwnerTest {
 
         // Signed in as the stored owner: the data stays, which is what makes an offline start show it at once.
         advanceUntilIdle()
-        assertEquals(OWNER, owner.userId.value)
-        assertTrue(erased.isEmpty(), "a sign-in of the stored owner erases nothing")
-        assertTrue(files.files.containsKey(cached))
+        assertEquals(OWNER, owner.userId.value, "the stored owner is published after the first decision; erased=$erased")
+        assertTrue(erased.isEmpty(), "a sign-in of the stored owner erases nothing; erased=$erased")
+        assertTrue(files.files.containsKey(cached), "the cache survives a plain sign-in; files=${files.files.keys}")
 
         session.authState.value = AuthState.SignedOut
         advanceUntilIdle()
 
-        assertEquals(listOf("database"), erased)
+        assertEquals(listOf("database"), erased, "signing out erases once; owner=${owner.userId.value} files=${files.files.keys}")
         assertTrue(
             files.files.keys.none { it.startsWith(files.downloadsDirectory()) },
-            "the plaintext of a protected photo does not outlive the account it belonged to",
+            "the plaintext of a protected photo does not outlive the account it belonged to; files=${files.files.keys}",
         )
-        assertEquals(null, owner.userId.value)
+        assertEquals(null, owner.userId.value, "a signed-out device holds no owner; erased=$erased")
     }
 
     @Test
@@ -61,9 +64,12 @@ class SessionLocalDataOwnerTest {
 
         advanceUntilIdle()
 
-        assertEquals(OTHER, owner.userId.value)
-        assertEquals(listOf("database"), erased)
-        assertTrue(files.files.keys.none { it.startsWith(files.downloadsDirectory()) })
+        assertEquals(OTHER, owner.userId.value, "the new owner is published; erased=$erased")
+        assertEquals(listOf("database"), erased, "the previous account's data is erased exactly once; files=${files.files.keys}")
+        assertTrue(
+            files.files.keys.none { it.startsWith(files.downloadsDirectory()) },
+            "the previous account's decrypted copies go with it; files=${files.files.keys}",
+        )
     }
 
     private fun TestScope.owner(
@@ -83,7 +89,7 @@ class SessionLocalDataOwnerTest {
             },
             files = files,
             applicationScope = backgroundScope,
-        )
+        ).also { runCurrent() }
     }
 
     private companion object {
