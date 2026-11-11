@@ -1,8 +1,7 @@
 # P06-024 worker go-live — pre-registered probe plan
 
-**Status:** Stages A0 and C have RUN (2026-11-11); Stage B is in place (`20270118122400` deployed, ledger 98); Stage D
-has not run and no object has ever been erased through this worker. The knob is back to `false` and the counts are the
-ones it started with.
+**Status:** Stages A0, B, C and **D have RUN** (2026-11-11). One object has been erased through this worker and the
+result recorded. The knob is back to `false`; the schedule is live and gated; nothing else is queued.
 
 **Why this document exists.** Three migrations on 2026-11-11 (95, 96, 97) removed every SQL erasure path from this
 project and replaced each with a `deletion_eligible` transition. The ratchet in `tools/verify-storage-erasure.py` is
@@ -234,3 +233,37 @@ claimed; the deployed worker emits the corrected P06-059 text; and the knob clos
 
 **What C does not prove, and Stage D still owes:** that one byte left Storage and that its result was recorded. Until
 that happens, P06-036 and P06-038 stay open, and this plan's final sentence stands unchanged.
+
+### D — the first erasure, and why that object
+
+Stage D needs a candidate and there is no upload path from this audit's tools, so the candidate had to be an object
+that already existed and could not matter. The four unregistered `link-previews` thumbnails from 2026-10-23 are the
+only such class: each checked **0** live message references, **0** cache references and **0** registry rows before
+touching anything. The smallest — `27c56e98…png`, **5 978** bytes — was registered with its real metadata, queued
+`deletion_eligible`, and the knob was opened for the duration of one dispatch.
+
+Answer (response id **1188**, HTTP 200):
+
+```json
+{"worker_enabled":true,"examined":1,"claimed":1,"processed":1,"confirmed":1,"missing":0,"failed":0,
+ "outcomes_not_recorded":0,
+ "objects":[{"object_id":"aad4d7f1-…","bucket_id":"link-previews","outcome":"confirmed","http_status":200,"recorded":true}],
+ "storage_api_called":true,"storage_objects_written":0,"registry_rows_deleted":0,
+ "outcome_semantics_observed":true,"outcome_semantics_observed_status_codes":[200,400]}
+```
+
+Afterwards: catalog **37 → 36**, the object's catalog row **gone**, the registry row **kept** and now
+`deleted_confirmed` / `physical_state = 'confirmed'` / `deletion_confirmed_at 2026-11-11 09:04:51Z`, `eligible 0`,
+knob back to `false`.
+
+**What this proves:** a byte left Storage through the Storage API and nothing else; the catalog row was deleted by
+the API rather than by SQL; the registry row survived and carries the result; `outcomes_not_recorded` was **0**; and
+`storage_objects_written` / `registry_rows_deleted` were **0 / 0**, so the worker wrote no catalog row and deleted no
+registry row.
+
+**What it does not prove:** that any of the three retiring *functions* has produced a queue entry end to end — no
+account was deleted, no export expired, no scheduled purge ran. P06-038 stays open for exactly that reason.
+
+**One thing to decide later:** the remaining three unregistered thumbnails are now the only objects of this class with
+no registry row. They are still not deleted; the next scheduled purge will not touch them, because it queues only what
+the registry knows. Whether to register them is part of the 19-object disposition the owner still holds.

@@ -198,8 +198,14 @@ surface at zero.
 
 **What that buys, and what it does not.** The defect recorded here was that erasure happened by the wrong
 mechanism: the catalog row was destroyed and the bytes survived, unattributable and unfindable. No SQL path does
-that any more — every path hands its objects to the registry queue. But **no object has been proven erased by any
-path.** The mechanism that erases is the P06-024 worker, which is deployed and **unscheduled**, with
+that any more — every path hands its objects to the registry queue. And on 2026-11-11 the queue was exercised for the
+first time with the knob open: one unreferenced link-preview thumbnail (**5 978** bytes, unreferenced by any live
+message and by any cache row) was registered, queued, erased **by the Storage API** and recorded — the worker
+answered `confirmed 1, http_status 200, recorded true`, the catalog row disappeared, the registry row stayed and
+became `deleted_confirmed` with `physical_state = 'confirmed'` at 09:04:51 UTC, and `storage_objects_written` /
+`registry_rows_deleted` were `0 / 0`. **So one object has now been proven erased, through the only mechanism allowed
+to erase.** What remains unproven is narrower and different: none of the three retiring functions has been observed
+end to end — no account deletion, no export expiry, no scheduled purge has produced a queue entry yet. The mechanism that erases is the P06-024 worker, which is deployed and **unscheduled**, with
 `retention_attachment_worker_enabled` still `false`; a row in `deletion_queued` cannot even be reclaimed because
 there is no lease recovery (P06-027), and one has been stuck in that state since the 2026-11-11 probe. SR-21
 (account deletion as erasure) is therefore no longer *bypassed* and still not *delivered*.

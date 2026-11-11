@@ -6782,3 +6782,43 @@ afterwards.
 
 Evidence: `net._http_response` ids 1185 (401), 1186 (knob closed), 1187 (knob open, empty queue); `cron.job`;
 `vault.secrets` (names only); `list_edge_functions` v3; `docs/qa/p06-worker-golive-probe-plan.md` §7.
+
+## 2026-11-11 — AUDIT-122: Stage D — the first object this project has ever proven erased
+
+**One byte count, one object, one record.** Until today every statement in this audit about erasure ended with "no
+object has been proven erased". That is no longer true, and the claim is replaced rather than softened.
+
+**Choosing the candidate was the hard part, and the constraint was honesty.** This audit has no upload path — no
+route to the Storage HTTP API from the sandbox, and inserting a `storage.objects` row by SQL is the very anti-pattern
+INC-002 recorded. So the candidate had to be an object that already existed and could not matter. The four
+unregistered `link-previews` thumbnails from 2026-10-23 were checked individually: **0** live message references,
+**0** cache references, **0** registry rows. Those are dead cache artifacts, exactly the class P06-061's purge is
+meant to remove, and the only class in this project where deletion cannot break anything a user can see. The smallest
+was taken — `27c56e98…png`, **5 978** bytes.
+
+**The run.** Registered with its real metadata from the catalog, queued `deletion_eligible`, knob opened for the
+duration of one dispatch, response read, knob closed. The worker answered (id **1188**, HTTP 200):
+`examined 1, claimed 1, processed 1, confirmed 1, missing 0, failed 0, outcomes_not_recorded 0`, the object's
+`outcome: "confirmed"`, `http_status: 200`, `recorded: true`, and `storage_objects_written: 0` /
+`registry_rows_deleted: 0`.
+
+**The database agrees, and that is the evidence that matters.** Catalog **37 → 36**; the object's catalog row is
+**gone**, deleted by the Storage API and not by SQL; the registry row was **kept**, as ADR 0070 requires, and is now
+`deleted_confirmed` with `physical_state = 'confirmed'` and `deletion_confirmed_at 2026-11-11 09:04:51Z`; `eligible 0`;
+knob `false`.
+
+**What this closes and what it does not.** It closes the question D6 was opened to answer — *can this project erase a
+byte without destroying the record of it* — with a yes and a timestamp. It does **not** close P06-038, whose acceptance
+is about export cleanup specifically: no export has expired and produced a queue entry, and no account deletion has
+run. Those three functions remain proven by deployment and read-back, not by an end-to-end run. Saying otherwise would
+be the same mistake in a new direction.
+
+**A residual for the owner.** Three of the four unregistered thumbnails remain. The scheduled purge will never touch
+them, because it queues only what the registry knows; registering them is part of the 19-object disposition that is
+still the owner's decision, not a cleanup this audit may perform unasked.
+
+**Census unchanged:** P06 **66 / 24 / 42**, total **800 / 127 / 673** open (2 owner N/A, 671 actionable). No box
+closed today; one claim was retired.
+
+Evidence: `net._http_response` id 1188; `storage.objects` count 37 → 36; `attachment_objects`
+`aad4d7f1-5022-4516-9ce0-275a12ae273a`; `cron.job`; `docs/qa/p06-worker-golive-probe-plan.md` §7.D.
