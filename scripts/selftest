@@ -21,6 +21,7 @@ status=0
     --tests "com.metoly.metochat.core.data.e2ee.*" \
     --tests "com.metoly.metochat.core.data.media.*" \
     --tests "*OfflineFirstComposerDraftRepositoryTest" \
+    --tests "com.metoly.metochat.core.data.local.*" \
     --tests "*OfflineFirstMessageRepositoryTest.aFailedMediaSendKeepsItsWorkDirectoryForTheRetry" \
     --tests "*OfflineFirstMessageRepositoryTest.theRetryRemovesTheWorkDirectoryOnceTheSendSucceeds" \
     --tests "*OfflineFirstMessageRepositoryTest.discardingAFailedMediaSendRemovesItsWorkDirectory" \

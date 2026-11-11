@@ -38,7 +38,41 @@ internal interface LocalDataOwner {
 
     /** ID of the signed-in user once the database belongs to them; `null` otherwise. */
     val userId: StateFlow<String?>
+
+    /**
+     * The owner transition as a state rather than a `null` (P01-026), so a reader can tell *loading* from *erasing* from *the erase failed*.
+     *
+     * Repositories keep reading [userId]; this state exists for the surfaces that must not treat every `null` alike — an erase that failed has to block rather than
+     * look like a device that simply has no account yet (P01-029). The default answers [LocalOwnerState.Inactive] for fakes and for readers that publish no state.
+     */
+    val state: StateFlow<LocalOwnerState>
+        get() = NO_OWNER_STATE
 }
+
+/** What the device's local data is doing, as one value (P01-026). */
+internal sealed interface LocalOwnerState {
+
+    /** Nothing is published and nothing is being erased: a first start, or a device with no account. */
+    data object Inactive : LocalOwnerState
+
+    /** The database belongs to [userId]; reads and writes for them are allowed. */
+    data class Active(val userId: String) : LocalOwnerState
+
+    /** An account change is under way: the previous owner's data is being erased and nothing is published yet. */
+    data class Switching(val from: String?, val to: String) : LocalOwnerState
+
+    /** An erase is running. `null` means signing out; otherwise the owner it will hand the device to. */
+    data class Erasing(val to: String?) : LocalOwnerState
+
+    /**
+     * The erase threw. **Nothing is published and nothing is handed over** — the device stays on this state until an erase succeeds, which is what stops the next
+     * account from reading the previous one's rows (P01-029).
+     */
+    data class EraseFailed(val to: String?) : LocalOwnerState
+}
+
+/** Shared stand-in for implementations that publish no state; one instance, never mutated. */
+private val NO_OWNER_STATE: StateFlow<LocalOwnerState> = MutableStateFlow<LocalOwnerState>(LocalOwnerState.Inactive).asStateFlow()
 
 /** [LocalDataOwner] following the [SessionRepository]. */
 internal class SessionLocalDataOwner(
@@ -51,8 +85,11 @@ internal class SessionLocalDataOwner(
 
     private val log = Logger.withTag("LocalDataOwner")
     private val owner = MutableStateFlow<String?>(null)
+    private val ownerState = MutableStateFlow<LocalOwnerState>(LocalOwnerState.Inactive)
 
     override val userId: StateFlow<String?> = owner.asStateFlow()
+
+    override val state: StateFlow<LocalOwnerState> = ownerState.asStateFlow()
 
     init {
         applicationScope.launch {
@@ -65,8 +102,14 @@ internal class SessionLocalDataOwner(
                         Decision.Wait -> Unit
                         Decision.Erase -> erase(newOwner = null)
                         is Decision.Own -> {
-                            if (storedOwner() != decision.userId) erase(newOwner = decision.userId)
+                            val previous = storedOwner()
+                            if (previous != decision.userId) {
+                                state.value = LocalOwnerState.Switching(from = previous, to = decision.userId)
+                                // A failed erase leaves the device blocked: publishing the new owner here is exactly what would let one account read another's rows.
+                                if (!erase(newOwner = decision.userId)) return@collectLatest
+                            }
                             owner.value = decision.userId
+                            state.value = LocalOwnerState.Active(decision.userId)
                         }
                     }
                 }
@@ -92,12 +135,24 @@ internal class SessionLocalDataOwner(
             .onFailure { log.e(it) { "Reading the database owner failed" } }
             .getOrNull()
 
-    /** Erases everything and records [newOwner] (none after a sign-out). Failures are logged. */
-    private suspend fun erase(newOwner: String?) {
-        suspendRunCatching {
+    /**
+     * Erases everything and records [newOwner] (none after a sign-out). **Answers whether the device is now safe to hand over** (P01-029).
+     *
+     * A failure is not logged and forgotten: the state becomes [LocalOwnerState.EraseFailed] and the caller does not publish an owner. The account files are wiped
+     * either way — a failed database erase must not also leave the plaintext media of the departing account behind.
+     */
+    private suspend fun erase(newOwner: String?): Boolean {
+        state.value = LocalOwnerState.Erasing(to = newOwner)
+        val result = suspendRunCatching {
             eraser.eraseAll()
             if (newOwner != null) metadata.put(MetadataEntity(MetadataEntity.OWNER_USER_ID, newOwner))
         }.onFailure { log.e(it) { "Erasing the local data failed" } }
         wipeAccountFiles(files)
+        if (result.isFailure) {
+            state.value = LocalOwnerState.EraseFailed(to = newOwner)
+            return false
+        }
+        state.value = if (newOwner == null) LocalOwnerState.Inactive else LocalOwnerState.Active(newOwner)
+        return true
     }
 }

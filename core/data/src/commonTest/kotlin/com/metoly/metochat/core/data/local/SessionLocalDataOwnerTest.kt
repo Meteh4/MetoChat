@@ -8,6 +8,7 @@ import com.metoly.metochat.core.data.message.FakeSessionRepository
 import com.metoly.metochat.core.database.LocalDataEraser
 import com.metoly.metochat.core.database.entity.MetadataEntity
 import com.metoly.metochat.core.model.auth.AuthState
+import com.metoly.metochat.core.model.auth.AuthUser
 import kotlin.test.Test
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
@@ -121,6 +122,76 @@ class SessionLocalDataOwnerTest {
                 files.files.keys.none { it.startsWith(files.downloadsDirectory()) },
                 "a sign-out left the decrypted copies behind; files=${files.files.keys}",
             )
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun anEraseFailureDoesNotHandTheDeviceToTheNextAccount() = runTest {
+        // A switch from the stored owner to somebody else, where the erase throws. Publishing the new owner here would let one account read the other's rows.
+        val session = FakeSessionRepository(userId = OTHER)
+        val files = FakeLocalFileStore()
+        val metadata = FakeMetadataDao()
+        metadata.rows.value = mapOf(MetadataEntity.OWNER_USER_ID to STORED_OWNER)
+        val eraser = object : LocalDataEraser {
+            var fail = true
+            override suspend fun eraseAll() {
+                if (fail) throw IllegalStateException("the erase failed")
+            }
+        }
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        try {
+            val owner = SessionLocalDataOwner(
+                sessionRepository = session,
+                metadata = metadata,
+                eraser = eraser,
+                files = files,
+                applicationScope = scope,
+            )
+
+            check(owner.userId.value == null) { "a failed erase handed the device to the next account: ${owner.userId.value}" }
+            check(owner.state.value == LocalOwnerState.EraseFailed(OTHER)) { "the failure was not published as a state: ${owner.state.value}" }
+            check(metadata.rows.value[MetadataEntity.OWNER_USER_ID] == STORED_OWNER) { "the owner row changed on a failed erase: ${metadata.rows.value}" }
+
+            eraser.fail = false
+            session.authState.value = AuthState.SignedOut
+            session.authState.value = AuthState.SignedIn(
+                AuthUser(id = OTHER, email = "other@example.test", displayName = "Other", avatarUrl = null),
+            )
+
+            check(owner.userId.value == OTHER) { "a retry that succeeded did not hand the device over: ${owner.userId.value} state=${owner.state.value}" }
+            check(owner.state.value == LocalOwnerState.Active(OTHER)) { "the state did not become Active after a successful erase: ${owner.state.value}" }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun aFailedSignOutEraseLeavesNoOwnerRatherThanLookingEmpty() = runTest {
+        val session = FakeSessionRepository(userId = OWNER)
+        val metadata = FakeMetadataDao()
+        metadata.rows.value = mapOf(MetadataEntity.OWNER_USER_ID to STORED_OWNER)
+        val eraser = object : LocalDataEraser {
+            override suspend fun eraseAll(): Unit = throw IllegalStateException("storage is gone")
+        }
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        try {
+            val owner = SessionLocalDataOwner(
+                sessionRepository = session,
+                metadata = metadata,
+                eraser = eraser,
+                files = FakeLocalFileStore(),
+                applicationScope = scope,
+            )
+            check(owner.userId.value == OWNER) { "the stored owner was not published: ${owner.userId.value}" }
+
+            session.authState.value = AuthState.SignedOut
+
+            check(owner.userId.value == null) { "a failed sign-out erase kept an owner: ${owner.userId.value}" }
+            check(owner.state.value == LocalOwnerState.EraseFailed(null)) {
+                "a failed erase must be distinguishable from an empty device; state=${owner.state.value}"
+            }
         } finally {
             scope.cancel()
         }

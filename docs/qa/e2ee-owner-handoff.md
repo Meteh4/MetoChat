@@ -9906,3 +9906,22 @@ still driving Room's own `Migration` objects over a real in-memory SQLite.
 
 Worth keeping: **a green `:core:data` host suite says nothing about whether a JNI-backed dependency loads**, because nothing in it touches one. The first module to need
 real SQLite was also the first to reveal it.
+
+### AUDIT-242: a failed erase used to hand the device over anyway
+
+**Prediction: 255 tests** — 240 (e2ee + media) + **8** in `com.metoly.metochat.core.data.local` + 7 migration. The `local` package is new to the filter: it holds
+`SessionLocalDataOwnerTest` (4 existing cases, two of them new) and `AccountFilesTest` (2), and none of it had ever run in the owner's loop.
+
+Two boxes, one change:
+
+- **P01-026** — `LocalOwnerState`: `Inactive`, `Active(userId)`, `Switching(from, to)`, `Erasing(to)`, `EraseFailed(to)`. Additive on `LocalDataOwner` with a default,
+  so fakes and readers are untouched; `userId` still means what it meant.
+- **P01-029** — the actual hole. `erase` logged a failure with `onFailure` and the collector then published the new owner; a database that still held the previous
+  account's rows was handed to the next account. `erase` now answers a `Boolean`, and a throw publishes `EraseFailed` and **no owner**. The account files are wiped in
+  either direction, because a failed database erase must not also leave the previous account's plaintext media behind.
+
+The two cases: a failed switch publishes nothing and leaves the stored owner row untouched, and a later successful erase hands the device over (`Active`); and a failed
+sign-out is `EraseFailed(null)` rather than looking like an empty device.
+
+**Still open in this block:** `Erasing`/`Switching` are published but no consumer reads them yet (P01-027's generation token and P01-028's observer cancellation are what
+that state is for), the vault's own erase failure (P01-030) is not in this path, and the blocked state has no screen — that is P01-037's shared screen.
