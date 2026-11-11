@@ -8,6 +8,7 @@ import com.metoly.metochat.core.crypto.KeyStoreUnreadable
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlinx.coroutines.test.runTest
 
@@ -30,13 +31,24 @@ class MetadataSecretOwnerBindingTest {
     )
 
     @Test
-    fun theIdentityOfAnotherAccountDoesNotOpen() = runTest {
+    fun anotherAccountsIdentityIsNotTheOneThatOpensAndItsWriteStaysInItsOwnNamespace() = runTest {
         store.writeState(IDENTITY, VALUE)
+        val sealedForA = assertNotNull(inner.stored("vault/$OWNER_A/$INSTALLATION/$IDENTITY"))
         namespace = VaultNamespace(OWNER_B, INSTALLATION)
 
-        assertEquals(KeyStoreRead.Unreadable(KeyStoreUnreadable.Corrupt), store.readState(IDENTITY))
-        assertNull(store.read(IDENTITY), "the old interface answers null; the state one is what says why")
-        assertNull(plain.read(IDENTITY), "and nothing falls back to the plaintext store")
+        // For B the row is **absent**, not corrupt: B has no identity yet, and creating one is what a new account should do.
+        // The security property is that it is B's own — never A's.
+        assertEquals(KeyStoreRead.Absent, store.readState(IDENTITY))
+        assertNull(plain.read(IDENTITY), "nothing falls back to the plaintext store")
+        store.writeState(IDENTITY, OTHER_VALUE)
+
+        assertEquals(
+            sealedForA.toList(),
+            inner.stored("vault/$OWNER_A/$INSTALLATION/$IDENTITY")?.toList(),
+            "A's sealed identity is untouched by B's write",
+        )
+        namespace = VaultNamespace(OWNER_A, INSTALLATION)
+        assertEquals(VALUE, assertIs<KeyStoreRead.Value>(store.readState(IDENTITY)).value)
     }
 
     @Test

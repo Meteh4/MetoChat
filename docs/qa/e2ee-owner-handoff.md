@@ -9783,3 +9783,12 @@ and "create one for nobody".
 **Named boundary, not a claim:** `E2eeKeyManager` still writes the owner row and the per-conversation peer keys, account ids and change markers into `metadata` in the
 clear. They are public keys and identifiers, not encryption keys, so this box does not cover them — but "who does this device talk to" is metadata worth hiding, and
 this file does not pretend it is hidden.
+
+**AUDIT-229: the one red was the test's claim, not the code.** `MetadataSecretOwnerBindingTest` 1 of 3 failed: I asserted that another account reading the identity
+gets `Unreadable(Corrupt)`. It gets **`Absent`** — and that is right. `OwnerBoundVault` answers `Failed(OwnerMismatch)` only when there is *no* signed-in owner; with a
+different signed-in account it addresses that account's namespace, which is empty, and "this account has no identity yet" is exactly what should be true so that a
+fresh identity can be created for it. Calling that corrupt would have been a claim the code does not make and should not make.
+
+The rewritten case states the security property instead of a state I guessed: for the second account the row is absent (never the first account's value), its write
+lands in its own namespace, and the first account's **sealed bytes are compared before and after** — untouched. The lesson is the one AUDIT-228 skipped: trace which
+branch produces the state before asserting the state.
