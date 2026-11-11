@@ -38,3 +38,39 @@ property of the design rather than something to be maintained.
   side of the wire.
 - **Out of scope by design:** drafts (P01-015), outbox payloads (P01-016), group key material (P01-014) and the media scratch directories (P01-020…022) are
   separate classes with their own boxes; the inventory in `docs/security/p01-secret-inventory.md` is the list that keeps them from being forgotten.
+
+# P01-018 — the measurement, before the change
+
+**Measured 2026-11-12, at `766fae4`.** The box says "apply the approved policy to existing plaintext message fields", and the policy's table already names the two
+places a message can be clear: a **sealed conversation's legacy row** (`content_json` written before sealing, still plaintext text) and — the one this measurement
+found and the table had not separated — the **metadata columns beside a sealed row**.
+
+## What is actually plaintext today
+
+| column | on a sealed row today | why |
+|---|---|---|
+| `messages.content_json` | ciphertext (`MessageContent.Encrypted`) | correct: the row is the record |
+| `messages.reply_json` | **plaintext `ReplyPreview`** — including the quoted message's text | the quote is written locally on send (`OfflineFirstMessageRepository.kt:524`) and again on confirmation (`:1742`), because the send RPC returns no `reply_to` |
+| `messages.link_preview_json` | **plaintext `LinkPreview`** — the URL and its resolved title | written on send (`:526`) and merged on confirmation (`:1753`, `:1810`) |
+| `messages.reactions_json`, `mentions_json` | user ids and emoji | identifiers, not content; left alone and said so |
+| a legacy row in a sealed conversation | **plaintext `content_json`** | written before the conversation was sealed |
+
+The middle two are the finding: a sealed message's ciphertext sits next to the sentence it quotes, in the clear, in the same row.
+
+## The change this measurement decides
+
+1. **Seal the metadata beside a sealed row.** A payload `{reply, linkPreview}` sealed through `SealedRecordText` with label `message-metadata` and **the message id as
+   the record key**, stored in `reply_json` as `sealed1:`; `link_preview_json` empty on new sealed rows. Bound to owner + message id, so a row copied to another
+   message or another account does not open. Only for `is_encrypted = 1`: a plaintext conversation keeps today's behaviour, which the policy states as a product
+   choice rather than a cache decision.
+2. **Legacy plaintext rows are sealed locally, not deleted.** A row written before its conversation was sealed is sealed under the local record boundary (label
+   `message-legacy-content`) the first time it is read; if the vault refuses, the row is left exactly as it is and read as today. The acceptance — *legacy and new
+   messages remain readable through the intended local boundary after migration* — is what forbids deleting them.
+3. **Reads are lazy and state-aware**, as in P01-012 and P01-014: a `sealed1:` column opens under the owner and message id, a plaintext column is read as before and
+   rewritten sealed, and a locked vault answers "not now" instead of "not there".
+
+## The cost, measured rather than guessed
+
+`Message.toEntity()` is called from **eight** places in `OfflineFirstMessageRepository` (`:216`, `:844`, `:865`, `:935`, `:1120`, `:1151`, `:1757`, `:1810`), all
+inside suspend functions, so sealing turns the mapper into a suspend call and touches those eight sites plus the mapper's reader. That is why this box is not one
+commit: the write path, the read path and the legacy migration are three changes that each need their own run.

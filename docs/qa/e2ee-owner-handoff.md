@@ -9792,3 +9792,16 @@ fresh identity can be created for it. Calling that corrupt would have been a cla
 The rewritten case states the security property instead of a state I guessed: for the second account the row is absent (never the first account's value), its write
 lands in its own namespace, and the first account's **sealed bytes are compared before and after** — untouched. The lesson is the one AUDIT-228 skipped: trace which
 branch produces the state before asserting the state.
+
+### AUDIT-231: P01-018 measured — the leak is the metadata beside the ciphertext
+
+**No run asked for; this is a measurement.** Row-by-row over `MessageEntity`: on a sealed row, `content_json` is ciphertext (correct), but `reply_json` holds a
+plaintext `ReplyPreview` **including the quoted text**, and `link_preview_json` holds the URL and its resolved title. Both are written locally on send
+(`:524`, `:526`) and again on confirmation (`:1742`, `:1753`, `:1810`), precisely because the send RPC returns no `reply_to`.
+
+That makes P01-018 narrower and clearer than its title: seal `{reply, linkPreview}` under owner **and message id**, for `is_encrypted = 1` only; seal a legacy
+plaintext row locally on its first read (refusing, not deleting, when the vault is locked); read lazily and state-aware. `reactions_json` and `mentions_json` hold
+user ids and emoji, which are identifiers rather than content, and are left alone with that said out loud.
+
+Cost, measured: `Message.toEntity()` has **eight** call sites, all already inside suspend functions, so the mapper becomes a suspend call. Three changes, three runs —
+which is why this turn's deliverable is the plan in `message-cache-policy.md` rather than a half-applied write path.
