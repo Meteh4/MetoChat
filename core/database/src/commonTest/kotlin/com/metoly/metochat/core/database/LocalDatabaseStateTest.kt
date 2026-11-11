@@ -6,8 +6,11 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.test.fail
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 
 /**
@@ -39,8 +42,8 @@ class LocalDatabaseStateTest {
 
         val state = localDatabaseStateOf(failure)
 
-        assertTrue(state is LocalDatabaseState.Corrupt, "a file SQLite cannot parse was classified as $state")
-        assertTrue("not a database" in (state as LocalDatabaseState.Corrupt).detail, "the detail lost the reason: ${state.detail}")
+        if (state !is LocalDatabaseState.Corrupt) fail("a file SQLite cannot parse was classified as $state")
+        assertTrue("not a database" in state.detail, "the detail lost the reason: ${state.detail}")
     }
 
     @Test
@@ -61,10 +64,16 @@ class LocalDatabaseStateTest {
 
     @Test
     fun aProbeThatSucceedsPublishesReady() = runTest {
-        val availability = LocalDatabaseAvailability(probe = LocalSchemaProbe { LocalDatabaseState.Ready }, scope = backgroundScope)
+        // The probe is held at a gate, so "nothing is published until it answers" is observed rather than assumed. The scope is eager: with a real scheduler in
+        // the way this test would be asking about coroutine dispatch, and the first version of it answered that question instead of the one it was written for.
+        val gate = CompletableDeferred<LocalDatabaseState>()
+        val availability = LocalDatabaseAvailability(
+            probe = LocalSchemaProbe { gate.await() },
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
 
         assertTrue(availability.state.value == null, "the state was answered before the probe ran: ${availability.state.value}")
-        advanceUntilIdle()
+        gate.complete(LocalDatabaseState.Ready)
 
         assertEquals(LocalDatabaseState.Ready, availability.state.value)
     }
@@ -73,10 +82,8 @@ class LocalDatabaseStateTest {
     fun aProbeThatThrowsPublishesCorruptionRatherThanStayingSilent() = runTest {
         val availability = LocalDatabaseAvailability(
             probe = LocalSchemaProbe { throw IllegalStateException("the driver is missing") },
-            scope = backgroundScope,
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
-
-        advanceUntilIdle()
 
         val state = availability.state.value
         assertTrue(state is LocalDatabaseState.Corrupt, "a probe that threw left the app with $state")

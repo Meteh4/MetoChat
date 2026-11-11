@@ -10027,3 +10027,16 @@ closed would be the failure this roadmap exists to avoid: the acceptance is that
 **AUDIT-247a (compile): `Unresolved reference 'co'`.** `:core:database` did not have Kermit on its classpath — every other module that logs does, and this is the first file
 in the database module that wanted a log line. Rather than delete the two diagnostics (a file that will not open is exactly the thing worth a trace, especially before
 any screen exists), the dependency is declared: `implementation(libs.kermit)` in `core/database/build.gradle.kts` commonMain. Same prediction: **292**.
+
+**AUDIT-247b (first run): 292 counted, 2 red — both in the holder, never in the classifier.** The four classification cases passed; the two availability cases saw `null`,
+i.e. the probe's `launch` never produced an effect the test could see. That is the *second* time this round that "backgroundScope + advanceUntilIdle" failed to observe a
+constructor-launched coroutine (the outbox control case was the first), while an eager dispatcher observed it immediately. Whatever the scheduler is doing, a test that asks
+it rather than the code is a test that reports on the harness.
+
+So both cases were rewritten to be about the state machine: the scope is eager (`UnconfinedTestDispatcher(testScheduler)`) and the probe is held at a `CompletableDeferred`
+gate, so "nothing is published until it answers" is *observed* (state is null while the gate is closed) and "Ready once it answers" is observed by opening it. The throwing
+case needs no gate: an eager scope means the corruption must already be there when the constructor returns. The redundant-cast warning in the corruption case went with it
+(a `fail` + smart cast instead of `assertTrue` + `as`). Same prediction: **292**.
+
+**Dead end to remember:** do not build tests whose evidence is "the effect showed up after `advanceUntilIdle()`" for work launched from a constructor in this repo — it has
+now silently failed twice in two different modules. Use an eager dispatcher plus a gate when the *not-yet* state matters.
