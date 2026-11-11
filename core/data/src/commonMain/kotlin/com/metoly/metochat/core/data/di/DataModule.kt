@@ -20,6 +20,7 @@ import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
 import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
 import com.metoly.metochat.core.data.e2ee.GroupSenderKeyDistributor
+import com.metoly.metochat.core.data.e2ee.GROUP_SECRET_PREFIXES
 import com.metoly.metochat.core.data.e2ee.MetadataCryptoKeyStore
 import com.metoly.metochat.core.data.e2ee.ProtectedRecordStore
 import com.metoly.metochat.core.data.e2ee.ComposerDraftProtector
@@ -192,6 +193,8 @@ public val dataModule: Module = module {
             sealedNames = setOf(IDENTITY_KEY_NAME, TRUSTED_DEVICES_KEY_NAME),
             plain = MetadataCryptoKeyStore(metadata = get()),
             journal = get(),
+            // Group sender keys and member pins are named per group and member, so their class is described by prefix (P01-014).
+            sealedPrefixes = GROUP_SECRET_PREFIXES,
         )
     }
     single { CryptoPlatform(keyStore = get()) }

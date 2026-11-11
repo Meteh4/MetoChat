@@ -17,14 +17,24 @@ import com.metoly.metochat.core.crypto.StatefulCryptoKeyStore
  * - **A silent `null`.** [readState] carries the vault's answer through to [CryptoPlatform], which is what makes it possible to refuse instead of regenerate on a
  *   device that is merely locked.
  *
- * Names outside [sealedNames] are plain: this is a migration boundary, not a rewrite, and a class moves into the vault one name at a time (P01-011).
+ * Names outside [sealedNames] and [sealedPrefixes] are plain: this is a migration boundary, not a rewrite, and a class moves into the vault one name at a time
+ * (P01-011).
+ *
+ * Group sender keys and member pins are named per (group, member) — `group-sender-key:…`, `group-member-key:…` — so they are sealed by **prefix**: a set of exact
+ * names cannot describe a class whose name contains the data (P01-014).
  */
+/** Names of the group-secret class: a sender key is named per (group, sender, identity) and a pin per (group, member), so the class is sealed by prefix (P01-014). */
+internal val GROUP_SECRET_PREFIXES: Set<String> = setOf("group-sender-key:", "group-member-key:")
+
 internal class VaultCryptoKeyStore(
     private val vault: ProtectedSecretVault,
     private val sealedNames: Set<String>,
     private val plain: CryptoKeyStore,
     private val journal: MigrationJournal,
+    private val sealedPrefixes: Set<String> = emptySet(),
 ) : StatefulCryptoKeyStore {
+
+    private fun isSealed(name: String): Boolean = name in sealedNames || sealedPrefixes.any(name::startsWith)
 
     override suspend fun read(name: String): String? = when (val state = readState(name)) {
         is KeyStoreRead.Value -> state.value
@@ -32,7 +42,7 @@ internal class VaultCryptoKeyStore(
     }
 
     override suspend fun readState(name: String): KeyStoreRead {
-        if (name !in sealedNames) return plain.read(name)?.let { KeyStoreRead.Value(it) } ?: KeyStoreRead.Absent
+        if (!isSealed(name)) return plain.read(name)?.let { KeyStoreRead.Value(it) } ?: KeyStoreRead.Absent
         return when (val result = vault.read(name)) {
             is ProtectedSecretRead.Available -> KeyStoreRead.Value(result.material.bytes().decodeToString())
             is ProtectedSecretRead.Failed -> KeyStoreRead.Unreadable(result.state.unreadable())
@@ -79,7 +89,7 @@ internal class VaultCryptoKeyStore(
     }
 
     override suspend fun writeState(name: String, value: String) {
-        if (name !in sealedNames) return plain.write(name, value)
+        if (!isSealed(name)) return plain.write(name, value)
         when (val wrote = vault.write(name, SecretMaterial(value.encodeToByteArray()))) {
             ProtectedSecretWrite.Stored -> Unit
             is ProtectedSecretWrite.Refused -> throw IllegalStateException("The vault refused to seal $name: ${wrote.state}")
@@ -94,7 +104,7 @@ internal class VaultCryptoKeyStore(
      * for).
      */
     override suspend fun delete(name: String) {
-        if (name !in sealedNames) return plain.delete(name)
+        if (!isSealed(name)) return plain.delete(name)
         vault.delete(name)
         plain.delete(name)
     }

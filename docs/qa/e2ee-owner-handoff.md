@@ -9748,3 +9748,18 @@ Both are the kind of mistake that comes from patching a working file in place, a
 *checked* that line only printed it, and the script that actually wrote the file replaced the field and the imports but not the constructor. `compileAndroidMain` went
 green in the same run, so the class of error is narrow: a test-only call site of a signature that changed. The check that would have caught it is the one now used:
 `grep` the **constructor name** across the repository, not the file I remembered editing, and confirm every call has the same arity.
+
+### AUDIT-225: group secrets in the vault, and the lock screen that used to re-key them
+
+**Prediction: 229 tests** — 223 from AUDIT-224 plus **6** in `GroupSecretVaultBindingTest`.
+
+The storage half was the easy half. `VaultCryptoKeyStore` sealed exact names, and group secrets are named `group-sender-key:v1:<group>:<sender>:<identity>` and
+`group-member-key:<group>:<member>` — the data *is* in the name, so the class is described by prefix. `sealedPrefixes` is that, and DI binds it.
+
+The half that mattered: `CryptoKeyStore.read` answers `null` for a locked vault, and **both** group consumers read `null` as "we have never seen this". One would
+mint a fresh sender-key epoch on a lock screen (and the messages already sent under the old epoch stop opening); the other would pin whatever key it was handed, which
+is exactly the substitution a pin exists to prevent. Both now read through `KeyStoreRead` and, on `Unreadable`, log and write nothing — while still answering the
+caller honestly: no key for this call, not "no key exists".
+
+`aPlaintextSenderKeyMovesOnItsFirstRead` writes the record through the old plain store first, so the migration is exercised against the shape a real upgrade leaves
+behind, not against a shape invented for the test.
