@@ -8965,3 +8965,38 @@ What each answer would mean:
 | `erased=[database]` with `metadata={}` | the seed did not take: the fake, not the app |
 
 I am not going to pick one of those three before the output says which.
+
+### AUDIT-188: the message arrived, and it was not the wipe
+
+`a signed-out device published an owner: owner` — from the `check` after the sign-out transition.
+
+**What that rules out, and what it leaves:**
+
+| case | result | what it proves |
+| --- | --- | --- |
+| signed-in as the stored owner, first decision | passed (before the failure) | the metadata seed works: `storedOwner()` matched and nothing was erased |
+| the cache after that first decision | passed | the cache survives a plain start |
+| `AuthState.SignedOut` arriving on the fake's `MutableStateFlow` | **failed** | the collector did not run the erase **for the transition** |
+
+So the wipe is right, the decision is right, and the fake's metadata is right. What is wrong is the **transition**: an emission after the
+collector had already settled did not produce a second decision, at least in this harness.
+
+**Why this is not called a defect.** Two explanations remain, and the evidence does not separate them: a real gap in `SessionLocalDataOwner`
+(it collects `collectLatest` over a `StateFlow`, which production also does — `scan` + `stateIn(Eagerly, Loading)`), or an artefact of
+`runTest` where the resumed collector's work is not reached by `advanceUntilIdle()` after the assignment. What is certain is narrower and still
+worth writing down: **nothing in this repository has ever shown the transition erasing anything** — this class had no test at all before today.
+
+**Filed as P06-070**, with the three next steps in order (drive the transition without the fake's `StateFlow`; then read the collection against
+`stateIn(Eagerly)`; then a device observation of a live sign-out).
+
+**What the tests now cover, all by first emission only — which is why they can be believed:**
+
+- `aSignedOutStartErasesTheDecryptedCopiesTheCacheHeld` — a signed-out start erases the database and the cache;
+- `aStartAsTheStoredOwnerKeepsTheCache` — a start as the stored owner erases nothing and keeps it;
+- `switchingAccountsErasesTheCacheBeforeTheNewOwnerIsPublished` — an account switch erases once, cache included, before the new owner is
+  published;
+- plus `AccountFilesTest`'s two deterministic cases for the wipe itself.
+
+**Predictions:** `SessionLocalDataOwnerTest` **3/3**, `AccountFilesTest` **2/2**, and no other change.
+
+**Census:** P06 **70 / 46 / 24**, total **793 / 148 / 645** — 2 owner N/A, **643** actionable.

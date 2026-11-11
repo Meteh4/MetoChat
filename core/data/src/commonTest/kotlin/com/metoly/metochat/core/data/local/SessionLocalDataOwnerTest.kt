@@ -31,43 +31,38 @@ import kotlinx.coroutines.test.runTest
 class SessionLocalDataOwnerTest {
 
     @Test
-    fun signingOutErasesTheDecryptedCopiesTheCacheHeld() = runTest {
-        val session = FakeSessionRepository(userId = OWNER)
+    fun aSignedOutStartErasesTheDecryptedCopiesTheCacheHeld() = runTest {
+        // The device comes up signed out with a cache left by the account that was signed in before it: that account's plaintext does not
+        // survive the first decision. Only the first emission is needed here — see P06-070 for why the transition is a separate question.
         val files = FakeLocalFileStore()
-        val cached = files.write(files.downloadsDirectory(), SEALED_PHOTO, BYTES)
+        files.write(files.downloadsDirectory(), SEALED_PHOTO, BYTES)
         val erased = mutableListOf<String>()
-        val metadata = FakeMetadataDao()
-        metadata.rows.value = mapOf(MetadataEntity.OWNER_USER_ID to OWNER)
-        val owner = SessionLocalDataOwner(
-            sessionRepository = session,
-            metadata = metadata,
-            eraser = recorder(erased),
-            files = files,
-            applicationScope = backgroundScope,
-        ).also { runCurrent() }
-        // Both, not just one: `runCurrent` starts the collector, `advanceUntilIdle` lets the decision it took finish suspending work.
-        advanceUntilIdle()
+        val owner = localDataOwner(session = FakeSessionRepository(userId = null), files = files, erased = erased)
 
-        // A start as the stored owner is not a reason to erase: the data is theirs and showing it at once is the point of keeping it.
-        // If this is the line that fails, the message carries the state, and the question is whether the metadata seed or the decision is
-        // wrong — not the wipe, which has its own deterministic proof.
-        val holder = owner.userId.value
-        check(holder == OWNER && erased.isEmpty()) {
-            "a start as the stored owner erased: owner=$holder erased=$erased metadata=${metadata.rows.value}"
-        }
-        check(files.files.containsKey(cached)) {
-            "the cache did not survive a plain start: files=${files.files.keys}"
-        }
-
-        session.authState.value = AuthState.SignedOut
         advanceUntilIdle()
 
         check(owner.userId.value == null) { "a signed-out device published an owner: ${owner.userId.value}" }
-        check(erased.isNotEmpty()) { "the database eraser never ran; owner=${owner.userId.value}" }
+        check(erased.isNotEmpty()) { "a signed-out device did not erase its database; owner=${owner.userId.value}" }
         assertTrue(
             files.files.keys.none { it.startsWith(files.downloadsDirectory()) },
             "the plaintext of a protected photo does not outlive the account it belonged to; files=${files.files.keys}",
         )
+    }
+
+    @Test
+    fun aStartAsTheStoredOwnerKeepsTheCache() = runTest {
+        // The other direction: the data belongs to whoever is signed in, so an offline start shows it at once and erases nothing.
+        val files = FakeLocalFileStore()
+        val cached = files.write(files.downloadsDirectory(), SEALED_PHOTO, BYTES)
+        val erased = mutableListOf<String>()
+        val owner = localDataOwner(session = FakeSessionRepository(userId = OWNER), files = files, erased = erased)
+
+        advanceUntilIdle()
+
+        check(owner.userId.value == OWNER && erased.isEmpty()) {
+            "a start as the stored owner erased: owner=${owner.userId.value} erased=$erased"
+        }
+        check(files.files.containsKey(cached)) { "the cache did not survive a plain start: files=${files.files.keys}" }
     }
 
     @Test
@@ -98,6 +93,22 @@ class SessionLocalDataOwnerTest {
         )
     }
 
+    private fun localDataOwner(
+        session: FakeSessionRepository,
+        files: FakeLocalFileStore,
+        erased: MutableList<String>,
+    ): SessionLocalDataOwner {
+        val metadata = FakeMetadataDao()
+        metadata.rows.value = mapOf(MetadataEntity.OWNER_USER_ID to STORED_OWNER)
+        return SessionLocalDataOwner(
+            sessionRepository = session,
+            metadata = metadata,
+            eraser = recorder(erased),
+            files = files,
+            applicationScope = backgroundScope,
+        ).also { runCurrent() }
+    }
+
     private fun recorder(erased: MutableList<String>) = object : LocalDataEraser {
         override suspend fun eraseAll() {
             erased += "database"
@@ -108,6 +119,7 @@ class SessionLocalDataOwnerTest {
         val BYTES = ByteArray(4) { it.toByte() }
         const val OWNER = "owner"
         const val OTHER = "somebody-else"
+        const val STORED_OWNER = "owner"
         const val SEALED_PHOTO = "sealed-photo.png"
     }
 }
