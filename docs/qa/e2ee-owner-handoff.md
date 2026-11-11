@@ -9683,7 +9683,7 @@ it was migrated out of. The box was held open across the change that fixes it, w
 new one" — a sealed-set entry alone would turn a lock screen into a silent re-key and a forgotten pin. They need a state-aware consumer like the identity got, or the record
 mechanism. That is recorded in `docs/security/identity-migration-note.md` §Which class goes where.
 
-**Census:** P01 **60 / 35 / 25**, task lines **793 / 177 / 616**, snapshot **804 / 179 / 625**, **617 actionable**.
+**Census:** P01 **60 / 36 / 24**, task lines **793 / 178 / 615**, snapshot **804 / 180 / 624**, **616 actionable**.
 
 ### AUDIT-218: drafts sealed under owner and conversation
 
@@ -9990,3 +9990,23 @@ result.
 Fix is in the test's shape, not the product: the control case now runs the writer on an eager drain (`UnconfinedTestDispatcher(testScheduler)`) so "it ran" stops being a
 question about the scheduler, and the stale case explicitly starts the loop (`runCurrent`) before queueing, so the operation is queued while the loop is *waiting* and
 the generation moves before it is drained. Same prediction: **286**.
+
+### AUDIT-246: 286/286 — P01-027 closes, and the last two P01-C boxes are not patch-sized
+
+The outbox guard holds in both directions: work queued under the current generation runs, work queued before an erase is rejected although the account id is the same.
+The first red was a test-shape problem, and the fix was to stop asking the scheduler a question about the guard.
+
+P01-C is now **4 of 6**. The remaining two were measured before anything was written, and neither is a patch:
+
+- **P01-028 (designed).** The erase runs inside the same collector that observes the session, so repository work in flight — a page load, a decrypt, a media sweep — is
+  alive while the tables are cleared. Needs an `OwnerWork` registry, cancellation awaited with a bound, and the unfinished cancellation folded into the erase outcome
+  like a failed file wipe. Blockers: a real consumer (message + notification collectors), and a fake job that **ignores** cancellation, because that is the case the
+  box is about.
+- **P01-030 (measured, no code).** There is no vault erase in the sign-out path: the tables and files go, the protected secrets do not. The delete primitives exist per
+  name; nothing enumerates the names an account owns. "Erase the vault" therefore has no definition yet, and the definition is a decision (identity, wrapping key,
+  record keys, group sender keys — which are the account's, which the device's). Getting it wrong in either direction is expensive: too much deletes a restorable
+  backup, too little leaves the previous account's keys on the device. This wants an ADR-quality call before code.
+
+**Recommendation for the next turn:** P01-037's blocked screen (design already on the roadmap) is the one open box whose surface is a UI + a state that now exists
+(`LocalOwnerState.Incompatible` is still missing, but `EraseFailed` is published and unconsumed), and it is the box the erase failures now make worth showing. P01-028
+wants a dedicated round with the cancellation-ignoring fake; P01-030 wants the ADR first.
