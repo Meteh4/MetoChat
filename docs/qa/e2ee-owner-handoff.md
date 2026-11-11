@@ -9218,3 +9218,25 @@ nine fail there too, they are inherited red from the sealing work and get their 
 sitting under a green-looking subset.
 
 **Census:** P01 **60 / 4 / 56**, task lines **793 / 150 / 643**, snapshot **804 / 151 / 653**, **641 actionable**.
+
+### AUDIT-196: the envelope, and the nine recorded as unattributed
+
+**The baseline run was not taken.** The owner waived the checkout at `d45478a` — tired, and the nine are not urgent. So the record says exactly what is
+true and nothing more: **nine inherited failures, unattributed and unexplained**, in `OfflineFirstMessageRepositoryTest` (6),
+`OfflineFirstMessageRepositoryLinkPreviewTest` (2) and `OfflineFirstRichPushPreviewTest` (1). Not green, not stale, not closed. They are written into the
+roadmap changelog with the settling command, so the next person who wants the answer does not have to rediscover the question.
+
+**P01-006 written.** Envelope `<version:1><iv:12><ciphertext>`; AAD is ADR 0066 §3's line, length-prefixed per field. Version stored **and** authenticated. Opening
+answers `Plaintext` / `NotAuthenticated` / `UnsupportedVersion`, with one answer for every reason a tag can fail.
+
+**The file's own discipline** was to reuse the crypto module rather than grow a second path: `CryptoPrimitives` already seals with associated data, but it is
+`internal`, so `CryptoPlatform` gained `sealRecord`, `openRecord` (null, never partial) and `randomBytes` — three functions, no new algorithm, no new dependency.
+
+**Nine tests**, every one of them a real AEAD: round trip; a tampered ciphertext; another owner; another label; another key name; another schema generation; an
+edited version byte refused as `UnsupportedVersion`; stored bytes round-tripping while a truncated envelope reads as `null`; and the one that a concatenated AAD
+would have failed silently — `("ab","c")` and `("a","bc")` must not share an associated data.
+
+**Prediction:** `ProtectedRecordTest` **9/9**; `e2ee` package **72** (63 + 9). `:core:crypto` compiles with three added public functions and its own tests are
+untouched.
+
+**Census unchanged:** P01 **60 / 4 / 56**, task lines **793 / 150 / 643**, snapshot **804 / 151 / 653**, **641 actionable**. P01-006 stays `- [ ]`.

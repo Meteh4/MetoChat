@@ -531,6 +531,36 @@ public class CryptoPlatform(
         return CryptoPrimitives.hkdf(secret, salt = iv, info = SELF_INFO, sizeBytes = KEY_SIZE + IV_SIZE)
     }
 
+    /** Bytes from the platform's cryptographically secure generator, for an IV that is stored beside a record (P01-006). */
+    public fun randomBytes(size: Int): ByteArray = CryptoPrimitives.randomBytes(size)
+
+    /**
+     * AES-256-GCM over an arbitrary record, with [associatedData] authenticated (P01-006, ADR 0066 §3).
+     *
+     * The IV is the caller's because it is **stored with the record**: unlike a message key, a record key is not used once, so the caller
+     * owns the "never reuse a nonce under one key" rule and the storage that makes it auditable. The AAD binds the record to its owner,
+     * label, key name, schema generation and envelope version, so a row copied to another owner or another purpose fails to open.
+     */
+    public fun sealRecord(key: ByteArray, iv: ByteArray, plaintext: ByteArray, associatedData: ByteArray): ByteArray {
+        require(key.size == KEY_SIZE) { "record key must be $KEY_SIZE bytes" }
+        require(iv.size == IV_SIZE) { "record iv must be $IV_SIZE bytes" }
+        return try {
+            CryptoPrimitives.seal(key, iv, plaintext, associatedData)
+        } catch (error: Exception) {
+            throw CryptoException(CryptoError.EncryptionFailed)
+        }
+    }
+
+    /**
+     * Opens a record sealed by [sealRecord], or answers `null` when it does not authenticate — tampered, truncated, written under another
+     * key, or **another context**: there is no partial plaintext and no exception for the caller to mistake for a retryable failure
+     * (ADR 0066 §3 and §4).
+     */
+    public fun openRecord(key: ByteArray, iv: ByteArray, ciphertext: ByteArray, associatedData: ByteArray): ByteArray? {
+        if (key.size != KEY_SIZE || iv.size != IV_SIZE) return null
+        return runCatching { CryptoPrimitives.open(key, iv, ciphertext, associatedData) }.getOrNull()
+    }
+
     /**
      * A fresh key for one media file (ADR 0048 §2.6), ready to travel inside a sealed message.
      *
