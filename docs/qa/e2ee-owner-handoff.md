@@ -8353,3 +8353,32 @@ keyed tag — the very thing the case exists to prove. The fixture was corrected
 it. A test that passes for the wrong reason is worse than a failing one.
 
 **Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.
+
+## 2026-11-11 — AUDIT-170: the manifest is wired on both sides
+
+**Send path.** Sealing now returns the SHA-256 of the ciphertext it wrote (`EncryptedFiles.SealResult`), taken **while** writing, so a
+50 MiB video is never read twice. The digest is used at once: `buildAttachmentManifest` runs in the upload loop, and the manifest is
+persisted in the same `updateDelivery` write as the uploaded path — a manifest that lagged its object would let a retry commit a message
+its recipient cannot verify. `withSealedFiles` puts it on the `MediaSource.Remote`, next to the key and the plaintext size.
+
+**Delivery state.** `Delivery.mediaManifests` sits beside `mediaKeys`, for the same reason: a retry re-seals with the same key and gets
+the same ciphertext, hence the same manifest. A delivery written by an older build has keys and no manifests; its messages carry none and
+keep the pre-manifest behaviour.
+
+**Receive path, both of them.** `PersistentMediaFileRepository` (the stored copy) and `SupabaseMediaRepository` (image + decrypted-copy
+paths) verify steps 1–7 **before** the object is fetched, then step 8 — the digest over the downloaded ciphertext — **before** decrypting
+a single chunk. The plaintext length fed to the chunk loop now comes from the verified manifest.
+
+**The tests make "before the fetch" measurable.** The fake remote counts download attempts, so the two refusal cases assert
+`downloadAttempts == 0` rather than merely "failed": an absurd chunk count and another object's manifest both stop with no request, no
+temporary file and no record. The substituted-object case asserts `downloadAttempts == 1` — the bytes *had* to be fetched, because the
+digest is over the ciphertext — and asserts that no plain copy survives.
+
+**A gap in my own tests, closed before commit.** The download tests build their manifest with `crypto.sha256Hex(ciphertext)`, which meant
+`seal()`'s own digest was never compared with anything: a bug there would fail every verification in production for a reason nobody would
+guess. `EncryptedFilesTest` now asserts `result.cipherSha256 == sha256Hex(ciphertext)` and that `writtenBytes` is the ciphertext length.
+
+**Not claimed:** a build. Nothing here has been compiled, and no device has downloaded a sealed file since. P06-012 and P06-021 close on a
+green `:core:data:jvmTest` plus one media download that still works, not on this entry.
+
+**Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.

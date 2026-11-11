@@ -30,6 +30,15 @@ public sealed interface MediaSource {
          * stopped on a chunk boundary from a complete one (ADR 0048 §2.6).
          */
         val sizeBytes: Long? = null,
+        /**
+         * The sealed object's manifest (P06-012), or `null` for a message that predates it or an
+         * object stored in the clear.
+         *
+         * It is what makes a *cut* file detectable rather than merely shorter: per-chunk tags
+         * authenticate each chunk, and only an authenticated expected **chunk count** can tell the
+         * downloader that four good chunks are not the file that was sent.
+         */
+        val manifest: AttachmentManifest? = null,
     ) : MediaSource {
         /** True when the stored object is ciphertext this app has to open before showing it. */
         public val isSealed: Boolean get() = key != null

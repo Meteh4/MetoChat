@@ -33,6 +33,22 @@ class EncryptedFilesTest {
     }
 
     @Test
+    fun theSealResultDigestIsTheDigestOfTheCiphertextItWrote() {
+        // P06-012's whole chain rests on this one equality: the sender's `cipher_sha256` is taken while sealing, and the receiver
+        // compares it against a digest of the bytes it downloaded. If these two ever disagree, every manifest fails verification for
+        // a reason nobody would guess — so the equality is asserted rather than assumed.
+        val key = crypto.newFileKey(chunkSizeBytes = chunkSize)
+        val plaintext = bytes(chunkSize * 2 + 1234)
+        val sink = Buffer()
+        val result = EncryptedFiles.seal(crypto, key, Buffer().apply { write(plaintext) }, sink)
+        val ciphertext = sink.readByteArray()
+
+        assertEquals(ciphertext.size.toLong(), result.writtenBytes)
+        assertEquals(crypto.sha256Hex(ciphertext), result.cipherSha256)
+        assertEquals(64, result.cipherSha256.length)
+    }
+
+    @Test
     fun roundTripsAPayloadAcrossSeveralChunks() {
         val key = crypto.newFileKey(chunkSizeBytes = chunkSize)
         // Two full chunks and a short third one: the boundary cases of the walk.

@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.data.message
 
+import com.metoly.metochat.core.model.media.AttachmentManifest
 import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageDraft
@@ -39,6 +40,14 @@ internal data class Delivery(
     val committing: Boolean = false,
     val replyTo: ReplyPreview? = null,
     val mediaKeys: Map<String, FileKey> = emptyMap(),
+    /**
+     * The sealed manifest of every uploaded object (P06-012), by Storage path.
+     *
+     * Stored beside [mediaKeys] for the same reason: the manifest is what the recipient verifies **before** it reads a byte, and a
+     * retry that re-seals with the same key produces the same ciphertext, hence the same manifest. A delivery written by an older
+     * build has keys and no manifests; its messages then carry none and keep the pre-manifest behaviour.
+     */
+    val mediaManifests: Map<String, AttachmentManifest> = emptyMap(),
     val encryptedForPeerKey: String? = null,
     val encryptedSenderKeyId: String? = null,
     val sealedContent: MessageContent.Encrypted? = null,

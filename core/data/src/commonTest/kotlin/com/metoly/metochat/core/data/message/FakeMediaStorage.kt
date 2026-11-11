@@ -89,6 +89,9 @@ internal class FakeMediaRemoteDataSource : MediaRemoteDataSource {
     /** Writes downloads in pieces of this many bytes, so progress can be watched moving. */
     var downloadChunkSize: Int = 0
 
+    /** How many downloads were actually started: a manifest refused before the fetch must leave this at zero. */
+    var downloadAttempts: Int = 0
+
     override fun authenticatedUrl(path: String): String = "https://storage.test/$path"
 
     override fun authorizationHeaders(): Map<String, String> = mapOf("Authorization" to "Bearer test")
@@ -109,6 +112,7 @@ internal class FakeMediaRemoteDataSource : MediaRemoteDataSource {
         "https://storage.test/signed/$path?expiresIn=${expiresIn.inWholeSeconds}"
 
     override suspend fun download(path: String, destination: RawSink) {
+        downloadAttempts++
         val bytes = objects[path] ?: throw StorageRejectedException(StorageRejectedException.Reason.NotFound, path)
         destination.use { sink ->
             if (downloadChunkSize <= 0) {

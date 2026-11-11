@@ -245,6 +245,82 @@ class PersistentMediaFileRepositoryTest {
         assertTrue(files.files.keys.none { it.endsWith(".sealed") || it.endsWith(".part") })
     }
 
+    // ---- P06-012 / P06-021: the manifest is verified before the object is fetched -------------------------------------------------
+
+    @Test
+    fun aManifestClaimingAnAbsurdChunkCountIsRefusedBeforeTheDownloadStarts() = runTest {
+        val store = store()
+        val key = crypto.newFileKey(chunkSizeBytes = sealedChunkSize)
+        val plaintext = "abc".encodeToByteArray()
+        val sealedBytes = sealForStorage(key, plaintext)
+        remote.objects[VOICE] = sealedBytes
+        val manifest = crypto.buildAttachmentManifest(key, VOICE, plaintext.size.toLong(), crypto.sha256Hex(sealedBytes))
+
+        // P06-021: the bound is arithmetic, so the refusal costs no network request, no allocation and no decryption.
+        val result = store.ensureDownloaded(
+            VOICE, "voice.m4a", MediaFileKind.Audio,
+            key = key,
+            manifest = manifest.copy(chunkCount = 1_000_000),
+        )
+
+        assertTrue(result is AppResult.Failure)
+        assertEquals(0, remote.downloadAttempts, "a refused manifest must not reach the network")
+        assertTrue(files.files.keys.none { it.endsWith(".sealed") || it.endsWith(".part") })
+    }
+
+    @Test
+    fun aManifestForAnotherObjectIsRefusedBeforeTheDownloadStarts() = runTest {
+        val store = store()
+        val key = crypto.newFileKey(chunkSizeBytes = sealedChunkSize)
+        val plaintext = "abc".encodeToByteArray()
+        val sealedBytes = sealForStorage(key, plaintext)
+        remote.objects[VOICE] = sealedBytes
+        // Sealed for a different object: correct in every field, and still not this file's manifest.
+        val elsewhere = crypto.buildAttachmentManifest(key, "elsewhere/voice.m4a", plaintext.size.toLong(), crypto.sha256Hex(sealedBytes))
+
+        val result = store.ensureDownloaded(VOICE, "voice.m4a", MediaFileKind.Audio, key = key, manifest = elsewhere)
+
+        assertTrue(result is AppResult.Failure)
+        assertEquals(0, remote.downloadAttempts)
+        assertNull(store.localFileFor(VOICE))
+    }
+
+    @Test
+    fun aSubstitutedObjectIsRefusedByTheDigestAndLeavesNoPlainCopy() = runTest {
+        val store = store()
+        val key = crypto.newFileKey(chunkSizeBytes = sealedChunkSize)
+        val plaintext = "the real file".encodeToByteArray()
+        val sealedBytes = sealForStorage(key, plaintext)
+        val manifest = crypto.buildAttachmentManifest(key, VOICE, plaintext.size.toLong(), crypto.sha256Hex(sealedBytes))
+
+        // Same length, different bytes: a valid sealed object that simply is not the one the manifest describes.
+        remote.objects[VOICE] = sealForStorage(key, "the fake file".encodeToByteArray())
+
+        val result = store.ensureDownloaded(VOICE, "voice.m4a", MediaFileKind.Audio, key = key, manifest = manifest)
+
+        assertTrue(result is AppResult.Failure, "a substituted object must not be opened")
+        assertEquals(1, remote.downloadAttempts, "the bytes had to be fetched to notice: the digest is over the ciphertext")
+        assertNull(store.localFileFor(VOICE))
+        assertTrue(files.files.keys.none { it.endsWith(".sealed") || it.endsWith(".part") })
+    }
+
+    @Test
+    fun aMatchingManifestDownloadsAndKeepsThePlaintext() = runTest {
+        val store = store()
+        val key = crypto.newFileKey(chunkSizeBytes = sealedChunkSize)
+        val plaintext = "nothing to see here".encodeToByteArray()
+        val sealedBytes = sealForStorage(key, plaintext)
+        remote.objects[VOICE] = sealedBytes
+        val manifest = crypto.buildAttachmentManifest(key, VOICE, plaintext.size.toLong(), crypto.sha256Hex(sealedBytes))
+
+        val result = store.ensureDownloaded(VOICE, "voice.m4a", MediaFileKind.Audio, key = key, manifest = manifest)
+
+        val copy = (result as AppResult.Success).data
+        assertEquals(plaintext.decodeToString(), files.files.getValue(copy).decodeToString())
+        assertEquals(1, remote.downloadAttempts)
+        assertTrue(files.files.keys.none { it.endsWith(".sealed") || it.endsWith(".part") })
+    }
+
     /** The bytes a sealed upload would put in the bucket, produced the way the sender does it. */
     private fun sealForStorage(key: FileKey, plaintext: ByteArray): ByteArray {
         val sealed = Buffer()

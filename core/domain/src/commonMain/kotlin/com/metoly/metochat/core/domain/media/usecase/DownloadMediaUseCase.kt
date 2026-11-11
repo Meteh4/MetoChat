@@ -40,6 +40,8 @@ public class DownloadMediaUseCase(private val mediaFiles: MediaFileRepository) {
             // message declares, never the stored object's (ADR 0048 §2.6).
             sizeBytes = if (source.isSealed) source.sizeBytes else sizeBytes,
             key = source.key,
+            // P06-012: what the sender committed to, verified by the store before it reads a byte.
+            manifest = source.manifest,
             onProgress = onProgress,
         )
     }

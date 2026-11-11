@@ -13,6 +13,7 @@ import dev.whyoleg.cryptography.algorithms.HKDF
 import dev.whyoleg.cryptography.algorithms.HMAC
 import dev.whyoleg.cryptography.algorithms.PBKDF2
 import dev.whyoleg.cryptography.algorithms.SHA256
+import dev.whyoleg.cryptography.operations.HashFunction
 import dev.whyoleg.cryptography.random.CryptographyRandom
 
 /**
@@ -106,6 +107,9 @@ internal object CryptoPrimitives {
     fun randomBytes(size: Int): ByteArray = CryptographyRandom.nextBytes(size)
 
     fun sha256(bytes: ByteArray): ByteArray = provider.get(SHA256).hasher().hashBlocking(bytes)
+
+    /** A running SHA-256 over a stream of writes, for digests that must not hold the file in memory. */
+    fun sha256Stream(): HashFunction = provider.get(SHA256).hasher().createHashFunction()
 
     /**
      * HMAC-SHA256 (RFC 2104) under a raw key, delegated to the platform provider like every other primitive here.

@@ -6,6 +6,9 @@ import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.model.media.AttachmentManifest
+import com.metoly.metochat.core.model.media.AttachmentManifestException
+import com.metoly.metochat.core.model.media.AttachmentManifestProblem
 import com.metoly.metochat.core.data.local.toEpochMicros
 import com.metoly.metochat.core.database.dao.MediaFileDao
 import com.metoly.metochat.core.database.entity.MediaFileEntity
@@ -29,6 +32,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.io.Buffer
 import kotlinx.io.RawSink
+import kotlinx.io.readByteArray
 
 /**
  * [MediaFileRepository] on the device's file system with the `media_files` table as its index.
@@ -71,13 +75,14 @@ internal class PersistentMediaFileRepository(
         mimeType: String?,
         sizeBytes: Long?,
         key: FileKey?,
+        manifest: AttachmentManifest?,
         onProgress: (Float?) -> Unit,
     ): AppResult<String, MediaError> = withContext(ioDispatcher) {
         localFileFor(path)?.let { return@withContext AppResult.Success(it) }
         // One download per file: a second caller waits for it and then finds the finished copy.
         lockFor(path).withLock {
             localFileFor(path)?.let { return@withLock AppResult.Success(it) }
-            download(path, fileName, kind, mimeType, sizeBytes, key, onProgress)
+            download(path, fileName, kind, mimeType, sizeBytes, key, manifest, onProgress)
         }
     }
 
@@ -124,6 +129,7 @@ internal class PersistentMediaFileRepository(
         mimeType: String?,
         sizeBytes: Long?,
         key: FileKey?,
+        manifest: AttachmentManifest?,
         onProgress: (Float?) -> Unit,
     ): AppResult<String, MediaError> {
         val target = files.child(directoryFor(path), SafeMediaFileNames.of(fileName))
@@ -140,15 +146,42 @@ internal class PersistentMediaFileRepository(
             if (key == null) {
                 remote.download(path, CountingSink(files.create(partial), sizeBytes, onProgress))
             } else {
+                // Steps 1–7 of the manifest come first (P06-012), before the object is fetched at all: an absurd chunk count,
+                // another object's path, or a tag from another key is refused with no network request and no decryption.
+                val verified = manifest?.let { crypto.verifyAttachmentManifest(key, it, expectedObjectPath = path) }
+                val plainSize = verified?.plainSizeBytes ?: sizeBytes
                 // Progress follows the ciphertext (what actually crosses the network), which is the
                 // plaintext size plus one tag per chunk; the plain copy that is kept is the file.
-                val sealedSize = sizeBytes?.let { plain -> crypto.sealedFileSize(plain, key) }
+                val sealedSize = verified?.cipherSizeBytes ?: sizeBytes?.let { plain -> crypto.sealedFileSize(plain, key) }
                 remote.download(path, CountingSink(files.create(sealedCopy), sealedSize, onProgress))
+                if (verified != null) {
+                    // Step 8 before step 9: the bytes on disk are the ones the sender committed to, checked without decrypting
+                    // any of them. A substituted object is refused here rather than after it has been partly opened.
+                    val digest = crypto.newSha256Digest()
+                    try {
+                        val buffer = Buffer()
+                        files.open(sealedCopy).buffered().use { source ->
+                            while (true) {
+                                val read = source.readAtMostTo(buffer, HASH_BUFFER_BYTES)
+                                if (read <= 0L) break
+                                digest.update(buffer.readByteArray())
+                            }
+                        }
+                    } finally {
+                        digest.close()
+                    }
+                    if (digest.hex() != verified.cipherSha256) {
+                        throw AttachmentManifestException(
+                            AttachmentManifestProblem.ContentMismatch,
+                            "the downloaded ciphertext is not the object the manifest describes",
+                        )
+                    }
+                }
                 files.open(sealedCopy).use { source ->
                     files.create(partial).use { sink ->
                         // The size inside the sealed message is what proves the tail arrived: a
                         // stream cut on a chunk boundary opens cleanly but short (ADR 0048 §2.6).
-                        EncryptedFiles.open(crypto, key, source, sink, expectedPlaintextBytes = sizeBytes)
+                        EncryptedFiles.open(crypto, key, source, sink, expectedPlaintextBytes = plainSize)
                     }
                 }
             }
@@ -223,6 +256,9 @@ internal class PersistentMediaFileRepository(
     }
 
     private companion object {
+        /** Read size for the ciphertext digest: large enough to keep syscalls cheap, small enough not to hold a file. */
+        const val HASH_BUFFER_BYTES = 64L * 1024
+
         const val PARTIAL_SUFFIX = ".part"
         const val SEALED_SUFFIX = ".sealed"
     }

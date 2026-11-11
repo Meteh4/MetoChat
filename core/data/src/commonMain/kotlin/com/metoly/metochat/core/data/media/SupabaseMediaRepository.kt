@@ -7,6 +7,9 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
+import com.metoly.metochat.core.model.media.AttachmentManifest
+import com.metoly.metochat.core.model.media.AttachmentManifestException
+import com.metoly.metochat.core.model.media.AttachmentManifestProblem
 import com.metoly.metochat.core.model.media.AuthorizedUrl
 import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaError
@@ -22,6 +25,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.io.Buffer
+import kotlinx.io.readByteArray
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -110,6 +115,8 @@ internal class SupabaseMediaRepository(
             key = key,
             // The declared plaintext size, so a stream cut on a chunk boundary is refused.
             expectedPlaintextBytes = source.sizeBytes,
+            // P06-012: verified before the object is fetched.
+            manifest = source.manifest,
         )
     }
 
@@ -122,6 +129,7 @@ internal class SupabaseMediaRepository(
                     fileName = source.path.substringAfterLast('/'),
                     key = source.key,
                     expectedPlaintextBytes = source.sizeBytes,
+                    manifest = source.manifest,
                 )
             ) {
                 is AppResult.Success -> downloaded.data
@@ -158,6 +166,7 @@ internal class SupabaseMediaRepository(
         // The plaintext size the sealed message declares, where the caller has it: a sealed
         // stream cut on a chunk boundary opens cleanly but short, and only the size notices.
         expectedPlaintextBytes: Long? = null,
+        manifest: AttachmentManifest? = null,
     ): AppResult<String, MediaError> =
         withContext(ioDispatcher) {
             // One download per file; a second request waits and then finds the finished copy.
@@ -172,7 +181,31 @@ internal class SupabaseMediaRepository(
                     if (key == null) {
                         remote.download(path, files.create(partial))
                     } else {
+                        // Steps 1–7 before the first byte: an absurd, misdirected or forged manifest is refused with no request.
+                        val verified = manifest?.let { crypto.verifyAttachmentManifest(key, it, expectedObjectPath = path) }
                         remote.download(path, files.create(sealedCopy))
+                        if (verified != null) {
+                            // Step 8: the bytes on disk are the ones the sender committed to, before any of them is decrypted.
+                            val digest = crypto.newSha256Digest()
+                            try {
+                                val buffer = Buffer()
+                                files.open(sealedCopy).buffered().use { stream ->
+                                    while (true) {
+                                        val read = stream.readAtMostTo(buffer, HASH_BUFFER_BYTES)
+                                        if (read <= 0L) break
+                                        digest.update(buffer.readByteArray())
+                                    }
+                                }
+                            } finally {
+                                digest.close()
+                            }
+                            if (digest.hex() != verified.cipherSha256) {
+                                throw AttachmentManifestException(
+                                    AttachmentManifestProblem.ContentMismatch,
+                                    "the downloaded ciphertext is not the object the manifest describes",
+                                )
+                            }
+                        }
                         files.open(sealedCopy).use { source ->
                             files.create(partial).use { sink ->
                                 EncryptedFiles.open(
@@ -180,7 +213,7 @@ internal class SupabaseMediaRepository(
                                     key = key,
                                     source = source,
                                     sink = sink,
-                                    expectedPlaintextBytes = expectedPlaintextBytes,
+                                    expectedPlaintextBytes = manifest?.plainSizeBytes ?: expectedPlaintextBytes,
                                 )
                             }
                         }
@@ -219,6 +252,8 @@ internal class SupabaseMediaRepository(
         /** A cached URL is only handed out when it stays valid at least this long. */
         val MIN_REMAINING_VALIDITY: Duration = 30.minutes
 
+        /** Read size for the ciphertext digest: bounded so a 50 MiB object is never held in memory. */
+        private const val HASH_BUFFER_BYTES = 64L * 1024
         private const val PARTIAL_SUFFIX = ".part"
         private const val SEALED_SUFFIX = ".sealed"
         private const val MAX_STICKER_RENDER_BYTES = 5 * 1024 * 1024

@@ -7,6 +7,7 @@ import com.metoly.metochat.core.model.media.AttachmentManifestException
 import com.metoly.metochat.core.model.media.AttachmentManifestLimits
 import com.metoly.metochat.core.model.media.AttachmentManifestProblem
 import com.metoly.metochat.core.model.media.FileKey
+import dev.whyoleg.cryptography.operations.HashFunction
 import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlinx.coroutines.sync.Mutex
@@ -593,6 +594,14 @@ public class CryptoPlatform(
     }
 
     /**
+     * A running SHA-256: feed [update] with the bytes as they are written, read [hex] once at the end.
+     *
+     * The manifest's `cipher_sha256` covers the **stored ciphertext**, which for a 50 MiB video must never be held in memory
+     * twice. Callers update it while sealing, so the digest costs no extra pass over the file.
+     */
+    public fun newSha256Digest(): Sha256Digest = Sha256Digest(CryptoPrimitives.sha256Stream())
+
+    /**
      * SHA-256 of [bytes] as 64 lower-case hex characters.
      *
      * This is the digest a manifest carries over the **ciphertext as stored**, so a receiver can refuse substituted bytes before
@@ -820,5 +829,27 @@ public class CryptoPlatform(
         // serializer it does not get from a `@Serializable` companion, and an untyped `val` here
         // made every use of it (`decodeFromString`, `encodeToString`) fail to infer.
         val TRUSTED_LIST: KSerializer<List<String>> = ListSerializer(serializer<String>())
+    }
+}
+
+/**
+ * A running SHA-256, fed as ciphertext is written (P06-012). [hex] finalises it and must be called once.
+ *
+ * It lives outside [CryptoPlatform] because the platform has no state to lend it: the digest belongs to one upload, and a caller
+ * that has to hold a 50 MiB file in memory to hash it has already lost.
+ */
+public class Sha256Digest internal constructor(
+    private val function: HashFunction,
+) : AutoCloseable {
+    /** Feeds more bytes into the digest. */
+    public fun update(bytes: ByteArray) {
+        function.update(bytes)
+    }
+
+    /** The 64 lower-case hex characters of everything fed so far. Finalises the digest. */
+    public fun hex(): String = Bytes.hex(function.hashToByteArray())
+
+    override fun close() {
+        function.close()
     }
 }

@@ -1404,7 +1404,9 @@ internal class OfflineFirstMessageRepository(
                 }
                 // Sealing on every attempt is free of surprises: the chunk nonces are derived from
                 // the key, so the same key always produces the same object.
-                val source = if (fileKey == null) null else sealFile(clientId, file, fileKey)
+                // Sealing also yields the digest of the ciphertext it wrote, which is the manifest's `cipher_sha256` (P06-012).
+                val sealedFile = if (fileKey == null) null else sealFile(clientId, file, fileKey)
+                val source = sealedFile?.path
                 val localPath = source ?: file.localUri
                 val sizeBytes = if (fileKey == null) file.sizeBytes else crypto.sealedFileSize(file.sizeBytes, fileKey)
                 val contentType = if (fileKey == null) file.contentType else SEALED_CONTENT_TYPE
@@ -1416,7 +1418,29 @@ internal class OfflineFirstMessageRepository(
                     }
                 }
                 done += sizeBytes
-                store.updateDelivery(clientId) { it.copy(uploadedPaths = it.uploadedPaths + file.remotePath) }
+                // The manifest is computed from the key and the plaintext size, both known before the upload, plus the digest taken
+                // while sealing. It is persisted in the same write as the uploaded path: a manifest that lags its object would let a
+                // retry commit a message whose recipient cannot verify it.
+                val manifest = if (sealedFile == null || fileKey == null) {
+                    null
+                } else {
+                    crypto.buildAttachmentManifest(
+                        fileKey = fileKey,
+                        objectPath = file.remotePath,
+                        plainSizeBytes = file.sizeBytes,
+                        cipherSha256 = sealedFile.cipherSha256,
+                    )
+                }
+                store.updateDelivery(clientId) { delivery ->
+                    delivery.copy(
+                        uploadedPaths = delivery.uploadedPaths + file.remotePath,
+                        mediaManifests = if (manifest == null) {
+                            delivery.mediaManifests
+                        } else {
+                            delivery.mediaManifests + (file.remotePath to manifest)
+                        },
+                    )
+                }
                 persist(store, clientId)
                 // The ciphertext scratch copy has done its job; the plain file stays until the
                 // message is stored (the outgoing bubble shows it).
@@ -1440,20 +1464,23 @@ internal class OfflineFirstMessageRepository(
         if (!persistDurably(store, clientId)) throw MessagePreparationException(MessageError.Unknown)
     }
 
-    /** Seals [file] into the message's work directory and returns the scratch path. */
+    /** A sealed scratch file and the SHA-256 of its bytes: what the upload sends and what the manifest commits to. */
+    private class SealedScratch(val path: String, val cipherSha256: String)
+
+    /** Seals [file] into the message's work directory and returns the scratch path and the ciphertext digest. */
     private suspend fun sealFile(
         clientId: ClientMessageId,
         file: PendingUpload,
         fileKey: FileKey,
-    ): String {
+    ): SealedScratch {
         val scratch = files.child(
             files.outboxDirectory(clientId.value),
             "${file.remotePath.substringAfterLast('/')}$SEALED_SUFFIX",
         )
-        files.open(file.localUri).buffered().use { source ->
+        val result = files.open(file.localUri).buffered().use { source ->
             files.create(scratch).use { sink -> EncryptedFiles.seal(crypto, fileKey, source, sink) }
         }
-        return scratch
+        return SealedScratch(path = scratch, cipherSha256 = result.cipherSha256)
     }
 
     /**
@@ -1470,9 +1497,11 @@ internal class OfflineFirstMessageRepository(
         keys: Map<String, FileKey>,
     ) {
         val remotePathOf = plan.uploads.associate { it.localUri to it.remotePath }
+        val manifests = store.deliveries.value[clientId]?.mediaManifests.orEmpty()
         val content = plan.content.withSealedFiles(
             remotePathOf = remotePathOf::get,
             keyOf = keys::get,
+            manifestOf = manifests::get,
         )
         if (content == plan.content) return
         store.updateDelivery(clientId) { delivery ->
