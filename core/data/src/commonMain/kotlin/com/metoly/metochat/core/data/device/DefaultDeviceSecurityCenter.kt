@@ -40,6 +40,8 @@ internal class DefaultDeviceSecurityCenter(
         // Which devices this installation already knew about *before* this read. Captured first, because observation is what makes a device "known" — and the moment a
         // device stops being a first contact is the moment somebody learns about it, not the moment the row is rendered.
         val previouslyKnown = repository.ledger.accepted.value.keys.toSet()
+        // Resolve installation identity before mutating the ledger: a platform-preferences failure must not turn an unseen key into a pin with no first-contact frame.
+        val current = currentDeviceId()
 
         // Observation happens here, in directory order, before any notice is read: the queue's answer must reflect this read, not the previous one.
         entries.forEach { entry ->
@@ -53,7 +55,6 @@ internal class DefaultDeviceSecurityCenter(
             notices.observe(record, repository.observe(record))
         }
 
-        val current = currentDeviceId()
         val rows = DeviceListModel.build(
             entries = entries,
             currentDevice = current?.let { id ->

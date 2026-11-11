@@ -61,5 +61,4 @@ public interface DeviceSecurityCenter {
     public suspend fun load(): DeviceSecuritySnapshot
 
     public suspend fun approve(deviceId: String, keyVersion: Int, signingKeyFingerprint: String): Boolean
-
 }
