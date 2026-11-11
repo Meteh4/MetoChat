@@ -9354,3 +9354,28 @@ The service of the red: the first version would have passed every case except th
 **Prediction:** `WrappingKeyVaultTest` **7/7** (one case added for the empty-store-on-a-locked-device reading); `e2ee` package **99** (92 + 7).
 
 **Census unchanged:** P01 **60 / 8 / 52**, task lines **793 / 154 / 639**, snapshot **804 / 155 / 649**, **637 actionable**. P01-003 stays half written.
+
+### AUDIT-203: the Keystore provider exists, and the box still cannot close on it
+
+**Run: `e2ee.*` BUILD SUCCESSFUL → 99/99** — the redesigned read path holds, including `anEmptyStoreOnALockedDeviceIsLockedRatherThanAbsent`.
+
+**`AndroidWrappingKeyProvider` written** (`androidMain`, same package): AES-256-GCM under an `AndroidKeyStore` key, StrongBox requested on API 28+ with the **documented** TEE
+fallback (ADR 0066 §5) rather than a silent one, `setUserAuthenticationRequired(false)` because background receive has to work while the device is locked, IV prepended to the
+ciphertext, and every failure mapped to a state: bad tag / unrecoverable key / permanent invalidation → `Corrupt`, `UserNotAuthenticatedException` → `Locked`, the rest →
+`Unavailable`.
+
+Two properties worth stating because they are the easy ones to get wrong:
+
+- **A key that exists but cannot be read is never regenerated.** Replacing a wrapping key would silently orphan every secret it wrapped — the same mistake the policy layer refuses
+  one level up.
+- **A missing alias is not a failure.** The key is created on first write, so availability is `null`; a device that cannot create keys reports `Unavailable` from the attempt, not
+  from a guess.
+
+**Why P01-003 stays OPEN.** Its acceptance names a device property — "key material is non-exportable where supported" — and nothing on a host observes that. What exists now is:
+the interface shape that makes export impossible by construction (no method returns key material), the failure mapping proved by six plus one host cases, and a compiled platform
+implementation. What is missing is **observation**: a device run showing the key in the Keystore, the actual StrongBox/TEE backing on that device, and a locked-device read. The box
+says exactly that, and nothing is wired to `DataModule` yet.
+
+**Prediction for the next run:** still **99/99** — no new tests — with the new evidence being that `:core:data:compileAndroidMain` accepts the provider.
+
+**Census unchanged:** P01 **60 / 8 / 52**, task lines **793 / 154 / 639**, snapshot **804 / 155 / 649**, **637 actionable**.
