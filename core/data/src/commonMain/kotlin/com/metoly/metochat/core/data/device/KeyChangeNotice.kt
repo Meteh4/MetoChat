@@ -36,8 +36,10 @@ internal class KeyChangeNoticeQueue(private val ledger: KeyHistoryLedger) {
      * An unreviewed change is (re)listed; an unchanged or approved answer removes a notice that the same fingerprint has resolved, because by then the ledger accepted
      * that exact key.
      */
-    fun observe(record: DeviceKeyRecord): KeyChangeNotice? {
-        val decision = ledger.observe(record)
+    fun observe(
+        record: DeviceKeyRecord,
+        decision: KeyHistoryDecision = ledger.observe(record),
+    ): KeyChangeNotice? {
         val unresolved = when (val classification = decision.classification) {
             is KeyChangeClass.Unexplained, is KeyChangeClass.Rollback -> classification
             KeyChangeClass.FirstSeen, KeyChangeClass.Unchanged, KeyChangeClass.Approved -> null

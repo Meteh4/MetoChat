@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -64,6 +65,7 @@ import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropStat
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.user.DevicePlatform
+import com.metoly.metochat.core.domain.device.DeviceSecurityRow
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.feature.profile.impl.resources.Res
 import com.metoly.metochat.feature.profile.impl.resources.profile_action_cancel
@@ -98,6 +100,32 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_devices_platfo
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_platform_desktop
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_platform_ios
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_platform_unknown
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_hint
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_current
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_other
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_key_version
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_can_send
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_cannot_send
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_can_receive
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_not_recipient
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_first_contact
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_unverified
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_change
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_rollback
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_verified
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_state_pending
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_state_active
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_state_revoked
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_state_replaced
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_state_legacy
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_notice_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_notice_alarm
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_review_hint
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_approve
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_retry
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_load_error
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_empty
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_retry
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_session_ended_toast
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_sign_out
@@ -370,7 +398,154 @@ private fun DevicesList(
                 },
             )
         }
+        item(key = "e2ee-security", contentType = "security") {
+            DeviceSecuritySection(state = state, onAction = onAction)
+        }
     }
+}
+
+/** The MLS directory and review queue, deliberately separate from sign-in sessions. */
+@Composable
+private fun DeviceSecuritySection(state: DevicesUiState, onAction: (DevicesAction) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm)) {
+        MetoSectionCaption(stringResource(Res.string.profile_devices_security_title))
+        Text(
+            text = stringResource(Res.string.profile_devices_security_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (state.securityLoadError != null) {
+            Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs)) {
+                Text(
+                    text = stringResource(Res.string.profile_devices_security_load_error),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                MetoSecondaryButton(
+                    text = stringResource(Res.string.profile_devices_security_retry),
+                    onClick = { onAction(DevicesAction.RefreshClicked) },
+                    loading = state.isSecurityLoading,
+                )
+            }
+        } else if (state.isSecurityLoading && state.securityRows.isEmpty()) {
+            MetoLoadingIndicator(label = stringResource(Res.string.profile_devices_loading))
+        }
+        state.securityRows.forEach { row -> DeviceSecurityTile(row) }
+        if (!state.isSecurityLoading && state.securityLoadError == null && state.securityRows.isEmpty()) {
+            Text(
+                text = stringResource(Res.string.profile_devices_security_empty),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        state.securityNotices.forEach { notice ->
+            MetoGlassSurface(modifier = Modifier.fillMaxWidth(), tint = MaterialTheme.colorScheme.error.copy(alpha = 0.08f)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(MetoSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+                ) {
+                    Text(
+                        text = stringResource(Res.string.profile_devices_security_notice_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Text(
+                        text = stringResource(Res.string.profile_devices_security_other, notice.deviceId),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = stringResource(Res.string.profile_devices_security_key_version, notice.keyVersion),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    Text(
+                        text = notice.signingKeyFingerprint,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    if (notice.isAlarm) {
+                        Text(
+                            text = stringResource(Res.string.profile_devices_security_notice_alarm),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(Res.string.profile_devices_security_review_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        MetoSecondaryButton(
+                            text = stringResource(Res.string.profile_devices_security_approve),
+                            onClick = { onAction(DevicesAction.ApproveSecurityNotice(notice)) },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !state.isSecurityLoading,
+                            loading = state.isSecurityLoading,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviceSecurityTile(row: DeviceSecurityRow) {
+    MetoGlassSurface(modifier = Modifier.fillMaxWidth(), tint = ProfileSectionColors.Security.copy(alpha = 0.06f)) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(MetoSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
+        ) {
+            Text(
+                text = if (row.isCurrentDevice) stringResource(Res.string.profile_devices_security_current)
+                else stringResource(Res.string.profile_devices_security_other, row.deviceId),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(text = row.lifecycleLabel.localizedLifecycle(), style = MaterialTheme.typography.labelMedium)
+            Text(text = row.assuranceLabelKey.localizedSecurityLabel(), style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = stringResource(Res.string.profile_devices_security_key_version, row.keyVersion),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = row.signingKeyFingerprint,
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+            )
+            Text(
+                text = stringResource(if (row.canReceive) Res.string.profile_devices_security_can_receive else Res.string.profile_devices_security_not_recipient),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = stringResource(if (row.maySendSensitive) Res.string.profile_devices_security_can_send else Res.string.profile_devices_security_cannot_send),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (row.maySendSensitive) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+}
+
+@Composable
+private fun String.localizedSecurityLabel(): String = when (this) {
+    "security.banner.first_contact" -> stringResource(Res.string.profile_devices_security_first_contact)
+    "security.banner.unverified" -> stringResource(Res.string.profile_devices_security_unverified)
+    "security.banner.change_unreviewed" -> stringResource(Res.string.profile_devices_security_change)
+    "security.banner.rollback_detected" -> stringResource(Res.string.profile_devices_security_rollback)
+    "security.banner.verified" -> stringResource(Res.string.profile_devices_security_verified)
+    else -> stringResource(Res.string.profile_devices_security_unverified)
+}
+
+@Composable
+private fun String.localizedLifecycle(): String = when (this) {
+    "PendingApproval" -> stringResource(Res.string.profile_devices_security_state_pending)
+    "Active" -> stringResource(Res.string.profile_devices_security_state_active)
+    "Revoked" -> stringResource(Res.string.profile_devices_security_state_revoked)
+    "Replaced" -> stringResource(Res.string.profile_devices_security_state_replaced)
+    "LegacyOnly" -> stringResource(Res.string.profile_devices_security_state_legacy)
+    else -> this
 }
 
 /** A summary of the returned session list, including sessions marked inactive. */

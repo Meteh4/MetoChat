@@ -60,7 +60,7 @@ internal data class DeviceKeyHistoryEntry(
  * dropped and reported, because a made-up state would become a made-up recipient.
  */
 internal interface MlsDeviceDirectorySource {
-    suspend fun loadDirectory(): AppResult<List<DeviceDirectoryEntry>, String>
+    suspend fun loadDirectory(accountId: String): AppResult<List<DeviceDirectoryEntry>, String>
     suspend fun loadHistory(deviceId: String): AppResult<List<DeviceKeyHistoryEntry>, String>
 }
 
@@ -68,7 +68,7 @@ internal class SupabaseMlsDeviceDirectorySource(
     private val supabase: SupabaseClient,
 ) : MlsDeviceDirectorySource {
 
-    override suspend fun loadDirectory(): AppResult<List<DeviceDirectoryEntry>, String> =
+    override suspend fun loadDirectory(accountId: String): AppResult<List<DeviceDirectoryEntry>, String> =
         suspendRunCatching {
             supabase.postgrest
                 .from("mls_devices")
@@ -80,7 +80,9 @@ internal class SupabaseMlsDeviceDirectorySource(
                         "lifecycle",
                         "user_id",
                     ),
-                )
+                ) {
+                    filter { eq("user_id", accountId) }
+                }
                 .decodeList<MlsDeviceRowDto>()
                 .mapNotNull(::toDirectoryEntry)
         }.fold(

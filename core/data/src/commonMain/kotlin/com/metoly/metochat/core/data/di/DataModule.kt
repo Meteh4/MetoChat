@@ -17,6 +17,7 @@ import com.metoly.metochat.core.data.connectivity.RealtimeLiveUpdatesRepository
 import com.metoly.metochat.core.data.conversation.OfflineFirstConversationRepository
 import com.metoly.metochat.core.data.conversation.SealedPreviewOpener
 import com.metoly.metochat.core.data.device.KeyHistoryRepository
+import com.metoly.metochat.core.data.device.DefaultDeviceSecurityCenter
 import com.metoly.metochat.core.data.device.MlsDeviceDirectorySource
 import com.metoly.metochat.core.data.device.SupabaseMlsDeviceDirectorySource
 import com.metoly.metochat.core.data.device.KeyHistoryStorage
@@ -52,6 +53,8 @@ import com.metoly.metochat.core.data.friend.BlockedUsersRepositoryImpl
 import com.metoly.metochat.core.data.friend.OfflineFirstFriendRepository
 import com.metoly.metochat.core.data.group.OfflineFirstGroupRepository
 import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.user.DeviceIdentity
+import com.metoly.metochat.core.domain.device.DeviceSecurityCenter
 import com.metoly.metochat.core.data.local.LocalBlockedState
 import com.metoly.metochat.core.data.local.SessionLocalDataOwner
 import com.metoly.metochat.core.data.location.OsmLocationRepository
@@ -146,6 +149,8 @@ import com.metoly.metochat.core.network.di.networkModule
 import com.metoly.metochat.core.network.sticker.StickerLibraryBackupRemoteDataSource
 import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import org.koin.core.module.Module
@@ -210,6 +215,18 @@ public val dataModule: Module = module {
             // Seeding happens before anything can observe: an empty ledger would read as first contact for a device already compared.
             repository.load()
         }
+    }
+    single<DeviceSecurityCenter> {
+        val owner = get<LocalDataOwner>()
+        val identity = get<DeviceIdentity>()
+        val ioDispatcher = get<CoroutineDispatcher>(named(IO_DISPATCHER))
+        DefaultDeviceSecurityCenter(
+            source = get(),
+            repository = get(),
+            accountId = { owner.userId.value },
+            // `deviceInfo()` may create and persist this installation's id on first use, so never call it from Compose's main dispatcher.
+            currentDeviceId = { withContext(ioDispatcher) { identity.deviceInfo().deviceId } },
+        )
     }
     // P01-030 / ADR 0082: the account's protected secrets are erased with its tables and files, verified by read-back.
     single<VaultEraser> { ManifestVaultEraser(vault = get(), metadata = get()) }

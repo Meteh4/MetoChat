@@ -10787,3 +10787,27 @@ what a rollback stops is **sending** under a key nobody expected, which is the b
 is now three separate claims: not verified, still a recipient, banner shows the rollback.
 
 **Prediction: 436 tests, 60 classes** — 435 + 1 (the new event/state test), no new class.
+
+### AUDIT-291: the Devices route has an MLS security surface
+
+436/436 was exact, so the test correction is settled. The next batch is now staged: the existing **Devices** route keeps its sign-in-session controls, and adds a separate
+MLS security section rather than treating “signed in” as “has a verified E2EE key.”
+
+What it shows: current installation vs. other directory rows; lifecycle; key version and fingerprint; first-contact/unverified/verified/change/rollback wording; and
+separate “active recipient” / “may send sensitive content” facts. An approval control appears only for a non-rollback changed key and explicitly says the person must
+compare the fingerprint in person. A rollback is an alarm without an approval button. A refresh repeats the read and keeps the notice alive; it is not a decision. There is
+no dismiss/refuse action because this screen path does not revoke the MLS server record — a local hide would be a false claim of refusal.
+
+Two important seams were tightened while wiring the screen:
+
+* The directory query now filters on the signed-in `user_id`; RLS remains the server boundary, but the client also asks for only the current account.
+* The current device id comes from `DeviceIdentity` on the IO dispatcher. The Auth session row's `id` is not established as the MLS `device_id`, so using it would have
+  mislabeled every row. The owner key-history repository also persists the first observed pin; bypassing it through the notice queue would have lost that pin at restart.
+
+Two regression cases were added in the existing `DefaultDeviceSecurityCenterTest` class: a pending device is not displayed as sendable/receivable, and the first pin survives
+loading a new repository instance. The key-change test also repeats the background read and confirms the notice stays present.
+
+**Not claimed closed:** the code has not compiled in this sandbox because no Java runtime is installed; your run is the compile/test gate. P02-019 and P02-023 remain
+unchecked until your run. P02-022 still lacks the chat screen consuming the shared presenter, and P02-020 still lacks its comparison/QR ceremony and payload.
+
+**Prediction: 438 tests, 60 classes** — 436 + 2, both in the existing class, no new class.

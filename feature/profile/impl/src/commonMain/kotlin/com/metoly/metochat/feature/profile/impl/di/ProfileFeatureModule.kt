@@ -67,6 +67,7 @@ val profileFeatureModule: Module = module {
             revokeDeviceSession = get(),
             revokeOtherDeviceSessions = get(),
             clock = get(),
+            deviceSecurityCenter = get(),
         )
     }
     viewModel {

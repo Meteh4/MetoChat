@@ -9,6 +9,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -22,7 +23,13 @@ class DefaultDeviceSecurityCenterTest {
     private val other = "9a8b7c6d-5e4f-4a3b-8c1d-2e3f4a5b6c7d"
 
     private class FakeSource(var result: AppResult<List<DeviceDirectoryEntry>, String>) : MlsDeviceDirectorySource {
-        override suspend fun loadDirectory(): AppResult<List<DeviceDirectoryEntry>, String> = result
+        var loadDirectoryCalls: Int = 0
+        var lastRequestedAccountId: String? = null
+        override suspend fun loadDirectory(accountId: String): AppResult<List<DeviceDirectoryEntry>, String> {
+            loadDirectoryCalls++
+            lastRequestedAccountId = accountId
+            return result
+        }
         override suspend fun loadHistory(deviceId: String): AppResult<List<DeviceKeyHistoryEntry>, String> =
             AppResult.Success(emptyList())
     }
@@ -37,20 +44,20 @@ class DefaultDeviceSecurityCenterTest {
 
     private fun center(
         source: FakeSource,
-        current: String? = mine,
         accountId: String? = account,
+        currentDeviceId: String? = null,
         repository: KeyHistoryRepository = KeyHistoryRepository(MemoryStorage()),
     ): DeviceSecurityCenter = DefaultDeviceSecurityCenter(
         source = source,
         repository = repository,
-        currentDeviceId = { current },
         accountId = { accountId },
+        currentDeviceId = { currentDeviceId },
     )
 
     @Test
     fun theCurrentDeviceIsFirstAndARevokedOneCannotReceive() = runTest {
         val center = center(
-            FakeSource(
+            source = FakeSource(
                 AppResult.Success(
                     listOf(
                         entry(other, "SHA256:OTHER", DeviceLifecycle.Revoked),
@@ -58,6 +65,7 @@ class DefaultDeviceSecurityCenterTest {
                     ),
                 ),
             ),
+            currentDeviceId = mine,
         )
 
         val snapshot = center.load()
@@ -70,20 +78,59 @@ class DefaultDeviceSecurityCenterTest {
     }
 
     @Test
-    fun aFailedReadReportsItselfAndKeepsNoStaleRows() = runTest {
-        val snapshot = center(FakeSource(AppResult.Failure("offline"))).load()
+    fun aFailedReadReportsItselfAndKeepsNoStaleRowsOrActions() = runTest {
+        val source = FakeSource(AppResult.Success(listOf(entry(other, "SHA256:OLD"))))
+        val center = center(source)
+        center.load()
+        source.result = AppResult.Success(listOf(entry(other, "SHA256:NEW", version = 2)))
+        assertEquals(1, center.load().notices.size)
+
+        source.result = AppResult.Failure("offline")
+        val snapshot = center.load()
 
         assertTrue(snapshot.rows.isEmpty())
+        assertTrue(snapshot.notices.isEmpty(), "stale notices must not leave an approval action available offline")
         assertEquals("offline", snapshot.failureMessage)
     }
 
     @Test
     fun aFreshRowIsUnverifiedAndSaysFirstContact() = runTest {
-        val snapshot = center(FakeSource(AppResult.Success(listOf(entry(mine, "SHA256:MINE"))))).load()
+        val source = FakeSource(AppResult.Success(listOf(entry(mine, "SHA256:MINE"))))
+        val snapshot = center(source).load()
 
         assertFalse(snapshot.rows.single().isVerified)
         assertEquals(ChatSecurityPresenter.firstContactBanner().labelKey, snapshot.rows.single().assuranceLabelKey)
         assertTrue(snapshot.notices.isEmpty())
+        assertEquals(1, source.loadDirectoryCalls)
+        assertEquals(account, source.lastRequestedAccountId)
+    }
+
+    @Test
+    fun aPendingFirstContactIsNotPresentedAsSendableOrARecipient() = runTest {
+        val snapshot = center(
+            source = FakeSource(AppResult.Success(listOf(entry(other, "SHA256:PENDING", DeviceLifecycle.PendingApproval)))),
+        ).load()
+
+        val row = snapshot.rows.single()
+        assertFalse(row.canReceive)
+        assertFalse(row.maySendSensitive)
+        assertEquals("PendingApproval", row.lifecycleLabel)
+        assertEquals(ChatSecurityPresenter.firstContactBanner().labelKey, row.assuranceLabelKey)
+    }
+
+    @Test
+    fun firstSeenPinSurvivesARepositoryRestart() = runTest {
+        val storage = MemoryStorage()
+        val repository = KeyHistoryRepository(storage)
+        center(
+            source = FakeSource(AppResult.Success(listOf(entry(other, "SHA256:PINNED")))),
+            repository = repository,
+        ).load()
+        assertNotNull(storage.text, "the initial pin is checkpoint state and must survive this process")
+
+        val restored = KeyHistoryRepository(storage)
+        restored.load()
+        assertEquals("SHA256:PINNED", restored.checkpointFor(account, other)?.signingKeyFingerprint)
     }
 
     @Test
@@ -103,6 +150,8 @@ class DefaultDeviceSecurityCenterTest {
         assertFalse(afterReplacement.rows.single().isVerified, "the comparison was about the old fingerprint")
         assertEquals(1, afterReplacement.notices.size)
         assertEquals("SHA256:NEW", afterReplacement.notices.single().signingKeyFingerprint)
+        // A repeat/background directory read is not a decision and must not clear the review.
+        assertEquals("SHA256:NEW", center.load().notices.single().signingKeyFingerprint)
         assertFalse(afterReplacement.notices.single().isAlarm)
         assertEquals(
             ChatSecurityPresenter.banner(verified = false, change = KeyChangeClass.Unexplained(1, "SHA256:OLD")).labelKey,
@@ -183,16 +232,12 @@ class DefaultDeviceSecurityCenterTest {
     }
 
     @Test
-    fun withoutAnAccountTheListIsShownButNothingIsPinned() = runTest {
-        val repository = KeyHistoryRepository(MemoryStorage())
-        val snapshot = center(
-            FakeSource(AppResult.Success(listOf(entry(mine, "SHA256:MINE")))),
-            accountId = null,
-            repository = repository,
-        ).load()
+    fun withoutAnAccountTheDirectoryIsNotRead() = runTest {
+        val source = FakeSource(AppResult.Success(listOf(entry(mine, "SHA256:MINE"))))
+        val snapshot = center(source, accountId = null).load()
 
-        assertEquals(1, snapshot.rows.size)
-        assertNull(repository.checkpointFor(account, mine), "no account means no checkpoint, not a checkpoint under an empty id")
-        assertTrue(snapshot.rows.single().isCurrentDevice)
+        assertTrue(snapshot.rows.isEmpty())
+        assertEquals("No signed-in account", snapshot.failureMessage)
+        assertEquals(0, source.loadDirectoryCalls, "never query a cross-account directory without an owner")
     }
 }

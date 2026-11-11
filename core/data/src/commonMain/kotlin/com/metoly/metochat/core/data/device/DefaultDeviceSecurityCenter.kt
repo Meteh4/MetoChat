@@ -18,20 +18,21 @@ import com.metoly.metochat.core.domain.device.DeviceSecuritySnapshot
 internal class DefaultDeviceSecurityCenter(
     private val source: MlsDeviceDirectorySource,
     private val repository: KeyHistoryRepository,
-    private val currentDeviceId: () -> String?,
     private val accountId: () -> String?,
+    private val currentDeviceId: suspend () -> String?,
 ) : DeviceSecurityCenter {
 
     private val notices = KeyChangeNoticeQueue(repository.ledger)
 
     override suspend fun load(): DeviceSecuritySnapshot {
         val account = accountId()
-        val directory = source.loadDirectory()
+            ?: return DeviceSecuritySnapshot(rows = emptyList(), notices = emptyList(), failureMessage = "No signed-in account")
+        val directory = source.loadDirectory(account)
         val entries = when (directory) {
             is AppResult.Success -> directory.data
             is AppResult.Failure -> return DeviceSecuritySnapshot(
                 rows = emptyList(),
-                notices = notices.pending().map(::toNotice),
+                notices = emptyList(),
                 failureMessage = directory.error,
             )
         }
@@ -41,85 +42,64 @@ internal class DefaultDeviceSecurityCenter(
         val previouslyKnown = repository.ledger.accepted.value.keys.toSet()
 
         // Observation happens here, in directory order, before any notice is read: the queue's answer must reflect this read, not the previous one.
-        if (account != null) {
-            entries.forEach { entry ->
-                notices.observe(
-                    DeviceKeyRecord(
-                        accountId = account,
-                        deviceId = entry.binding.deviceId,
-                        keyVersion = entry.version,
-                        signingKeyFingerprint = entry.binding.signingKeyFingerprint,
-                    ),
-                )
-            }
+        entries.forEach { entry ->
+            val record = DeviceKeyRecord(
+                accountId = account,
+                deviceId = entry.binding.deviceId,
+                keyVersion = entry.version,
+                signingKeyFingerprint = entry.binding.signingKeyFingerprint,
+            )
+            // The repository persists the first pinned checkpoint; the queue adds the human-review state without bypassing that persistence boundary.
+            notices.observe(record, repository.observe(record))
         }
 
         val current = currentDeviceId()
-        val rows = if (account == null) {
-            // No signed-in account: the directory can still be listed, but nothing can be classified — and an unclassified row must not claim more than "first contact".
-            entries.map { entry ->
-                DeviceSecurityRow(
-                    deviceId = entry.binding.deviceId,
-                    isCurrentDevice = current == entry.binding.deviceId,
-                    keyVersion = entry.version,
-                    signingKeyFingerprint = entry.binding.signingKeyFingerprint,
-                    assuranceLabelKey = ChatSecurityPresenter.firstContactBanner().labelKey,
-                    maySendSensitive = true,
-                    canReceive = entry.lifecycle == DeviceLifecycle.Active,
-                    lifecycleLabel = entry.lifecycle.name,
-                    isVerified = false,
-                )
-            }
-        } else {
-            DeviceListModel.build(
-                entries = entries,
-                currentDevice = current?.let { id ->
-                    entries.firstOrNull { it.binding.deviceId == id }?.binding
+        val rows = DeviceListModel.build(
+            entries = entries,
+            currentDevice = current?.let { id ->
+                entries.firstOrNull { it.binding.deviceId == id }?.binding
+            },
+            ledger = repository.ledger,
+            accountId = account,
+        ).map { listRow ->
+            // First contact is an event, not a standing state: the device is announced as "first contact" on the read that discovered it, and reads as plain
+            // "unverified" from then on. A row that said "first contact" forever would make the phrase meaningless, and one that skipped it would let the first
+            // sighting look like a state the person had already considered.
+            val discoveredNow = KeyHistoryLedger.key(account, listRow.deviceId) !in previouslyKnown
+            DeviceSecurityRow(
+                deviceId = listRow.deviceId,
+                isCurrentDevice = listRow.isCurrentDevice,
+                keyVersion = listRow.keyVersion,
+                signingKeyFingerprint = listRow.signingKeyFingerprint,
+                assuranceLabelKey = if (discoveredNow) {
+                    ChatSecurityPresenter.firstContactBanner().labelKey
+                } else {
+                    listRow.banner.labelKey
                 },
-                ledger = repository.ledger,
-                accountId = account,
-            ).map { listRow ->
-                // First contact is an event, not a standing state: the device is announced as "first contact" on the read that discovered it, and reads as plain
-                // "unverified" from then on. A row that said "first contact" forever would make the phrase meaningless, and one that skipped it would let the first
-                // sighting look like a state the person had already considered.
-                val discoveredNow = KeyHistoryLedger.key(account, listRow.deviceId) !in previouslyKnown
-                DeviceSecurityRow(
-                    deviceId = listRow.deviceId,
-                    isCurrentDevice = listRow.isCurrentDevice,
-                    keyVersion = listRow.keyVersion,
-                    signingKeyFingerprint = listRow.signingKeyFingerprint,
-                    assuranceLabelKey = if (discoveredNow) {
-                        ChatSecurityPresenter.firstContactBanner().labelKey
-                    } else {
-                        listRow.banner.labelKey
-                    },
-                    maySendSensitive = if (discoveredNow) true else listRow.banner.maySendSensitive,
-                    canReceive = listRow.standing == DeviceStanding.Active,
-                    lifecycleLabel = listRow.lifecycle.name,
-                    isVerified = listRow.isVerified,
-                )
-            }
+                maySendSensitive = listRow.banner.maySendSensitive && listRow.standing == DeviceStanding.Active,
+                canReceive = listRow.standing == DeviceStanding.Active,
+                lifecycleLabel = listRow.lifecycle.name,
+                isVerified = listRow.isVerified,
+            )
         }
 
         return DeviceSecuritySnapshot(rows = rows, notices = notices.pending().map(::toNotice))
     }
 
     override suspend fun approve(deviceId: String, keyVersion: Int, signingKeyFingerprint: String): Boolean =
-        notices.approve(
-            accountId = accountId() ?: return false,
-            deviceId = deviceId,
-            version = keyVersion,
-            reviewedFingerprint = signingKeyFingerprint,
-        ).also { approved -> if (approved) notices.observe(recordFor(deviceId, keyVersion, signingKeyFingerprint)) }
-
-    override suspend fun refuse(deviceId: String): Boolean = notices.refuse(accountId() ?: return false, deviceId)
-
-    private fun recordFor(deviceId: String, keyVersion: Int, fingerprint: String) = DeviceKeyRecord(
-        accountId = accountId() ?: "",
-        deviceId = deviceId,
-        keyVersion = keyVersion,
-        signingKeyFingerprint = fingerprint,
-    )
+        run {
+            val account = accountId() ?: return false
+            val approved = notices.approve(
+                accountId = account,
+                deviceId = deviceId,
+                version = keyVersion,
+                reviewedFingerprint = signingKeyFingerprint,
+            )
+            // KeyChangeNoticeQueue protects the exact displayed fingerprint, while the repository is the persistence boundary. Both are necessary: a review that only
+            // survives until this process exits is not a verification decision.
+            if (approved) repository.approve(account, deviceId, keyVersion, signingKeyFingerprint)
+            approved
+        }
 
     private fun toNotice(notice: KeyChangeNotice) = DeviceSecurityNotice(
         deviceId = notice.deviceId,
