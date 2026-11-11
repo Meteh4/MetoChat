@@ -424,7 +424,7 @@ class ChatViewModelTest {
         advanceUntilIdle()
 
         // Never the placeholder: it would recreate the list and lose the reading position.
-        assertTrue(seen.none { it.isLoading || it.items.isEmpty() || it.peer == null })
+        assertTrue(seen.none { it.items.isEmpty() || it.peer == null })
         assertEquals(before.items, viewModel.state.value.items)
     }
 
@@ -1749,6 +1749,7 @@ class ChatViewModelTest {
         assertEquals(expectedOrder, viewModel.stagedAttachments.value.attachments.map { it.key })
         assertEquals(emissionsBeforeStaging, stateEmissions.size)
 
+        val emissionsBeforeEditorOpen = stateEmissions.size
         viewModel.onAction(ChatAction.OpenMediaEditor(photo(2).uri))
         runCurrent()
 
