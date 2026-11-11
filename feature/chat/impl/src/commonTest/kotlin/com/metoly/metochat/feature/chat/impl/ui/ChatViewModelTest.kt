@@ -517,7 +517,7 @@ class ChatViewModelTest {
 
         messages.participants = DirectMessageParticipants(UserId("me"), jane.id)
         conversations.conversation.value = AppResult.Success(preview().copy(peerLastReadAt = null))
-        runCurrent()
+        advanceUntilIdle()
 
         val reopenedBody = viewModel.state.value.items.filterIsInstance<MessageItemUi>().single().body
         assertEquals(
@@ -567,7 +567,7 @@ class ChatViewModelTest {
         val (viewModel, effects) = createViewModel()
         messages.timeline.emit(timeline(row))
         viewModel.onAction(ChatAction.VisibilityChanged(isVisible = true))
-        runCurrent()
+        advanceUntilIdle()
 
         assertEquals(MessageBodyUi.Encrypted, viewModel.state.value.items.filterIsInstance<MessageItemUi>().single().body)
         assertEquals(listOf<ChatEffect>(ChatEffect.ShowDecryptionError(MessageError.KeyUntrusted)), effects)
