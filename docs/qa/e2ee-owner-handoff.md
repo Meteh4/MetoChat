@@ -10811,3 +10811,20 @@ loading a new repository instance. The key-change test also repeats the backgrou
 unchecked until your run. P02-022 still lacks the chat screen consuming the shared presenter, and P02-020 still lacks its comparison/QR ceremony and payload.
 
 **Prediction: 438 tests, 60 classes** — 436 + 2, both in the existing class, no new class.
+
+
+### AUDIT-292: the surface compiled; two boxes close
+
+Owner `./scripts/selftest`: **438 tests, 0 failed, 0 errors, 0 skipped; 60 classes**. Exact prediction. Android and iOS compilation succeeded; the listed Kotlin warnings
+are pre-existing and unrelated to the device-security work.
+
+**P02-019 and P02-023 close.** The Devices route now renders the directory inventory with the current installation separated from other devices, lifecycle, key version, full
+fingerprint, assurance wording, and distinct recipient/sensitive-send state. The review card shows the exact changed fingerprint/version; the user-facing approval says
+that an in-person comparison is required, and the center checks those exact values before persisting. A repeated read keeps the notice; a failed read has no rows and no stale
+approval action. The rollback remains an alarm with no approval button.
+
+No migration or `supabase db push` was needed. We do **not** claim revocation from the review card: there is no server-side MLS revoke operation in this path, so there is no
+local refuse/dismiss affordance. P02-020 still awaits the QR/safety-number comparison ceremony and payload; P02-022 still awaits the chat surface consuming the shared security
+presenter.
+
+**Census:** P02 **63 / 20 / 43**; roadmap snapshot **804 / 207 / 595**.
