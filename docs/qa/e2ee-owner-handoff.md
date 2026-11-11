@@ -9964,3 +9964,20 @@ P01-033 and P01-032 close: 35 of 60.
 
 **Left in P01-C:** P01-027 (generation at the boundary of queued local work) and P01-028 (await owner-scoped observer cancellation before the new owner activates);
 P01-030 (vault erase failure) is in a different path.
+
+### AUDIT-245: the outbox already rejected a *different* account, not the *same* account after an erase
+
+`OutboxWriter`'s drain loop began with `if (owner.userId.value != operation.userId) continue` — real protection, but blind to the case P01-027 names. Signing out erases
+the database, the vault and the files; signing back in as the same account publishes the **same** user id. A queued operation from before that erase therefore still
+matched, and would have written into a store it never wrote to.
+
+The generation is what changes at that moment: `LocalDataOwner.generation` advances as soon as an erase starts (a half-erased store is not one an older operation may
+write to, so success is not the condition), `SessionLocalDataOwner` publishes it, and `OutboxWriter` captures it at enqueue for all three operation kinds and rejects a
+mismatch. Two cases in `OutboxWriterTest` — current generation runs, a pre-erase one does not although the account is the same — plus one in `SessionLocalDataOwnerTest`
+that an erase advances the generation at all.
+
+**Prediction: 286** — 283 + 2 (`OutboxWriterTest`, new class in the filter) + 1 (`SessionLocalDataOwnerTest` 7 → 8).
+
+**P01-028 stays open, and this change does not answer it:** cancelling owner-scoped observers before the erase *begins* is about awaiting work already running, not about
+rejecting work queued. Nothing here stops an in-flight repository collector from reading a row mid-erase; that needs a job registry the repositories register with, and it
+is the last box of P01-C.

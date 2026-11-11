@@ -235,6 +235,23 @@ class SessionLocalDataOwnerTest {
         }
     }
 
+    @Test
+    fun everyEraseAdvancesTheGenerationSoQueuedWorkGoesStale() = runTest {
+        // P01-027: the generation is what distinguishes "the same account" from "the same account after its data was erased and rebuilt".
+        val session = FakeSessionRepository(userId = OWNER)
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        try {
+            val owner = localDataOwner(session = session, files = FakeLocalFileStore(), erased = mutableListOf(), scope = scope)
+            val before = owner.generation.value
+
+            session.authState.value = AuthState.SignedOut
+
+            check(owner.generation.value == before + 1) { "an erase left the generation unchanged: ${before} -> ${owner.generation.value}" }
+        } finally {
+            scope.cancel()
+        }
+    }
+
     private fun TestScope.localDataOwner(
         session: FakeSessionRepository,
         files: FakeLocalFileStore,

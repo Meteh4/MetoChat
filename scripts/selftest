@@ -23,6 +23,7 @@ status=0
     --tests "*OfflineFirstComposerDraftRepositoryTest" \
     --tests "com.metoly.metochat.core.data.local.*" \
     --tests "com.metoly.metochat.core.data.widget.*" \
+    --tests "*OutboxWriterTest" \
     --tests "*OfflineFirstMessageRepositoryTest.aFailedMediaSendKeepsItsWorkDirectoryForTheRetry" \
     --tests "*OfflineFirstMessageRepositoryTest.theRetryRemovesTheWorkDirectoryOnceTheSendSucceeds" \
     --tests "*OfflineFirstMessageRepositoryTest.discardingAFailedMediaSendRemovesItsWorkDirectory" \

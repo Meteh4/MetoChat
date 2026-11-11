@@ -1,0 +1,98 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.message
+
+import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.data.e2ee.OutboxPayloadProtector
+import com.metoly.metochat.core.data.e2ee.ProtectedRecordStore
+import com.metoly.metochat.core.data.e2ee.RecordTestVault
+import com.metoly.metochat.core.data.e2ee.VaultForTest
+import com.metoly.metochat.core.data.e2ee.WrappingKeyVault
+import com.metoly.metochat.core.data.fake.FakeOutboxDao
+import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.local.LocalOwnerState
+import com.metoly.metochat.core.database.entity.OutboxEntity
+import com.metoly.metochat.core.model.message.ClientMessageId
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+
+/**
+ * P01-027: queued local work carries the owner generation it was written under, and work from a store that has since been erased is rejected.
+ *
+ * A user-id comparison cannot carry this: A → sign out → A again publishes the same id while the database, the vault and the files are new, so a queued operation
+ * captured before the erase would still match. The generation is what changes at that moment.
+ */
+class OutboxWriterTest {
+
+    @Test
+    fun workQueuedUnderTheCurrentGenerationRuns() = runTest {
+        val outbox = FakeOutboxDao()
+        outbox.rows.value = mapOf(CLIENT_ID to row())
+        val owner = TestOwner()
+        val writer = OutboxWriter(outbox, owner, protector(), backgroundScope)
+
+        writer.remove(OWNER, ClientMessageId(CLIENT_ID))
+        advanceUntilIdle()
+
+        assertTrue(outbox.rows.value.isEmpty(), "work queued by the current owner did not run: ${outbox.rows.value.keys}")
+    }
+
+    @Test
+    fun workQueuedBeforeAnEraseIsRejectedEvenForTheSameAccount() = runTest {
+        val outbox = FakeOutboxDao()
+        outbox.rows.value = mapOf(CLIENT_ID to row())
+        val owner = TestOwner()
+        val writer = OutboxWriter(outbox, owner, protector(), backgroundScope)
+
+        // Queued while the store belongs to generation 0, then the store is erased and rebuilt for the same account. Its id is unchanged; its data is not.
+        writer.remove(OWNER, ClientMessageId(CLIENT_ID))
+        owner.advanceGeneration()
+        advanceUntilIdle()
+
+        assertEquals(
+            setOf(CLIENT_ID),
+            outbox.rows.value.keys,
+            "a queued operation from a store that was erased wrote into the new one",
+        )
+    }
+
+    private fun row() = OutboxEntity(
+        clientId = CLIENT_ID,
+        conversationId = "conversation-1",
+        createdAtMicros = 1L,
+        contentJson = "{}",
+        failureJson = null,
+        deliveryJson = "{}",
+    )
+
+    private fun protector(): OutboxPayloadProtector {
+        val store = RecordTestVault.store()
+        return OutboxPayloadProtector(ProtectedRecordStore(WrappingKeyVault(VaultForTest(store), store), CryptoPlatform()))
+    }
+
+    /** An owner whose generation the test can advance, standing in for the erase in [com.metoly.metochat.core.data.local.SessionLocalDataOwner]. */
+    private class TestOwner(
+        override val userId: StateFlow<String?> = MutableStateFlow<String?>(OWNER).asStateFlow(),
+    ) : LocalDataOwner {
+        private val generationFlow = MutableStateFlow(0L)
+
+        override val state: StateFlow<LocalOwnerState> = MutableStateFlow<LocalOwnerState>(LocalOwnerState.Active(OWNER)).asStateFlow()
+
+        override val generation: StateFlow<Long> = generationFlow.asStateFlow()
+
+        fun advanceGeneration() {
+            generationFlow.value += 1
+        }
+    }
+
+    private companion object {
+        const val OWNER = "user-1"
+        const val CLIENT_ID = "client-1"
+    }
+}

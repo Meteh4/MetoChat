@@ -48,15 +48,19 @@ internal class OutboxWriter(
     private sealed interface Operation {
         val userId: String
 
-        class Save(override val userId: String, val record: OutboxRecord) : Operation
+        /** The owner generation the work was queued under (P01-027); a mismatch means the store it was written for no longer exists. */
+        val generation: Long
+
+        class Save(override val userId: String, override val generation: Long, val record: OutboxRecord) : Operation
 
         class SaveConfirmed(
             override val userId: String,
+            override val generation: Long,
             val record: OutboxRecord,
             val confirmed: CompletableDeferred<Boolean>,
         ) : Operation
 
-        class Remove(override val userId: String, val clientId: String) : Operation
+        class Remove(override val userId: String, override val generation: Long, val clientId: String) : Operation
     }
 
     private val log = Logger.withTag("OutboxWriter")
@@ -65,8 +69,8 @@ internal class OutboxWriter(
     init {
         scope.launch {
             for (operation in operations) {
-                // Written for an account that is no longer the owner: its data is gone.
-                if (owner.userId.value != operation.userId) {
+                // Written for an account that is no longer the owner, or for a store that has since been erased (P01-027): its data is gone either way.
+                if (owner.userId.value != operation.userId || owner.generation.value != operation.generation) {
                     if (operation is Operation.SaveConfirmed) operation.confirmed.complete(false)
                     continue
                 }
@@ -83,18 +87,18 @@ internal class OutboxWriter(
     }
 
     fun save(userId: String, record: OutboxRecord) {
-        operations.trySend(Operation.Save(userId, record))
+        operations.trySend(Operation.Save(userId, owner.generation.value, record))
     }
 
     /** Wait for the same ordered writer to commit the recipient binding before any E2EE RPC. */
     suspend fun saveDurably(userId: String, record: OutboxRecord): Boolean {
         val confirmed = CompletableDeferred<Boolean>()
-        operations.send(Operation.SaveConfirmed(userId, record, confirmed))
+        operations.send(Operation.SaveConfirmed(userId, owner.generation.value, record, confirmed))
         return confirmed.await()
     }
 
     fun remove(userId: String, clientId: ClientMessageId) {
-        operations.trySend(Operation.Remove(userId, clientId.value))
+        operations.trySend(Operation.Remove(userId, owner.generation.value, clientId.value))
     }
 
     /** Every stored message, oldest first. Reading one is a vault call, so this is a loop and not a `mapNotNull`. */

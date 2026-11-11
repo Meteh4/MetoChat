@@ -47,6 +47,16 @@ internal interface LocalDataOwner {
      */
     val state: StateFlow<LocalOwnerState>
         get() = NO_OWNER_STATE
+
+    /**
+     * Advances every time the device's local data is erased (P01-027), so queued work can tell "the same account" from "the same account after its data was
+     * thrown away and rebuilt".
+     *
+     * A user-id comparison cannot make that distinction: A → sign out → A again publishes the same id while the vault, the database and the file tree are new,
+     * so work captured before the erase would be accepted against a store it never wrote to. The default answers a constant `0` for fakes.
+     */
+    val generation: StateFlow<Long>
+        get() = NO_OWNER_GENERATION
 }
 
 /** What the device's local data is doing, as one value (P01-026). */
@@ -71,6 +81,9 @@ internal sealed interface LocalOwnerState {
     data class EraseFailed(val to: String?) : LocalOwnerState
 }
 
+/** Shared stand-in for implementations that publish no generation; one instance, never mutated. */
+private val NO_OWNER_GENERATION: StateFlow<Long> = MutableStateFlow(0L).asStateFlow()
+
 /** Shared stand-in for implementations that publish no state; one instance, never mutated. */
 private val NO_OWNER_STATE: StateFlow<LocalOwnerState> = MutableStateFlow<LocalOwnerState>(LocalOwnerState.Inactive).asStateFlow()
 
@@ -86,10 +99,13 @@ internal class SessionLocalDataOwner(
     private val log = Logger.withTag("LocalDataOwner")
     private val owner = MutableStateFlow<String?>(null)
     private val ownerState = MutableStateFlow<LocalOwnerState>(LocalOwnerState.Inactive)
+    private val ownerGeneration = MutableStateFlow(0L)
 
     override val userId: StateFlow<String?> = owner.asStateFlow()
 
     override val state: StateFlow<LocalOwnerState> = ownerState.asStateFlow()
+
+    override val generation: StateFlow<Long> = ownerGeneration.asStateFlow()
 
     init {
         applicationScope.launch {
@@ -143,6 +159,9 @@ internal class SessionLocalDataOwner(
      */
     private suspend fun erase(newOwner: String?): Boolean {
         ownerState.value = LocalOwnerState.Erasing(to = newOwner)
+        // P01-027: the generation advances as soon as an erase starts, so anything queued against the store that is being destroyed is stale whether or not the
+        // erase goes on to succeed — a half-erased store is not one an older operation may write to.
+        ownerGeneration.value += 1
         val databaseGone = suspendRunCatching { eraser.eraseAll() }
             .onFailure { log.e(it) { "Erasing the local data failed" } }
             .isSuccess
