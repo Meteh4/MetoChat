@@ -94,7 +94,7 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
             pagingStates = pagingStates,
             metadata = metadata,
             transactions = ImmediateTransactions,
-            outbox = OutboxWriter(outboxDao, owner, backgroundScope),
+            outbox = OutboxWriter(outboxDao, owner, outboxProtector, backgroundScope),
             owner = owner,
             network = network,
             applicationScope = backgroundScope,

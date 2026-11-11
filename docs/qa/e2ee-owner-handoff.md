@@ -9743,3 +9743,8 @@ it (a plaintext rewrite would be a row the writer cannot read). The test class k
 would have failed the compile were found: a `private suspend fun save(userId, record)` that **clashed with the public `save`** of the same signature (renamed
 `persist`), and `outbox.all().mapNotNull { read(it) }` where `read` is now a suspend function (turned into a loop — `mapNotNull` takes a non-suspend lambda).
 Both are the kind of mistake that comes from patching a working file in place, and both were cheaper to find by reading than to find by making the owner run twice.
+
+**AUDIT-223: the second call site was printed, not patched.** The link-preview test still called `OutboxWriter(outboxDao, owner, backgroundScope)` — the script that
+*checked* that line only printed it, and the script that actually wrote the file replaced the field and the imports but not the constructor. `compileAndroidMain` went
+green in the same run, so the class of error is narrow: a test-only call site of a signature that changed. The check that would have caught it is the one now used:
+`grep` the **constructor name** across the repository, not the file I remembered editing, and confirm every call has the same arity.
