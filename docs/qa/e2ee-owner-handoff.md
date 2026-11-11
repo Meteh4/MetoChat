@@ -7382,3 +7382,34 @@ subtitle on the confirm dialog saying that messages already received by others, 
 functions).
 
 **Census:** P06 **68 / 32 / 36**, total **802 / 135 / 667** open — 2 owner N/A, **665** actionable.
+
+## 2026-11-11 — AUDIT-137: P06-037 CLOSED; the shared-copy policy written, one exception declared
+
+**The question the box asks** is what account deletion does to an object another participant still legitimately holds. ADR 0036 **§6** now
+answers it in four rules, and the interesting part is that three of them were already true and one was not obvious from anywhere.
+
+**Rule 1 — the guard.** Both marking paths require zero references. Verified in source rather than asserted:
+`mark_attachment_deletion_candidates` skips a referenced row (`if exists (select 1 from public.attachment_object_references …)`, line 250), and
+`delete_account`'s closing transition carries `not exists (select 1 from public.attachment_object_references r where r.object_id = a.id)`
+(line 365) next to `owner_uuid = me` and `lifecycle_state = 'uploaded'`. The registry row has no foreign key to `profiles`, so it outlives its
+owner and stays as the identity of an object the deleted account no longer uses. **Measured:** zero objects currently carry more than one
+reference, so this is a guard, not a route under load — the reason to write it down now.
+
+**Rule 2 — tombstones.** A group message the account sent is hard-erased into a PII-free tombstone. That is the explicit policy that removes
+the content from *everyone's* server-side history, and it is also the mechanism that releases the reference afterwards. §5 Statement 2 covers
+the recipient's local copy; this rule covers the shared row.
+
+**Rule 3 — the exception that had to be declared.** `delete_account` clears `group_photo_path` for group photos stored in the departing user's
+folder. Nobody had written that down as a decision. It is one: the photo is the uploader's content, and erasure is the uploader's right. The
+cost is stated in the ADR — the other members watch the photo disappear from a group they still belong to — and so is the remaining gap: **no
+system event tells the group**, so from their side it is still an unexplained deletion. That needs a system-event string in 12 locales, the same
+class of work as §5's in-app copy, and is recorded rather than half-done. §6 also says how a future inversion would have to work: transfer
+ownership explicitly, not loosen the reference guard.
+
+**Rule 4 — the failure direction.** Objects with no registry row are untouched by account deletion. P06-035's inventory persists, counted and
+visible. Every failure here retains with a record; none destroys without one.
+
+**What this box did not require:** no migration, no deploy, no knob. The mechanism was already correct; what was missing was a statement, and a
+statement is what makes the difference between a policy and a surprise.
+
+**Census:** P06 **68 / 33 / 35**, total **802 / 136 / 666** open — 2 owner N/A, **664** actionable.
