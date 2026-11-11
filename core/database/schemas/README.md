@@ -33,6 +33,13 @@ The current version is verified: `python3 tools/verify-room-schemas.py --current
 All 20 remaining files passed an integrity sweep (version matches filename, `identityHash` matches its
 `room_master_table` INSERT, no duplicate hashes).
 
+## The manual checklist, in one place (P01-038)
+
+Every entity change is reviewed by a human before its export is committed; this is not a CI job. The list lives in `core/database/README.md` under *Any entity
+change*, and it is the same six steps every time: change the entity, bump `VERSION`, write the `Migration`, run `kspKotlinJvm`, read the generated JSON in the diff,
+run both verifier scripts, and exercise the migration in `MetoDatabaseMigrationTest`. A change that touches a sealed column also updates
+`docs/security/p01-secret-inventory.md` in the same commit.
+
 This README is not a schema export. Do not create JSON or identity hashes by hand: Room uses the
 generated schema to validate database upgrades.
 
