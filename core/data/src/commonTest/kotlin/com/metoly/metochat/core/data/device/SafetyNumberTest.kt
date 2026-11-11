@@ -8,7 +8,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
- * P02-020's formatting half: twelve groups of five digits, and no digit invented out of a digest that does not have enough of them.
+ * P02-020's formatting half: twelve groups of five digits over all 256 bits of the digest, and no digit invented out of a digest that does not have enough of them.
  */
 class SafetyNumberTest {
 
@@ -27,8 +27,10 @@ class SafetyNumberTest {
         val formatted = SafetyNumber.format(digest)
 
         assertTrue(formatted.replace(" ", "").all { it.isDigit() })
-        // The first three bytes are 0x00,0x01,0x02 → 258, which must read as 00258 and not as "258".
-        assertEquals("00258", formatted.split(" ").first())
+        val zeros = SafetyNumber.format("0".repeat(64)).split(" ")
+
+        assertEquals(12, zeros.size)
+        assertTrue(zeros.all { it == "00000" }, "a zero digest must read as zeros, not as missing groups")
     }
 
     @Test
@@ -37,16 +39,27 @@ class SafetyNumberTest {
     }
 
     @Test
-    fun aDifferentDigestProducesADifferentNumber() {
-        val other = digest.dropLast(2) + "ff"
+    fun everyByteOfTheDigestChangesTheNumber() {
+        // The bug this replaces: three bytes per group meant groups 11 and 12 never carried data and bytes past the 29th were invisible.
+        for (byteIndex in 0 until 32) {
+            val flipped = ByteArray(32) { index ->
+                val original = digest.substring(index * 2, index * 2 + 2).toInt(16)
+                if (index == byteIndex) (original xor 0x01).toByte() else original.toByte()
+            }
+            val other = flipped.joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
 
-        assertNotEquals(SafetyNumber.format(digest), SafetyNumber.format(other))
+            assertNotEquals(
+                SafetyNumber.format(digest),
+                SafetyNumber.format(other),
+                "byte $byteIndex does not affect the number",
+            )
+        }
     }
 
     @Test
-    fun aShortOrMalformedDigestDoesNotThrowOrBorrowDigits() {
+    fun aShortOrMalformedDigestDoesNotThrowOrInventDigits() {
         assertEquals("00000", SafetyNumber.format("00").split(" ").first())
         assertTrue(SafetyNumber.format("not-hex").split(" ").all { it == "00000" })
-        assertTrue(!SafetyNumber.format("not-hex").split(" ").any { it.first() != '0' })
+        assertTrue(SafetyNumber.format("").split(" ").all { it == "00000" })
     }
 }

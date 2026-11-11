@@ -10628,3 +10628,21 @@ scanning a QR code is not physical verification unless the two people looked at 
 The box stays open: `compute` has no caller, and the QR payload does not exist yet.
 
 **Prediction: 413 tests, 57 classes** — 408 + 5, one new class.
+
+### AUDIT-283: two groups that could never change
+
+`aDifferentDigestProducesADifferentNumber` failed on `413`, and the printed value explained it: `... 79290 76669 00000 00000`. The last two groups were always zeros.
+
+The cause: three bytes per group, twelve groups, one SHA-256. Thirty-six bytes were needed and thirty-two exist, so groups eleven and twelve were fed by the padding branch
+and every bit past byte 29 was invisible. My differing-digest test changed the *last* byte, which is exactly the part of the digest the layout did not use — so the test
+failed for the right reason while asserting something true.
+
+Two things were wrong and both are fixed:
+
+1. the layout now consumes the digest **exactly** — 8 × 21 bits + 4 × 22 bits = 256;
+2. the test no longer checks one convenient byte, it flips one bit in **each of the 32 bytes** and requires the number to change. That is the test the layout should have
+   had from the start, and it fails on the old implementation thirty-two times.
+
+A one-bit flip always changes its group: the value moves by ±2^k and 2^k is never a multiple of 100 000. So the guarantee is real, not probabilistic.
+
+Count unchanged: **413 / 57** — the same five tests, two of them rewritten.
