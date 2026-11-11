@@ -10749,3 +10749,22 @@ screen over a retryable read is worse than showing the last known state.
 The source is bound in `DataModule`, next to the verification store. P02-019 now waits on exactly one thing: the composable.
 
 **Prediction: 427 tests, 59 classes** — 420 + 7, one new class.
+
+### AUDIT-289: one snapshot instead of three answers
+
+427/427 was exact. The screen needs one thing from the data layer, and it should not be three calls in the right order — so `DeviceSecurityCenter` is one call.
+
+**Why one.** The ledger must observe a directory answer *before* the notices are computed, otherwise a device whose key just changed shows a notice-free row for one
+refresh. `DefaultDeviceSecurityCenter` does that ordering once, in one place, instead of trusting every future caller to remember it.
+
+**Why the fingerprint is an argument.** `approve(deviceId, keyVersion, signingKeyFingerprint)` refuses a decision that does not match what was displayed. A screen that
+approved "the device" would pass an approval through after the directory had moved on — the review becomes a formality, and the formality is indistinguishable from a
+mistake.
+
+**Why a failed read has no rows.** `load()` returns an empty list *with* `failureMessage` rather than the last good rows. Stale security state presented as current is
+worse than an honest "could not read"; the caller can decide to keep its own cache, but it will be deciding, not inheriting.
+
+Not yet bound in Koin: it needs the signed-in account id and the installation id, and those belong to the screen's view model rather than to a global singleton that
+guesses at them.
+
+**Prediction: 435 tests, 60 classes** — 427 + 8, one new class.
