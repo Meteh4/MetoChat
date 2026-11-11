@@ -17,6 +17,8 @@ import com.metoly.metochat.core.data.connectivity.RealtimeLiveUpdatesRepository
 import com.metoly.metochat.core.data.conversation.OfflineFirstConversationRepository
 import com.metoly.metochat.core.data.conversation.SealedPreviewOpener
 import com.metoly.metochat.core.data.device.KeyHistoryRepository
+import com.metoly.metochat.core.data.device.MlsDeviceDirectorySource
+import com.metoly.metochat.core.data.device.SupabaseMlsDeviceDirectorySource
 import com.metoly.metochat.core.data.device.KeyHistoryStorage
 import com.metoly.metochat.core.data.device.PreferencesKeyHistoryStorage
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
@@ -200,6 +202,8 @@ public val dataModule: Module = module {
     single<MigrationJournal> { MetadataMigrationJournal(metadata = get()) }
 
     // P02-021: the verification store. Loaded once at construction so the first frame can say "verified" or "unverified" instead of flickering through both.
+    // Reads only: the directory and its history are written by server-side RPCs and triggers, never by a client.
+    single<MlsDeviceDirectorySource> { SupabaseMlsDeviceDirectorySource(supabase = get()) }
     single<KeyHistoryStorage> { PreferencesKeyHistoryStorage(preferences = get()) }
     single {
         KeyHistoryRepository(storage = get<KeyHistoryStorage>()).also { repository ->

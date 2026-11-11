@@ -10729,3 +10729,23 @@ not a copy review, it is one function.
 P02-019 stays open for the screen itself. That is now the only thing standing between these models and a person.
 
 **Prediction: 420 tests, 58 classes** — 418 + 2, no new class.
+
+### AUDIT-288: the last gap before the screen
+
+420/420 was exact. The models have been ready for a while; what was missing between them and the server was a read path, and this is it.
+
+`MlsDeviceDirectorySource` reads `mls_devices` and `mls_device_key_history` through PostgREST with explicit column lists (so a column rename fails loudly instead of
+silently returning defaults). Two rules make the seam safe:
+
+* **an unknown lifecycle or `change_kind` drops the row.** Guessing `active` would turn a state this build does not understand into a sender; guessing
+  `pending_approval` would silently hide a device the owner registered. Neither guess is worth making, so the row is logged and left out — the directory read is not the
+  authority on whether a device exists, only on what state it is in.
+* **a history row keeps the fingerprint it describes**, not the device's current one. That distinction is the entire reason P02-015's table exists; a mapper that
+  "simplified" it would leave a client able to detect a change and still unable to inspect one.
+
+Both reads return `AppResult.Failure` rather than throwing: an installation that cannot reach the directory still has a ledger and a session, and crashing a settings
+screen over a retryable read is worse than showing the last known state.
+
+The source is bound in `DataModule`, next to the verification store. P02-019 now waits on exactly one thing: the composable.
+
+**Prediction: 427 tests, 59 classes** — 420 + 7, one new class.

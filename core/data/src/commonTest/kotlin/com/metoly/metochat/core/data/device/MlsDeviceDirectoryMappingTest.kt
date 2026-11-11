@@ -1,0 +1,104 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.device
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+/**
+ * The seam between PostgREST rows and the client's models: a wrong answer here becomes a wrong recipient, so unknown states are dropped rather than guessed.
+ */
+class MlsDeviceDirectoryMappingTest {
+
+    private fun row(
+        lifecycle: String = "active",
+        fingerprint: String = "SHA256:ABC",
+        version: Int = 1,
+        deviceId: String = "3f2b9c1e-4d5a-4f6b-8c7d-90e1f2a3b4c5",
+    ) = MlsDeviceRowDto(
+        deviceId = deviceId,
+        keyVersion = version,
+        signingKeyFingerprint = fingerprint,
+        lifecycle = lifecycle,
+        userId = "0b9c1a2d-3e4f-4a5b-8c6d-7e8f90a1b2c3",
+    )
+
+    private fun historyRow(
+        changeKind: String = "approved",
+        lifecycle: String = "active",
+        fingerprint: String = "SHA256:OLD",
+    ) = MlsDeviceHistoryRowDto(
+        deviceId = "3f2b9c1e-4d5a-4f6b-8c7d-90e1f2a3b4c5",
+        keyVersion = 2,
+        signingKeyFingerprint = fingerprint,
+        lifecycle = lifecycle,
+        changeKind = changeKind,
+        recordedAt = "2026-11-12T10:00:00Z",
+    )
+
+    @Test
+    fun aDirectoryRowKeepsItsVersionAndFingerprint() {
+        val entry = toDirectoryEntry(row(version = 3))
+
+        assertEquals(3, entry?.version, "the version orders keys and must not be dropped at the seam")
+        assertEquals("SHA256:ABC", entry?.binding?.signingKeyFingerprint)
+        assertEquals(DeviceLifecycle.Active, entry?.lifecycle)
+    }
+
+    @Test
+    fun everyDirectoryLifecycleParses() {
+        val parsed = listOf("pending_approval", "active", "revoked", "replaced", "legacy_only").map(::parseLifecycle)
+
+        assertEquals(
+            listOf(
+                DeviceLifecycle.PendingApproval,
+                DeviceLifecycle.Active,
+                DeviceLifecycle.Revoked,
+                DeviceLifecycle.Replaced,
+                DeviceLifecycle.LegacyOnly,
+            ),
+            parsed,
+        )
+    }
+
+    @Test
+    fun anUnknownLifecycleIsDroppedRatherThanGuessed() {
+        // Guessing "active" would make an unknown state a sender; guessing "pending" would silently hide a device.
+        assertNull(parseLifecycle("quarantined"))
+        assertNull(toDirectoryEntry(row(lifecycle = "quarantined")))
+    }
+
+    @Test
+    fun anIncompleteRowIsDropped() {
+        assertNull(toDirectoryEntry(row(fingerprint = "  ")))
+        assertNull(toDirectoryEntry(row(deviceId = "")))
+    }
+
+    @Test
+    fun aHistoryRowKeepsTheFingerprintItDescribes() {
+        val entry = toHistoryEntry(historyRow(fingerprint = "SHA256:PREVIOUS"))
+
+        assertEquals("SHA256:PREVIOUS", entry?.fingerprint, "history rows describe the key at that point, not the current one")
+        assertEquals(2, entry?.keyVersion)
+        assertEquals(KeyChangeKind.Approved, entry?.kind)
+        assertEquals("2026-11-12T10:00:00Z", entry?.recordedAt)
+    }
+
+    @Test
+    fun everyChangeKindParses() {
+        val kinds = listOf("registered", "approved", "revoked", "rotated", "updated").map { toHistoryEntry(historyRow(changeKind = it))?.kind }
+
+        assertEquals(
+            listOf(KeyChangeKind.Registered, KeyChangeKind.Approved, KeyChangeKind.Revoked, KeyChangeKind.Rotated, KeyChangeKind.Updated),
+            kinds,
+        )
+    }
+
+    @Test
+    fun anUnknownChangeKindOrLifecycleDropsTheRow() {
+        assertNull(toHistoryEntry(historyRow(changeKind = "rekeyed")))
+        assertNull(toHistoryEntry(historyRow(lifecycle = "quarantined")))
+        assertNull(toHistoryEntry(historyRow(fingerprint = "")))
+    }
+}
