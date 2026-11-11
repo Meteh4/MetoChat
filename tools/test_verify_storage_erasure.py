@@ -3,6 +3,8 @@
 import importlib.util
 import tempfile
 import unittest
+import unittest.mock
+
 from pathlib import Path
 
 MODULE_PATH = Path(__file__).with_name("verify-storage-erasure.py")
@@ -117,6 +119,15 @@ class LatestDefinitionTest(unittest.TestCase):
 
 
 class RatchetTest(unittest.TestCase):
+    # The ratchet's rules must not be tested against whichever functions happen to be listed today.
+    # These fixtures used to be `public.delete_account`, which worked until P06-036 retired it — at
+    # which point every rule-driven test broke for a reason that had nothing to do with the rules. The
+    # baseline is therefore patched in, and the real list is asserted separately in LiveRepositoryTest.
+    BASELINE = {"public.fixture_two": (2, 1, "P06-000"), "public.fixture_one": (1, 1, "P06-000")}
+
+    def baseline(self):
+        return unittest.mock.patch.dict(gate.KNOWN_UNSAFE, self.BASELINE, clear=True)
+
     def test_new_unsafe_function_fails(self):
         errors = gate.evaluate({"public.brand_new": ("m.sql", 1, 1)})
         self.assertTrue(any("NEW unsafe" in e for e in errors))
@@ -126,40 +137,44 @@ class RatchetTest(unittest.TestCase):
         self.assertTrue(any("NEW unsafe" in e for e in errors))
 
     def test_growth_beyond_baseline_fails(self):
-        latest = {
-            name: ("m.sql", deletes, bypasses)
-            for name, (deletes, bypasses, _) in gate.KNOWN_UNSAFE.items()
-        }
-        self.assertEqual(gate.evaluate(latest), [])
-        latest["public.delete_account"] = ("m.sql", 3, 1)
-        errors = gate.evaluate(latest)
+        with self.baseline():
+            latest = {
+                name: ("m.sql", deletes, bypasses)
+                for name, (deletes, bypasses, _) in gate.KNOWN_UNSAFE.items()
+            }
+            self.assertEqual(gate.evaluate(latest), [])
+            latest["public.fixture_two"] = ("m.sql", 3, 1)
+            errors = gate.evaluate(latest)
         self.assertTrue(any("grew beyond" in e for e in errors))
 
     def test_fixed_but_still_listed_fails_so_ratchet_tightens(self):
-        latest = {
-            name: ("m.sql", deletes, bypasses)
-            for name, (deletes, bypasses, _) in gate.KNOWN_UNSAFE.items()
-        }
-        latest["public.delete_account"] = ("m.sql", 0, 0)
-        errors = gate.evaluate(latest)
+        with self.baseline():
+            latest = {
+                name: ("m.sql", deletes, bypasses)
+                for name, (deletes, bypasses, _) in gate.KNOWN_UNSAFE.items()
+            }
+            latest["public.fixture_two"] = ("m.sql", 0, 0)
+            errors = gate.evaluate(latest)
         self.assertTrue(any("now safe but still listed" in e for e in errors))
 
     def test_missing_baseline_entry_fails(self):
-        latest = {
-            name: ("m.sql", deletes, bypasses)
-            for name, (deletes, bypasses, _) in gate.KNOWN_UNSAFE.items()
-            if name != "public.delete_account"
-        }
-        errors = gate.evaluate(latest)
+        with self.baseline():
+            latest = {
+                name: ("m.sql", deletes, bypasses)
+                for name, (deletes, bypasses, _) in gate.KNOWN_UNSAFE.items()
+                if name != "public.fixture_one"
+            }
+            errors = gate.evaluate(latest)
         self.assertTrue(any("no longer defined" in e for e in errors))
 
     def test_reduction_within_baseline_is_allowed(self):
-        latest = {
-            name: ("m.sql", deletes, bypasses)
-            for name, (deletes, bypasses, _) in gate.KNOWN_UNSAFE.items()
-        }
-        latest["public.delete_account"] = ("m.sql", 1, 1)
-        self.assertEqual(gate.evaluate(latest), [])
+        with self.baseline():
+            latest = {
+                name: ("m.sql", deletes, bypasses)
+                for name, (deletes, bypasses, _) in gate.KNOWN_UNSAFE.items()
+            }
+            latest["public.fixture_two"] = ("m.sql", 1, 1)
+            self.assertEqual(gate.evaluate(latest), [])
 
 
 class LiveRepositoryTest(unittest.TestCase):
@@ -182,6 +197,21 @@ class LiveRepositoryTest(unittest.TestCase):
         self.assertEqual(gate.evaluate(latest), [])
         unsafe = {n for n, v in latest.items() if v[1] or v[2]}
         self.assertEqual(unsafe, set(gate.KNOWN_UNSAFE))
+
+    def test_p06_036_account_deletion_left_the_ratchet_legitimately(self):
+        """The only way an entry leaves the baseline: its latest definition stops matching the pattern.
+
+        P06-036 removed both catalog deletes and the bypass from `delete_account`. The gate refuses to
+        let a listed function sit there once it is safe, so the entry had to be removed — this test pins
+        both halves, so a future edit cannot quietly re-add the allowance while the function stays clean,
+        nor reintroduce the pattern without the entry coming back with a task named.
+        """
+        self.assertNotIn("public.delete_account", gate.KNOWN_UNSAFE)
+        latest, errors = gate.scan(gate.MIGRATIONS)
+        self.assertEqual(errors, [])
+        filename, deletes, bypasses = latest["public.delete_account"]
+        self.assertEqual((deletes, bypasses), (0, 0))
+        self.assertEqual(filename, "20270118122100_account_deletion_registry_queue.sql")
 
     def test_contained_retention_run_is_not_flagged(self):
         latest, _ = gate.scan(gate.MIGRATIONS)

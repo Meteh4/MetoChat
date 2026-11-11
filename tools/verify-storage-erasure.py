@@ -6,7 +6,7 @@ object from the bucket; it orphans the bytes while destroying the path index tha
 findable. INC-001 lost an unknown number of objects this way. INC-002 found the same pattern
 in the live erasure paths, where it silently defeats the right-to-erasure claim.
 
-This gate is a RATCHET, not a clean-bill-of-health. The three functions still carrying the
+This gate is a RATCHET, not a clean-bill-of-health. The two functions still carrying the
 pattern are recorded in KNOWN_UNSAFE with the task that must retire them. The gate fails when:
 
   * a NEW function introduces the pattern,
@@ -45,8 +45,14 @@ MIGRATIONS = ROOT / "supabase" / "migrations"
 # The live inventory verified against the project catalog on 2026-11-09 (INC-002).
 # Counts are (storage_delete_statements, allow_delete_query_bypasses).
 # Retiring an entry REQUIRES the fixing task to be named in the commit.
+#
+# RETIRED 2026-11-11 by P06-036: `public.delete_account` was (2, 1) — it deleted catalog rows after
+# lifting `storage.protect_delete`. Migration 20270118122100_account_deletion_registry_queue.sql
+# removed both statements and the bypass and routes the account's objects through the registry queue
+# instead, so the entry was removed from this list rather than loosened, and the gate above now
+# requires the function to stay clean. That is the only legitimate way an entry leaves this list:
+# the latest definition stops matching the pattern. Editing a count would hide the defect instead.
 KNOWN_UNSAFE: dict[str, tuple[int, int, str]] = {
-    "public.delete_account": (2, 1, "P06-036"),
     "public.reconcile_user_data_export_jobs": (1, 1, "P06-038"),
     "public.purge_expired_link_previews": (1, 1, "P06-061"),
 }

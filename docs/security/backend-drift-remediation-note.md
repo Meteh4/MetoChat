@@ -95,15 +95,33 @@ project. **Any further unapplied migration must update those values in the same 
 ### D3 — Provenance is not established for 9 of the 10 live functions
 
 §7a records identity, and states plainly that *"a hash proves identity, not provenance"*: matching each
-definition to the repository revision that produced it is still the owner's step. `delete_account`
-(`223a509fd1d8653260c7f0217a37eeab`, 8132) is *expected* to match `20270118120000_restore_qr_e2ee.sql`, the
-latest definition in local history — expected, not confirmed.
+definition to the repository revision that produced it is still the owner's step for nine of the ten
+functions.
+
+**`delete_account` moved from Unknown to matched on 2026-11-11 (AUDIT-115), by content rather than by
+hash.** This is the first provenance question this note has been able to close, and the method matters
+more than the result. Three readings were taken of the live function: `pg_get_functiondef` is **8 132**
+bytes with md5 **`223a509fd1d8653260c7f0217a37eeab`**, identical to §7a's ratified row, so the deployed
+function has not changed since 2026-11-09; its `prosrc` is **7 959** bytes (`58d50b02…`); and that
+`prosrc`, normalised by stripping line comments and collapsing whitespace, is **7 957** bytes with md5
+**`a07710b7e3a8aefcfad2abf6b2b6b818`** — which is exactly the normalised form of
+`20270118120000_restore_qr_e2ee.sql` (also 7 957) and of `20261031120000`. The 3 590-byte gap between the
+file's 11 549 and the live 7 959 is **entirely the fifteen in-file comments**. The live body is this
+repository body with its comments stripped, not an unknown revision.
+
+Two traps were confirmed on the way and are worth recording because both manufacture drift that does not
+exist: comparing the repo file (11 549) against `prosrc` (7 959) reads as a huge divergence when the text
+is identical in substance (D4's comment-stripping), and comparing `prosrc` (**7 959**) against §7a's
+`pg_get_functiondef` (**8 132**) manufactures a phantom 173-character difference because the two readings
+are different renderings of the same function (D4 again, different axis). Always normalise, and always
+compare like for like.
 
 So for the three key functions (`publish_device_key`, `get_peer_device_key`, `save_key_backup`), the three
-group functions (`publish_group_key_deliveries`, `get_group_key_deliveries`, `get_group_key_snapshot`), both
-enforcement functions (`enforce_group_message_encryption`, `enforce_message_security_on_update`) and
-`delete_account`, **"live matches repository" is Unknown**. Only `retention_run` has two agreeing reads
-(D1). All 10 rows returned, which is itself the useful part: §7a notes a *missing* function would have been
+group functions (`publish_group_key_deliveries`, `get_group_key_deliveries`, `get_group_key_snapshot`) and
+both enforcement functions (`enforce_group_message_encryption`, `enforce_message_security_on_update`),
+**"live matches repository" is still Unknown**. `delete_account` is the exception and is now matched.
+`retention_run` has two agreeing reads (D1), which is identity rather than provenance; `delete_account` is
+the only function whose *provenance* is settled. All 10 rows returned, which is itself the useful part: §7a notes a *missing* function would have been
 a finding.
 
 ### D4 — A raw-hash drift check reports drift that is not there
@@ -141,7 +159,7 @@ Per the ratchet baseline in `tools/verify-storage-erasure.py`, judging each func
 
 | Function | `storage.objects` DELETEs | `allow_delete_query` bypasses | Retiring task |
 | --- | ---: | ---: | --- |
-| `delete_account` | 2 | 1 | **P06-036** |
+| `delete_account` | **0** | **0** | **retired in the repository by `20270118122100` (P06-036), NOT deployed** |
 | `reconcile_user_data_export_jobs` | 1 | 1 | **P06-038** |
 | `purge_expired_link_previews` | 1 | 1 | **P06-061** |
 | `retention_run` | 0 | 0 | contained by `20270118120300` |
@@ -152,9 +170,22 @@ size, version and owner. For `delete_account` the referencing rows are removed t
 deletion **nothing in SQL knows which paths existed** — from that point only an S3-protocol listing can
 enumerate the bytes, with no owner attribution. That index loss is ongoing and effectively irreversible.
 
-Containment state: the ratchet prevents new offenders and growth (`verify-storage-erasure.py` OK — 148
-functions, 3 baselined), and P00-104 closed the non-SQL surface (no client/Edge PostgREST access to the
-catalog). **Neither fixes the three functions.** SR-21 (account deletion as erasure) stays unmet.
+Containment state: the ratchet prevents new offenders and growth (`verify-storage-erasure.py` OK — 184
+functions, **2** baselined after P06-036's retirement), and P00-104 closed the non-SQL surface (no
+client/Edge PostgREST access to the catalog). **Neither fixes the remaining two functions.** SR-21
+(account deletion as erasure) now has a reviewed fix in the repository but **stays unmet in production**
+until it is deployed: the deployed function still deletes catalog rows.
+
+`delete_account` was fixed in the repository on 2026-11-11 by
+`20270118122100_account_deletion_registry_queue.sql`, which removes both DELETEs and the bypass and marks
+the account's unreferenced registry rows `deletion_eligible` as the last step of the transaction — after
+every relational holder is gone, so the reference check sees the account's real departure. Registry rows
+are never deleted (`attachment_object_references.object_id` is ON DELETE RESTRICT and ADR 0070 requires
+the identity to outlive the account). The ratchet was **tightened, not loosened**: it fails when a listed
+function becomes safe, so the entry had to be removed with P06-036 named in the change. Two consequences
+must be stated rather than discovered: unregistered objects that the removed predicates used to delete
+(19 at the last inventory, P06-035) are now left in place, and because the worker is unscheduled and both
+knobs remain `false`, an account deletion now erases nothing at all until the owner opens that path.
 
 Two artifacts exist and are **not deployed**: the interim journal `20270118120400` (preserves identity
 before the row disappears; fail-closed, so a journal outage blocks account deletion — owner decision

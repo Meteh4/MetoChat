@@ -6360,3 +6360,126 @@ unchanged.
 
 Evidence: ADR 0070 `:83`, AUDIT-113, AUDIT-114, live payload and post-call counts at head `20270118122000`, migration
 `20270118122000`, `tools/retention-tests/orphan-inventory.test.mjs`.
+
+## 2026-11-11 — AUDIT-115: P06-036 and P06-059 staged — account deletion stops erasing, and the drift note closes its first provenance question
+
+**Neither box is closed, and that is the headline rather than a caveat.** Both artifacts are changes to software
+the project does not run yet: `delete_account` still deletes catalog rows in production, and
+`delete-queued-attachments` still emits the false sentence to every caller. A repository change is not a
+production fix, and this audit has already been burned once by treating a green local gate as an acceptance that
+names production (§8, cell 5). The owner's deployment step is what closes them.
+
+**Provenance was settled before a line was rewritten.** Replacing a deployed `security definer` account-deletion
+function from the repository is only safe if the repository still describes what is deployed, and drift note D3
+listed `delete_account` as *expected* to match, not confirmed. Four readings settled it:
+
+| reading | length | md5 |
+| --- | ---: | --- |
+| live `pg_get_functiondef` | **8 132** | **`223a509fd1d8653260c7f0217a37eeab`** |
+| live `prosrc`, raw | 7 959 | `58d50b0204bac34f882277568c666442` |
+| live `prosrc`, comments + whitespace normalised | **7 957** | **`a07710b7e3a8aefcfad2abf6b2b6b818`** |
+| repository `20270118120000`, normalised | **7 957** | **`a07710b7e3a8aefcfad2abf6b2b6b818`** |
+
+The `pg_get_functiondef` figure is byte-identical to the owner-ratified §7a row, so the deployed function has not
+changed since 2026-11-09; the normalised `prosrc` is byte-identical to the repository body, so the deployed code
+*is* that body with its fifteen comments stripped. The 11 549-versus-7 959 gap that had looked like a large
+divergence is entirely comments. Two traps were confirmed while establishing this and are worth naming, because
+both manufacture drift that does not exist: comparing the repository file against `prosrc` reads as a 3 590-byte
+divergence, and comparing `prosrc` (**7 959**) against §7a's `pg_get_functiondef` (**8 132**) manufactures a
+phantom 173-character difference between two renderings of the same function. D3 now records `delete_account` as
+**matched** — the first provenance question that note has been able to close — and does so with the method, since
+the conclusion alone would invite the same false-drift errors next time.
+
+**What the live function actually did, read end to end rather than inferred from a count.** One overload,
+`(p_email text, p_code text)`, oid 18836: re-authentication first (sha224 over `email || code`, fifteen-minute
+window, `auth.one_time_tokens`), then the conversation loop, then `group_photo_path` nulling, then the
+`storage.allow_delete_query` bypass, then **two** `delete from storage.objects` statements, then tombstones, reply
+nulling, reactions/polls/stars/hidden, messages, conversations, block/friendship softening, `dsar_export_jobs`,
+`device_tokens`, `notification_preferences`, the sticker tables, `user_reports`, `profiles`, and finally
+`auth.users`. It referenced **no** registry, journal, DSAR-job or QR token — so, as D6 said, the storage deletes
+were the entire erasure mechanism, sitting between the group-photo nulling and the tombstone insert. Supabase
+documents that this orphans the bytes while destroying the only SQL record of each object's name, size, version
+and owner; because account deletion removes the referencing rows too, afterwards nothing in the database knows
+which paths existed.
+
+**Migration `20270118122100_account_deletion_registry_queue.sql` makes three additive changes to that one function
+and nothing else.** It removes the `allow_delete_query` bypass (with no catalog delete left, keeping the
+protection switched off for the rest of the transaction serves nothing), removes both catalog DELETEs, and — as
+the **last** statement before `delete from auth.users` — marks the account's registry rows `deletion_eligible`
+when nothing references them. The position is the whole design: marking earlier would consult
+`attachment_object_references` while the account's own messages, conversations, sticker items, exports and profile
+still existed, every object would look referenced, and the silent outcome would be "nothing to do" — precisely the
+failure this box is about.
+
+**Registry rows deliberately survive their owner.** `attachment_object_references.object_id` is
+`on delete restrict`, and ADR 0070 requires the queue identity to outlive the account until the worker confirms
+erasure. There is also no foreign key from `attachment_objects.owner_uuid` to `profiles`, so the rows are not
+cascade-deleted — the migration never deletes one, and the queue needs them to know what is left to erase. Rows
+with a `NULL` owner are left untouched: an unknown historical object must not acquire an owner by implication
+(P06-034/P06-035).
+
+**What the change costs, stated rather than discovered later.** The removed predicates also matched objects that
+were never registered — **19** at the last inventory (P06-035) — so those bytes were previously deleted and now
+remain. That is the intended direction (no SQL path should erase bytes no registry row accounts for), but it means
+the residue is now visible and pending rather than silently destroyed. And because the worker is unscheduled and
+both attachment knobs remain `false`, **an account deletion now erases nothing at all**: it queues rows and
+returns. The erasure claim therefore depends on the owner opening the marking/worker path, which is the honest
+state and must not be reported as erasure working.
+
+**The evidence is a 20-check PGlite proof, and its strongest check is not the absence one.** `npm test` gained
+`account-deletion-queue.test.mjs`, which applies the migration, then asserts that (a) the compiled function
+contains no catalog write and no bypass, (b) the transition marks only owned, unreferenced, committed rows and sits
+after the message deletion and before `auth.users`, and (c) **everything outside the two replaced regions is
+identical to the previous definition once comments and whitespace are normalised** — proof by prefix/suffix
+comparison, because a rewrite that silently dropped an unrelated line inside 13 000 characters of account
+deletion would be catastrophic and invisible in review. Two early failures were instructive rather than noise: the
+absence checks first matched this file's own comments (which name the removed statements), so absence is now
+asserted against comment-stripped code, and the ordering check first failed on a line break, so it matches
+whitespace-tolerantly.
+
+**The ratchet tightened in the only legitimate way.** `verify-storage-erasure.py` fails when a listed function
+becomes safe, which is exactly what happened: it reported *"public.delete_account is now safe but still listed in
+KNOWN_UNSAFE. Tighten the ratchet: remove the entry and cite P06-036."* The entry was removed with P06-036 named,
+and the gate now reads **OK (184 functions, 2 known-unsafe baselined)**. No count was edited. Removing the entry
+exposed a real defect in the ratchet's own tests: four of them used `public.delete_account` as their fixture, so
+they broke for a reason unrelated to the rules they test. They now patch in a synthetic baseline, and a new test
+pins both halves of P06-036 — the entry is gone, and the live repository scan shows `delete_account` at **(0, 0)**
+under `20270118122100` — so the allowance cannot be quietly restored while the function stays clean, nor the
+pattern reintroduced without the entry returning with a task named.
+
+**P06-059 is the smaller change and is complete in the same sense: written, tested, not deployed.**
+`delete-queued-attachments` no longer asserts that the live statuses are unobserved. It returns
+`outcome_semantics_observed: true`, `outcome_semantics_observed_status_codes: [200, 400]`, and
+`outcome_semantics_unobserved_branches` naming **404**, **401/403**, **5xx** and network failure individually, with
+a note that says success was seen as 200 and not-found as 400 with a body naming the object, that every other
+branch is still a hypothesis, and that a wrong guess records "not erased". The fifteenth `Deno.test` asserts the
+flag, both codes, each unobserved branch, the absence of the retired sentence, and the surviving word
+"hypothesis". No worker behaviour changed — this is text only. The runbook's two references to the old sentence
+(~5447 and ~5615) now carry a **SUPERSEDED 2026-11-11 by P06-059** pointer rather than a rewrite, since a probe
+record should keep saying what was true when it ran.
+
+**Static gates, re-measured rather than carried forward.** Migrations **95 files / 1 423 statements / 0 split
+errors** — the method was validated by reproducing the previous 94 / 1 422 exactly before adding the new file.
+Storage erasure ratchet **OK, 184 functions, 2 baselined**. Tool unit tests **95 OK** (was 94). `npm test` **8
+suites, 455 checks, 0 failures** (was 7 suites). Migration/schema cross-check **OK**; product-claims lint **OK**.
+The one RED gate is unchanged and owner-approved: `verify-room-schemas.py` wants Room export `15.json` (N/A).
+
+**Census is deliberately unchanged, and recomputed rather than decremented:** P06 **66 / 21 / 45**, total
+**800 / 124 / 674**. Two boxes were worked and none closed, so closed counts do not move.
+
+**NOT established, and no gate above implies otherwise.** `delete_account` is not deployed, so production still
+deletes catalog rows; no account deletion has been observed to queue; the worker is unscheduled and both knobs are
+`false`; the function was never executed against PGlite with real rows (the reference check is proven by structure,
+not by a run that queues an object); nothing has been erased through the Storage API; `object_generation` is still
+`NULL` everywhere (P06-034); the 19 unregistered objects still exist and their disposition per bucket is still the
+owner's decision; and the Edge Function change has not been run under Deno (none is available here) nor deployed.
+
+**Owner decisions this opens:** `go` to commit these two artifacts; whether to `db push` P06-036 now (it queues
+nothing until the worker opens) or with P06-024's enablement; whether to redeploy `delete-queued-attachments` for
+its text alone; and, before any of that matters operationally, the attachment marking/worker decision and the
+per-bucket disposition of the 19 objects.
+
+Evidence: drift note §D3 and §D6, ADR 0070 `:83`, live `pg_get_functiondef` / `prosrc` reads at head
+`20270118122000` (ledger 94), `20270118122100_account_deletion_registry_queue.sql`,
+`tools/retention-tests/account-deletion-queue.test.mjs`, `tools/verify-storage-erasure.py`,
+`tools/test_verify_storage_erasure.py`.

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node retention-hidden.test.mjs && node retention-lifecycle-counts.test.mjs && node rehearse-probe-l.mjs && node dry-run-report.test.mjs && node rehearse-probe-m.mjs && node rehearse-probe-n.mjs && node orphan-inventory.test.mjs"
+    "test": "node retention-hidden.test.mjs && node retention-lifecycle-counts.test.mjs && node rehearse-probe-l.mjs && node dry-run-report.test.mjs && node rehearse-probe-m.mjs && node rehearse-probe-n.mjs && node orphan-inventory.test.mjs && node account-deletion-queue.test.mjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.4.4"
