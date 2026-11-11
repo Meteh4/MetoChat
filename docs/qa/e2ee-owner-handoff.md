@@ -9705,3 +9705,11 @@ Three decisions worth naming:
 **One existing test was replaced, not deleted:** `aQuoteThisVersionCannotReadKeepsTheText` assumed a corrupted quote column beside an intact text. With the quote inside
 the sealed payload that shape cannot exist; the case became `aDraftThatDoesNotOpenShowsNothingRatherThanAFragment`, and "shows nothing" is the honest behaviour for a
 payload that fails to authenticate.
+
+**AUDIT-219: the first run after AUDIT-218 wrote no results.** `ProtectedRecordStore.kt:85` referenced `MASTER_KEY_BYTES`, a constant the patch had described as added
+but never written — the replacement failed and the check that followed only looked at the files it named. This is the second time in two days that a multi-step patch
+half-applied; the fix here is the same as AUDIT-217's: after any patch, `grep` **the symbol** in **the file that uses it**, not the list of files the patch intended.
+
+The whole changed surface was then re-read against the declarations it calls rather than against the names it remembers: `ProtectedRecordUnseal` member names,
+`MetadataSecretCiphertextStore.encodeBytes`, `WrappingKeyVault(provider, store)`, `ProtectedRecordContext` fields, `VaultState` members, `ComposerDraft` being a data
+class (the new equality assertion depends on it). Every one matched; the compile error is the only one, and the prediction stays **213**.

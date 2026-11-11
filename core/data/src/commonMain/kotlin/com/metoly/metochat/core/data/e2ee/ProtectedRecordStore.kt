@@ -8,6 +8,9 @@ import com.metoly.metochat.core.crypto.randomKeyMaterial
 /** Name of the owner record master key inside the vault (L2 in ADR 0066 §2). One per account and installation — P01-005 binds it. */
 internal const val RECORD_MASTER_KEY_NAME: String = "record-master-key"
 
+/** Length of the record master key: 32 bytes, the AES-256 key size this module already uses for record keys. */
+private const val MASTER_KEY_BYTES: Int = 32
+
 /**
  * Domain separation of a per-record key: the label and the record key name, so two records under one owner never share an L3 key even if
  * they share a label prefix.

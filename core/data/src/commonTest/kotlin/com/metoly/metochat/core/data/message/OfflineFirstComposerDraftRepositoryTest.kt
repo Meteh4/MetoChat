@@ -27,9 +27,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 
 /**
- * The drafts of the composer on the device (ADR 0034): the text comes back with the reply it
- * quotes, an empty composer keeps no row, an unreadable quote never takes the text with it, and
- * nothing is read or written for an account the database does not belong to.
+ * The drafts of the composer on the device (ADR 0034, P01-015): the text comes back with the reply it quotes,
+ * the row itself holds neither of them in the clear, a row that does not authenticate shows no draft at all,
+ * an empty composer keeps no row, and nothing is read or written for an account the database does not belong to.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class OfflineFirstComposerDraftRepositoryTest {
