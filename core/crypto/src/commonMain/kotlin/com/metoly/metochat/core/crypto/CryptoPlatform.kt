@@ -661,7 +661,9 @@ public class CryptoPlatform(
         }
         val key = Bytes.decodeOrNull(fileKey.key)
             ?: throw AttachmentManifestException(AttachmentManifestProblem.BadFinalTag, "file key is not decodable")
-        val tag = Bytes.decodeOrNull(manifest.finalTag)
+        // Hex, not Base64: `decodeOrNull` would accept this string and return 48 nonsense bytes, which is how the first real download
+        // failed with BadFinalTag.
+        val tag = Bytes.unhex(manifest.finalTag)
             ?: throw AttachmentManifestException(AttachmentManifestProblem.BadFinalTag)
         if (!CryptoPrimitives.hmacSha256Verifies(key, canonicalManifestBytes(manifest), tag)) {
             throw AttachmentManifestException(AttachmentManifestProblem.BadFinalTag)

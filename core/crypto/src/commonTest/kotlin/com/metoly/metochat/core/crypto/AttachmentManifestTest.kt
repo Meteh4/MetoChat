@@ -40,6 +40,47 @@ public class AttachmentManifestTest {
     }
 
     @Test
+    public fun theFinalTagMatchesAnIndependentlyComputedVector() {
+        // A conformance vector, computed outside Kotlin (Python's hmac over the canonical encoding described in the spec) and pinned
+        // here. Two things it would have caught, and one of them it did: a field added to or dropped from the canonical encoding, and a
+        // tag decoded with the wrong alphabet. The first real download failed with BadFinalTag because the hex tag was being decoded as
+        // Base64url — 64 hex characters are *also* valid Base64url, so nothing complained until the tag did not match.
+        val fileKey = FileKey(
+            key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+            noncePrefix = "AAECAwQFBgc",
+            chunkSizeBytes = 65_536,
+        )
+        val manifest = crypto.buildAttachmentManifest(
+            fileKey = fileKey,
+            objectPath = "/a/b.png",
+            plainSizeBytes = 70_000,
+            cipherSha256 = "ab".repeat(32),
+        )
+
+        assertEquals(2, manifest.chunkCount)
+        assertEquals(70_032, manifest.cipherSizeBytes)
+        assertEquals(
+            "d1fdabcd815a1f38906f73766b18b1c3f8e6abe49f39365629ca37b871eb3f7d",
+            manifest.finalTag,
+        )
+        // And the same manifest verifies, which is the property the vector exists to protect.
+        assertEquals(manifest, crypto.verifyAttachmentManifest(fileKey, manifest, "/a/b.png"))
+    }
+
+    @Test
+    public fun aTagFromTheWrongAlphabetIsRefusedAsMalformed() {
+        // Base64url of the correct 32-byte tag: 43 characters, and the manifest's contract says 64 hex. Refusing it at the shape check
+        // keeps a decoding mistake from being reported as a verification failure.
+        val key = crypto.newFileKey()
+        val manifest = manifestFor(key)
+        val spaced = manifest.copy(finalTag = "0f2rzYFaHziQb3N2axixw_jmq-SfOTZWKco3uHHrP30")
+        assertEquals(
+            AttachmentManifestProblem.MalformedField,
+            AttachmentManifestLimits.problem(spaced),
+        )
+    }
+
+    @Test
     public fun theShapeFollowsFromTheSizeAndChunkSize() {
         val manifest = manifestFor()
         assertEquals(

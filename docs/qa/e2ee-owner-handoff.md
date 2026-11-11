@@ -8405,3 +8405,30 @@ identical blocks — repetition without a shared helper. Second, the first versi
 that fires on correct code gets switched off, which is worse than no gate.
 
 **Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.
+
+## 2026-11-11 — AUDIT-172: the tag was hex, the decoder was Base64
+
+**The device found what a test already asserted.** First real download after the wiring: `AttachmentManifestException: BadFinalTag` at
+`CryptoPlatform.verifyAttachmentManifest` (line 667), from `SupabaseMediaRepository.downloadToCache`. `AttachmentManifestTest` would have
+failed on the same call — it was written and never executed, because this sandbox cannot compile. The build passing proved the code
+compiles, not that it works.
+
+**The cause, in one line.** `finalTag` is written with `Bytes.hex`. It was read back with `Bytes.decodeOrNull`, which is **Base64url**. A
+64-character hex digest is also valid Base64url, so the decoder returned 48 bytes of nonsense instead of failing, and the mismatch showed up
+as a verification failure. Nothing else in the manifest was affected: `cipher_sha256` is compared as a string.
+
+**Fixed:** `Bytes.unhex` (strict, even length, lower-case) and `verifyAttachmentManifest` uses it. The `BadFinalTag` path now means a tag
+that is well-formed hex and wrong, which is what it was always meant to mean.
+
+**Two tests, both aimed at this exact failure:**
+
+1. `theFinalTagMatchesAnIndependentlyComputedVector` — the canonical encoding is re-implemented in **Python**, HMAC-SHA256 taken there,
+   and the resulting tag pinned in Kotlin (`d1fdabcd…`). A field added to or dropped from the canonical bytes, or a change of alphabet,
+   now fails a test rather than a user's download. It also pins `chunkCount = 2` and `cipherSizeBytes = 70032` for the vector's shape.
+2. `aTagFromTheWrongAlphabetIsRefusedAsMalformed` — the Base64url of the correct 32-byte tag (43 characters) is refused at the shape
+   check, so a decoding mistake can never again be reported as a verification failure.
+
+**What I should have done differently, stated plainly:** a hex encoder with no hex decoder is an unfinished pair. `Bytes` had `hex` and
+`decode`/`decodeOrNull` side by side, and I reached for the one that was there. The missing half is what the bug was.
+
+**Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.

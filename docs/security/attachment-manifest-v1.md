@@ -58,6 +58,17 @@ Rules that make it canonical:
   `("ab","c")` and `("a","bc")` from colliding; the domain string is what stops this tag from being reusable as any other tag.
 - `object` is included so a manifest lifted from one object to another fails, even inside the same conversation.
 
+### The tag is hex, and that cost a real download
+
+`final_tag` and `cipher_sha256` are lower-case hex. `finalTag` is decoded with `Bytes.unhex`, **not** `Bytes.decodeOrNull` — the
+latter is Base64url, and a 64-character hex digest is *also* valid Base64url, so the wrong decoder does not fail: it returns 48 bytes of
+nonsense and the failure surfaces as `BadFinalTag` on the first real download. That is exactly what happened, on the first device run
+after the wiring landed.
+
+A conformance vector now pins the tag (`theFinalTagMatchesAnIndependentlyComputedVector`): the canonical encoding is re-implemented in
+Python and HMAC-SHA256 is taken there, so a field added to or dropped from the encoding, or a change of alphabet, fails a test instead of
+a user's download.
+
 ## 3. Verification, in this order, because order is the limit enforcement
 
 | step | check | failure means |
