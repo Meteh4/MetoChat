@@ -10662,3 +10662,31 @@ product unchanged, so the next batch does the opposite:
    assume it.
 
 Nothing to run right now beyond the gate that just passed.
+
+### AUDIT-285: history that cannot be rewritten, and a verification that survives a restart
+
+Two items in one batch, because they are the two halves of the same claim: **the client remembers what it verified, and the server remembers what it published.**
+
+**P02-015 (migration `20270118124000`, awaiting push).** `mls_devices` says what is true *now*; when a device rotates, the previous fingerprint leaves the directory and a
+client can detect a change without being able to investigate one. The new table records every transition, written **only** by an AFTER INSERT/UPDATE trigger — the RPCs
+do not change and there is no new client write path. Append-only is enforced rather than documented: a BEFORE UPDATE trigger raises `EE023`, clients hold SELECT only, and
+RLS gives the owner and conversation peers exactly the read they already had.
+
+Two details worth keeping:
+
+* `device_row_id` is deliberately **not** a foreign key. A cascade would delete the evidence together with the row it describes, and erasure (P06-038) is the only
+  legitimate reason to delete — so deletion stays with the owner role and the history outlives the directory row.
+* **This is not transparency logging.** No independent publisher, no Merkle tree, no external witness, and the operator can delete rows. It buys an honest server not
+  *losing* the previous entry — "this device used to publish these keys" — and nothing more. P02-035 says the same about revocation, and the roadmap note repeats it so
+  nobody upgrades the claim later.
+
+Verified locally in the PGlite harness (25 assertion groups): registration writes one entry, approval appends without rewriting, revocation appends a third, a direct
+insert is refused by the grant, an UPDATE is refused with `EE023`, and a stranger reads nothing.
+
+**P02-021 (production adapter).** `PreferencesKeyHistoryStorage` binds the port to `DevicePreferencesDataSource` under `e2ee.key_history.v1`. Device-scoped, not
+account-scoped: a verification is about *the device that made the comparison*, and an account-scoped key would leave the previous account's checkpoints on a device it no
+longer controls. A fake of the real interface proves the acceptance — a replacement after a restart is still not verified.
+
+Still open for a small, named reason: no Koin binding and no startup `load()`. Both belong with the screens, because nothing currently reads a ledger that no UI shows.
+
+**Prediction: 418 tests, 58 classes** — 413 + 5 (`PreferencesKeyHistoryStorageTest`). The PGlite harness is not part of `selftest`'s count; it passed locally with 25 groups.

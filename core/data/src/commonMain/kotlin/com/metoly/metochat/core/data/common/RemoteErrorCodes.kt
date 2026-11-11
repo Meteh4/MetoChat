@@ -165,4 +165,7 @@ internal object RemoteErrorCodes {
 
     /** `revoke_mls_device`: the caller has no pending or active row for that device and version (EE022). */
     const val MLS_DEVICE_NOT_FOUND: String = "EE022"
+
+    /** `mls_device_key_history` is append-only: any UPDATE is refused (EE023). */
+    const val MLS_KEY_HISTORY_APPEND_ONLY: String = "EE023"
 }

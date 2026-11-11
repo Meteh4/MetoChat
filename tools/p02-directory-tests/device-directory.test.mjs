@@ -39,6 +39,7 @@ grant select on public.profiles, public.conversations, public.conversation_parti
 for (const file of [
   "../../supabase/migrations/20270118123800_mls_device_directory.sql",
   "../../supabase/migrations/20270118123900_mls_device_registration.sql",
+  "../../supabase/migrations/20270118124000_mls_device_key_history.sql",
 ]) {
   await db.exec(await readFile(fileURLToPath(new URL(file, import.meta.url)), "utf8"));
 }
@@ -332,4 +333,78 @@ await assert.rejects(
 );
 await db.exec("reset role");
 
-console.log("device directory: 19 groups of assertions passed");
+// 20. Registration is recorded: a pending device leaves exactly one 'registered' entry, and it
+// carries the fingerprint a client can compare later.
+await db.exec("reset role");
+const historyForB = await db.query(
+  "select change_kind, key_version, signing_key_fingerprint, lifecycle from public.mls_device_key_history where device_id=$1 order by id",
+  [deviceB],
+);
+assert.equal(historyForB.rows.length, 1, "one registration, one history entry");
+assert.equal(historyForB.rows[0].change_kind, "registered");
+assert.equal(historyForB.rows[0].lifecycle, "pending_approval");
+assert.equal(historyForB.rows[0].key_version, 1);
+
+// 21. Approval appends; it does not rewrite. The registration entry is still there afterwards,
+// which is the acceptance of P02-015 ("updates preserve previous public entries").
+const pendingRowId = (await db.query("select id from public.mls_devices where device_id=$1", [deviceB])).rows[0].id;
+await db.query("update public.mls_devices set lifecycle='active', activated_at=now() where id=$1", [pendingRowId]);
+const historyAfterApproval = await db.query(
+  "select change_kind, lifecycle, signing_key_fingerprint from public.mls_device_key_history where device_id=$1 order by id",
+  [deviceB],
+);
+assert.equal(historyAfterApproval.rows.length, 2, "approval appends a second entry");
+assert.deepEqual(
+  historyAfterApproval.rows.map((row) => row.change_kind),
+  ["registered", "approved"],
+);
+assert.equal(
+  historyAfterApproval.rows[0].signing_key_fingerprint,
+  historyAfterApproval.rows[1].signing_key_fingerprint,
+  "the previous entry is preserved verbatim, not re-derived",
+);
+
+// 22. A revocation appends a third entry and the first two are untouched.
+await db.query("select set_config('request.jwt.claim.sub', $1, false)", [bob]);
+await db.exec("set role authenticated");
+await db.query("select public.revoke_mls_device($1, $2)", [deviceB, 1]);
+await db.exec("reset role");
+const historyAfterRevoke = await db.query(
+  "select change_kind from public.mls_device_key_history where device_id=$1 order by id",
+  [deviceB],
+);
+assert.deepEqual(historyAfterRevoke.rows.map((row) => row.change_kind), ["registered", "approved", "revoked"]);
+
+// 23. The table is append-only against the client path: no insert grant, and even the RPC role
+// cannot reach it directly.
+await db.exec("set role authenticated");
+await assert.rejects(
+  db.query("insert into public.mls_device_key_history (device_row_id, user_id, device_id, key_version, ciphersuite, signing_key_fingerprint, leaf_public_key, binding_signature, lifecycle, change_kind) values (gen_random_uuid(), $1, 'x', 1, 'c', 'fingerprint', 'k', 'b', 'active', 'registered')", [bob]),
+  /permission denied/i,
+  "direct insert into the history as authenticated",
+);
+
+// 24. An UPDATE is refused with the typed code, whoever asks: rewriting history is the one thing
+// this table exists to prevent.
+await db.exec("reset role");
+await rejectCode(
+  { sql: "update public.mls_device_key_history set signing_key_fingerprint='SHA256:FORGED' where device_id=$1", params: [deviceB] },
+  "EE023 key_history_append_only",
+  "updating a history entry",
+);
+
+// 25. History is readable by its account and by a conversation peer, and invisible to a stranger.
+await db.query("select set_config('request.jwt.claim.sub', $1, false)", [bob]);
+await db.exec("set role authenticated");
+const ownHistory = await db.query("select count(*)::int as n from public.mls_device_key_history where device_id=$1", [deviceB]);
+assert.equal(ownHistory.rows[0].n, 3, "the owner reads her own history");
+await db.exec("reset role");
+const stranger = "44444444-4444-4444-4444-444444444444";
+await db.query("insert into profiles(id) values ($1) on conflict do nothing", [stranger]);
+await db.query("select set_config('request.jwt.claim.sub', $1, false)", [stranger]);
+await db.exec("set role authenticated");
+const strangerHistory = await db.query("select count(*)::int as n from public.mls_device_key_history");
+assert.equal(strangerHistory.rows[0].n, 0, "an account with no shared conversation reads nothing");
+await db.exec("reset role");
+
+console.log("device directory: 25 groups of assertions passed");
