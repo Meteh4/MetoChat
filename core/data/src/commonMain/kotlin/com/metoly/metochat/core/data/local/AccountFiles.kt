@@ -54,4 +54,5 @@ internal suspend fun wipeAccountFiles(files: LocalFileStore): Boolean {
             log.w(it) { "Deleting the decrypted media cache failed" }
             allGone = false
         }
+    return allGone
 }

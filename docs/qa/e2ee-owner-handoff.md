@@ -9947,3 +9947,8 @@ The second batch of this block:
 
 **Still open in P01-C:** P01-027 (generation token at the boundary of queued work) and P01-028 (cancel owner-scoped observers before the erase); P01-030's vault erase
 failure is not in this path at all — the vault erase is elsewhere, and the blocked state still has no screen (P01-037).
+
+**AUDIT-243a (compile):** `Missing return statement` at `AccountFiles.kt:57` — the boolean was threaded through all five `onFailure` blocks but the `return allGone`
+never landed: the closing-brace replacement was written against text that the five earlier replacements had already changed, and it matched nothing while reporting
+success. Third instance of the same class (44/219, 242a): a patch whose last step is an exact-text match against a block it just rewrote. The check that would have caught
+it — does the file end with the new line — was not run; it is now part of the routine for any return-type change.
