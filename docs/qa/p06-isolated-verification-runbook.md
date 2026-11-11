@@ -5089,7 +5089,7 @@ select (select count(*) from supabase_migrations.schema_migrations)             
 
 Expected **BASE-N**: ledger **92** head `20270118121800`; `worker_fns` **3**; registry **23**; eligible
 **0**; queued **0**; confirmed **0**; `generation_set` **0**; `physical_known` **0**; refs **23**;
-predicate **0**; runlog **19**; `retention_cfg` = **five** keys — `retention_attachment_marking_enabled=false`,
+predicate **0**; runlog **20**; `retention_cfg` = **five** keys — `retention_attachment_marking_enabled=false`,
 `retention_attachment_worker_enabled=false`, `retention_storage_orphan_cleanup_enabled=false`,
 `retention_storage_reference_model_verified=false`, `retention_tombstone_ttl_days=<n>`; catalog **37**;
 `catalog_versioned` **37**; `bucket_versioning` **`DISABLED`**; journal **24**; `journal_unknown` **24**;
@@ -5097,6 +5097,24 @@ messages **370**; tombstones **0**; `probe_paths` **0**.
 
 If `worker_fns` is 0, §2h was not applied — stop and report. If `probe_paths` is not 0, a previous probe N
 left fixtures behind — stop and report before adding more.
+
+**`runlog` is a moving baseline and this was measured, not assumed.** BASE-N was first written expecting
+**19**, from the count probes L and M had both observed. The read-only verification after §2h found **20**:
+the extra row is `started_at = 2026-11-11 03:00:00.022539+00`, `status = 'completed'`, `error_message`
+null, and **every counter zero** — `tombstones_deleted`, `hidden_deleted`, `storage_orphans_deleted`,
+`attachments_marked_eligible`, `attachments_marking_examined`, `attachments_marking_skipped`,
+`attachments_queued_for_worker`, `attachments_physically_deleted`, `attachments_deletion_failed` all `0`
+with `attachments_marking_enabled = false`. That is the **daily 03:00 UTC pg_cron `retention_run()`**,
+which fired between the two reads. So:
+
+* `20270118121800` appended nothing — the deploy changed no data beyond the knob row (`retention_config`
+  4 → 5), and every other BASE-N value matched the pre-deploy read exactly.
+* The row is itself **evidence for P06-033**: a scheduled run with the marking knob closed recorded
+  `marked_eligible 0` and `physically_deleted 0` rather than claiming work it did not do.
+* **If probe N spans 03:00 UTC, N4 legitimately shows `runlog` one higher than N0.** That row is the cron
+  job's, never the worker's — the worker writes no run-log row at all. Distinguish it by `started_at`
+  (`03:00:00.0xx`) and by all counters being zero, and record it rather than treating it as residue.
+* Read `runlog` from **N0 as you actually ran it**, not from the number printed here.
 
 `catalog_versioned` **37** with `bucket_versioning` **`DISABLED`** is the measurement that settles ADR
 0070's "verify the deployed Storage API representation" item: a per-object generation token does exist
@@ -5196,7 +5214,7 @@ select (select count(*) from public.attachment_objects)                         
        (select count(*) from storage.objects)                                    as catalog;
 ```
 
-Expected: registry **23**, `not_uploaded` **0**, `physical_known` **0**, runlog **19**, journal **24**,
+Expected: registry **23**, `not_uploaded` **0**, `physical_known` **0**, runlog **20**, journal **24**,
 catalog **37** — every value identical to BASE-N. A closed knob moved nothing.
 
 ### 6j.3 The fixture — N3 (the only byte-erasing step in this audit; its own approval)
@@ -5460,7 +5478,7 @@ Re-run §6j.0 verbatim. Expected **BASE-N2**, i.e. BASE-N with exactly these del
 | `generation_set` | 0 | **0** | the worker never fills `object_generation` |
 | `physical_known` | 0 | **2** | `confirmed` and `missing` |
 | `refs`, `predicate` | 23, 0 | **23, 0** | no reference was touched, and no real object became a candidate |
-| `runlog` | 19 | **19** | **the worker writes no audit row** — a recorded gap, see §6j.5 |
+| `runlog` | 20 | **20** | **the worker writes no audit row** — a recorded gap, see §6j.5. If the probe spans 03:00 UTC the daily pg_cron run adds one row and this legitimately reads **21**; that row is the cron job's, not the worker's, and is identifiable by `started_at` = `03:00:00.0xx` with every counter zero |
 | `retention_cfg` | five keys, both closed | **five keys, both closed** | N3.7 restored the knob |
 | `catalog` | 37 | **38 → 37** | +1 from the N3.1 upload, −1 from the N3.6 erase |
 | `catalog_versioned` | 37 | **37** | every surviving row still has a version |
@@ -5475,9 +5493,17 @@ Any other difference is a failure of containment, not of the worker: report it a
 * **The unauthorized branch was never observed.** A 401/403 cannot be produced without deliberately
   breaking the deployment's key, so that case is covered only by `index_test.ts`. It is the one arm of
   ADR 0070 step 4's "ambiguous, partial, unauthorized or failed" list with no production evidence.
-* **No audit trail of erasure.** The worker writes nothing to `retention_run_log` (`runlog` stays 19), so
+* **No audit trail of erasure.** The worker writes nothing to `retention_run_log` (`runlog` stays 20), so
   "what did we erase, and when?" is answerable only from the registry's `physical_checked_at` and the
   function's own logs, which are not durable. Per-object results in the run log are P06-025/P06-027.
+  **Read the counter names, because they will mislead otherwise:** after N3.6 erases a byte, the log's
+  `attachments_physically_deleted` stays **0** and `attachments_queued_for_worker` stays **0**, since
+  those columns are written by `retention_run()` and nothing by this worker. The 03:00 UTC cron row
+  observed after §2h is the proof in advance — all counters zero, `marking_enabled` false — and the next
+  such row after probe N will also read `attachments_physically_deleted = 0` **even though one object was
+  really erased**. That zero means "the scheduled retention run erased nothing", not "nothing was ever
+  erased". The only durable record of N3.6's erasure is the registry row's
+  `physical_state = 'confirmed'` + `deletion_confirmed_at`, and the journal row the catalog trigger adds.
 * **No retry, no backoff, no lease expiry, no dead-letter.** Had the invocation died between the claim and
   the DELETE, both fixtures would sit in `deletion_queued` forever with nothing to reclaim them — stuck but
   safe. That is P06-027, and probe N does not test it.
@@ -6273,7 +6299,7 @@ select (select value from public.retention_config
 ```
 
 Expected: `worker_knob` **`false`**; `marking_knob` **`false`**; `eligible` **0**; `probe_paths` **2**;
-`probe_confirmed` **1**; `probe_refs` **0**; registry **25**; runlog **19**; catalog **37**; journal **25**.
+`probe_confirmed` **1**; `probe_refs` **0**; registry **25**; runlog **20**; catalog **37**; journal **25**.
 
 If `worker_knob` is **`true`**, §6j.3.7 did not run — that is the one dangerous residue, and §7j.2 fixes
 it before anything else.
@@ -6448,17 +6474,17 @@ worker secret or the `service_role` key.**
 | M3 | **The candidate branch** (WRITE, self-rolling-back; the error text IS the evidence) | `PROBE-M3-ROLLBACK tot=24 cand=1 nu=0 uk=0 rf=23 pred=1 ag=true own=1 byt=2048 bkt=1 ers=0 gr=false lp=0 lo=0 rl=19` — one candidate described by count, bucket, account and bytes, still agreeing with the predicate, **still zero erased and no grace claimed**, and **not named** (lp=0, lo=0) | the block returned the expected **ERROR** and the payload was **character-for-character identical** to the pre-registered string: `PROBE-M3-ROLLBACK tot=24 cand=1 nu=0 uk=0 rf=23 pred=1 ag=true own=1 byt=2048 bkt=1 ers=0 gr=false lp=0 lo=0 rl=19` (135 chars, inside the ~250-char envelope), with `CONTEXT: PL/pgSQL function inline_code_block line 16 at RAISE` confirming the insert and the report call both ran before the intentional `raise` aborted the transaction. **This is the acceptance's candidate branch:** with one unreferenced object present the report says **one candidate**, in **one bucket**, spanning **one account** and **2048 bytes**, classification still **agreeing** with the predicate, still **zero objects erased** and **no grace claimed** — and it **does not name it**: `lp=0 lo=0` measured against a fixture whose path and owner uuid the probe itself wrote. `rl=19` proves the report appended no audit row | PASS |
 | M4 | Restoration | BASE-M exactly: registry **23**, predicate 0, refs 23, eligible 0, runlog **19** (probe M appends nothing), knob `false`, catalog 37, journal 24, messages 370, probe_paths **0** | BASE-M **exactly**, 12/12: ledger 91, `report_fn` 1, registry **23**, predicate 0, refs 23, eligible 0, runlog **19**, `marking_knob` **false**, catalog 37, journal 24, messages 370, probe_paths **0** — the self-rollback discarded the fixture and the report appended nothing. §7i.1 re-verified the same set plus **`fixture_owner_rows` 0** (no row left under the fixture's owner uuid); **§7i.2 was never run** and nothing was deleted | PASS |
 | 7f | Cleanup counts | references 3, registry 6 deleted; restoration registry 23, references 23, reserved 0, unreferenced 0, catalog 37, journal **24 unchanged**, probe paths 0, gate `'true'`, ledger 88, predicate 0 = BASE-J | references 3 + registry 6 deleted; restoration registry 23, references 23, reserved 0, unreferenced 0, catalog 37, journal 24 unchanged, probe paths 0, gate 'true', ledger 88, predicate 0 = BASE-J | PASS |
-| N0 | Preconditions (BASE-N) | ledger **92** head `20270118121800`, `worker_fns` **3**, registry **23**, eligible **0**, queued **0**, confirmed **0**, `generation_set` **0**, `physical_known` **0**, refs **23**, predicate **0**, runlog **19**, config **five** keys with **both** attachment knobs `false`, catalog **37**, `catalog_versioned` **37**, `bucket_versioning` **`DISABLED`**, journal **24**, `journal_unknown` **24**, messages **370**, tombstones **0**, probe_paths **0** | | |
+| N0 | Preconditions (BASE-N) | ledger **92** head `20270118121800`, `worker_fns` **3**, registry **23**, eligible **0**, queued **0**, confirmed **0**, `generation_set` **0**, `physical_known` **0**, refs **23**, predicate **0**, runlog **20**, config **five** keys with **both** attachment knobs `false`, catalog **37**, `catalog_versioned` **37**, `bucket_versioning` **`DISABLED`**, journal **24**, `journal_unknown` **24**, messages **370**, tombstones **0**, probe_paths **0** | | |
 | N1 | The three definitions, read-only | all three: `definer` true, `language` `plpgsql`, `search_path_cfg` `{search_path=""}`, ACL `{postgres,service_role}`, `anon_exec`/`auth_exec` **false**, `svc_exec` true, **`mentions_catalog` false**, **`writes_catalog` false**, **`deletes_registry` false**; claim `reads_knob` true + `raises` true; outcome `reads_knob` false + `raises` true; dispatch `uses_pg_net` true + `reads_vault` true + `raises` false | | |
-| N2 | The closed knob, exercised (write-capable call, own approval) | `worker_enabled` **false**, `claimed` **0**, `claims` `[]`, `storage_api_called` **false**, `storage_objects_written` **0**, `rows_deleted` **0**, `reason` **`knob_closed`**; and the separate re-read is **identical to BASE-N** (registry 23, `not_uploaded` 0, `physical_known` 0, runlog 19, journal 24, catalog 37) | | |
+| N2 | The closed knob, exercised (write-capable call, own approval) | `worker_enabled` **false**, `claimed` **0**, `claims` `[]`, `storage_api_called` **false**, `storage_objects_written` **0**, `rows_deleted` **0**, `reason` **`knob_closed`**; and the separate re-read is **identical to BASE-N** (registry 23, `not_uploaded` 0, `physical_known` 0, runlog 20, journal 24, catalog 37) | | |
 | N3.2 | Fixture uploaded and visible in the catalog | `fixture_in_catalog` **1**, `with_version` **1**, `version_len` **36** | | |
 | N3.3 | Two fixture registry rows in `deletion_eligible` | `INSERT 0 2`, then exactly one grouped row: `deletion_eligible` **2** | | |
 | N3.4 | **Blast radius before enabling** | `claimable` **2**, `claimable_fixtures` **2**, **`claimable_real` 0**, `claimable_referenced` **0**, `marking_knob` **`false`**, `worker_knob` **`false`** — if `claimable_real` ≠ 0, **stop** | | |
 | N3.5/N3.7 | Worker knob opened then closed | `UPDATE 1`, then `UPDATE 1`; `retention_cfg` = five keys with **both** attachment knobs `false` again | | |
 | N3.6 | **The erasure** — one invocation, two objects (own approval) | `claimed` **2** = `processed` **2**; `confirmed`+`missing`+`failed` = **2**; `outcomes_not_recorded` **0**; `storage_api_called` **true**; `storage_objects_written` **0**; `registry_rows_deleted` **0**; `generation_verified` **false**; `outcome_semantics_observed` **false**; **no path, service key or secret in the body**; one log line `claimed 2, confirmed N, missing N, failed N`. **Fill in the two statuses:** fixture A `http_status` ____ `outcome` ____; fixture B `http_status` ____ `outcome` ____. A **2xx for B is a FAIL of the classifier**, not a pass | | |
 | N3.8 | Per-object result written | two grouped rows: `deleted_confirmed`/`confirmed`/`true`/`true`/1 **and** `deletion_queued`/`missing`/`false`/`true`/1 — the not-found object's physical truth recorded while its lifecycle is **left alone**; plus `fixture_in_catalog` **0**, `fixture_in_journal` **1**, `journal_state` **`unknown`**, `deleted_by_role` **______ (record it: first Storage-API-initiated trigger firing)** | | |
-| N4 | Restoration (BASE-N2) | registry **25**, eligible **0**, queued **1**, confirmed **1**, `generation_set` **0**, `physical_known` **2**, refs **23**, predicate **0**, runlog **19** (no audit row — recorded gap), five keys both closed, catalog **37**, `catalog_versioned` **37**, journal **25**, `journal_unknown` **25**, messages **370**, tombstones **0**, probe_paths **2** — and **no other difference** | | |
-| 7j | Probe N cleanup | `worker_knob` **`false`**, `marking_knob` **`false`**, `eligible` **0**, `probe_paths` **2**, `probe_confirmed` **1**, `probe_refs` **0**, registry **25**, runlog **19**, catalog **37**, journal **25**; `/tmp/adw-secret.txt` and `/tmp/throwaway-a.bin` removed; **no registry or journal row deleted** | | |
+| N4 | Restoration (BASE-N2) | registry **25**, eligible **0**, queued **1**, confirmed **1**, `generation_set` **0**, `physical_known` **2**, refs **23**, predicate **0**, runlog **20** (no audit row — recorded gap), five keys both closed, catalog **37**, `catalog_versioned` **37**, journal **25**, `journal_unknown` **25**, messages **370**, tombstones **0**, probe_paths **2** — and **no other difference** | | |
+| 7j | Probe N cleanup | `worker_knob` **`false`**, `marking_knob` **`false`**, `eligible` **0**, `probe_paths` **2**, `probe_confirmed` **1**, `probe_refs` **0**, registry **25**, runlog **20**, catalog **37**, journal **25**; `/tmp/adw-secret.txt` and `/tmp/throwaway-a.bin` removed; **no registry or journal row deleted** | | |
 
 ## 9. What a full PASS does and does not establish
 

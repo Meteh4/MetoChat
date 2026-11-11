@@ -235,7 +235,10 @@ okCount("N0 queued", n0.queued, 0);
 okCount("N0 confirmed", n0.confirmed, 0);
 okCount("N0 probe_paths", n0.probe_paths, 0);
 okCount("N0 journal", n0.journal, 0);
-note("N0 registry/refs/predicate/runlog/catalog/messages (live: 23/23/0/19/37/370)",
+// Live values are note-only (PGlite's registry starts empty). `runlog` live is a MOVING baseline: the
+// daily 03:00 UTC pg_cron retention_run() appends a row, so it read 19 when BASE-N was first written and
+// 20 at the read-only verification after §2h. The number here is a comment, never an assertion.
+note("N0 registry/refs/predicate/runlog/catalog/messages (live: 23/23/0/20-or-more/37/370)",
   [n0.registry, n0.refs, n0.predicate, n0.runlog, n0.catalog, n0.messages]);
 
 // --------------------------------------------------------------------------- N1
