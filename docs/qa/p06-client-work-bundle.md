@@ -42,15 +42,21 @@ registry row is still `uploaded` with zero references.
 
 **Files:** `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/common/RemoteErrorCodes.kt` and the send path.
 
-The commit boundary now raises `MC032` with a reason in the message text (`missing_registry`, `deletable_state`,
-`not_uploaded`, `upload_not_confirmed`, `missing_reference`, each for the attachment or its thumbnail). Verified live:
-`ERROR: MC032: attach_object_reference: upload_not_confirmed (message_attachment)`.
+`MC032` now covers every refusal a client can actually reach. Measured on the live project
+(`docs/qa/p06-010-guard-raise-matrix.md`): of the eleven typed raises only **three** are reachable through a normal insert — the rest
+are shadowed by the capture trigger, and remain live only for backfills and bypass paths. The three are
+`attach_object_reference: upload_not_confirmed`, the deferred guard's `upload_not_confirmed`, and
+`register_attachment_object: path is in a deletion or held state` — the last of which arrives typed only after
+`20270118123500` is deployed, and is the one a retrying user is most likely to hit.
 
 **Change:** add `ATTACHMENT_NOT_COMMITTABLE = "MC032"` and surface it as a retryable, specific failure — *"attachment not
 ready, message not sent"* — instead of the generic path. The message already tells the user nothing was sent; the code is
-what lets the UI say it.
+what lets the UI say it. One nuance worth building in: *"path is in a deletion or held state"* means the object is gone and a
+retry must **re-reserve a new path**, not resend the same one.
 
-**Why one code for five reasons:** the user obligation is identical in all of them. Do not switch on the message text.
+**Why one code rather than five:** the obligation is the same in every case — do not send, then retry — and the single refinement
+(held path ⇒ re-reserve instead of resend) is stated above rather than encoded as a second code. Do not switch on the message text;
+it is prose and will change.
 
 ---
 

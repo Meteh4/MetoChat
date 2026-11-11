@@ -34,8 +34,10 @@ ok("attach_object_reference unchanged once stripped",
   strip(block(newSql, "attach_object_reference")) === block(oldSql, "attach_object_reference"), true);
 ok("enforce_message_attachment_registration unchanged once stripped",
   strip(block(newSql, "enforce_message_attachment_registration")) === block(oldSql, "enforce_message_attachment_registration"), true);
+// Only the two migrations that deliberately introduce MC032 may name it.
+const HOLDERS = new Set([NEW, "20270118123500_held_path_error_code.sql"]);
 const others = (await readdir(new URL("../../supabase/migrations/", import.meta.url)))
-  .filter((f) => f.endsWith(".sql") && f !== NEW);
+  .filter((f) => f.endsWith(".sql") && !HOLDERS.has(f));
 let collisions = [];
 for (const f of others) {
   const text = await readFile(new URL(`../../supabase/migrations/${f}`, import.meta.url), "utf8");
@@ -47,6 +49,19 @@ ok("every attachment-guard raise carries the code",
   (block(newSql, "enforce_message_attachment_registration").match(/using errcode = 'MC032'/g) ?? []).length);
 ok("the unconfirmed-upload raise carries it too",
   /attach_object_reference: upload_not_confirmed \(%\)[\s\S]{0,80}using errcode = 'MC032'/.test(newSql), true);
+
+section("A2. the held-path refusal is typed too, and surgically");
+const HELD_NEW = "20270118123500_held_path_error_code.sql";
+const HELD_OLD = "20270118121100_upload_reservation.sql";
+const heldNew = await readFile(new URL(`../../supabase/migrations/${HELD_NEW}`, import.meta.url), "utf8");
+const heldOld = await readFile(new URL(`../../supabase/migrations/${HELD_OLD}`, import.meta.url), "utf8");
+const heldCode = heldNew.replace(/--[^\r\n]*/g, "");
+ok("two MC032 clauses in the code", (heldCode.match(/using errcode = 'MC032'/g) ?? []).length, 2);
+ok("register_attachment_object unchanged once stripped",
+  strip(block(heldNew, "register_attachment_object")) === block(heldOld, "register_attachment_object"), true);
+ok("the required-argument raise stays untyped",
+  /raise exception 'register_attachment_object: bucket, path and class are required';/.test(heldNew), true);
+ok("no other body is rewritten", (heldCode.match(/create or replace function public\./g) ?? []).length, 1);
 
 section("B. MC032 is a usable SQLSTATE");
 const db = new PGlite();

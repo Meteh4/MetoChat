@@ -7945,3 +7945,36 @@ journal row recording "not found" — the record the old direct-SQL path never w
 **Gates unchanged:** 110 python tests, 20 retention suites, 21 claim rules, ratchet 198 functions, 108 migrations.
 
 **Census:** P06 **69 / 39 / 30**, total **803 / 143 / 660** open — 2 owner N/A, **658** actionable.
+
+## 2026-11-11 — AUDIT-154: eleven typed raises, three reachable, one of them untyped
+
+**Why this was worth doing at all:** `20270118123200` typed eleven raises and one had ever been probed. A code that no client can see is
+decoration, so the question became which of them a client can actually reach.
+
+**The answer comes from the order the three writers fire in.** The AFTER INSERT capture trigger **registers the object** and attaches the
+reference before the deferred guard runs. So on a normal insert: `missing_registry` cannot fire (registration happened), `missing_reference`
+cannot fire (the reference was attached), `not_uploaded` cannot fire (the attach path refuses an unconfirmed reservation first, and promotes
+a confirmed one), and `deletable_state` cannot fire (registration refuses a deletion-path row first). They stay live for backfills, a replica
+role, or a row deleted between insert and commit — which is exactly why they should stay.
+
+**Measured, three messages:** `attach_object_reference: upload_not_confirmed` → **MC032**; the deferred guard's `upload_not_confirmed` →
+**MC032**; and `register_attachment_object: path is in a deletion or held state` → **`P0001`, untyped**.
+
+**That third one is the finding.** It is not an edge case: it is what a user hits when the object they reserved moved into cleanup while
+they were retrying — the situation P06-011 exists for. A client mapping `MC032` would have shown the generic error in the most likely
+failure, and the client bundle's item 2 would have been quietly incomplete.
+
+**Fix written, not deployed:** `20270118123500` types both occurrences of that raise (idempotent return and lost-race re-read) and changes
+nothing else, proven by stripping the clauses and diffing against `20270118121100`. The `... are required` raise stays untyped: a caller's
+programming error is not something a user can act on, the same line `20270118123200` drew.
+
+**Also updated rather than left stale:** the client bundle's item 2 now states the three reachable messages and adds the nuance that a held
+path means *re-reserve*, not *resend* — and its old "one code for five reasons" line was corrected, since only three are reachable now.
+
+**Deliverable:** `docs/qa/p06-010-guard-raise-matrix.md`, including the thumbnail variants that were reasoned about and **not** measured,
+and the note that the gate is `true` today — with it off, none of these fire at all.
+
+**Gates:** 110 python tests, 20 retention suites (12 checks in the guard suite, +4 for this file), 21 claim rules, ratchet 198, 109
+migrations.
+
+**Census:** P06 **69 / 39 / 30**, total **803 / 143 / 660** open — 2 owner N/A, **658** actionable.
