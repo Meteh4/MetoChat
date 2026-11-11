@@ -30,10 +30,17 @@ internal interface OwnerWork {
      */
     fun trackRestartable(work: RestartableWork) = Unit
 
-    /** A registry for implementations that track nothing; every call is a no-op. */
+    /**
+     * A registry for implementations that track nothing. **"Tracks nothing" is not "runs nothing"**: restartable work is still started here, because a caller that
+     * registered it expected it to run. Only the tracking is skipped, which is exactly the difference between a fake and a device.
+     */
     companion object {
         val None: OwnerWork = object : OwnerWork {
             override fun track(job: Job) = Unit
+
+            override fun trackRestartable(work: RestartableWork) {
+                work.start()
+            }
         }
     }
 }

@@ -10119,3 +10119,8 @@ instead of `launchIn(applicationScope)` and forgetting it. An erase cancels it b
 
 **Still open on P01-028:** one consumer is wired; the message and notification collectors are not, and no test yet drives a full erase → restart → publish cycle through the
 real `SessionLocalDataOwner`. The box stays open until the cycle is proved end to end, not just at the registry.
+
+**AUDIT-254a (first run): 304 counted, 10 red — all in the publisher, and the cause was the no-op.** `OwnerWork.None.trackRestartable` fell through to the interface
+default, which does nothing at all; the publisher's `init` therefore never started its collector under a fake owner, and every existing widget case saw an empty sink. The
+mistake was in the meaning of `None`: it says "no registry to track in", not "this work should not run". `None` now starts the work and skips only the tracking, which is
+exactly the difference between a fake and a device, and the new recording-work case keeps checking the tracking side. Same prediction: **304**.
