@@ -86,8 +86,17 @@ internal class VaultCryptoKeyStore(
         }
     }
 
+    /**
+     * Deletes **both** sides of a sealed name.
+     *
+     * The legacy row is the same class of secret — a migration source, never a second copy — so deleting only the sealed one would let the next read migrate the old
+     * row straight back, and a sign-out would leave the identity it just removed sitting in the plaintext table (P01-019, found by the source inspection this box asks
+     * for).
+     */
     override suspend fun delete(name: String) {
-        if (name in sealedNames) vault.delete(name) else plain.delete(name)
+        if (name !in sealedNames) return plain.delete(name)
+        vault.delete(name)
+        plain.delete(name)
     }
 
     private fun VaultState.unreadable(): KeyStoreUnreadable = when (this) {

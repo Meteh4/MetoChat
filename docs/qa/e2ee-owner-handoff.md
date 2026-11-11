@@ -9645,3 +9645,25 @@ a locked device keeps its plaintext row **and** its key, and a device that never
 second read after a legacy row reappears seals nothing again.
 
 **What the code cannot prove and the run will not either:** whether the Android Keystore provider on a real device produces a key at all. That stays P01-003's device check.
+
+### AUDIT-216: 203/203 — two boxes closed, one bug found, and one correction
+
+```
+TOTAL                            203 tests  0 failed  0 errors  0 skipped  (25 classes)
+```
+
+**P01-012 closed** on the three cases that ran: the class moved on the first read, a locked vault left the row and started nothing, and a reappearing row was not sealed
+twice.
+
+**P01-010 closed by source inspection, not by writing an adapter.** The inspection this box asks for showed there is nothing left for an adapter to guard: the legacy
+`crypto:e2ee_identity` row has exactly **one** production reader — `VaultCryptoKeyStore`'s migration source — and that operation deletes it; `MetadataCryptoKeyStore` is
+constructed once, at `DataModule:187`, as that source; and nothing else touches the `crypto:` prefix. The box named an artifact and the code needed a boundary. That is a
+judgement, and it is written as one.
+
+**The same inspection found a real bug.** `delete` removed only the sealed copy of a migrated name, so a stale legacy row could be migrated straight back on the next read,
+and a sign-out would leave the identity it had just removed sitting in the plaintext table. `delete` now removes both sides.
+
+**Correction made before anyone read it as done:** I first closed P01-019 on "205/205". That run has not happened — the fix and its two cases are new. The box is back to
+`- [ ]` and waits for the next run (prediction **205**).
+
+**Census:** P01 **60 / 17 / 43**, task lines **793 / 164 / 638**, snapshot **804 / 166 / 639**, **627 actionable**.

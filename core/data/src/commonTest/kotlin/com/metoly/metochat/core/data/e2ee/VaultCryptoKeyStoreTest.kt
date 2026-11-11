@@ -119,6 +119,28 @@ class VaultCryptoKeyStoreTest {
         assertEquals(writesAfterMigration, vault.writes, "a completed migration seals nothing again")
     }
 
+    @Test
+    fun deletingASealedNameDeletesTheLegacyRowToo() = runTest {
+        plain.write(SEALED, VALUE)
+        store.readState(SEALED) // migrates
+        plain.write(SEALED, VALUE) // a stale row comes back, as a restore or a downgrade would leave it
+
+        store.delete(SEALED)
+
+        assertEquals(KeyStoreRead.Absent, store.readState(SEALED), "the identity must not be resurrected from the row it was migrated out of")
+        assertNull(plain.read(SEALED))
+    }
+
+    @Test
+    fun aDeletedIdentityIsNotMigratedBackOnTheNextRead() = runTest {
+        plain.write(SEALED, VALUE)
+
+        store.delete(SEALED)
+
+        assertEquals(KeyStoreRead.Absent, store.readState(SEALED))
+        assertEquals(0, vault.writes, "nothing was sealed after the delete")
+    }
+
     private class RecordingJournal : MigrationJournal {
 
         val markers = mutableMapOf<String, MigrationMarker>()
