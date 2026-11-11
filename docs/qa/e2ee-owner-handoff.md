@@ -7259,3 +7259,41 @@ survives both attempts; a second append still works). `unittest` OK; ratchet `OK
 baselined)`; migration-schemas OK; product-claims OK; **103** migrations.
 
 **Census:** P06 **68 / 28 / 40**, total **802 / 131 / 671** open — 2 owner N/A, **669** actionable.
+
+## 2026-11-11 — AUDIT-134: P06-068 and P06-040 CLOSED on live evidence; the 13 locked objects are released
+
+**Deployment.** `20270118122800` and `20270118122900` pushed by the owner. Ledger **103**, head `20270118122900`; the three new
+functions exist and `storage_deletion_journal` carries **1** non-internal trigger.
+
+**P06-068 — the sequence, exactly as predicted.**
+
+| step | result |
+|---|---|
+| `attachment_dangling_reference_report(null)` | **dangling 13**, healthy 23, references 36 |
+| by class | `message_attachment` 12/12 dangling; `message_attachment_thumbnail` 1/1; sticker 20, avatar 2, DSAR 1 all healthy |
+| `restore_message_attachment_rows(200, true)` | **would_insert 12**, skipped 1, failed 0, `errors []` |
+| `restore_message_attachment_rows(200, false)` | **inserted 12**, skipped 1, failed 0 |
+| report after | **dangling 0**, healthy 36, references **36** (unchanged) |
+
+The reference count not moving is the point: the repair dropped nothing and invented nothing. `message_attachments` **12**, all
+**12** with `width`/`height`/`duration_ms` NULL, **0** with a missing provable field; registry **44** and journal **31** unchanged
+— restoring metadata is not an erasure and must not produce journal rows. A second run is a no-op (`would_insert 0`), and the
+thumbnail stayed a thumbnail rather than being promoted to a primary attachment.
+
+**P06-040 — two probes, both rolled back.** The first writes the hidden state and clears the chat for one participant: **att 1/1,
+refs 2/2, total 36/36, object state `uploaded`/`uploaded`** — a hidden view removes nothing. The second deletes the attachment row
+(the step `delete_message` performs): **refs 2/0, total 36 → 34, registry 44/44, journal 31/31** — only the delete-for-everyone
+path releases a reference, and only its own subject. Both blocks end in `raise exception`, so the transaction aborted; afterwards
+attachments **12**, references **36**, dangling **0**, journal **31**, `cleared_at` rows **0**. The two pre-existing `message_hidden`
+rows are not from these probes.
+
+**Why the probes are stronger than the read-back they replace.** The read-back could only say that no code *intends* to touch
+attachments on a hide. The probes say that on live data, with a real album, hide-and-clear leaves 2 references and 1 attachment
+row standing, while the delete path moves exactly 2 and nothing else. That is the acceptance observed rather than argued.
+
+**Housekeeping found on the way.** The sandbox's `.git` had reverted to the base commit while the working tree kept every file;
+the branch was re-aligned to the pushed head (`51ce745`) and only the genuine three-file change committed, so no history was
+rewritten and nothing was lost. Recorded because a future "everything is modified" report should be treated as a rendering
+artefact until `git rev-parse HEAD` and `FETCH_HEAD` are compared.
+
+**Census:** P06 **68 / 30 / 38**, total **802 / 133 / 669** open — 2 owner N/A, **667** actionable.
