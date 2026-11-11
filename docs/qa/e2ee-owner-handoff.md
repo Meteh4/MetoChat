@@ -9035,3 +9035,22 @@ follow.
 **Prediction:** `SessionLocalDataOwnerTest` **4/4**, `AccountFilesTest` **2/2** — **6/6**, and no other change.
 
 **Census unchanged:** P06 **70 / 46 / 24**, total **793 / 148 / 645**, 643 actionable.
+
+### AUDIT-190: the transition erases, and the earlier red was my harness
+
+**Run: BUILD SUCCESSFUL** for the two classes → **SessionLocalDataOwnerTest 4/4, AccountFilesTest 2/2 = 6/6**, as predicted.
+
+`aSignOutWhileTheAppIsRunningErasesTheCache` sets `AuthState.SignedOut` on a device that started as the stored owner, with an
+`UnconfinedTestDispatcher` running the collector the instant the state changes, and observes: owner **null**, the eraser **run**, the cache
+**empty** — no restart, no second decision. **`SessionLocalDataOwner` has no gap in the transition.**
+
+The previous red was therefore the harness: `advanceUntilIdle()` under `StandardTestDispatcher` did not reach the collector that
+`collectLatest` had just resumed, and a test that measures its own scheduling cannot tell that from a missing erase. This is the second time
+this campaign has paid for that confusion (Failure 17 was the first, and the fix was the same: stop asking the scheduler for evidence and make
+the state change run the code).
+
+**P06-070 stays OPEN on one thing only:** the same transition on a device, through the production shape the fake bypasses — `scan` +
+`distinctUntilChanged()` + `stateIn(applicationScope, SharingStarted.Eagerly, Loading)`. It is folded into the existing sign-out device
+checklist rather than kept as a second list, because it is one observation, not a second mechanism.
+
+**Census unchanged:** P06 **70 / 46 / 24**, total **793 / 148 / 645**, 643 actionable.
