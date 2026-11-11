@@ -30,23 +30,57 @@ internal object SafetyNumber {
      */
     private val GROUP_BITS = intArrayOf(21, 21, 21, 21, 21, 21, 21, 21, 22, 22, 22, 22)
 
+    /** Domain separation: this digest is a pairwise MLS credential comparison, not a generic hash. */
+    private val PAIR_DOMAIN = "metochat.mls-safety-number.v1".encodeToByteArray()
+
     /**
-     * The number, computed over the identity tuple. Account and device ids are included so that the same leaf key reused by two devices still produces two numbers.
+     * The number for one exact pair of MLS credentials. Each credential identity includes account, device, key version, ciphersuite and leaf-signature fingerprint.
+     *
+     * Both participants sort the encoded credential identities by their unsigned bytes before hashing, so Alice's `(Alice, Bob)` and Bob's `(Bob, Alice)` produce the
+     * same number. Hashing only one endpoint would produce different numbers on the two screens; concatenating two endpoints without framing would let ambiguous field
+     * boundaries collide. The binding encoder supplies fixed field order and length prefixes, then this method frames both complete credentials again.
      */
     fun compute(
         crypto: CryptoPlatform,
-        accountId: String,
-        deviceId: String,
-        signingKeyFingerprint: String,
+        first: DeviceBindingPayload,
+        second: DeviceBindingPayload,
     ): String {
+        val firstCredential = DeviceBindingFormat.encode(first)
+        val secondCredential = DeviceBindingFormat.encode(second)
+        val (left, right) = if (compareUnsigned(firstCredential, secondCredential) <= 0) {
+            firstCredential to secondCredential
+        } else {
+            secondCredential to firstCredential
+        }
         val digest = crypto.newSha256Digest()
         return try {
-            digest.update("$accountId\u0000$deviceId\u0000$signingKeyFingerprint".encodeToByteArray())
+            digest.update(PAIR_DOMAIN)
+            digest.update(left.size.toLengthPrefix())
+            digest.update(left)
+            digest.update(right.size.toLengthPrefix())
+            digest.update(right)
             format(digest.hex())
         } finally {
             digest.close()
         }
     }
+
+    private fun compareUnsigned(first: ByteArray, second: ByteArray): Int {
+        val shared = minOf(first.size, second.size)
+        for (index in 0 until shared) {
+            val left = first[index].toInt() and 0xFF
+            val right = second[index].toInt() and 0xFF
+            if (left != right) return left.compareTo(right)
+        }
+        return first.size.compareTo(second.size)
+    }
+
+    private fun Int.toLengthPrefix(): ByteArray = byteArrayOf(
+        (this shr 24).toByte(),
+        (this shr 16).toByte(),
+        (this shr 8).toByte(),
+        toByte(),
+    )
 
     /**
      * Turns a hex digest into the displayed number.

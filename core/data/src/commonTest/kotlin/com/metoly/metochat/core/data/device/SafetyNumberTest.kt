@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.data.device
 
 import kotlin.test.Test
+import com.metoly.metochat.core.crypto.CryptoPlatform
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
@@ -55,6 +56,52 @@ class SafetyNumberTest {
             )
         }
     }
+
+    @Test
+    fun bothSidesOfTheSameCredentialPairComputeTheSameNumber() {
+        val left = credential("alice", "device-a", 2, "SHA256:AA")
+        val right = credential("bob", "device-b", 7, "SHA256:BB")
+        val crypto = CryptoPlatform()
+
+        assertEquals(
+            SafetyNumber.compute(crypto, left, right),
+            SafetyNumber.compute(crypto, right, left),
+            "the comparison is a pair, not a direction from the current device",
+        )
+    }
+
+    @Test
+    fun changingEitherCredentialIdentityChangesThePairNumber() {
+        val left = credential("alice", "device-a", 2, "SHA256:AA")
+        val right = credential("bob", "device-b", 7, "SHA256:BB")
+        val crypto = CryptoPlatform()
+        val expected = SafetyNumber.compute(crypto, left, right)
+        val changed = listOf(
+            left.copy(accountId = "mallory"),
+            left.copy(deviceId = "device-other"),
+            left.copy(keyVersion = 3),
+            left.copy(signingKeyFingerprint = "SHA256:AC"),
+            right.copy(accountId = "mallory"),
+            right.copy(deviceId = "device-other"),
+            right.copy(keyVersion = 8),
+            right.copy(signingKeyFingerprint = "SHA256:BC"),
+        )
+
+        changed.forEachIndexed { index, changedCredential ->
+            val actual = if (index < 4) SafetyNumber.compute(crypto, changedCredential, right)
+            else SafetyNumber.compute(crypto, left, changedCredential)
+            assertNotEquals(expected, actual, "credential field $index did not affect the pair number")
+        }
+    }
+
+    private fun credential(accountId: String, deviceId: String, keyVersion: Int, fingerprint: String) =
+        DeviceBindingPayload(
+            accountId = accountId,
+            deviceId = deviceId,
+            keyVersion = keyVersion,
+            ciphersuite = DeviceBindingFormat.SUPPORTED_CIPHERSUITES.single(),
+            signingKeyFingerprint = fingerprint,
+        )
 
     @Test
     fun aShortOrMalformedDigestDoesNotThrowOrInventDigits() {

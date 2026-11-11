@@ -10843,3 +10843,17 @@ prove real-world identity. It still does not render the MLS `ChatSecurityPresent
 
 No acceptance box moves and no test run is needed for this doc-only audit. P02-020 and P02-022 remain open for the **MLS-specific** binding/reader, not because legacy QR or chat
 security surfaces do not exist. No migration or `db push` was made. The peer-read policy is already deployed; the missing part is its client-side MLS pairing/comparison path.
+
+
+### AUDIT-294: the MLS safety number is a pair, not a direction
+
+P02-020's existing pure helper accepted one `(account, device, fingerprint)` tuple. That could not be the safety number two participants compare: each endpoint would hash a
+different identity and read a different number. It now accepts both `DeviceBindingPayload`s, each encoding account, device, key version, ciphersuite and leaf-signature
+fingerprint. `DeviceBindingFormat` supplies canonical field framing; the two complete encodings are ordered by unsigned bytes, length-framed again, and hashed under a
+domain-separated MLS safety-number tag. Either participant supplies the same pair in reverse order and gets the same digits.
+
+Two tests were added to the existing `SafetyNumberTest`: reverse-order symmetry, and changing either endpoint's account/device/version/fingerprint changes the number. The
+helper still has **no production caller**; the Devices UI reads only the owner's directory, and chat has no MLS peer-reader/use case. The deployed SQL peer-read policy exists,
+but supporting several active peer devices and selecting the comparison pair remains client work. No migration or `db push`, and no P02 acceptance box closes in this batch.
+
+**Prediction: 440 tests, 60 classes** — 438 + 2 in the existing class, no new class.
