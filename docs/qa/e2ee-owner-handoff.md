@@ -6898,3 +6898,45 @@ this is the second time this repository has caught an agent by counting mentions
 gap report again — **the box closes on 0, not on a successful call.**
 
 **Census unchanged:** P06 **67 / 24 / 43** (P06-067 stays open), total **801 / 127 / 674** open (2 owner N/A, 672 actionable).
+
+## 2026-11-11 — AUDIT-125: P06-067 CLOSED — 13 live media objects moved from invisible to protected
+
+**Deployed and verified by reading.** `20270118122500` landed at ledger **99** (head `20270118122500`).
+`chat_media_path_decode` came back `volatile=i` with a body that reads no table; the report `volatile=s`, `prosecdef`;
+all three ACLs `{postgres,service_role}` — no `anon`, no `authenticated`.
+
+**Acceptance query, before:** `live_media_reference_gap 13`, `message_not_found 0`, `undecodable 0`,
+`live_gap_bytes 38,858,378`. Those are exactly the three numbers predicted before deployment from an independent
+three-way check (13/13 matched on conversation + sender + `client_id`; 12 distinct messages), which is the only reason
+a match here means anything.
+
+**Dry run:** `would_register 13, would_reference 13, registered 0, referenced 0` — a dry run that had written would
+have reported `registered 13`, so the distinction is observable rather than asserted.
+
+**Write run (`p_dry_run => false`):** `registered 13, referenced 13, skipped 0, failed 0, errors []`.
+
+**What moved, and what refused to.** Registry **26 → 39**; `chat-media` registry rows **2 → 15**; all 13 at lifecycle
+`uploaded` — promoted by `attach_object_reference` on catalog evidence, not left sitting at `reserved`; references
+**23 → 36**, decomposing as `message_attachment` **+12** and `message_attachment_thumbnail` **+1**, the twelve
+primaries and the single poster frame. Unmoved, as required: catalog **36**, journal **26**, `deletion_eligible` **0**,
+`deletion_queued` **1**, candidate predicate **0**.
+
+**Acceptance query, after:** all four counts **0**. The P06-035 inventory fell from **18 objects / 39,361,044 bytes**
+to **5 / 502,666** — the three dead link-preview thumbnails and two superseded avatars, which remain the owner's
+decision and are not this box's to erase.
+
+**What the 13 gained, stated precisely.** They were live and invisible; they are now live, visible and protected.
+A deferred message deletion drops their references, and only then do they become deletion candidates — the lifecycle
+running in the direction it was designed to run. Before today the opposite was true: an erasure would have walked past
+them and an orphan sweep, had it learned to reach unregistered objects, would have deleted them while their messages
+were still on screen.
+
+**What this does not fix, and must not be read as fixing.** The historical gap is healed, not prevented. Why those 13
+`message_attachments` rows were deleted while their messages lived is still unexplained — no code path in the
+repository does that to a live message, so either an older deployed writer or a manual operation did it. And
+`retention_storage_reference_model_verified` stays **`false`**: a model that can *resolve* a conventional path is not
+a model that can *prove* a live reference exists, and the repository still cannot demonstrate the inverse — that an
+unreferenced object is genuinely unreferenced. P06-067 removed the concrete instance; it did not close the gate's
+question.
+
+**Census:** P06 **67 / 25 / 42**, total **801 / 128 / 673** open — 2 owner N/A, **671** actionable.

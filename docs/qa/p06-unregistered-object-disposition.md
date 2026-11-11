@@ -70,3 +70,20 @@ this is a historical hole, not a live one. What it leaves behind is live media t
 
 Nothing here is deleted on this note's authority. The 5 non-media objects are the owner's decision; the 13 media
 objects are not a cleanup decision at all.
+
+---
+
+## Resolution — 2026-11-11, later the same day (AUDIT-125)
+
+The disposition above was carried out, in the order it was written:
+
+* **The 13 `chat-media` objects were registered, not deleted.** `20270118122500` deployed at ledger 99; the gap report
+  read **13** before and **0** after; the backfill returned `registered 13, referenced 13, failed 0`. All 13 are at
+  lifecycle `uploaded` with a reference — 12 `message_attachment`, 1 `message_attachment_thumbnail`. Catalog, journal,
+  `deletion_eligible`, `deletion_queued` and the candidate predicate did not move.
+* **The other 5 remain untouched**, still the owner's decision: 3 dead link-preview thumbnails and 2 superseded
+  avatars, 502,666 bytes. The inventory now reports exactly those five and nothing else.
+
+What changed is not the byte count — it is who can name them. An erasure now walks past these 13 and finds them; an
+orphan sweep can no longer call them unknown. The five that remain unregistered are unreachable by every deletion
+path, which is the correct state for objects nobody has decided about.
