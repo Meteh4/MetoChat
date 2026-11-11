@@ -10464,3 +10464,30 @@ identity, a foreign ciphersuite, a direct insert as a signed-in client, an `anon
 device visible only through the peer policy, a revocation that stamps `retired_at` exactly once.
 
 **All three boxes stay open.** The next single action that closes P02-009…013 is the owner's push plus a probe against the deployed shape.
+
+### AUDIT-273: pushed, probed, and five P02 boxes close
+
+The owner pushed both migrations: ledger **111 → 113**, head **`20270118123900`**. Everything below was read back from the live project through the connector.
+
+**Deployed shape.**
+`mls_devices` and `mls_device_challenges` exist; `mls_active_devices` exists with `security_invoker=true`; three RPCs are present, all `SECURITY DEFINER` with a pinned
+`search_path`; ten `mls_devices_*` constraints and both partial indexes are in place.
+
+**Privileges — the door.** `authenticated`: SELECT **true**, INSERT/UPDATE/DELETE **false**, challenge table SELECT **false**, EXECUTE on `register_mls_device` and
+`revoke_mls_device` **true**. `anon`: no SELECT, no EXECUTE. Policies: `mls_devices` **2**, both SELECT, write policies **0**; challenge table **0**. The migration's own
+assertion block ran inside the deploy, so a surviving bypass would have aborted the push rather than being found now.
+
+**Additivity.** `public.device_keys` still has **6 columns** and its **9 rows**, after two migrations expanded the directory beside it. That is P02-009's acceptance,
+measured.
+
+**Behaviour, live, inside rolled-back transactions.** `request_mls_device_challenge` → `register_mls_device` created a row with `lifecycle = pending_approval`,
+`activated_at` null, `user_id = auth.uid()`; exactly **one** challenge was consumed; `mls_active_devices` returned **0** rows while that pending row existed. A second
+registration of the same account/device/key-version was refused with **`EE021 device_identity_conflict`** from `register_mls_device` line 64. After the probes,
+`mls_devices` and `mls_device_challenges` were both back at **0** rows and the legacy directory at 9 — nothing was written.
+
+**What still is not claimed.** The server does not verify the MLS signature; it never said it would (ADR 0077 puts the Authentication Service in the client), and
+`register_mls_device`'s KDoc records it. The two-active-rows half of P02-010 was executed locally rather than in production, because proving it there would have meant
+leaving the rows behind.
+
+**P02 is now 12 of 63.** Next in the phase is the KeyPackage surface (P02-014 onwards), which is again a design-then-artifact job — and the OpenMLS leaf key (P02-003) is
+still the wall behind it.
