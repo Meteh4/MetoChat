@@ -7751,3 +7751,33 @@ not by observation.
 **Gates:** 19 retention suites, `unittest` OK, README cross-check OK, product claims OK, ratchet OK (**198** functions), **107** migrations.
 
 **Census:** P06 **69 / 36 / 33**, total **803 / 139 / 664** open — 2 owner N/A, **662** actionable.
+
+## 2026-11-11 — AUDIT-147: both deploys verified live, and the client work collected into one queue
+
+**Deploy checks, both against the database rather than the push output.**
+
+- `20270118123200` (P06-010): ledger **106**; the guard's `md5(prosrc)` is `32df18c948065d84b45214168f52d9dc`, byte-identical to the
+  repository body; the probe now returns **`ERROR: MC032`** with the diagnosis still in the message.
+- `20270118123300` (P06-011): ledger **107**; the column and function exist; two calls with one key returned `reused=false` then
+  `reused=true` with the **same object and same path**, and **one** row carried the key. The probe ran inside a transaction that ended in
+  an exception, so no reservation was left behind.
+
+**Then the useful thing to do with four half-finished boxes:** collect the client halves into `docs/qa/p06-client-work-bundle.md`, in the
+order they have to happen, each with the file, the exact change, the live server guarantee that makes it safe, and the device-level
+acceptance. Four separate boxes with overlapping preconditions is how work like this stalls — the backend is now waiting on one queue, not
+four tasks.
+
+**The four items, in order.** (1) Delete the two `media.delete` calls on group photos and add the removal action — it unblocks the P06-044
+rerun, which is the only evidence that the erase path is right. (2) Map `MC032` to a typed "attachment not ready, message not sent"
+failure, and explicitly **not** on the message text. (3) Mint one idempotency key per intended upload and handle the three answers
+(`reused: false`, `reused: true, complete: false`, `reused: true, complete: true`). (4) A reading task, not a change: find out whether
+avatar and sticker replacement deletes objects client-side before narrowing those policies. The bundle says plainly that the earlier claim
+that they do was pattern-matched and has not been verified.
+
+**Aftercare written into the page:** rerun the P06-044 procedure (expect no journal row on a replacement) and
+`catalog_deletion_trigger_status()` (expect `rows_claiming_absent_bytes = 0`).
+
+**Gates:** 19 retention suites, `unittest` OK, README cross-check OK (56 names, 107 migrations), product claims OK, ratchet OK (**198**
+functions).
+
+**Census:** P06 **69 / 36 / 33**, total **803 / 139 / 664** open — 2 owner N/A, **662** actionable.
