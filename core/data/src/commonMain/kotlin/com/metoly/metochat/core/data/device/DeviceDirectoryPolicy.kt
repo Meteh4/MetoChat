@@ -38,6 +38,8 @@ internal data class DeviceDirectoryEntry(
      * of the binding: the binding names the key, the version orders the keys.
      */
     val version: Int = 1,
+    /** Protocol suite is part of the signed credential identity; a comparison must not erase a downgrade boundary. */
+    val ciphersuite: String = DeviceBindingFormat.SUPPORTED_CIPHERSUITES.single(),
 )
 
 /** What this installation may do, given its own row. */

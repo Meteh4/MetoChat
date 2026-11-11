@@ -20,6 +20,7 @@ import com.metoly.metochat.core.data.device.KeyHistoryRepository
 import com.metoly.metochat.core.data.device.DefaultDeviceSecurityCenter
 import com.metoly.metochat.core.data.device.MlsDeviceDirectorySource
 import com.metoly.metochat.core.data.device.SupabaseMlsDeviceDirectorySource
+import com.metoly.metochat.core.data.device.SupabaseMlsDeviceComparisonRepository
 import com.metoly.metochat.core.data.device.KeyHistoryStorage
 import com.metoly.metochat.core.data.device.PreferencesKeyHistoryStorage
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
@@ -55,6 +56,7 @@ import com.metoly.metochat.core.data.group.OfflineFirstGroupRepository
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.user.DeviceIdentity
 import com.metoly.metochat.core.domain.device.DeviceSecurityCenter
+import com.metoly.metochat.core.domain.device.MlsDeviceComparisonRepository
 import com.metoly.metochat.core.data.local.LocalBlockedState
 import com.metoly.metochat.core.data.local.SessionLocalDataOwner
 import com.metoly.metochat.core.data.location.OsmLocationRepository
@@ -209,6 +211,17 @@ public val dataModule: Module = module {
     // P02-021: the verification store. Loaded once at construction so the first frame can say "verified" or "unverified" instead of flickering through both.
     // Reads only: the directory and its history are written by server-side RPCs and triggers, never by a client.
     single<MlsDeviceDirectorySource> { SupabaseMlsDeviceDirectorySource(supabase = get()) }
+    single<MlsDeviceComparisonRepository> {
+        val owner = get<LocalDataOwner>()
+        val identity = get<DeviceIdentity>()
+        val ioDispatcher = get<CoroutineDispatcher>(named(IO_DISPATCHER))
+        SupabaseMlsDeviceComparisonRepository(
+            source = get(),
+            ownerAccountId = { owner.userId.value },
+            currentDeviceId = { withContext(ioDispatcher) { identity.deviceInfo().deviceId } },
+            crypto = get(),
+        )
+    }
     single<KeyHistoryStorage> { PreferencesKeyHistoryStorage(preferences = get()) }
     single {
         KeyHistoryRepository(storage = get<KeyHistoryStorage>()).also { repository ->

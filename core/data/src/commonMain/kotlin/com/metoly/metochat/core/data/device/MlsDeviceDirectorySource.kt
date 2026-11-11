@@ -19,6 +19,7 @@ private val log = Logger.withTag("MlsDeviceDirectory")
 internal data class MlsDeviceRowDto(
     @SerialName("device_id") val deviceId: String,
     @SerialName("key_version") val keyVersion: Int = 1,
+    @SerialName("ciphersuite") val ciphersuite: String,
     @SerialName("signing_key_fingerprint") val signingKeyFingerprint: String,
     @SerialName("lifecycle") val lifecycle: String,
     @SerialName("user_id") val userId: String,
@@ -76,6 +77,7 @@ internal class SupabaseMlsDeviceDirectorySource(
                     Columns.list(
                         "device_id",
                         "key_version",
+                        "ciphersuite",
                         "signing_key_fingerprint",
                         "lifecycle",
                         "user_id",
@@ -135,6 +137,10 @@ internal fun toDirectoryEntry(row: MlsDeviceRowDto): DeviceDirectoryEntry? {
         log.w { "unknown device lifecycle '${row.lifecycle}' for ${row.deviceId}; row skipped" }
         return null
     }
+    if (row.ciphersuite !in DeviceBindingFormat.SUPPORTED_CIPHERSUITES) {
+        log.w { "unsupported device ciphersuite '${row.ciphersuite}' for ${row.deviceId}; row skipped" }
+        return null
+    }
     if (row.signingKeyFingerprint.isBlank() || row.deviceId.isBlank()) {
         log.w { "incomplete directory row for '${row.deviceId}'; row skipped" }
         return null
@@ -143,6 +149,7 @@ internal fun toDirectoryEntry(row: MlsDeviceRowDto): DeviceDirectoryEntry? {
         binding = DeviceBinding(deviceId = row.deviceId, signingKeyFingerprint = row.signingKeyFingerprint),
         lifecycle = lifecycle,
         version = row.keyVersion,
+        ciphersuite = row.ciphersuite,
     )
 }
 

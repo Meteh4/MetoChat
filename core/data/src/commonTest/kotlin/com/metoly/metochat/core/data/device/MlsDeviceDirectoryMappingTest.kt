@@ -16,9 +16,11 @@ class MlsDeviceDirectoryMappingTest {
         fingerprint: String = "SHA256:ABC",
         version: Int = 1,
         deviceId: String = "3f2b9c1e-4d5a-4f6b-8c7d-90e1f2a3b4c5",
+        ciphersuite: String = DeviceBindingFormat.SUPPORTED_CIPHERSUITES.single(),
     ) = MlsDeviceRowDto(
         deviceId = deviceId,
         keyVersion = version,
+        ciphersuite = ciphersuite,
         signingKeyFingerprint = fingerprint,
         lifecycle = lifecycle,
         userId = "0b9c1a2d-3e4f-4a5b-8c6d-7e8f90a1b2c3",
@@ -67,6 +69,11 @@ class MlsDeviceDirectoryMappingTest {
         // Guessing "active" would make an unknown state a sender; guessing "pending" would silently hide a device.
         assertNull(parseLifecycle("quarantined"))
         assertNull(toDirectoryEntry(row(lifecycle = "quarantined")))
+    }
+
+    @Test
+    fun anUnknownCiphersuiteIsDroppedRatherThanReinterpreted() {
+        assertNull(toDirectoryEntry(row(ciphersuite = "MLS_UNKNOWN_SUITE")))
     }
 
     @Test

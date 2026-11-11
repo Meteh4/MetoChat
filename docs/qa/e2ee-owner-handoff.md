@@ -10857,3 +10857,11 @@ helper still has **no production caller**; the Devices UI reads only the owner's
 but supporting several active peer devices and selecting the comparison pair remains client work. No migration or `db push`, and no P02 acceptance box closes in this batch.
 
 **Prediction: 440 tests, 60 classes** — 438 + 2 in the existing class, no new class.
+
+### AUDIT-295: the peer reader can form MLS comparison pairs
+
+The client now has a chat-facing domain contract (`MlsDeviceComparisonRepository` / `GetMlsDeviceComparisonsUseCase`) and a Supabase-backed reader that combines this installation's active MLS credential with all active peer MLS devices the existing conversation-participant RLS allows it to read. Each result carries both device ids, versions, fingerprints, and the order-independent pairwise MLS safety number. Peer rows are stable-sorted; pending/revoked/replaced/legacy-only rows are excluded; an absent local active credential and either directory read failure remain failures, not empty success. The PostgREST DTO requires `ciphersuite`, and the mapper drops unsupported suites rather than silently treating a missing/unknown suite as the selected one. No migration or `db push` was needed.
+
+Coverage adds seven repository cases and one unsupported-suite mapping case. **P02-022 remains OPEN:** `ChatViewModel` and `ChatScreen` still do not call/render this new use case, and this work does not yet make the chat consume the MLS assurance presenter/ledger. It is therefore reader groundwork, not acceptance and not a claim that the legacy safety-number UI is MLS-bound. No P02 box closes on this change.
+
+**Owner run prediction: 448 tests, 0 failures, 0 errors, 0 skipped; 61 classes** (the last owner-validated 438/60, plus the two P02-020 tests already queued in the current branch, plus eight P02-022 cases and one new test class). Agent did not run builds or tests, per `PROJECT_RULES.md`.

@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.domain.di
 
+import com.metoly.metochat.core.domain.device.GetMlsDeviceComparisonsUseCase
 import com.metoly.metochat.core.domain.auth.usecase.CancelPasswordRecoveryUseCase
 import com.metoly.metochat.core.domain.auth.usecase.ObserveAuthStateUseCase
 import com.metoly.metochat.core.domain.auth.usecase.ObserveExternalAuthErrorsUseCase
@@ -257,6 +258,7 @@ public val domainModule: Module = module {
     factoryOf(::DeleteKeyBackupUseCase)
     factoryOf(::DeviceLinkUseCase)
     factoryOf(::VerifySafetyNumberUseCase)
+    factoryOf(::GetMlsDeviceComparisonsUseCase)
 
     factoryOf(::DownloadMediaUseCase)
     factoryOf(::GetPlayableUrlUseCase)
