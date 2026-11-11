@@ -7223,3 +7223,39 @@ applies after the first run. Both were fixed in the test, neither by relaxing th
 observation, and the defect next door (P06-068) is the one that actually blocked the lifecycle.
 
 **Census:** P06 **68 / 27 / 41** (P06-068 added), total **802 / 130 / 672** open — 2 owner N/A, **670** actionable.
+
+## 2026-11-11 — AUDIT-133: P06-026 CLOSED on a read-back; the journal is now append-only by construction
+
+**The box's premise, and why it is answered by refusing the premise's first step.** P06-026 asks that physical-delete
+confirmation be recorded *before* the registry's authoritative object record is removed. In this design the record is
+never removed at all: erasure is a transition to `deleted_confirmed`, tied by CHECK to a non-null `deletion_confirmed_at`,
+and the row stays. An object whose physical deletion failed therefore cannot be hidden by losing its metadata — there is
+no removal to hide behind.
+
+**The one deletion path, read rather than assumed.** Every migration contains exactly one `delete from
+public.attachment_objects`: `sweep_expired_upload_reservations`. It is narrow on three counts — only `reserved` rows past
+their expiry; it **refuses any row with a reference** (and would fail on the FK anyway, so refusing keeps one stubborn row
+from aborting the batch); and it **refuses any row whose catalog object exists**, on the explicit grounds that a catalog
+row means bytes may exist and the function has no authority over bytes. It re-checks its predicate in the `UPDATE`-style
+delete so a concurrent promotion wins.
+
+**Verified live:** `reserved` **0**; the **6** registry rows whose catalog object is absent and which are not confirmed
+erasures are all present, including the dead letter — visible with `physical_state`, `physical_checked_at` and its attempt
+counter; `deleted_confirmed` **7**, each carrying `deletion_confirmed_at`; journal **31**.
+
+**What the read-back found next door.** `storage_deletion_journal` had its grants revoked from public/anon/authenticated but
+**no trigger** preventing UPDATE or DELETE from a role that could reach it. "Append-only" was a naming convention, a
+comment and a documentation claim — not a property of the database. A journal that can be edited is not evidence, and the
+whole reason a row per erasure is kept is that the row records an event rather than an opinion.
+
+**The artifact:** `20270118122900_journal_append_only.sql` — a BEFORE UPDATE OR DELETE trigger raising `MC026`, plus
+UPDATE/DELETE revoked from public, anon, authenticated **and service_role**, while INSERT/SELECT stay for the worker. Belt
+and tag on purpose: the trigger is enforcement, the revoke is the ordinary privilege surface, and a role granted casually
+later still cannot edit history. **Not deployed yet, and this closure does not depend on it** — the acceptance turns on the
+registry record, which no path removes.
+
+**Gates.** 15 retention suites green, the new one at **13 checks** (append succeeds; UPDATE refused; DELETE refused; the row
+survives both attempts; a second append still works). `unittest` OK; ratchet `OK (194 functions, 0 known-unsafe
+baselined)`; migration-schemas OK; product-claims OK; **103** migrations.
+
+**Census:** P06 **68 / 28 / 40**, total **802 / 131 / 671** open — 2 owner N/A, **669** actionable.
