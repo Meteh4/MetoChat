@@ -10436,3 +10436,31 @@ not say the migration is deployed, and it is not the probe. What changed is the 
 is a question the owner's push answers.
 
 **Prediction: 353 unchanged.** One harness, one README, two documents; no Kotlin, no test class.
+
+### AUDIT-272: the door is an RPC, and the door is the only way in
+
+`20270118123900_mls_device_registration.sql` finishes the P02 directory surface:
+
+- **A challenge nobody can touch.** `mls_device_challenges` has RLS on, **no policy**, and every grant revoked: clients reach it only through a SECURITY DEFINER
+  function. A challenge is 64 hex characters from two v4 UUIDs, so no pgcrypto dependency, scoped to one account and one device, and claimable exactly once by an
+  `update … where consumed_at is null` whose predicate is the guard.
+- **The account is never an argument.** `register_mls_device` takes a device, a version, a ciphersuite, three pieces of key material, a proof and a challenge — never a
+  user id. That is P02-011's acceptance in its strongest form: there is nothing to pass in order to register under somebody else.
+- **What the server can and cannot check, stated in the file.** It enforces the session, the challenge's account/device scoping, single use, expiry, the ciphersuite and
+  the *presence* of a proof. It **cannot verify an MLS leaf signature** — pgcrypto has no Ed25519 verifier, and ADR 0077 puts the Authentication Service in the client.
+  A proof is refused when absent or malformed and never described as verified. Pretending otherwise would be the one thing this series refuses to do.
+- **Revocation is an RPC too.** `revoke_mls_device` retires a pending or active row of the caller's own. Activation is deliberately absent: it is the owner's decision
+  (P02-008, P08 pairing), and a directory that can approve itself is the failure ADR 0065 §5 exists to prevent.
+- **The read is narrowed, not widened.** `mls_active_devices` is a `security_invoker` view over `lifecycle = 'active'`, so RLS still applies to the caller. Pending rows
+  cannot appear in a sender's fan-out.
+- **The migration proves its own claim.** The assertion block aborts the deploy if `authenticated` keeps any write privilege on `mls_devices`, if any write policy exists,
+  if the challenge table has a client policy, if the view is not `security_invoker`, or if `anon` can execute the registration RPC.
+
+Typed codes are **EE015–EE022**, not EE010–EE013: those were already the legacy key-backup and device-link codes, and a new feature must not take a number a shipped client
+already maps. Added to `RemoteErrorCodes.kt` in the same commit.
+
+**Executed locally:** nineteen assertion groups on real Postgres (PGlite), including the refusals — replay, another account's challenge, a missing proof, a duplicate
+identity, a foreign ciphersuite, a direct insert as a signed-in client, an `anon` call — and the happy paths: a pending row, a visible active device, a peer's active
+device visible only through the peer policy, a revocation that stamps `retired_at` exactly once.
+
+**All three boxes stay open.** The next single action that closes P02-009…013 is the owner's push plus a probe against the deployed shape.

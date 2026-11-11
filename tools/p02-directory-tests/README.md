@@ -1,9 +1,11 @@
 # P02 device-directory tests
 
-Runs `supabase/migrations/20270118123800_mls_device_directory.sql` against a **real Postgres** (PGlite, the same engine pattern
+Runs `supabase/migrations/20270118123800_mls_device_directory.sql` and `20270118123900_mls_device_registration.sql` against a **real Postgres** (PGlite, the same engine pattern
 `tools/group-e2ee-tests` uses) and asserts the invariants the migration claims: one identity per account/device/key-version, one active row per device,
-one open row per signing key, the identifier and ciphersuite checks, the state/timestamp agreement, read-only grants for clients, and that the legacy
-`public.device_keys` directory is untouched.
+one open row per signing key, the identifier and ciphersuite checks, the state/timestamp agreement, read-only grants for clients, that the legacy
+`public.device_keys` directory is untouched, and — for the RPC migration — that a challenge is single-use and account-scoped, that a registration without a proof
+is refused, that a duplicate identity is a typed conflict, that a signed-in client cannot write the table directly, that the active-only view hides pending rows,
+and that revocation retires the row once.
 
 ```
 npm install

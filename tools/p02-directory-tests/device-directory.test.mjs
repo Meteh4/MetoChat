@@ -30,12 +30,18 @@ create table public.device_keys(
   created_at timestamptz not null default now(),
   unique (user_id, device_id)
 );
+-- The grants production has: an RLS policy that reads another table needs SELECT on it, and the
+-- peer-read policy below reads conversation_participants. Without these the harness would fail on
+-- its own stubs rather than on the migration.
+grant select on public.profiles, public.conversations, public.conversation_participants, public.device_keys to authenticated;
 `);
 
-const migration = fileURLToPath(
-  new URL("../../supabase/migrations/20270118123800_mls_device_directory.sql", import.meta.url),
-);
-await db.exec(await readFile(migration, "utf8"));
+for (const file of [
+  "../../supabase/migrations/20270118123800_mls_device_directory.sql",
+  "../../supabase/migrations/20270118123900_mls_device_registration.sql",
+]) {
+  await db.exec(await readFile(fileURLToPath(new URL(file, import.meta.url)), "utf8"));
+}
 
 const alice = "22222222-2222-2222-2222-222222222222";
 const bob = "33333333-3333-3333-3333-333333333333";
@@ -184,4 +190,146 @@ const legacyColumns = await db.query(
 );
 assert.equal(legacyColumns.rows[0].n, 6, "no column was added to the legacy directory");
 
-console.log("device directory: 11 groups of assertions passed");
+
+// =============================================================================================
+// P02-011 / P02-012 / P02-013 — the RPC door, and only the RPC door
+// =============================================================================================
+
+const asUser = async (userId) => {
+  await db.exec("reset role");
+  await db.query("select set_config('request.jwt.claim.sub', $1, false)", [userId ?? ""]);
+};
+
+const rejectCode = async (query, code, label) => {
+  await assert.rejects(
+    db.query(query.sql, query.params ?? []),
+    (error) => {
+      const text = `${error.message} ${error.code ?? ""}`;
+      assert.ok(text.includes(code), `${label}: expected ${code}, got: ${text}`);
+      return true;
+    },
+    label,
+  );
+};
+
+// 12. A challenge belongs to one account and one device, and needs a session.
+await db.exec("set role authenticated");
+await asUser(alice);
+await db.exec("set role authenticated");
+await rejectCode(
+  { sql: "select public.request_mls_device_challenge($1)", params: ["not-a-uuid"] },
+  "EE015 invalid_device_id",
+  "challenge for a malformed device id",
+);
+const challenge = await db.query("select public.request_mls_device_challenge($1) as c", [deviceB]);
+assert.match(challenge.rows[0].c, /^[0-9a-f]{64}$/, "a challenge is 64 hex characters");
+const bobChallenge = challenge.rows[0].c;
+
+// 13. Registration stores the caller's own account, with lifecycle pending_approval.
+await asUser(bob);
+await db.exec("set role authenticated");
+const bobChallengeIssued = await db.query("select public.request_mls_device_challenge($1) as c", [deviceB]);
+const bobChallengeValue = bobChallengeIssued.rows[0].c;
+await rejectCode(
+  {
+    sql: `select public.register_mls_device($1, 1, $2, $3, $4, $5, $6, $7)`,
+    params: [deviceB, suite, "SHA256:LEAF-B", "leaf-b", "binding-b", "", bobChallengeValue],
+  },
+  "EE019 proof_missing",
+  "registration without a proof",
+);
+const registered = await db.query(
+  `select public.register_mls_device($1, 1, $2, $3, $4, $5, $6, $7) as id`,
+  [deviceB, suite, "SHA256:LEAF-B", "leaf-b", "binding-b", "proof-b", bobChallengeValue],
+);
+assert.ok(registered.rows[0].id, "registration returns the new row id");
+
+// 14. The challenge is single-use.
+await rejectCode(
+  {
+    sql: `select public.register_mls_device($1, 1, $2, $3, $4, $5, $6, $7)`,
+    params: [deviceB, suite, "SHA256:LEAF-B", "leaf-b", "binding-b", "proof-b", bobChallengeValue],
+  },
+  "EE017 challenge_consumed",
+  "replayed challenge",
+);
+
+// 15. Another account's challenge does not register anything, and neither does a duplicate identity.
+await asUser(alice);
+await db.exec("set role authenticated");
+await rejectCode(
+  {
+    sql: `select public.register_mls_device($1, 1, $2, $3, $4, $5, $6, $7)`,
+    params: [deviceB, suite, "SHA256:LEAF-B", "leaf-b", "binding-b", "proof-b", bobChallengeValue],
+  },
+  "EE016 challenge_unknown",
+  "another account's challenge",
+);
+const aliceChallenge = (await db.query("select public.request_mls_device_challenge($1) as c", [deviceA])).rows[0].c;
+await rejectCode(
+  {
+    sql: `select public.register_mls_device($1, 1, $2, $3, $4, $5, $6, $7)`,
+    params: [deviceA, suite, "SHA256:LEAF-A", "leaf-a", "binding-a", "proof-a", aliceChallenge],
+  },
+  "EE021 device_identity_conflict",
+  "duplicate identity",
+);
+await rejectCode(
+  {
+    sql: `select public.register_mls_device($1, 1, $2, $3, $4, $5, $6, $7)`,
+    params: [deviceA, "MLS_256_DHKEMX448_AES256GCM_SHA512_Ed448", "SHA256:X", "leaf-x", "binding-x", "proof-x", aliceChallenge],
+  },
+  "EE020 ciphersuite_unsupported",
+  "unsupported ciphersuite",
+);
+
+// 16. The door is the only way in: a signed-in client cannot write the table directly.
+await db.exec("reset role");
+await db.exec("set role authenticated");
+await asUser(alice);
+await db.exec("set role authenticated");
+await assert.rejects(
+  db.query(
+    "insert into public.mls_devices (user_id, device_id, key_version, ciphersuite, signing_key_fingerprint, leaf_public_key, binding_signature) values ($1,$2,1,$3,$4,$5,$6)",
+    [alice, deviceB, suite, "SHA256:DIRECT", "leaf-direct", "binding-direct"],
+  ),
+  /permission denied/i,
+  "direct insert as authenticated",
+);
+
+// 17. The active-only read: alice's approved device is visible, bob's pending one is not.
+const activeForAlice = await db.query("select device_id, user_id from public.mls_active_devices");
+assert.equal(activeForAlice.rows.length, 1, "only the active row is visible through the view");
+assert.equal(activeForAlice.rows[0].device_id, deviceA);
+await db.query("select set_config('request.jwt.claim.sub', $1, false)", [bob]);
+// Bob shares a conversation with Alice, so her **active** device is visible to him (the peer
+// policy). His own row is pending, and pending is exactly what the view leaves out — the point of
+// P02-013 is that a sender's fan-out cannot accidentally include it.
+const activeForBob = await db.query("select device_id from public.mls_active_devices");
+assert.equal(activeForBob.rows.length, 1);
+assert.equal(activeForBob.rows[0].device_id, deviceA, "a pending device is not a recipient");
+assert.ok(!activeForBob.rows.some((row) => row.device_id === deviceB));
+
+// 18. Revocation is the RPC's job: it retires the row, and a second call is a typed refusal.
+await db.query("select set_config('request.jwt.claim.sub', $1, false)", [alice]);
+await db.query("select public.revoke_mls_device($1, $2)", [deviceA, 1]);
+const revoked = await db.query("select lifecycle, retired_at from public.mls_devices where device_id=$1 and key_version=1", [deviceA]);
+assert.equal(revoked.rows[0].lifecycle, "revoked");
+assert.ok(revoked.rows[0].retired_at, "revocation stamps retired_at");
+await rejectCode(
+  { sql: "select public.revoke_mls_device($1, $2)", params: [deviceA, 1] },
+  "EE022 device_not_found",
+  "revoking a device that is not pending or active",
+);
+
+// 19. anonymous callers cannot reach the RPCs at all.
+await db.exec("reset role");
+await db.exec("set role anon");
+await assert.rejects(
+  db.query("select public.request_mls_device_challenge($1)", [deviceB]),
+  /permission denied/i,
+  "anon calling the challenge RPC",
+);
+await db.exec("reset role");
+
+console.log("device directory: 19 groups of assertions passed");
