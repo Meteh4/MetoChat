@@ -9879,3 +9879,17 @@ needs is evidence that the chain keeps rows and outbox records, and that evidenc
 
 So the script now runs both modules and prints two sections, and a section that produced no XML says so instead of silently reading as green. That is the second time
 this week that a test outside the command was mistaken for coverage; the first was the draft repository.
+
+### AUDIT-239: the migration chain was red the first time anyone looked
+
+**247 tests, 5 failed — and every one of them in `MetoDatabaseMigrationTest`, the class that had never been part of the owner's command.**
+
+The count is exactly what was predicted; the reds are the finding. Five of seven fail, and the two that pass are the two that only read `startVersion`/`endVersion`
+and never open a connection. The five that fail all do `BundledSQLiteDriver().open(":memory:")` and then drive a real `Migration` over it, so the split is between
+"SQL strings agree" and "SQL actually runs" — which is precisely the gap the repo's own static-verification note warns about (`docs/qa/static-verification-baseline.md`:
+`MetoDatabaseMigrationTest` does not compare against an exported schema, it *runs* the SQL).
+
+This is not blamed on the file until the message says so, and the script now prints the first line of every failure under its class instead of a bare count, so the next
+run diagnoses itself. Until then the honest statement is: **the migration chain has never been executed in this loop, and on first execution five cases fail** — which
+may be a real defect in the migration SQL, a missing native driver in the host target, or `:memory:` not being supported by this bundled version. The next run will say
+which.

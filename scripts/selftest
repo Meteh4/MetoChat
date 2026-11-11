@@ -39,12 +39,23 @@ import xml.etree.ElementTree as ET
 
 results, db_results, status = sys.argv[1], sys.argv[2], int(sys.argv[3])
 
+def first_line(text):
+    for line in (text or "").strip().splitlines():
+        if line.strip():
+            return line.strip()[:220]
+    return "(no message)"
+
+
 def suites(directory):
     rows = []
     for path in sorted(glob.glob(os.path.join(directory, "TEST-*.xml"))):
         suite = ET.parse(path).getroot()
         t, f, e, s = (int(suite.get(k, 0)) for k in ("tests", "failures", "errors", "skipped"))
-        rows.append((suite.get("name", os.path.basename(path)).rsplit(".", 1)[-1], t, f, e, s))
+        failures = []
+        for case in suite.iter("testcase"):
+            for bad in list(case.findall("failure")) + list(case.findall("error")):
+                failures.append((case.get("name", "?"), first_line(bad.get("message") or bad.text)))
+        rows.append((suite.get("name", os.path.basename(path)).rsplit(".", 1)[-1], t, f, e, s, failures))
     return rows
 
 groups = [("e2ee + media results", suites(results)), ("database migration results", suites(db_results))]
@@ -53,9 +64,11 @@ for title, rows in groups:
     print("\n== %s ==" % title)
     if not rows:
         print("  NOTHING WRITTEN — this section says nothing about any box.")
-    for name, t, f, e, s in rows:
+    for name, t, f, e, s, reds in rows:
         flag = "" if f == e == 0 else "  <-- FAILED"
         print(f"{name:<32} {t:>3} tests  {f} failed  {e} errors  {s} skipped{flag}")
+        for case, message in reds:
+            print(f"    - {case}: {message}")
         total += t; failures += f; errors += e; skipped += s; counted += 1
 if counted == 0:
     print("\n== NO TEST RESULTS ==")
