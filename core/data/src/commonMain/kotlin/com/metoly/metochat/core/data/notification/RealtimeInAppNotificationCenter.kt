@@ -10,6 +10,7 @@ import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.conversation.SealedPreviewOpener
 import com.metoly.metochat.core.data.conversation.toDomain
 import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.local.RestartableWork
 import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesRepository
 import com.metoly.metochat.core.domain.notification.PushMessaging
 import com.metoly.metochat.core.domain.notification.repository.InAppNotificationCenter
@@ -81,7 +82,13 @@ internal class RealtimeInAppNotificationCenter(
                 if (result is AppResult.Success) currentPreferences.value = result.data
             }
         }
-        applicationScope.launch {
+        // P01-028: the owner-driven half is registered, not launched and forgotten — an erase stops it before the previous account's data is deleted and
+        // `restartAll()` starts it again for the next owner.
+        owner.work.trackRestartable(RestartableWork { watchAnnouncements(applicationScope) })
+    }
+
+    /** Watches the owner, the foreground state and the subscribers, and listens for announcements for the current account (P01-028). */
+    private fun watchAnnouncements(applicationScope: CoroutineScope) = applicationScope.launch {
             combine(
                 owner.userId,
                 liveUpdates.isAppInForeground,
@@ -108,7 +115,6 @@ internal class RealtimeInAppNotificationCenter(
                     listen(signedInUserId)
                 }
         }
-    }
 
     override fun observeNotifications(): Flow<InAppNotification> = announcements.asSharedFlow()
 

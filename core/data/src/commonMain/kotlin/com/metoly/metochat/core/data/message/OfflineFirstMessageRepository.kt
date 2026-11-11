@@ -17,6 +17,7 @@ import com.metoly.metochat.core.data.e2ee.GroupMessageSeal
 import com.metoly.metochat.core.data.e2ee.GroupPollBallot
 import com.metoly.metochat.core.data.connectivity.awaitOnline
 import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.local.RestartableWork
 import com.metoly.metochat.core.data.local.toEpochMicros
 import com.metoly.metochat.core.data.media.LocalFileStore
 import com.metoly.metochat.core.data.media.ScratchDisposition
@@ -267,7 +268,13 @@ internal class OfflineFirstMessageRepository(
     private val recentReactionsVersion = MutableStateFlow(0)
 
     init {
-        applicationScope.launch {
+        // P01-028: registered rather than launched and forgotten — an erase cancels the watcher so no outbox resume runs against a store being deleted, and
+        // `restartAll()` starts it again for the next owner, where its first collection re-reads the owner and resumes that account's queue.
+        owner.work.trackRestartable(RestartableWork { watchOwner(applicationScope) })
+    }
+
+    /** Collects the owner and keeps the per-user stores and the resumed outbox in step with it (P01-028). */
+    private fun watchOwner(applicationScope: CoroutineScope) = applicationScope.launch {
             var resumedFor: String? = null
             owner.userId.collect { userId ->
                 // Nothing of a previous user survives a sign-out or an account switch.
@@ -293,7 +300,6 @@ internal class OfflineFirstMessageRepository(
                 }
             }
         }
-    }
 
     override fun observeMessages(conversationId: ConversationId): Flow<AppResult<MessageTimeline, MessageError>> =
         owner.userId.flatMapLatest { userId ->

@@ -10135,3 +10135,19 @@ the owner actually calls it, at the right moment, after an erase that succeeded.
 
 **Still open on P01-028:** the message and notification collectors do not register, so the wait guards one consumer rather than all owner-scoped work; and the blocked
 screen (P01-037) still has no retry for an erase that a stuck job blocked.
+
+### AUDIT-256: three consumers and a retry
+
+Both halves the last note named are written.
+
+- **P01-028's remaining consumers.** `OfflineFirstMessageRepository`'s owner watcher (outbox resume, scratch sweep, per-user store tombstones) and
+  `RealtimeInAppNotificationCenter`'s owner/foreground collector now register through `trackRestartable`, joining `WidgetSnapshotPublisher`. An erase stops all three
+  before the vault, the tables or the files are touched, and `restartAll()` brings each back once the next owner is `Active`. Each body moved into a private function so the
+  factory has something to start twice — the shape that makes "cancelled, then restarted" expressible at all.
+- **P01-037's retry.** `LocalDataOwner.retryErase()` remembers the handover that failed and attempts the same one again; a successful retry publishes the owner and
+  `Active`, a retry with nothing pending answers `false` rather than pretending.
+
+**Prediction: 307** — 304 observed + 1 (the erase → restart cycle) + 2 (`SessionLocalDataOwnerTest` 11 → 13).
+
+**What stays open, plainly:** P01-028 closes on this run if 307 arrives with no reds — three consumers and the full cycle are proved. **P01-037 does not:** there is no screen,
+`LocalDatabaseAvailability` is still unconstructed in DI, and nothing a person sees has changed. That is the next piece of work and it belongs in the feature layer.

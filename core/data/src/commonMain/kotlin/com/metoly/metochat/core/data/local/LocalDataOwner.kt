@@ -68,6 +68,13 @@ internal interface LocalDataOwner {
      */
     val work: OwnerWork
         get() = OwnerWork.None
+
+    /**
+     * Re-attempts an erase that failed (P01-037's blocked state offers this). Answers `true` only when the device is now safe to hand over.
+     *
+     * The default answers `false`: an implementation that cannot retry must not claim it did, or a blocked screen would clear itself while nothing moved.
+     */
+    suspend fun retryErase(): Boolean = false
 }
 
 /** What the device's local data is doing, as one value (P01-026). */
@@ -113,6 +120,9 @@ internal class SessionLocalDataOwner(
     private val owner = MutableStateFlow<String?>(null)
     private val ownerState = MutableStateFlow<LocalOwnerState>(LocalOwnerState.Inactive)
     private val ownerGeneration = MutableStateFlow(0L)
+
+    /** The erase that failed, kept so [retryErase] can attempt the same handover again (P01-037). */
+    private var failedHandover: FailedHandover? = null
 
     override val userId: StateFlow<String?> = owner.asStateFlow()
 
@@ -163,6 +173,22 @@ internal class SessionLocalDataOwner(
         else -> Decision.Wait
     }
 
+    private data class FailedHandover(val target: String?)
+
+    /** Publishes a failed erase and remembers what it was trying to do, so the blocked state is retryable rather than terminal. */
+    private fun failErase(newOwner: String?) {
+        failedHandover = FailedHandover(target = newOwner)
+        ownerState.value = LocalOwnerState.EraseFailed(to = newOwner)
+    }
+
+    override suspend fun retryErase(): Boolean {
+        val pending = failedHandover ?: return false
+        owner.value = null
+        if (!erase(pending.target)) return false
+        owner.value = pending.target
+        return true
+    }
+
     private suspend fun storedOwner(): String? =
         suspendRunCatching { metadata.get(MetadataEntity.OWNER_USER_ID) }
             .onFailure { log.e(it) { "Reading the database owner failed" } }
@@ -182,14 +208,14 @@ internal class SessionLocalDataOwner(
         // because a job that is still running may still write.
         if (!ownerWork.cancelAndAwait()) {
             log.e { "Owner-scoped work did not stop; the erase is blocked" }
-            ownerState.value = LocalOwnerState.EraseFailed(to = newOwner)
+            failErase(newOwner)
             return false
         }
         val departing = storedOwner()
         val vaultOutcome = vault.erase(departing)
         if (vaultOutcome !is VaultEraseOutcome.Complete) {
             log.e { "Erasing the vault did not complete: $vaultOutcome" }
-            ownerState.value = LocalOwnerState.EraseFailed(to = newOwner)
+            failErase(newOwner)
             return false
         }
         // P01-027: the generation advances the moment this erase starts destroying the store, so anything queued against it is stale whether or not the rest of the
@@ -201,7 +227,7 @@ internal class SessionLocalDataOwner(
         // P01-033: the files are part of the erase, not a best-effort afterwards. Every directory is still attempted, and the answer counts.
         val filesGone = wipeAccountFiles(files)
         if (!databaseGone || !filesGone) {
-            ownerState.value = LocalOwnerState.EraseFailed(to = newOwner)
+            failErase(newOwner)
             return false
         }
         // The owner row is written **after** the wipe, so a failed erase leaves the next decision with no recorded owner and it erases again rather than
@@ -210,9 +236,10 @@ internal class SessionLocalDataOwner(
             if (newOwner != null) metadata.put(MetadataEntity(MetadataEntity.OWNER_USER_ID, newOwner))
         }.onFailure { log.e(it) { "Recording the new owner failed" } }.isSuccess
         if (!recorded) {
-            ownerState.value = LocalOwnerState.EraseFailed(to = newOwner)
+            failErase(newOwner)
             return false
         }
+        failedHandover = null
         ownerState.value = if (newOwner == null) LocalOwnerState.Inactive else LocalOwnerState.Active(newOwner)
         return true
     }

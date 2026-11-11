@@ -367,6 +367,57 @@ class SessionLocalDataOwnerTest {
         }
     }
 
+    @Test
+    fun aRetryAfterTheBlockingWorkStopsHandsTheDeviceOver() = runTest {
+        // P01-037's retry, at the layer that owns the state: the first erase is blocked by work that will not stop, and the second one — after the registry has let it
+        // go — completes the handover instead of leaving the device stuck for good.
+        val session = FakeSessionRepository(userId = OTHER)
+        val metadata = FakeMetadataDao()
+        metadata.rows.value = mapOf(MetadataEntity.OWNER_USER_ID to STORED_OWNER)
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val work = OwnerWorkRegistry()
+        try {
+            work.track(
+                scope.launch {
+                    try {
+                        while (true) delay(1.seconds)
+                    } finally {
+                        withContext(NonCancellable) { delay(30.seconds) }
+                    }
+                },
+            )
+            val owner = SessionLocalDataOwner(
+                sessionRepository = session,
+                metadata = metadata,
+                eraser = object : LocalDataEraser {
+                    override suspend fun eraseAll() = Unit
+                },
+                vault = VaultEraser { VaultEraseOutcome.Complete },
+                files = FakeLocalFileStore(),
+                applicationScope = scope,
+                ownerWork = work,
+            )
+            advanceUntilIdle()
+            check(owner.state.value == LocalOwnerState.EraseFailed(OTHER)) { "the first erase was not blocked: ${owner.state.value}" }
+
+            check(owner.retryErase()) { "the retry did not complete the handover; state=${owner.state.value}" }
+            check(owner.userId.value == OTHER) { "the retry left the device without an owner: ${owner.userId.value}" }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun aRetryWithNothingToRetryAnswersFalseInsteadOfPretending() = runTest {
+        val owner = localDataOwner(
+            session = FakeSessionRepository(userId = OWNER),
+            files = FakeLocalFileStore(),
+            erased = mutableListOf(),
+        )
+
+        check(!owner.retryErase()) { "an owner with no failed erase reported a successful retry" }
+    }
+
     private fun TestScope.localDataOwner(
         session: FakeSessionRepository,
         files: FakeLocalFileStore,
