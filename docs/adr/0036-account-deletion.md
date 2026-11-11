@@ -182,6 +182,45 @@ Both email/password accounts and OAuth accounts (Google, Apple) have a confirmed
    `SessionLocalDataOwner` to wipe all Room tables, outbox files, cached sticker files, and
    downloaded media files on the device.
 
+### 5. Two separate statements: what the account service deletes, and what it cannot
+
+These are deliberately two statements, not one sentence with a qualifier. Merging them is how products end
+up promising "your data is gone" while a screenshot sits in somebody else's camera roll — and P06-041 exists
+because that promise is the one that gets tested in a support conversation rather than in a test suite.
+
+**Statement 1 — what the account service deletes.** On a verified `delete_account` call the service removes
+the account's server-side data, and the list below is read from the function body rather than from memory:
+the profile row, its conversations that have no other participant, its messages in those conversations (and
+PII-free tombstones where a group history must stay coherent), its `conversation_participants` rows,
+`message_reactions` / `message_poll_votes` / `message_stars` / `message_hidden` rows it owns, its
+`device_tokens` and `notification_preferences`, the `sticker_packs` and `sticker_pack_items` it owns, its
+`dsar_export_jobs` rows, `user_reports`, `user_blocks` and `friendships` involving it, and finally the
+`auth.users` row (whose session rows the platform removes with it). Protected objects owned by the
+account are **not** deleted by SQL: they are marked `deletion_eligible` on the P06-002 registry and erased
+through the Storage API by the P06-024 worker, which is the only process permitted to remove bytes. As of
+2026-11-11 both attachment knobs are `false` and the worker is therefore gated, so an account deletion
+today **queues and does not erase** — stated here because the difference matters to whoever answers a
+deletion request, and because a documentation page that says "purges all Storage objects" would be false.
+
+**Statement 2 — what it cannot delete, and never claims to.** Account deletion cannot reach anything that
+already left our infrastructure:
+
+- **Recipient copies.** A message the account sent exists on the recipient's device once delivered. Its
+  plaintext was decrypted there, under keys this service never held. Deleting the account removes the
+  server's copy and the object's bytes; it does not remove what another person already received.
+- **Screenshots, saved files and re-exports.** A file the recipient saved, forwarded, printed, or captured
+  is outside every API this service has.
+- **Backups taken outside the platform's retention.** Nothing here can recall a copy made by a third party
+  from data that was legitimately served to them at the time.
+- **The account's own downloaded export.** A DSAR package already delivered is a copy; deleting the account
+  removes the export's server-side object, not the file the user already has.
+
+This is a property of end-to-end encryption rather than a shortcoming of the deletion path: the service
+never held the plaintext, so it cannot withdraw it from places it was never able to read. What the service
+can promise is bounded and checkable — the server-side deletion above, through the registry and the worker
+— and the product must not imply more. Recipients' *server-side* copies in shared conversations are a
+different question with its own policy (P06-037); they are not part of this statement.
+
 ## Alternatives considered
 
 - **Asking for a password instead of an email OTP** — rejected: users who signed in with Google or

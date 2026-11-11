@@ -7343,3 +7343,42 @@ labelled "not the pattern ADR 0070 requires".
 `OK (194 functions, 0 known-unsafe baselined)`.
 
 **Census:** P06 **68 / 31 / 37**, total **802 / 134 / 668** open — 2 owner N/A, **666** actionable.
+
+## 2026-11-11 — AUDIT-136: P06-041 CLOSED; "purges all Storage objects" was no longer true
+
+**The box** asks for documentation that account deletion cannot erase recipient plaintext exports or screenshots, with the
+acceptance that the account-service deletion and the recipient-copy limits are **separate statements** — not one sentence
+with a qualifier.
+
+**ADR 0036 §5, as written.** *Statement 1* is what the account service deletes, and it is read out of the deployed
+`delete_account` body rather than from memory: profile, 1:1 conversations with their messages, group messages replaced by
+PII-free tombstones, `conversation_participants`, the account's `message_reactions`/`message_poll_votes`/`message_stars`/
+`message_hidden` rows, `device_tokens`, `notification_preferences`, owned `sticker_packs` and `sticker_pack_items`,
+`dsar_export_jobs`, `user_reports`, `user_blocks`, `friendships`, and `auth.users`. *Statement 2* is what it cannot reach:
+copies already delivered and decrypted on a recipient's device, screenshots and saved or forwarded files, third-party copies,
+and the account's own downloaded export — with the reason stated once: the service never held the plaintext, so it cannot
+withdraw it from somewhere it could not read.
+
+**Two things I wrote from memory were wrong and are gone.** The first draft said the function deletes presence leases and
+device-session mirrors. It does neither; the body deletes `device_tokens` and the platform removes session rows with the auth
+user. Checked by grepping the function rather than trusting the sentence.
+
+**The false claim this box uncovered.** The README's `delete_account` row said the function "purges all Storage objects
+(`avatars`, `sticker-library`, `dsar-exports`, `chat-media`)". That stopped being true when P06-036 replaced the two
+`delete from storage.objects` statements with a `deletion_eligible` transition. It now reads: marks the account's unreferenced
+registry rows `deletion_eligible`, deletes no catalog row, and — with both knobs `false`, re-verified live during this task —
+**erases nothing today**. The difference between "queues" and "erases" is exactly what a person answering a deletion request
+needs to know, and it was the opposite of what the page said.
+
+**Deliberately left undone, and why.** The in-app confirmation copy still says "Delete your account and remove your data".
+That is the same over-claim in the place a user actually reads it, and §5 now forbids it in documentation. Fixing it means new
+strings in **12 locale files** plus the product-claims lint, so it is recorded as the next step rather than half-applied: a
+subtitle on the confirm dialog saying that messages already received by others, and screenshots, cannot be recalled.
+
+**Scope boundary.** A recipient's *server-side* copy inside a shared conversation is a different question with its own policy
+(**P06-037**) and §5 names it as such instead of absorbing it.
+
+**Gates:** 15 retention suites, `unittest` OK, README function cross-check OK (56 names), product-claims OK, ratchet OK (194
+functions).
+
+**Census:** P06 **68 / 32 / 36**, total **802 / 135 / 667** open — 2 owner N/A, **665** actionable.
