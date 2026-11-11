@@ -7413,3 +7413,40 @@ visible. Every failure here retains with a record; none destroys without one.
 statement is what makes the difference between a policy and a surprise.
 
 **Census:** P06 **68 / 33 / 35**, total **802 / 136 / 666** open — 2 owner N/A, **664** actionable.
+
+## 2026-11-11 — AUDIT-138: P06-065's documentation half landed and its gate was broken twice before it worked
+
+**The box** asks to document and implement the media forward-secrecy asymmetry of ADR 0078 §3, with the acceptance that
+deleting past-epoch secrets is never described as erasing media access, and that media erasure is tied to the local message
+record **plus** the P06 remote-object lifecycle.
+
+**What is written.** `docs/security/media-forward-secrecy.md`: the one sentence, the reason the asymmetry exists (per-object
+random content keys, because exporter-derived keys would rot every attachment on §2's seven-day clock while the message was
+still on screen), and a table of what removes media access and what does not — epoch-secret deletion **no**, the local message
+record **yes locally**, local caches and derivatives **yes for what was derived**, the P06 worker **yes remotely**, a SQL
+catalog delete **never**. The document states that media erasure is a **conjunction** and that each half lives in a different
+place, so neither can stand for the whole. ADR 0078 §3 links to it.
+
+**What is enforced.** Two lint rules (`media-fs`, `media-fs-tr`) reject copy that ties key/epoch deletion to media erasure, or
+that calls media itself forward secret. A new mandatory-statement check fails the lint if ADR 0078 §3 loses its asymmetry
+sentence — the decision may be rewritten, the disclosure may not be deleted.
+
+**The gate was wrong twice before it was right**, which is the reason to test a gate rather than trust it:
+
+1. The negated form — *"deleting past-epoch secrets does not erase media access"* — was **rejected**, because the existing
+   negation check looks *behind* the match and is anchored to the end of that slice: it can never see a "not" that sits inside
+   the sentence. Fixed with a sentence-scoped negation (`NEGATION_ANY`), which is unanchored, and a per-rule `negation_scope`.
+2. The Turkish pattern missed *"medyaya"* — `\bmedya\b` cannot match a stem that took a suffix. Fixed to `medya\w*`.
+
+`tools/test_media_fs_claims.py` now proves all of it: the violating English sentence is rejected, its Turkish equivalent is
+rejected, the two required negated forms pass, and the ADR guard fires when the sentence is deleted from a copy of the file.
+Lint reports **17 rules**; `unittest` passes.
+
+**Why the box stays OPEN.** "Implement" is not done, and saying otherwise would be the exact failure this box is about. The tie
+becomes executable only in the client media path, which does not exist yet: **P06-012…P06-016** build the manifest, key
+transport, additional-data binding, chunk verification and digest checks, and the local-record deletion belongs with
+**P06-011**. The remote half is built, tested and gated shut by two knobs. Nothing in the new document claims media is erased
+today, and the roadmap annotation says all of this in the box itself so a later reader cannot mistake the documentation for the
+implementation.
+
+**Census unchanged:** P06 **68 / 33 / 35**, total **802 / 136 / 666** open — 2 owner N/A, **664** actionable.
