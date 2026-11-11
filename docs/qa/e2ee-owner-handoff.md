@@ -9893,3 +9893,16 @@ This is not blamed on the file until the message says so, and the script now pri
 run diagnoses itself. Until then the honest statement is: **the migration chain has never been executed in this loop, and on first execution five cases fail** — which
 may be a real defect in the migration SQL, a missing native driver in the host target, or `:memory:` not being supported by this bundled version. The next run will say
 which.
+
+### AUDIT-240: the five reds were `no sqliteJni`, not migration SQL
+
+The messages name it exactly: `java.lang.UnsatisfiedLinkError: no sqliteJni in java.library.path`, and every later case is `Could not initialize class
+BundledSQLiteDriver$NativeLibraryObject` — the first failure poisons the static initializer for the rest. Nothing was wrong with the migrations; the **target** was
+wrong. `testAndroidHostTest` runs on the host JVM without Android's native-library mechanism, so an AAR's JNI payload is not on `java.library.path`, and the bundled
+SQLite driver cannot load.
+
+Fix is the target, not the test: the script now runs `:core:database:jvmTest`, where `sqlite-bundled` ships desktop natives. The class is unchanged, still seven cases,
+still driving Room's own `Migration` objects over a real in-memory SQLite.
+
+Worth keeping: **a green `:core:data` host suite says nothing about whether a JNI-backed dependency loads**, because nothing in it touches one. The first module to need
+real SQLite was also the first to reveal it.

@@ -12,7 +12,9 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 RESULTS="core/data/build/test-results/testAndroidHostTest"
 # The migration chain is proved in its own module (P01-039), against a real in-memory SQLite through Room's own Migration objects.
-DB_RESULTS="core/database/build/test-results/testAndroidHostTest"
+# Deliberately the **jvm** target and not the Android host one: the bundled SQLite driver loads its JNI library on the desktop JVM, while an Android unit
+# test runs on the host JVM without Android's native-library mechanism, so `sqliteJni` is not found there (AUDIT-240).
+DB_RESULTS="core/database/build/test-results/jvmTest"
 
 status=0
 ./gradlew :core:data:cleanTestAndroidHostTest :core:data:testAndroidHostTest \
@@ -28,7 +30,7 @@ status=0
     --no-build-cache \
     "$@" || status=$?
 
-./gradlew :core:database:cleanTestAndroidHostTest :core:database:testAndroidHostTest \
+./gradlew :core:database:cleanJvmTest :core:database:jvmTest \
     --tests "*MetoDatabaseMigrationTest" \
     --no-build-cache \
     "$@" || status=$?
