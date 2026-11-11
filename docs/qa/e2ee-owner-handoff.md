@@ -9127,3 +9127,29 @@ snapshot table **804 / 150 / 654** (it includes the 11 gate boxes); prose **793 
 | P06-043…058, P06-062…064 | owner manual procedures and the deployment decision |
 
 Every remaining P06 `[IMPL]` box is either blocked on a path that does not exist or waiting for an observation I cannot make from here.
+
+### AUDIT-193: the protected-secret boundary gets a type a caller cannot shrug off
+
+The owner asked for the safe route, so this was measured before it was written — and the measurement changed the design twice.
+
+1. **The gate.** ADR 0066 said P01 "remains gated on M00". P00-065 records the owner's **GO for P01**, so writing here is authorised; the narrow P06 exception was for
+   starting P06 while M00 was still open, not a standing restriction.
+2. **The vocabulary.** I did not write the outcome names from memory. ADR 0066 §4 fixes them: `Available`, `Locked`, `Unavailable`, `Corrupt`, `OwnerMismatch`. A remembered
+   version would have invented `NotProvisioned` and `Failed(reason)` and been wrong in a document that is the owner's.
+
+**Written:** `ProtectedSecretVault` (internal, `core/data` `e2ee`), `ProtectedSecretRead` (`Available` / `Absent` / `Failed(state)`), `ProtectedSecretWrite`
+(`Stored` / `Refused(state)`), the `VaultState` enum carrying exactly ADR §4's four failures, and `SecretMaterial` — not a `data class`, not a bare `ByteArray`, with a
+redacted `toString` and copies in and out. **The acceptance's two halves are structural:** every outcome is representable (one sealed type, one enum), and there is no
+plaintext fallback because **no method has a default to fall back to** — a refusal is a `Refused(state)` and that is the whole answer.
+
+**Deliberately not done, and the box says so:** no platform implementation (P01-003 Keystore, P01-004 Keychain), no owner/installation binding (P01-005), no envelope or AEAD
+(P01-006/P01-007), no UI state (P01-008), and nothing wired to a repository — `MetadataCryptoKeyStore` still writes its plaintext `crypto:` rows until P01-019.
+
+**Prediction:** `ProtectedSecretVaultTest` **7/7**, and the `e2ee` package together **63** (E2eeKeyManagerTest 22, GroupSenderKeyDistributorTest 9, GroupMessageCipherSessionTest 7,
+GroupPollBallotTest 7, **ProtectedSecretVaultTest 7**, GroupEncryptionGateTest 6, PersistentGroupKeySessionStoreTest 5).
+
+The seven: every outcome representable and the enum is exactly §4's four; a locked vault is a state rather than an exception and answers the same on a second read; a refused
+write leaves the value **nowhere** (checked by making the vault usable afterwards and finding `Absent`); an unwritten name is `Absent` and not a failure; the material does not
+print itself, including inside a container; wipe leaves zeros; and a caller's copy cannot mutate what the vault holds.
+
+**Census unchanged:** P01 **60 / 3 / 57**, total **793 / 149 / 644**, **642 actionable**. P01-002 stays `- [ ]`.
