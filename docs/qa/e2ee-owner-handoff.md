@@ -6822,3 +6822,44 @@ closed today; one claim was retired.
 
 Evidence: `net._http_response` id 1188; `storage.objects` count 37 → 36; `attachment_objects`
 `aad4d7f1-5022-4516-9ce0-275a12ae273a`; `cron.job`; `docs/qa/p06-worker-golive-probe-plan.md` §7.D.
+
+## 2026-11-11 — AUDIT-123: 13 of the "unregistered" objects are live user media; new box P06-067
+
+**The inventory's own caveat, tested.** `attachment_orphan_candidate_inventory()` lists 18 objects with no registry
+row — 39,361,044 bytes — all `quarantined_unknown`, under a `blind_spots` sentence saying an unregistered object is
+not proven orphaned. That sentence turned out to describe something concrete rather than a caution.
+
+**The paths decode.** `chat-media/{conversation_id}/{sender_id}/{client_id}/0.ext`, where the third segment is
+`messages.client_id`. Verified: **13 / 13** third segments match a `messages.client_id` (0 / 13 match `messages.id`),
+13 / 13 conversation segments exist, and all four sender segments are live profiles (4 / 4). So the 13 files belong
+to 13 live, encrypted messages — 5 image, 3 audio, 3 sticker, 2 video, none deleted — across three real conversations
+holding 336 messages.
+
+**Why nothing saw them.** `attachment_reference_guard_enabled` is `'true'` and the capture trigger fires on
+`message_attachments` inserts, but that table holds **0** live rows against **56** inserts and **45** deletes. A row
+trigger cannot fire on a row that no longer exists, so each attachment whose row was removed left its object
+ownerless without any event to notice. The client keeps rendering these files by deriving the path, which is why the
+app looks correct while the registry says they do not exist. `message_details.attachments` is null or `[]` for all 13.
+
+**What is at stake, in both directions.** If an orphan path were ever taught to reach unregistered objects, these are
+the objects it would call unknown — live user media, 38,858,378 bytes, unrecoverable. And because erasure walks the
+registry, a deleted account's `chat-media` objects would survive its own deletion: INC-002 inverted, bytes outliving
+the authorisation for them. The blobs are `application/octet-stream`, `no-cache`, i.e. client-encrypted, so this is
+not an exposure finding; it is a knowing-and-finding failure.
+
+**The other five are what they looked like.** Two `avatars` objects (194,794 bytes) are superseded versions of an
+existing account's avatar, zero references. Three `link-previews` objects (307,872 bytes) are dead cache artifacts,
+zero message and zero cache references. Those five are genuinely disposable — on the owner's word, not mine.
+
+**New box P06-067** captures the missing half: nothing derives a reference from a conventional path, so an object can
+be live and invisible at once. **This is also the strongest evidence yet against opening
+`retention_storage_reference_model_verified`**: the model is not merely unverified, it is now demonstrated incomplete
+on live data. It stays `false`, and the orphan-cleanup knob with it.
+
+**Nothing was deleted, registered or modified in this audit step** — every statement above is a read.
+
+**Census:** P06 **67 / 24 / 43** (P06-067 added), total **801 / 127 / 674** open — 2 owner N/A, **672** actionable.
+
+Evidence: `attachment_orphan_candidate_inventory()` at 2026-11-11T09:06:50Z; `message_attachments` statistics
+(56 ins / 45 del / 0 live); `pg_get_functiondef('send_message')` insert at offset 8343; per-object path decode;
+`docs/qa/p06-unregistered-object-disposition.md`.
