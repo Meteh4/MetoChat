@@ -7858,3 +7858,31 @@ worse.
 **Already clean:** all 12 locale string files and the README — checked by the gate, not by eye.
 
 **Census:** P06 **69 / 39 / 30**, total **803 / 142 / 661** open — 2 owner N/A, **659** actionable.
+
+## 2026-11-11 — AUDIT-151: the chunk bound nobody had computed, and the arithmetic I got wrong first
+
+**P06-012 and P06-021 were treated as one problem, because they are.** A manifest without a chunk bound cannot refuse an absurd one, and a
+chunk bound without a manifest has nothing to bound.
+
+**What exists already was read first, so the spec would not duplicate it.** Per-chunk AES-256-GCM with the index bound in **both** the nonce
+and the AAD already makes reorder, drop, duplicate and truncation fail to open. So why a manifest: because that still lets **a missing tail**
+open fine chunk by chunk, needs object identity to distinguish two valid files, and cannot bound the cost of a manifest claiming 10^9 chunks
+before that number has been read.
+
+**`MAX_CHUNK_COUNT = 800`.** Not chosen — derived: the largest chunk count the smallest legal chunk (64 KiB) can produce for the largest legal
+file (50 MiB). It is the number the box was missing, and it belongs at verification step 3, before any allocation.
+
+**Then the checker caught me.** I had written that a full-ceiling file still fits at the default chunk size. It does not: 13 chunks × 16
+bytes = **208 bytes over**, which is exactly what `MessageLimits` says in its own comment and what the pre-upload check already refuses. The
+overflow is real at every chunk size — 208 B at 4 MiB, 12 800 B at 64 KiB, 64 B at 16 MiB — so the rule has to be the **formula**
+`plain + ceil(plain/chunk)*16 <= 52 428 800`, never one ceiling number. A single number would admit exactly the files Storage rejects after
+they have crossed the network.
+
+**Deliverables:** `docs/security/attachment-manifest-v1.md` (format, ten ordered checks, the derived limit table, what is still missing) and
+`tools/verify-manifest-limits.py`, which recomputes the spec's table from `CryptoPlatform.kt` and `MessageLimits.kt` and fails on drift — plus
+six tests that prove it fails on a wrong bound, a missing row, and a silent overflow. Registered in the static-verification baseline.
+
+**No Kotlin was written, and that is the honest part.** This environment cannot compile Kotlin, and unverifiable code that looks right is how
+most of the defects in this project happened. The implementation goes where `:core:data:jvmTest` can run.
+
+**Census:** P06 **69 / 39 / 30**, total **803 / 143 / 660** open — 2 owner N/A, **658** actionable. (Two boxes annotated, none closed.)

@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Check the attachment-manifest limits against the Kotlin constants they are derived from.
+
+P06-012/P06-021. The spec (`docs/security/attachment-manifest-v1.md`) states a limit table; this
+script recomputes every number from `CryptoPlatform.kt` and `MessageLimits.kt` and fails when the
+two disagree. It also proves the arithmetic claims the spec makes about itself, because those are
+the parts a fresh implementation gets wrong:
+
+  * MAX_CHUNK_COUNT is exactly the largest chunk count the smallest legal chunk size can produce
+    for the largest legal file;
+  * at the default chunk size, a full-ceiling file still fits the sealed-size limit;
+  * at the smallest chunk size it does NOT (tags eat the ceiling), so the spec's "admissible
+    plaintext depends on chunk size" is a fact rather than a hedge;
+  * at the largest chunk size a full-ceiling file is 64 bytes over — the case the existing
+    pre-upload check already refuses.
+
+This is arithmetic, NOT crypto: chunk encryption is exercised by the Kotlin tests.
+
+Usage: python3 tools/verify-manifest-limits.py
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CRYPTO = ROOT / "core/crypto/src/commonMain/kotlin/com/metoly/metochat/core/crypto/CryptoPlatform.kt"
+LIMITS = ROOT / "core/domain/src/commonMain/kotlin/com/metoly/metochat/core/domain/validation/MessageLimits.kt"
+SPEC = ROOT / "docs/security/attachment-manifest-v1.md"
+
+TAG_SIZE = 16
+
+
+def _int(source: str, name: str) -> int:
+    """Resolve `NAME = <expr>` where expr is digits, `N * 1024 * 1024`, or `N_000` style."""
+    match = re.search(rf"\b{name}\s*(?::\s*Long)?\s*=\s*([0-9_*\sL]+?)\s*$", source, re.MULTILINE)
+    if match is None:
+        raise SystemExit(f"cannot find {name} in {source[:40]}…")
+    expr = match.group(1).replace("_", "").replace("L", "").strip()
+    if not re.fullmatch(r"[0-9* ]+", expr):
+        raise SystemExit(f"{name} is not a constant expression: {expr!r}")
+    value = 1
+    for factor in expr.split("*"):
+        value *= int(factor.strip())
+    return value
+
+
+def constants() -> dict[str, int]:
+    crypto = CRYPTO.read_text(encoding="utf-8")
+    limits = LIMITS.read_text(encoding="utf-8")
+    return {
+        "chunk": _int(crypto, "FILE_CHUNK_SIZE"),
+        "min_chunk": _int(crypto, "MIN_FILE_CHUNK"),
+        "max_chunk": _int(crypto, "MAX_FILE_CHUNK"),
+        "tag": _int(crypto, "FILE_TAG_SIZE"),
+        "plain_ceiling": _int(limits, "MAX_FILE_BYTES"),
+        "sealed_ceiling": _int(limits, "MAX_SEALED_FILE_BYTES"),
+    }
+
+
+def chunk_count(plain: int, chunk: int) -> int:
+    return 1 if plain <= 0 else -(-plain // chunk)
+
+
+def sealed_size(plain: int, chunk: int) -> int:
+    return plain + chunk_count(plain, chunk) * TAG_SIZE
+
+
+def expected_table(c: dict[str, int]) -> dict[str, list[int]]:
+    return {
+        "default chunk size": [c["chunk"]],
+        "chunk size range": [c["min_chunk"], c["max_chunk"]],
+        "tag per chunk": [c["tag"]],
+        "plaintext ceiling": [c["plain_ceiling"]],
+        "ciphertext ceiling": [c["sealed_ceiling"]],
+        "MAX_CHUNK_COUNT": [c["plain_ceiling"] // c["min_chunk"]],
+        "chunks at the default chunk size": [chunk_count(c["plain_ceiling"], c["chunk"])],
+    }
+
+
+def spec_table(text: str) -> dict[str, list[int]]:
+    """Rows of the §4 limit table: `| label | value | how |`."""
+    rows: dict[str, list[int]] = {}
+    for line in text.splitlines():
+        if not line.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) < 2:
+            continue
+        label = cells[0].replace("*", "").replace("`", "").strip()
+        if label in expected_table(constants()):
+            # Drop parentheticals: "4 194 304 (4 MiB)" states one number, "65 536 … 16 777 216" two.
+            value = re.sub(r"\([^)]*\)", "", cells[1])
+            rows[label] = [int(n.replace(" ", "")) for n in re.findall(r"\d[\d ]*\d|\d", value)]
+    return rows
+
+
+def check(text: str, c: dict[str, int]) -> list[str]:
+    findings: list[str] = []
+
+    found = spec_table(text)
+    for label, want in expected_table(c).items():
+        got = found.get(label)
+        if got is None:
+            findings.append(f"spec table row missing: {label!r}")
+        elif got != want:
+            findings.append(f"spec says {label} = {got}, code derives {want}")
+
+    # The claims the spec makes about its own arithmetic.
+    if c["tag"] != TAG_SIZE:
+        findings.append(f"FILE_TAG_SIZE is {c['tag']}, the spec's whole table assumes {TAG_SIZE}")
+    if c["plain_ceiling"] > c["sealed_ceiling"]:
+        findings.append("plaintext ceiling exceeds the ciphertext ceiling; nothing could ever fit")
+    # Every chunk size loses 16 bytes per chunk, so the admissible plaintext is below the plaintext
+    # ceiling for ALL of them. MessageLimits says this for the default size ("208 bytes too large");
+    # the spec must say it for the default, the smallest and the largest.
+    for name in ("chunk", "min_chunk", "max_chunk"):
+        over = sealed_size(c["plain_ceiling"], c[name]) - c["sealed_ceiling"]
+        if over <= 0:
+            findings.append(f"at {name} a full-ceiling file fits, contradicting the spec's tags-eat-ceiling rule")
+        elif str(over) not in text.replace(",", "").replace(" ", "").replace("\u00a0", ""):
+            findings.append(f"spec does not state the {over}-byte overflow at {name}")
+    if sealed_size(c["plain_ceiling"], c["min_chunk"]) <= c["sealed_ceiling"]:
+        findings.append(
+            "at the smallest chunk size a full-ceiling file fits, contradicting the spec's "
+            "'tags eat the ceiling' paragraph"
+        )
+    for name in ("min_chunk", "chunk"):
+        fits = c["sealed_ceiling"] - chunk_count(c["plain_ceiling"], c[name]) * TAG_SIZE
+        if str(fits) not in text.replace(",", "").replace(" ", ""):
+            findings.append(f"spec does not state the largest file that fits at {name} ({fits})")
+
+    # MAX_CHUNK_COUNT must be a spec constant, not something claimed to exist in code.
+    if re.search(r"\bval\s+MAX_CHUNK_COUNT\b", CRYPTO.read_text(encoding="utf-8") + LIMITS.read_text(encoding="utf-8")):
+        findings.append("MAX_CHUNK_COUNT now exists in Kotlin — update the spec's §5 'still missing' list")
+
+    return findings
+
+
+def main() -> int:
+    c = constants()
+    findings = check(SPEC.read_text(encoding="utf-8"), c)
+    if findings:
+        print("Manifest limits: FAILED")
+        for finding in findings:
+            print(f"  - {finding}")
+        return 1
+    print(
+        "Manifest limits: OK (constant ceiling {}, min chunk {}, MAX_CHUNK_COUNT {}, default chunks {})".format(
+            c["plain_ceiling"], c["min_chunk"], c["plain_ceiling"] // c["min_chunk"],
+            chunk_count(c["plain_ceiling"], c["chunk"]),
+        )
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

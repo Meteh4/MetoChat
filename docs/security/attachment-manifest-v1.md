@@ -1,0 +1,117 @@
+# Encrypted attachment manifest, v1 — format, limits, and what each failure must do
+
+- **Roadmap:** P06-012 (versioned manifest with object digest, size, chunk count, finalization tag) and P06-021 (upload/download
+  size and chunk-count limits). Acceptance for P06-012: *truncation/reordering/missing chunks are detectable.* Acceptance for
+  P06-021: *malformed manifests cannot cause unbounded storage, memory, or decryption work.*
+- **Status:** **specification + machine-checked limits.** No Kotlin is written for this box, because this environment cannot compile
+  it and unverifiable code that looks right is how this project has collected most of its defects. The numbers below are checked
+  against the Kotlin constants by `tools/verify-manifest-limits.py`, so the spec cannot drift from the code silently.
+- **Date:** 2026-11-11.
+
+## 1. What already exists, so the manifest does not duplicate it
+
+| mechanism | where | property it already gives |
+| --- | --- | --- |
+| per-file key, random, travels inside the sealed message | `CryptoPlatform.newFileKey` | the server never holds a file key |
+| AES-256-GCM per chunk | `sealFileChunk` / `openFileChunk` | a tampered chunk fails to open |
+| chunk index in **both** the nonce and the AAD | `fileNonce`, `fileChunkAd` | reorder, drop, duplicate, and truncation all fail to open |
+| sealed size arithmetic | `sealedFileSize`, `fileChunkCount` | sizes are predictable before upload |
+
+**So why a manifest at all?** Because "each chunk fails to open" is not the same as "the file is the file the sender sent". Three
+gaps survive chunk-level authentication:
+
+1. **A whole missing tail.** If chunks 0..4 of a 9-chunk file arrive and chunk 5 is simply absent, every chunk present opens fine. The
+   downloader must decide that five good chunks are not a file, and that decision needs an authenticated expected count.
+2. **A different but valid file.** Two versions of one photo sealed under the *same* key, or a suite of objects sealed under keys
+   the sender reuses, can be confused if nothing binds the object identity.
+3. **Cost before authenticity.** A manifest claiming 10^9 chunks must be refusable *before* any decryption work starts (P06-021),
+   and chunk-level tags cannot bound a number the client has not yet read.
+
+## 2. Format
+
+The manifest is a small JSON object that travels **inside the sealed message payload**, beside the file key. It never travels in
+Storage metadata and is never visible to the server.
+
+```json
+{
+  "v": 1,
+  "object": "<object path as uploaded, e.g. <conversation>/<user>/<uuid>/photo.jpg>",
+  "plain_size": 12345678,
+  "chunk_size": 4194304,
+  "chunk_count": 3,
+  "cipher_size": 12345726,
+  "cipher_sha256": "<hex, over the concatenated ciphertext as stored>",
+  "final_tag": "<hex, 32 bytes>"
+}
+```
+
+Rules that make it canonical:
+
+- **All six numeric/string fields are required.** A missing field is a malformed manifest, not a defaulted one.
+- `cipher_size` MUST equal `cipher_size(plain_size, chunk_size)` = `plain_size + chunk_count * 16`.
+- `chunk_count` MUST equal `ceil(plain_size / chunk_size)`, and `1` when `plain_size = 0`.
+- `final_tag` = HMAC-SHA256 under the file key over a domain-separated, length-prefixed encoding of
+  `("mc-manifest-v1", object, plain_size, chunk_size, chunk_count, cipher_size, cipher_sha256)`. Length prefixes are what stop
+  `("ab","c")` and `("a","bc")` from colliding; the domain string is what stops this tag from being reusable as any other tag.
+- `object` is included so a manifest lifted from one object to another fails, even inside the same conversation.
+
+## 3. Verification, in this order, because order is the limit enforcement
+
+| step | check | failure means |
+| --- | --- | --- |
+| 1 | `v == 1` | unknown version — refuse, do not guess |
+| 2 | every field present, correct type, hex well-formed | malformed manifest |
+| 3 | `0 < chunk_size`, `chunk_size` in `[MIN_FILE_CHUNK, MAX_FILE_CHUNK]`, `chunk_count >= 1`, `chunk_count <= MAX_CHUNK_COUNT` | **refused before any allocation or decryption** — this is P06-021 |
+| 4 | `cipher_size` and `chunk_count` consistent with `plain_size` per §2 | manifest lies about its own shape |
+| 5 | `cipher_size <= MAX_SEALED_FILE_BYTES` | too large — refuse before the first byte is fetched |
+| 6 | object path matches the reference the message carries | manifest belongs to another object |
+| 7 | `final_tag` verifies under the file key | manifest is forged or from another object |
+| 8 | downloaded byte count equals `cipher_size`, and `cipher_sha256` matches | truncation or substitution at the transport level |
+| 9 | every chunk `0..chunk_count-1` opens, in order | reorder / drop / duplicate at the chunk level |
+| 10 | assembled plaintext size equals `plain_size` | final shape mismatch |
+
+**Only step 9 produces plaintext, and only after steps 1–8 have passed.** A downloader that decrypts first and checks afterwards has
+already done unbounded work on an unauthenticated number.
+
+## 4. The limits, derived rather than chosen
+
+From `CryptoPlatform` (`FILE_CHUNK_SIZE`, `MIN_FILE_CHUNK`, `MAX_FILE_CHUNK`, `FILE_TAG_SIZE`) and `MessageLimits`
+(`MAX_FILE_BYTES`, `MAX_SEALED_FILE_BYTES`):
+
+| quantity | value | how |
+| --- | --- | --- |
+| default chunk size | 4 194 304 (4 MiB) | `FILE_CHUNK_SIZE` |
+| chunk size range | 65 536 … 16 777 216 | `MIN_FILE_CHUNK` … `MAX_FILE_CHUNK` |
+| tag per chunk | 16 | `FILE_TAG_SIZE` |
+| plaintext ceiling | 52 428 800 (50 MiB) | `MAX_FILE_BYTES` |
+| ciphertext ceiling | 52 428 800 | `MAX_SEALED_FILE_BYTES` |
+| **`MAX_CHUNK_COUNT`** | **800** | `plaintext ceiling / MIN_FILE_CHUNK` |
+| chunks at the default chunk size | 13 | `ceil(52428800 / 4194304)` — and 13 tags = 208 B over the ceiling |
+
+**800 is the number P06-021 was missing.** It is not arbitrary: it is the largest chunk count the smallest legal chunk size can
+produce for the largest legal file. Any manifest above it is lying about a shape this product can never have, and it must be refused
+at step 3 — before an allocation sized by `chunk_count`.
+
+**One consequence worth stating, because it looks like a bug and is not:** the tags eat into the ceiling, at *every* chunk size, so
+the largest file that actually fits is **always** below the plaintext ceiling:
+
+| chunk size | chunks for a full-ceiling file | tags | overflow | largest file that fits |
+| --- | --- | --- | --- | --- |
+| 4 MiB (default) | 13 | 208 B | **208 B over** | 52 428 592 |
+| 64 KiB (smallest) | 800 | 12 800 B | **12 800 B over** | 52 416 000 |
+| 16 MiB (largest) | 4 | 64 B | **64 B over** | 52 428 736 |
+
+`MessageLimits` already says this for the default case ("208 bytes too large") and the existing pre-upload check refuses with the
+ordinary "file too large". The rule is therefore a **formula**, not one number: admit a file when
+`plain_size + ceil(plain_size / chunk_size) * 16 <= MAX_SEALED_FILE_BYTES`. A single ceiling number would let through exactly the
+files Storage rejects after they have crossed the network.
+
+## 5. What is still missing, and it is not this document
+
+- **The Kotlin implementation**, which will be written where it can be compiled and where `:core:data:jvmTest` can run: manifest
+  construction in `CryptoPlatform`, verification in the download path, and the step-3 refusal placed before the first fetch.
+- **P06-014's binding**: `fileChunkAd` currently covers a fixed label plus the chunk index, **not** the object or message identity.
+  That is why the manifest carries `object` and why `final_tag` includes it — but the chunk-level AAD should carry it too, and that is
+  the separate box, not a silent extension here.
+- **The conformance vectors** in `tools/verify-manifest-limits.py` cover the arithmetic and the limit table, not AES itself. Chunk
+  crypto is already exercised by the Kotlin tests; this spec's own arithmetic is what a fresh implementation would get wrong.
