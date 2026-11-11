@@ -8217,3 +8217,25 @@ candidate, and the bytes survive until the worker is allowed to collect them. **
 does not go first.
 
 **Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.
+
+## 2026-11-11 — AUDIT-165: avatar replacement measured; the policy guard is written for both buckets
+
+**Avatar measurement** (one replacement, on the build with the client change). The previous photo (`339ec9ce…`) lost its
+`profile_avatar` reference and **kept its bytes**; today's photo (`46b6a4af…`) holds the reference. Two `deleted_confirmed` avatars in the
+same bucket belong to another account and carry the old client's signature — bytes erased, then confirmed. Both behaviours visible in one
+table at once.
+
+**`20270118123700_avatar_and_sticker_client_delete_guard.sql` — written, NOT deployed.** It replaces the two wide policies with the same
+ownership predicate plus `not public.catalog_object_is_registered(bucket_id, name)`, exactly the guard chat media got in
+`20270118123100`. Rehearsal `avatar-sticker-client-delete.test.mjs`: **15/15**, including the predicate evaluated for the three objects that
+decide it — an uncommitted upload stays deletable, a registered avatar and a registered tombstoned sticker are refused.
+
+**Why the ordering mattered, again.** The same migration deployed a day earlier would have made avatar replacement and sticker deletion
+fail **silently**: RLS refusal returns zero rows and no error, so the object would have survived while every surface reported success, and
+nothing would have surfaced until someone counted bytes. The client went first, and both classes were measured first.
+
+**One thing this does not fix:** the objects the old client already erased (`uploaded` + `physical_state=missing`) are still registry rows
+claiming absent bytes. Their resolution is the worker's confirmation under the policy gates, not a policy change, and the knob stays
+closed.
+
+**Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.

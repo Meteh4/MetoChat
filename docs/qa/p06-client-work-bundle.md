@@ -127,3 +127,18 @@ at any of its four call sites. The rehearsal (`sticker-tombstone-release.test.mj
 
 **Item 4 is therefore complete as code.** What remains for the class is a device pass on the next build, and only then the policy
 narrowing for `avatars` and `sticker-library` — the order that keeps an RLS-refused delete from orphaning objects silently.
+
+## The avatar measurement, 2026-11-11
+
+One photo replacement on the build that carries the client change. The `avatar` bucket held five objects afterwards:
+
+| object | state | bytes | reference |
+| --- | --- | --- | --- |
+| `339ec9ce…` (previous photo, 2026-10-14) | `uploaded` | **present** | **none** — released by the replacement |
+| `46b6a4af…` (today's photo) | `uploaded` | present | `profile_avatar:3d0398f2…` |
+| `8b26e739…` (another account, 2026-11-09) | `uploaded` | present | `profile_avatar:e093d25e…` |
+| `8ad6d60c…`, `c552a4a3…` (same other account) | `deleted_confirmed` | gone | none |
+
+The previous photo lost its reference and **kept its bytes** — the same shape the sticker delete produced. The two `deleted_confirmed` rows
+belong to a different account and carry the signature of the **old** client: bytes erased, then confirmed. Both behaviours are in the same
+table at the same time, which is why the class could be closed on evidence rather than on a code read.
