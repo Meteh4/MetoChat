@@ -9523,3 +9523,23 @@ known reds never enter this filter:
 **What is still unobserved, and why:** `ScratchFiles.staleDirectories` (the seven-day bound). The harness clock is frozen at `Instant.fromEpochSeconds(0)`, so no entry can
 be older than the window unless a negative timestamp is invented — and a test that has to lie about time is not evidence about time. The function is covered by
 `ScratchFilesTest` as a pure decision; the sweep's call site on owner change is what waits for a clock the test can move.
+
+### AUDIT-210: 175/175 — cancellation is observed, and one box still refuses to close
+
+```
+OfflineFirstMessageRepositoryTest   4 tests  0 failed  0 errors  0 skipped
+TOTAL                            175 tests  0 failed  0 errors  0 skipped  (22 classes)
+```
+
+The prediction held again. **P01-021 closed**: an upload held on a gate, the owner signing out underneath it, `outboxRoot()` empty afterwards — the cancellation really
+deletes the directory, and so does the discard path.
+
+**P01-022 stayed `- [ ]`.** Two of its four claims are now observed (a retryable failure keeps its sealed copy; a delivered retry leaves nothing) and two are not:
+
+- **delete-on-permanent-failure** — the only error this harness raises maps to `Unknown`, which the policy classifies retryable, so nothing has driven a permanent
+  failure past the point where scratch exists. The route is one line: `media.uploadError = StorageRejectedException(...)`, which the mapper turns into a non-retryable
+  error.
+- **the seven-day sweep** — needs the clock to move. The repository already takes `Clock` as a constructor parameter, so a test can hand it one that reports later
+  instead of writing a negative timestamp into a fake.
+
+**Census:** P01 **60 / 13 / 47**, task lines **793 / 159 / 634**, snapshot **804 / 160 / 644**, **632 actionable**.
