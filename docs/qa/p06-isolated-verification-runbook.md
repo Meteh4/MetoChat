@@ -832,6 +832,127 @@ transaction) and needs its own explicit approval, because live data has zero can
 report's candidate branch cannot otherwise be exercised.
 
 
+### 2h. Deploy the P06-024 worker — migration first, then secrets, then the function (owner-run)
+
+This box is the first one that ships an **Edge Function** as well as a migration, so the repository's
+standing order matters: `supabase db push` **before** `supabase functions deploy` (`supabase/README.md`).
+The function calls `claim_queued_attachment_deletions` and `record_attachment_deletion_outcome`; if it is
+deployed first it answers `502` until the migration exists.
+
+**Deploying is not enabling.** The migration inserts `retention_attachment_worker_enabled = 'false'` and
+every read is `is distinct from 'true'`, so after this section the worker still erases nothing: it claims
+zero rows and returns `{"worker_enabled": false, "reason": "knob_closed"}`. Nothing here schedules it
+either — no `pg_cron` job is created and `retention_run()` does not call it. Opening the knob is a
+separate owner decision (ADR 0070 lists production enablement as open, and P06-030 keeps the P00 safety
+guard closed until the whole path is validated).
+
+#### 2h.1 Pre-apply check (read-only)
+
+Expected before the push: ledger **91** head `20270118121700`, **no** worker function yet, and **4**
+config keys.
+
+```sql
+reset role;
+select (select count(*) from supabase_migrations.schema_migrations)             as ledger,
+       (select version from supabase_migrations.schema_migrations
+          order by version desc limit 1)                                        as head,
+       (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname = 'public'
+           and p.proname in ('claim_queued_attachment_deletions',
+                             'record_attachment_deletion_outcome',
+                             'dispatch_attachment_deletion_worker'))            as worker_fns,
+       (select count(*) from public.retention_config
+         where key = 'retention_attachment_worker_enabled')                      as worker_knob,
+       (select count(*) from public.retention_config)                            as cfg_keys,
+       (select count(*) from public.attachment_objects)                          as registry,
+       (select count(*) from public.retention_run_log)                           as runlog;
+```
+
+If `worker_fns` is **3**, this file was already applied; do not push, report it instead.
+
+#### 2h.2 The push, the secret, and the function
+
+```bash
+pwd
+git log --oneline -1
+ls supabase/migrations/*.sql | wc -l
+supabase link --project-ref wflcfgmqwymgqnuuxwqc
+cat supabase/.temp/project-ref
+supabase db push --linked --dry-run
+```
+
+**Stop here and send the dry-run output.** Only after it matches, run the push:
+
+```bash
+supabase db push --linked
+git status --porcelain supabase/migrations/
+```
+
+| Step | Expected | If it differs |
+| --- | --- | --- |
+| `git log --oneline -1` | the P06-024 artifact commit, subject starting `feat(p06): P06-024 artifact` | **a stale checkout.** `git fetch <remote> arena/39eca1a8-metochat`, then `git merge --ff-only <remote>/arena/39eca1a8-metochat`; re-check |
+| `ls supabase/migrations/*.sql \| wc -l` | **92** | a file is missing or extra; do not push |
+| `cat supabase/.temp/project-ref` | **`wflcfgmqwymgqnuuxwqc`** | re-link; never push to an unknown ref |
+| `supabase db push --linked --dry-run` | the `DRY RUN` banner, then **exactly one** file: `20270118121800_attachment_deletion_worker.sql` | more than one file means the checkout is ahead of the live ledger; stop and report |
+| `supabase db push --linked` | applies that one file, ledger **91 → 92** | send the output verbatim; do not retry blindly |
+| `git status --porcelain supabase/migrations/` | **prints nothing** | a file was moved or edited; restore it before any re-push |
+
+Then the function. Generate the shared secret **once** and keep it out of this conversation — it is a
+credential, and pasting it into chat would defeat the box's own acceptance ("credentials remain
+server-only"):
+
+```bash
+deno check supabase/functions/delete-queued-attachments/index.ts
+deno test supabase/functions/delete-queued-attachments/index_test.ts
+openssl rand -hex 32 > /tmp/adw-secret.txt
+supabase secrets set ATTACHMENT_DELETION_WORKER_SECRET="$(cat /tmp/adw-secret.txt)"
+supabase functions deploy delete-queued-attachments
+```
+
+| Step | Expected | If it differs |
+| --- | --- | --- |
+| `deno check` | no output, exit 0 | send the errors verbatim; do not deploy an unchecked entrypoint |
+| `deno test` | **14 passed**, 0 failed | a failure means the classification rule or the credential-hygiene assertions changed; send it verbatim |
+| `supabase secrets set` | `Updating function secrets... done` | without this secret the function answers `500 Not configured` to everything |
+| `supabase functions deploy` | `Deployed Function delete-queued-attachments` | send the output verbatim |
+
+Send back **only**: the `deno check` result, the `deno test` summary line, the deploy line, and whether
+the secret was set — never its value.
+
+**Keep `/tmp/adw-secret.txt` until probe N has run** (§6j.3.6 needs it to invoke the function), then delete
+it with §7j.3. Keep it off the repository and out of chat:
+
+```bash
+chmod 600 /tmp/adw-secret.txt
+git check-ignore -v /tmp/adw-secret.txt || echo "outside the working tree, so untracked by construction"
+```
+
+Optional, only if the SQL dispatch path is wanted (`dispatch_attachment_deletion_worker()`); probe N
+invokes the function directly and does not need it. The value must be **the same** secret as above, so
+keep `/tmp/adw-secret.txt` until this is done:
+
+```sql
+select vault.create_secret('https://wflcfgmqwymgqnuuxwqc.supabase.co/functions/v1/delete-queued-attachments', 'attachment_deletion_worker_url');
+select vault.create_secret('<the same value as ATTACHMENT_DELETION_WORKER_SECRET>', 'attachment_deletion_worker_secret');
+select name from vault.decrypted_secrets where name like 'attachment_deletion_worker%' order by name;
+```
+
+Expected: two names. Without them the dispatch function raises a warning and returns
+`{"dispatched": false, "reason": "vault_secrets_missing"}` instead of failing its caller. **Never select
+`decrypted_secret` itself** — the name list is the check.
+
+There is no Gradle step for this box: it touches no Kotlin.
+
+#### 2h.3 What to report back, and what happens next
+
+Send the dry-run listing, the push output, `select count(*) from supabase_migrations.schema_migrations;`
+(expected **92**), the `deno check`/`deno test` results and the deploy line. The agent then re-reads the
+live database **read-only** against a fresh BASE-N (§6j.0/§6j.1). **N0, N1 and N4 are read-only.**
+**N2 calls a write-capable function** in its closed state and needs its own approval. **N3 is the only
+step in this entire audit that erases a byte**, and it erases a throwaway fixture the owner uploaded for
+that purpose — it needs its own explicit approval and it is the last step, not the first.
+
+
 ## 3. Probe A — deferred constraint trigger, definer rollback, revoked EXECUTE
 
 The cheapest and most decisive test, and it needs **no** message data. It builds a throwaway table that
@@ -4888,6 +5009,493 @@ eligible **0**, runlog **19** (probe M appends nothing; L2's kept row is still t
   ADR 0070 grace/expiry decision and the enablement boxes (P06-030/P06-032/P06-056/P06-058).
 
 
+## 6j. Probe N — the worker erases a byte through the Storage API, and every result is checked (P06-024)
+
+Probe N verifies `20270118121800_attachment_deletion_worker.sql` plus the Edge Function
+`delete-queued-attachments`. The box's acceptance is that **service credentials remain server-only and
+every result is checked**, and ADR 0070 step 4 adds the constraints that matter here: ambiguous, partial,
+unauthorized or failed responses are not success, and a not-found response requires a documented
+reconciliation policy rather than an unconditional claim that the intended generation was erased.
+
+So the probe asks four questions:
+
+* **Is it closed?** With the knob at `'false'`, does the worker claim nothing and touch nothing (N2)?
+* **Is it contained?** Are the only rows it can reach the two hand-placed fixture rows (N3.4)?
+* **Does it check every result?** Does each object get its own outcome, its own status, and does a
+  not-found become `missing` rather than a claim of erasure (N3.6–N3.8)?
+* **Are the credentials server-only?** Does the response and the log stay free of the key, the secret and
+  the paths (N3.6, plus `index_test.ts` which asserts it structurally)?
+
+**N0, N1, N3.1, N3.3, N3.4, N3.8 and N4 are read-only. N2 calls a write-capable function in its closed
+state. N3.2 inserts two fixture rows, N3.5 opens the worker knob, N3.6 erases one byte, N3.7 closes the
+knob again.** Each of those needs its own explicit approval, and **N3.6 is the only step in this entire
+audit that has ever deleted a physical object.** It deletes `p06-probe-n/throwaway-a.bin`, a file the
+owner uploads for exactly this purpose — no real user data is in scope, and the marking knob
+(`retention_attachment_marking_enabled`) is **never** opened, because it is gated on the ADR 0070
+grace/expiry decision. The fixtures are placed in `deletion_eligible` by hand precisely so that marking
+does not have to be.
+
+Two numbers are the deliverable of this probe and nobody knows them yet: **the status the Storage API
+returns for deleting an object that exists, and the status it returns for deleting one that does not.**
+Everything else in P06-024 was written without them, deliberately, so that a wrong guess is safe: only an
+explicit 2xx is ever recorded as `confirmed`.
+
+> **Read this before N3.6.** If the never-uploaded fixture B comes back with a **2xx**, that is a
+> **finding, not a pass**: it would mean the Storage API reports success for an absent object, so a 2xx
+> does *not* prove the intended generation was erased — exactly the unconditional claim ADR 0070 step 4
+> forbids. In that case the classifier in `delete-queued-attachments/index.ts` must change before the
+> worker is ever enabled, and the box stays open. Record the number either way.
+
+### 6j.0 Preconditions (read-only) — N0
+
+```sql
+reset role;
+select (select count(*) from supabase_migrations.schema_migrations)             as ledger,
+       (select version from supabase_migrations.schema_migrations
+          order by version desc limit 1)                                        as head,
+       (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname = 'public'
+           and p.proname in ('claim_queued_attachment_deletions',
+                             'record_attachment_deletion_outcome',
+                             'dispatch_attachment_deletion_worker'))            as worker_fns,
+       (select count(*) from public.attachment_objects)                          as registry,
+       (select count(*) from public.attachment_objects
+          where lifecycle_state = 'deletion_eligible')                           as eligible,
+       (select count(*) from public.attachment_objects
+          where lifecycle_state = 'deletion_queued')                             as queued,
+       (select count(*) from public.attachment_objects
+          where lifecycle_state = 'deleted_confirmed')                           as confirmed,
+       (select count(*) from public.attachment_objects
+          where object_generation is not null)                                   as generation_set,
+       (select count(*) from public.attachment_objects
+          where physical_state <> 'unknown')                                     as physical_known,
+       (select count(*) from public.attachment_object_references)                 as refs,
+       (select count(*) from public.attachment_deletion_candidates())             as predicate,
+       (select count(*) from public.retention_run_log)                           as runlog,
+       (select string_agg(key || '=' || value, ', ' order by key)
+          from public.retention_config)                                          as retention_cfg,
+       (select count(*) from storage.objects)                                    as catalog,
+       (select count(*) from storage.objects where version is not null)           as catalog_versioned,
+       (select string_agg(distinct coalesce(versioning_status, 'NULL'), ',')
+          from storage.buckets)                                                  as bucket_versioning,
+       (select count(*) from public.storage_deletion_journal)                    as journal,
+       (select count(*) from public.storage_deletion_journal
+          where physical_state = 'unknown')                                      as journal_unknown,
+       (select count(*) from public.messages)                                    as messages,
+       (select count(*) from public.message_tombstones)                          as tombstones,
+       (select count(*) from public.attachment_objects
+          where object_path like 'p06-probe-n/%')                                as probe_paths;
+```
+
+Expected **BASE-N**: ledger **92** head `20270118121800`; `worker_fns` **3**; registry **23**; eligible
+**0**; queued **0**; confirmed **0**; `generation_set` **0**; `physical_known` **0**; refs **23**;
+predicate **0**; runlog **19**; `retention_cfg` = **five** keys — `retention_attachment_marking_enabled=false`,
+`retention_attachment_worker_enabled=false`, `retention_storage_orphan_cleanup_enabled=false`,
+`retention_storage_reference_model_verified=false`, `retention_tombstone_ttl_days=<n>`; catalog **37**;
+`catalog_versioned` **37**; `bucket_versioning` **`DISABLED`**; journal **24**; `journal_unknown` **24**;
+messages **370**; tombstones **0**; `probe_paths` **0**.
+
+If `worker_fns` is 0, §2h was not applied — stop and report. If `probe_paths` is not 0, a previous probe N
+left fixtures behind — stop and report before adding more.
+
+`catalog_versioned` **37** with `bucket_versioning` **`DISABLED`** is the measurement that settles ADR
+0070's "verify the deployed Storage API representation" item: a per-object generation token does exist
+(`storage.objects.version`, text, 36 characters, UUID-shaped, distinct on every row) even though no bucket
+is versioned. It is still not *used* here, because the registry's `object_generation` column is unfilled
+and the journal's 24 rows all have `object_version` NULL — so the token is not universal and no format is
+assumed. Filling that column is P06-034.
+
+### 6j.1 The definitions, read-only — N1
+
+```sql
+reset role;
+select p.proname                                                                as fn,
+       p.prosecdef                                                              as definer,
+       l.lanname                                                                as language,
+       p.proconfig                                                              as search_path_cfg,
+       p.proacl::text                                                           as acl,
+       has_function_privilege('anon', p.oid, 'execute')                         as anon_exec,
+       has_function_privilege('authenticated', p.oid, 'execute')                as auth_exec,
+       has_function_privilege('service_role', p.oid, 'execute')                 as svc_exec,
+       (p.prosrc ~* '(from|join|into|update)[[:space:]]+storage\.objects')       as reads_catalog,
+       (p.prosrc ~* '(delete[[:space:]]+from|insert[[:space:]]+into|update)[[:space:]]+storage\.objects') as writes_catalog,
+       (p.prosrc ~* 'delete[[:space:]]+from[[:space:]]+public\.attachment_objects') as deletes_registry,
+       (p.prosrc like '%retention_attachment_worker_enabled%')                   as reads_knob,
+       (p.prosrc like '%net.http_post%')                                         as uses_pg_net,
+       (p.prosrc like '%vault.decrypted_secrets%')                               as reads_vault,
+       (p.prosrc ~* 'raise[[:space:]]+exception')                                as raises
+from pg_proc p
+join pg_namespace n on n.oid = p.pronamespace
+join pg_language l on l.oid = p.prolang
+where n.nspname = 'public'
+  and p.proname in ('claim_queued_attachment_deletions',
+                    'record_attachment_deletion_outcome',
+                    'dispatch_attachment_deletion_worker')
+order by p.proname;
+```
+
+Expected, **all three rows**: `definer` **true**; `language` **`plpgsql`**; `search_path_cfg`
+**`{search_path=""}`**; `acl` **`{postgres=X/postgres,service_role=X/postgres}`**; `anon_exec` **false**;
+`auth_exec` **false**; `svc_exec` **true**; and the three that carry ADR 0070 step 4 —
+**`reads_catalog` false**, **`writes_catalog` false** and **`deletes_registry` false** for every one of
+them, because the worker path must never touch `storage.objects` in SQL, not even to read it, and because
+erasure is a state transition and never a row removal.
+
+Both catalog tests are **statement-shaped** on purpose. A bare `prosrc ~* 'storage\.objects'` would report
+**true** for `claim_queued_attachment_deletions` and be a **false positive**: `prosrc` keeps comments, and
+this body mentions the table in a comment ("no storage.objects read or write") *and* inside the
+`generation_reason` string literal it returns. Matching on `from|join|into|update` immediately followed by
+the table name tests what step 4 actually forbids — a statement — and is the same shape probe M used for
+`body_reads_catalog`. If either catalog column comes back **true**, that is a real failure: it would mean
+the worker reaches the platform-owned table in SQL, which is the exact defect the journal exists to
+contain.
+
+Per function: `claim_queued_attachment_deletions` → `reads_knob` **true**, `uses_pg_net` **false**,
+`reads_vault` **false**, `raises` **true** (the batch-limit guard).
+`record_attachment_deletion_outcome` → `reads_knob` **false** (it records what the worker observed; it
+does not re-litigate enablement), `uses_pg_net` **false**, `reads_vault` **false**, `raises` **true**
+(the outcome-vocabulary guard, which is what makes an unrecognised Storage response unrecordable as
+success). `dispatch_attachment_deletion_worker` → `reads_knob` **false**, `uses_pg_net` **true**,
+`reads_vault` **true**, `raises` **false** (a missing secret is a `raise warning` and a `false` result,
+never an exception).
+
+Unlike P06-031's owner-facing report, the claim function **does** return real bucket and path values —
+its only consumer is the server-only worker, which cannot delete anything else. That is why EXECUTE is
+revoked from every client role, and why the Edge Function never echoes a path into its response or a log
+(asserted in `index_test.ts`, checked by hand in N3.6).
+
+### 6j.2 The closed knob, exercised — N2 (WRITE-CAPABLE function, its own approval)
+
+`claim_queued_attachment_deletions` contains an `UPDATE`, so it is not a read-only function. It is called
+here in the one state in which it must write nothing, and N2.2 proves that by re-reading the counts. If any
+count differs from BASE-N, **stop**: the knob is not fail-closed and the box fails.
+
+```sql
+reset role;
+select public.claim_queued_attachment_deletions(1) as claim_with_knob_closed;
+```
+
+Expected: `worker_enabled` **false**; `batch_limit` **1**; `examined` **0**; `claimed` **0**; `claims`
+**`[]`**; `skipped_referenced`/`skipped_state_changed`/`skipped_unknown_class`/`skipped_missing` all **0**;
+`storage_objects_written` **0**; `storage_api_called` **false**; `rows_deleted` **0**; `reason`
+**`knob_closed`**. Note what is *absent*: no `generation_verified` key at all, because the function
+returns before reaching that branch.
+
+Then, as a **separate statement** (the connection is READ COMMITTED, so post-call counts must not be read
+in the same statement as the call):
+
+```sql
+reset role;
+select (select count(*) from public.attachment_objects)                          as registry,
+       (select count(*) from public.attachment_objects
+          where lifecycle_state <> 'uploaded')                                   as not_uploaded,
+       (select count(*) from public.attachment_objects
+          where physical_state <> 'unknown')                                     as physical_known,
+       (select count(*) from public.retention_run_log)                           as runlog,
+       (select count(*) from public.storage_deletion_journal)                    as journal,
+       (select count(*) from storage.objects)                                    as catalog;
+```
+
+Expected: registry **23**, `not_uploaded` **0**, `physical_known` **0**, runlog **19**, journal **24**,
+catalog **37** — every value identical to BASE-N. A closed knob moved nothing.
+
+### 6j.3 The fixture — N3 (the only byte-erasing step in this audit; its own approval)
+
+#### 6j.3.1 Upload the throwaway object (owner, no SQL)
+
+`chat-media` is private, limited to 50 MiB and allows `application/*`, so an `application/octet-stream`
+`.bin` file is accepted. Create a tiny file and upload it with the same call `export-user-data` uses:
+
+```bash
+printf 'P06-024 probe N throwaway fixture, safe to delete' > /tmp/throwaway-a.bin
+ls -l /tmp/throwaway-a.bin
+export SUPABASE_SERVICE_ROLE_KEY='<paste the service_role key once; never into chat>'
+curl -sS -X POST "https://wflcfgmqwymgqnuuxwqc.supabase.co/storage/v1/object/chat-media/p06-probe-n/throwaway-a.bin" \
+  -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
+  -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+  -H "Content-Type: application/octet-stream" \
+  -H "x-upsert: true" \
+  --data-binary @/tmp/throwaway-a.bin
+unset SUPABASE_SERVICE_ROLE_KEY
+```
+
+Expected: the file size (48 bytes), then a JSON body naming the key. The alternative is the dashboard
+(Storage → `chat-media` → new folder `p06-probe-n` → upload), which keeps the key off the shell entirely.
+
+Fixture **B** is never uploaded. That is the point: B is the not-found case.
+
+#### 6j.3.2 Verify the upload landed (read-only)
+
+```sql
+reset role;
+select count(*)                                                     as fixture_in_catalog,
+       count(*) filter (where version is not null)                   as with_version,
+       max(length(version))                                          as version_len
+from storage.objects
+where bucket_id = 'chat-media' and name = 'p06-probe-n/throwaway-a.bin';
+```
+
+Expected: `fixture_in_catalog` **1**, `with_version` **1**, `version_len` **36**. If it is 0, the upload
+failed — stop, because N3.6 would then observe two not-founds and no success.
+
+#### 6j.3.3 Insert the two fixture registry rows (WRITE, its own approval)
+
+Both are placed directly in `deletion_eligible` — the state P06-023's marking would produce — so that the
+marking knob never has to be opened. The ids and the owner uuid are fixed probe values, not real users:
+
+```sql
+reset role;
+insert into public.attachment_objects
+    (id, bucket_id, object_path, object_generation, object_class, owner_uuid,
+     content_type, size_bytes, lifecycle_state, created_at, uploaded_at, state_changed_at)
+values
+    ('06024000-0000-4000-8000-000000000001', 'chat-media', 'p06-probe-n/throwaway-a.bin', null,
+     'message_attachment', '06024000-0000-4000-8000-0000000000ff',
+     'application/octet-stream', 48, 'deletion_eligible', now(), now(), now()),
+    ('06024000-0000-4000-8000-000000000002', 'chat-media', 'p06-probe-n/never-uploaded-b.bin', null,
+     'message_attachment', '06024000-0000-4000-8000-0000000000ff',
+     'application/octet-stream', 48, 'deletion_eligible', now(), now(), now())
+on conflict (bucket_id, object_path) do nothing;
+```
+
+Expected: `INSERT 0 2`. `size_bytes` is recorded from the fixture file, not read from Storage, so it is
+not evidence about Storage. `object_generation` is deliberately **null**: the worker must not be given a
+guessed format, and observing what it does without one is part of the probe.
+
+Then confirm the state, as a separate statement:
+
+```sql
+reset role;
+select lifecycle_state, count(*) as rows
+from public.attachment_objects
+where object_path like 'p06-probe-n/%'
+group by lifecycle_state
+order by lifecycle_state;
+```
+
+Expected: exactly one row — `deletion_eligible`, **2**.
+
+#### 6j.3.4 The blast radius, measured before enabling anything (read-only)
+
+This is the containment proof. The worker claims *every* `deletion_eligible` row it can see, so before the
+knob is opened the set of claimable rows must be exactly the two fixtures:
+
+```sql
+reset role;
+select (select count(*) from public.attachment_objects
+          where lifecycle_state = 'deletion_eligible')                           as claimable,
+       (select count(*) from public.attachment_objects
+          where lifecycle_state = 'deletion_eligible'
+            and object_path like 'p06-probe-n/%')                                as claimable_fixtures,
+       (select count(*) from public.attachment_objects
+          where lifecycle_state = 'deletion_eligible'
+            and object_path not like 'p06-probe-n/%')                             as claimable_real,
+       (select count(*) from public.attachment_object_references r
+          join public.attachment_objects o on o.id = r.object_id
+          where o.lifecycle_state = 'deletion_eligible')                          as claimable_referenced,
+       (select value from public.retention_config
+          where key = 'retention_attachment_marking_enabled')                     as marking_knob,
+       (select value from public.retention_config
+          where key = 'retention_attachment_worker_enabled')                      as worker_knob;
+```
+
+Expected: `claimable` **2**; `claimable_fixtures` **2**; **`claimable_real` 0**; `claimable_referenced`
+**0**; `marking_knob` **`false`**; `worker_knob` **`false`**.
+
+**If `claimable_real` is anything other than 0, do not continue.** Report it: it would mean a real object
+is one knob-flip away from erasure, which is precisely what this probe exists to rule out.
+
+#### 6j.3.5 Open ONLY the worker knob (WRITE — enablement, its own approval)
+
+```sql
+reset role;
+update public.retention_config
+   set value = 'true', updated_at = now(), updated_by = null
+ where key = 'retention_attachment_worker_enabled'
+   and value = 'false';
+```
+
+Expected: `UPDATE 1`. The `and value = 'false'` guard makes a repeat run write zero rows instead of
+silently re-enabling. `retention_attachment_marking_enabled` is **not** touched — no real object can
+become claimable while it stays closed.
+
+`updated_by` is **`null`**, not `current_role`: the column is `uuid references public.profiles(id)` (it
+records which *user* changed the setting), so a role name is a type error — `42804 column "updated_by" is
+of type uuid but expression is of type name`, caught in rehearsal — and an invented uuid would violate the
+foreign key. Every knob migration in this repository writes `null` for the same reason. The change is
+still attributable: it happens in the owner's own SQL session, and `updated_at` records when.
+
+#### 6j.3.6 Invoke the worker once (the erasure; its own approval)
+
+One invocation claims both fixtures and issues both DELETEs, so both semantics are observed together. The
+secret stays in the file created in §2h.2 and appears in this shell's process list only; it is never
+written into the repository and never pasted into chat.
+
+```bash
+curl -sS -X POST "https://wflcfgmqwymgqnuuxwqc.supabase.co/functions/v1/delete-queued-attachments" \
+  -H "Content-Type: application/json" \
+  -H "x-metochat-attachment-deletion-secret: $(cat /tmp/adw-secret.txt)" \
+  -d '{"max_objects": 5}'
+```
+
+Expected response — the **shape** is pre-registered, the two statuses are **not**, because nobody has ever
+observed them:
+
+| Key | Expected |
+| --- | --- |
+| `worker_enabled` | `true` |
+| `claimed`, `processed` | `2`, `2` — equal, so nothing claimed was dropped |
+| `confirmed` + `missing` + `failed` | must sum to `2` |
+| `outcomes_not_recorded` | `0` |
+| `objects` | two entries, each with `object_id`, `bucket_id`, `outcome`, `http_status`, `recorded: true` |
+| `storage_api_called` | `true` |
+| `storage_objects_written`, `registry_rows_deleted` | `0`, `0` |
+| `generation_verified` | `false` |
+| `outcome_semantics_observed` | `false` — the code does not yet claim to know the real statuses |
+| any object path, the service key or the secret | **absent** from the body |
+
+**Record these two numbers verbatim — they are the deliverable:**
+
+| Fixture | What it is | `http_status` | `outcome` |
+| --- | --- | --- | --- |
+| A `…0001` | uploaded, exists in Storage | **______** | **______** |
+| B `…0002` | never uploaded, absent | **______** | **______** |
+
+Predicted, as hypotheses with a safe failure direction: A → `200`/`confirmed`; B → `404`/`missing`, or a
+`400` whose body names the object → also `missing`. Anything else for B (`failed`) is acceptable and
+simply means the classifier needs the real status added. **A 2xx for B is a finding** (see the warning
+above N0): it would mean success does not imply erasure.
+
+Also check the function's log line in the dashboard (Project → Edge Functions → `delete-queued-attachments`
+→ Logs). Expected: exactly one line,
+`attachment deletion worker: claimed 2, confirmed N, missing N, failed N`, and **no** path, key or secret
+anywhere in the log. If a refusal happened, a fixed sentence appears instead:
+`Refusing a claim that cannot be addressed as exactly one Storage object`.
+
+#### 6j.3.7 Close the knob again immediately (WRITE, same approval as N3.5)
+
+```sql
+reset role;
+update public.retention_config
+   set value = 'false', updated_at = now(), updated_by = null
+ where key = 'retention_attachment_worker_enabled'
+   and value = 'true';
+```
+
+Expected: `UPDATE 1`. Then confirm every key reads back closed, as a separate statement:
+
+```sql
+reset role;
+select string_agg(key || '=' || value, ', ' order by key) as retention_cfg
+from public.retention_config;
+```
+
+Expected: five keys, with **both** `retention_attachment_marking_enabled=false` **and**
+`retention_attachment_worker_enabled=false`.
+
+#### 6j.3.8 What the worker wrote, per object (read-only)
+
+```sql
+reset role;
+select lifecycle_state,
+       physical_state,
+       (deletion_confirmed_at is not null) as has_confirmed_at,
+       (physical_checked_at  is not null) as has_checked_at,
+       count(*)                            as rows
+from public.attachment_objects
+where object_path like 'p06-probe-n/%'
+group by 1, 2, 3, 4
+order by 1, 2;
+```
+
+Expected: **two** rows —
+
+| `lifecycle_state` | `physical_state` | `has_confirmed_at` | `has_checked_at` | `rows` |
+| --- | --- | --- | --- | --- |
+| `deleted_confirmed` | `confirmed` | `true` | `true` | 1 |
+| `deletion_queued` | `missing` | `false` | `true` | 1 |
+
+The second row is the important one and it is the ADR 0070 open decision made visible: the not-found
+object's **physical** truth was recorded (`missing`, with a timestamp) while its **lifecycle** was left
+alone, because whether an absent object counts as erased is the permanent-failure decision that 120800
+deliberately refused to make by default. No cross-column constraint was added, and this probe must not
+become the place one is invented. If B was recorded `failed` instead of `missing`, that is the same
+property holding with a different status — record it, do not "fix" it.
+
+Also confirm the fixture object is really gone from the catalog and that A's erase reached the journal:
+
+```sql
+reset role;
+select (select count(*) from storage.objects
+          where bucket_id = 'chat-media' and name like 'p06-probe-n/%')           as fixture_in_catalog,
+       (select count(*) from public.storage_deletion_journal
+          where bucket_id = 'chat-media' and object_name like 'p06-probe-n/%')     as fixture_in_journal,
+       (select string_agg(distinct deleted_by_role, ',')
+          from public.storage_deletion_journal
+          where bucket_id = 'chat-media' and object_name like 'p06-probe-n/%')     as deleted_by_role,
+       (select string_agg(distinct physical_state, ',')
+          from public.storage_deletion_journal
+          where bucket_id = 'chat-media' and object_name like 'p06-probe-n/%')     as journal_state;
+```
+
+Expected: `fixture_in_catalog` **0** — the physical object and its catalog row are both gone, which is the
+whole difference between this worker and a SQL `DELETE`; `fixture_in_journal` **1** (fixture A only; B was
+never in the catalog, so it cannot appear in a catalog-delete journal); `journal_state` **`unknown`**;
+`deleted_by_role` **unobserved — record whatever it says.** All 24 pre-existing journal rows were written
+by role `postgres` from manual SQL deletes, so this is the first time the `journal_objects_delete` trigger
+fires on a **Storage-API-initiated** delete, and the role it names is new information. If
+`fixture_in_journal` is **0**, that is a finding too: the trigger does not fire for Storage API deletes,
+which would mean the journal silently misses every erasure this worker performs.
+
+### 6j.4 Restoration — N4 (read-only)
+
+Re-run §6j.0 verbatim. Expected **BASE-N2**, i.e. BASE-N with exactly these deltas and no others:
+
+| Column | BASE-N | BASE-N2 | Why |
+| --- | --- | --- | --- |
+| `registry` | 23 | **25** | the two fixture rows stay: registry rows are never deleted by design, and they are the evidence |
+| `eligible` | 0 | **0** | both fixtures were claimed |
+| `queued` | 0 | **1** | fixture B, `missing`, lifecycle deliberately untouched |
+| `confirmed` | 0 | **1** | fixture A |
+| `generation_set` | 0 | **0** | the worker never fills `object_generation` |
+| `physical_known` | 0 | **2** | `confirmed` and `missing` |
+| `refs`, `predicate` | 23, 0 | **23, 0** | no reference was touched, and no real object became a candidate |
+| `runlog` | 19 | **19** | **the worker writes no audit row** — a recorded gap, see §6j.5 |
+| `retention_cfg` | five keys, both closed | **five keys, both closed** | N3.7 restored the knob |
+| `catalog` | 37 | **38 → 37** | +1 from the N3.1 upload, −1 from the N3.6 erase |
+| `catalog_versioned` | 37 | **37** | every surviving row still has a version |
+| `journal`, `journal_unknown` | 24, 24 | **25, 25** | the trigger recorded fixture A's erasure, still unreconciled |
+| `messages`, `tombstones` | 370, 0 | **370, 0** | untouched |
+| `probe_paths` | 0 | **2** | the two fixtures |
+
+Any other difference is a failure of containment, not of the worker: report it and stop.
+
+### 6j.5 The gaps probe N will NOT show, and you should still record
+
+* **The unauthorized branch was never observed.** A 401/403 cannot be produced without deliberately
+  breaking the deployment's key, so that case is covered only by `index_test.ts`. It is the one arm of
+  ADR 0070 step 4's "ambiguous, partial, unauthorized or failed" list with no production evidence.
+* **No audit trail of erasure.** The worker writes nothing to `retention_run_log` (`runlog` stays 19), so
+  "what did we erase, and when?" is answerable only from the registry's `physical_checked_at` and the
+  function's own logs, which are not durable. Per-object results in the run log are P06-025/P06-027.
+* **No retry, no backoff, no lease expiry, no dead-letter.** Had the invocation died between the claim and
+  the DELETE, both fixtures would sit in `deletion_queued` forever with nothing to reclaim them — stuck but
+  safe. That is P06-027, and probe N does not test it.
+* **Fixture B stays unreconciled.** `physical_state = 'missing'` with `lifecycle_state = 'deletion_queued'`
+  is a permanent state until the ADR 0070 permanent-failure decision is made (P06-034).
+* **The journal's 24 pre-existing rows are untouched**, by the owner's `registry_only` scope decision.
+  They stay `physical_state = 'unknown'` and this worker will never drain them.
+* **Generation matching was not exercised.** `object_generation` is still NULL on every row, so
+  `generation_verified: false` is not a passing result — it is an honest absence.
+* **One bucket, one invocation, two objects, strictly sequential.** No concurrency, no lease contention,
+  and `avatars`/`link-previews`/`sticker-library` were never exercised.
+* **The 19 catalog rows with no registry row remain invisible** to this worker and to P06-031's report
+  (P06-035), and the marking→claim→delete chain has never run end to end, because marking is closed and
+  the fixtures were placed by hand.
+* **A passed probe N does not mean erasure works in production.** It means one throwaway byte was erased
+  through the Storage API with its result checked and recorded. `attachments_physically_deleted` in the
+  retention run log is still 0 for real data, and INC-002/SR-21 remain unmet until marking opens.
+
 ## 7. Cleanup (single project — destructive, and it needs its own approval)
 
 > **Every statement in §7 and §7a is a DELETE.** The owner's 2026-11-10 decision to have the agent run the
@@ -5633,11 +6241,93 @@ transaction, which is the only reason an `is_local` GUC survives to the followin
 something outside probe M wrote to the log, and that is a finding to report rather than clean.
 
 
+### 7j. Probe N cleanup — verification first; the fixtures are records, not residue
+
+Probe N is **not** self-rolling-back: unlike M3 and L3 it performs a real, irreversible Storage API
+delete, because observing the real status codes was the whole point. So there is exactly one thing that
+must be undone (the knob) and one thing that must be deleted (a credential file on the owner's machine),
+and two things that must **not** be deleted (the fixture registry row and its journal row).
+
+#### 7j.1 Verify (read-only)
+
+```sql
+reset role;
+select (select value from public.retention_config
+          where key = 'retention_attachment_worker_enabled')                     as worker_knob,
+       (select value from public.retention_config
+          where key = 'retention_attachment_marking_enabled')                     as marking_knob,
+       (select count(*) from public.attachment_objects
+          where lifecycle_state = 'deletion_eligible')                            as eligible,
+       (select count(*) from public.attachment_objects
+          where object_path like 'p06-probe-n/%')                                  as probe_paths,
+       (select count(*) from public.attachment_objects
+          where object_path like 'p06-probe-n/%'
+            and lifecycle_state = 'deleted_confirmed')                             as probe_confirmed,
+       (select count(*) from public.attachment_object_references r
+          join public.attachment_objects o on o.id = r.object_id
+          where o.object_path like 'p06-probe-n/%')                                as probe_refs,
+       (select count(*) from public.attachment_objects)                            as registry,
+       (select count(*) from public.retention_run_log)                             as runlog,
+       (select count(*) from storage.objects)                                      as catalog,
+       (select count(*) from public.storage_deletion_journal)                      as journal;
+```
+
+Expected: `worker_knob` **`false`**; `marking_knob` **`false`**; `eligible` **0**; `probe_paths` **2**;
+`probe_confirmed` **1**; `probe_refs` **0**; registry **25**; runlog **19**; catalog **37**; journal **25**.
+
+If `worker_knob` is **`true`**, §6j.3.7 did not run — that is the one dangerous residue, and §7j.2 fixes
+it before anything else.
+
+#### 7j.2 Contingency — only if the worker knob is still open (WRITE, its own approval)
+
+```sql
+reset role;
+update public.retention_config
+   set value = 'false', updated_at = now(), updated_by = null
+ where key = 'retention_attachment_worker_enabled'
+   and value = 'true';
+```
+
+Expected: `UPDATE 1`, then re-run §7j.1 and confirm `worker_knob` is `false`. With no `deletion_eligible`
+row in the registry the closed knob is belt and braces, but a knob left open is exactly the kind of thing
+that turns a later marking enablement into an unintended erasure, so it is never left to the next person.
+
+#### 7j.3 Remove the local credential and fixture files (owner's machine, not the database)
+
+```bash
+rm -f /tmp/adw-secret.txt /tmp/throwaway-a.bin
+ls -l /tmp/adw-secret.txt /tmp/throwaway-a.bin
+```
+
+Expected: `No such file or directory` for both. The secret file is the only credential probe N puts on
+disk, and it must not outlive the probe; the function keeps working because the value already lives in the
+platform's secret store. If the secret is ever thought to be compromised, rotate it with
+`supabase secrets set ATTACHMENT_DELETION_WORKER_SECRET="$(openssl rand -hex 32)"` and redeploy — the
+function refuses every request whose header does not match.
+
+#### 7j.4 The fixture rows are audit records — do not delete them
+
+* `attachment_objects` **never** deletes rows by design (120500: "erasure is a state transition ending in
+  `deleted_confirmed`"). Fixture A's row is now the **only record in this project that a physical byte was
+  ever erased through the Storage API**, and fixture B's row is the only record of what a not-found
+  response looked like. Deleting either destroys the evidence the box was closed on.
+* The journal row for fixture A is likewise a record: it is the first `journal_objects_delete` firing
+  caused by a Storage API delete, and it names the role Storage uses.
+* Both rows are inert. A is terminal (`deleted_confirmed`); B sits in `deletion_queued` with
+  `physical_state = 'missing'` and cannot be re-claimed, because the claim only takes `deletion_eligible`.
+* **New baseline for every later probe:** registry **25** (23 real + 2 fixtures), catalog **37**, journal
+  **25**, `probe_paths` **2**, `physical_known` **2**, `confirmed` **1**, `queued` **1**. Subtract the two
+  fixtures before comparing against a pre-N number, and say so when reporting.
+
 ## 8. Send this back
 
 Copy the table below into the reply, with the observed column filled in and the JSON documents from C2,
 C3, C4, C5, C6, E0, E8, E9, E10, E11, E12, F0, F19, F20, F21, F22 and — if §6c was run — G6, G13, G14, G28,
-G39, G40, G45, G46 and G49 pasted verbatim underneath it.
+G39, G40, G45, G46 and G49 pasted verbatim underneath it. If §6j was run, also paste verbatim: the JSON
+from **N2** (both statements), the whole **N3.6 response body**, the **N3.6 log line**, the two grouped
+rows from **N3.8**, and the **N4** row — and write the two observed `http_status` values into the N3.6 row
+even if the rest is summarised, because those two numbers are the point of the probe. **Never paste the
+worker secret or the `service_role` key.**
 
 | # | Question | Expected | Observed | PASS/FAIL |
 | --- | --- | --- | --- | --- |
@@ -5758,6 +6448,17 @@ G39, G40, G45, G46 and G49 pasted verbatim underneath it.
 | M3 | **The candidate branch** (WRITE, self-rolling-back; the error text IS the evidence) | `PROBE-M3-ROLLBACK tot=24 cand=1 nu=0 uk=0 rf=23 pred=1 ag=true own=1 byt=2048 bkt=1 ers=0 gr=false lp=0 lo=0 rl=19` — one candidate described by count, bucket, account and bytes, still agreeing with the predicate, **still zero erased and no grace claimed**, and **not named** (lp=0, lo=0) | the block returned the expected **ERROR** and the payload was **character-for-character identical** to the pre-registered string: `PROBE-M3-ROLLBACK tot=24 cand=1 nu=0 uk=0 rf=23 pred=1 ag=true own=1 byt=2048 bkt=1 ers=0 gr=false lp=0 lo=0 rl=19` (135 chars, inside the ~250-char envelope), with `CONTEXT: PL/pgSQL function inline_code_block line 16 at RAISE` confirming the insert and the report call both ran before the intentional `raise` aborted the transaction. **This is the acceptance's candidate branch:** with one unreferenced object present the report says **one candidate**, in **one bucket**, spanning **one account** and **2048 bytes**, classification still **agreeing** with the predicate, still **zero objects erased** and **no grace claimed** — and it **does not name it**: `lp=0 lo=0` measured against a fixture whose path and owner uuid the probe itself wrote. `rl=19` proves the report appended no audit row | PASS |
 | M4 | Restoration | BASE-M exactly: registry **23**, predicate 0, refs 23, eligible 0, runlog **19** (probe M appends nothing), knob `false`, catalog 37, journal 24, messages 370, probe_paths **0** | BASE-M **exactly**, 12/12: ledger 91, `report_fn` 1, registry **23**, predicate 0, refs 23, eligible 0, runlog **19**, `marking_knob` **false**, catalog 37, journal 24, messages 370, probe_paths **0** — the self-rollback discarded the fixture and the report appended nothing. §7i.1 re-verified the same set plus **`fixture_owner_rows` 0** (no row left under the fixture's owner uuid); **§7i.2 was never run** and nothing was deleted | PASS |
 | 7f | Cleanup counts | references 3, registry 6 deleted; restoration registry 23, references 23, reserved 0, unreferenced 0, catalog 37, journal **24 unchanged**, probe paths 0, gate `'true'`, ledger 88, predicate 0 = BASE-J | references 3 + registry 6 deleted; restoration registry 23, references 23, reserved 0, unreferenced 0, catalog 37, journal 24 unchanged, probe paths 0, gate 'true', ledger 88, predicate 0 = BASE-J | PASS |
+| N0 | Preconditions (BASE-N) | ledger **92** head `20270118121800`, `worker_fns` **3**, registry **23**, eligible **0**, queued **0**, confirmed **0**, `generation_set` **0**, `physical_known` **0**, refs **23**, predicate **0**, runlog **19**, config **five** keys with **both** attachment knobs `false`, catalog **37**, `catalog_versioned` **37**, `bucket_versioning` **`DISABLED`**, journal **24**, `journal_unknown` **24**, messages **370**, tombstones **0**, probe_paths **0** | | |
+| N1 | The three definitions, read-only | all three: `definer` true, `language` `plpgsql`, `search_path_cfg` `{search_path=""}`, ACL `{postgres,service_role}`, `anon_exec`/`auth_exec` **false**, `svc_exec` true, **`mentions_catalog` false**, **`writes_catalog` false**, **`deletes_registry` false**; claim `reads_knob` true + `raises` true; outcome `reads_knob` false + `raises` true; dispatch `uses_pg_net` true + `reads_vault` true + `raises` false | | |
+| N2 | The closed knob, exercised (write-capable call, own approval) | `worker_enabled` **false**, `claimed` **0**, `claims` `[]`, `storage_api_called` **false**, `storage_objects_written` **0**, `rows_deleted` **0**, `reason` **`knob_closed`**; and the separate re-read is **identical to BASE-N** (registry 23, `not_uploaded` 0, `physical_known` 0, runlog 19, journal 24, catalog 37) | | |
+| N3.2 | Fixture uploaded and visible in the catalog | `fixture_in_catalog` **1**, `with_version` **1**, `version_len` **36** | | |
+| N3.3 | Two fixture registry rows in `deletion_eligible` | `INSERT 0 2`, then exactly one grouped row: `deletion_eligible` **2** | | |
+| N3.4 | **Blast radius before enabling** | `claimable` **2**, `claimable_fixtures` **2**, **`claimable_real` 0**, `claimable_referenced` **0**, `marking_knob` **`false`**, `worker_knob` **`false`** — if `claimable_real` ≠ 0, **stop** | | |
+| N3.5/N3.7 | Worker knob opened then closed | `UPDATE 1`, then `UPDATE 1`; `retention_cfg` = five keys with **both** attachment knobs `false` again | | |
+| N3.6 | **The erasure** — one invocation, two objects (own approval) | `claimed` **2** = `processed` **2**; `confirmed`+`missing`+`failed` = **2**; `outcomes_not_recorded` **0**; `storage_api_called` **true**; `storage_objects_written` **0**; `registry_rows_deleted` **0**; `generation_verified` **false**; `outcome_semantics_observed` **false**; **no path, service key or secret in the body**; one log line `claimed 2, confirmed N, missing N, failed N`. **Fill in the two statuses:** fixture A `http_status` ____ `outcome` ____; fixture B `http_status` ____ `outcome` ____. A **2xx for B is a FAIL of the classifier**, not a pass | | |
+| N3.8 | Per-object result written | two grouped rows: `deleted_confirmed`/`confirmed`/`true`/`true`/1 **and** `deletion_queued`/`missing`/`false`/`true`/1 — the not-found object's physical truth recorded while its lifecycle is **left alone**; plus `fixture_in_catalog` **0**, `fixture_in_journal` **1**, `journal_state` **`unknown`**, `deleted_by_role` **______ (record it: first Storage-API-initiated trigger firing)** | | |
+| N4 | Restoration (BASE-N2) | registry **25**, eligible **0**, queued **1**, confirmed **1**, `generation_set` **0**, `physical_known` **2**, refs **23**, predicate **0**, runlog **19** (no audit row — recorded gap), five keys both closed, catalog **37**, `catalog_versioned` **37**, journal **25**, `journal_unknown` **25**, messages **370**, tombstones **0**, probe_paths **2** — and **no other difference** | | |
+| 7j | Probe N cleanup | `worker_knob` **`false`**, `marking_knob` **`false`**, `eligible` **0**, `probe_paths` **2**, `probe_confirmed` **1**, `probe_refs` **0**, registry **25**, runlog **19**, catalog **37**, journal **25**; `/tmp/adw-secret.txt` and `/tmp/throwaway-a.bin` removed; **no registry or journal row deleted** | | |
 
 ## 9. What a full PASS does and does not establish
 
@@ -5800,6 +6501,22 @@ those direct-SQL erasure paths with registry transitions and a Storage API worke
 nothing on its own. Nor does it register photos that were replaced before the gate was ever opened
 (§6a.9). It does not fix the three INC-002 erasure paths, does not meet SR-21, and does not move ADR 0070
 off **Proposed**.
+
+**Probe N (§6j) is different from every other probe in this runbook, and its PASS means something none of
+the others can.** It is the only step that deletes a physical byte, and it is the only one whose expected
+values are partly *unknown on purpose*: the two `http_status` numbers for a delete that succeeds and a
+delete that finds nothing have never been observed in this project, so the probe exists to record them
+rather than to confirm them. A full N therefore establishes, for the first time, that a Storage API delete
+issued by an authorized server-only worker removed a real object, that its catalog row disappeared with it,
+that the `journal_objects_delete` trigger fired on a Storage-initiated delete (and under which role), that
+the outcome was captured per object with `physical_state` advanced and the registry row kept, and that a
+not-found response was recorded as `missing` **without** being promoted to `deleted_confirmed`. It would
+still **not** establish that retention erases anything in production: one throwaway fixture in one bucket,
+one invocation, no concurrency, no retry, no lease expiry, no audit row in `retention_run_log`, no
+generation match, the unauthorized branch untested against the live API, `attachments_physically_deleted`
+still 0 for real data, both attachment knobs closed again afterwards, and the 24 pre-existing journal rows
+untouched by the owner's `registry_only` scope decision. INC-002 and SR-21 stay unmet, and ADR 0070 stays
+**Proposed**, until marking opens and the whole chain runs on real objects.
 
 **A FAIL is also a result.** Record it and stop; do not patch a migration in place to make a probe pass.
 Migrations in this repository are immutable, so a defect found here becomes a new reviewed migration and a new

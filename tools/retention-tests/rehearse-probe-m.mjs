@@ -74,7 +74,10 @@ const M2 = blocksUnder("### 6i.2 The report on live data, read-only — M2", "##
 const M3 = blocksUnder("### 6i.3 The candidate branch, exercised — M3", "### 6i.4");
 const M4 = blocksUnder("### 6i.4 Restoration — M4 (read-only)", "### 6i.5");
 const C71 = blocksUnder("#### 7i.1 Verify (read-only)", "#### 7i.2");
-const C72 = blocksUnder("#### 7i.2 Contingency", "## 8. Send this back");
+// Bounded by the NEXT section, not by a distant landmark: §7j (probe N cleanup) was later inserted
+// between §7i and §8, and a "## 8. Send this back" boundary silently swallowed its two SQL blocks. The
+// expectation stays exactly as strict — one block, and one only.
+const C72 = blocksUnder("#### 7i.2 Contingency", "### 7j. Probe N cleanup");
 ok("M0 blocks extracted", M0.length, 1);
 ok("M1 blocks extracted", M1.length, 1);
 ok("M2 blocks extracted", M2.length, 1);

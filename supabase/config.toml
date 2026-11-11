@@ -56,6 +56,15 @@ verify_jwt = false
 [functions.unfurl-link]
 verify_jwt = false
 
+# P06-024 attachment deletion worker (ADR 0070 step 4). `verify_jwt = false` for the same reason as
+# the others: it is invoked by `dispatch_attachment_deletion_worker()` through pg_net, which has no
+# user session to carry a gateway JWT, so the shared secret header
+# `x-metochat-attachment-deletion-secret` is its only gate — the secret is read from the function
+# environment and is never logged or echoed. It holds the `service_role` key, which is the whole point
+# of the box's acceptance: service credentials stay server-only, so a client may never reach it.
+[functions.delete-queued-attachments]
+verify_jwt = false
+
 # OAuth providers: set the env vars (e.g. in supabase/.env, git-ignored) and switch `enabled` to true.
 [auth.external.google]
 enabled = false

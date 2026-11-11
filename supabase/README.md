@@ -366,6 +366,64 @@ affected users or allow those markers to be reconstructed. Coordinate any histor
 review with privacy and product owners. The isolated PostgreSQL fixture and its limits are in
 [`tools/retention-tests`](../tools/retention-tests/README.md).
 
+### Attachment deletion worker (P06-024)
+
+Deleting a row from `storage.objects` in SQL does **not** remove the physical object — it orphans it
+(the incident behind `storage_deletion_journal`). Erasing bytes therefore has to go through the
+Supabase Storage API, from a server-only process that holds the `service_role` key. That process is
+the Edge Function `delete-queued-attachments` plus three SQL functions in
+`20270118121800_attachment_deletion_worker.sql`:
+
+| Piece | What it does |
+| --- | --- |
+| `claim_queued_attachment_deletions(p_batch_limit)` | The **lease**: moves `attachment_objects` rows `deletion_eligible` → `deletion_queued` under a row lock and returns their identity (bucket, path, generation, size). Deletes nothing. |
+| `record_attachment_deletion_outcome(p_object_id, p_outcome, p_http_status)` | The **per-object result**: `confirmed` completes the lifecycle to `deleted_confirmed`; `missing`/`failed` advance `physical_state` only. Raises on any other outcome string, so an unrecognised Storage response can never be recorded as success. |
+| `dispatch_attachment_deletion_worker()` | Queues one pg_net POST to the function, reading the URL and shared secret from Vault so neither appears on a shell. |
+
+**It ships DISABLED and stays disabled.** `retention_config` key
+`retention_attachment_worker_enabled` is `'false'`, and every read is `is distinct from 'true'`, so a
+missing row means closed too. Opening it is an owner decision requiring its own explicit approval
+(ADR 0070 lists production enablement as open). Note that the worker only *consumes*
+`deletion_eligible` rows, and only `retention_attachment_marking_enabled` produces those — that knob
+is also closed and is gated on the ADR 0070 grace/expiry decision, so opening the worker alone erases
+nothing.
+
+There is **no schedule**: nothing calls `dispatch_attachment_deletion_worker()` automatically, and no
+`pg_cron` job is created. The worker runs only when something invokes it. There is also **no lease
+expiry and no retry yet** (P06-027): if an invocation dies after claiming a batch, those rows stay in
+`deletion_queued` — stuck but safe, never double-deleted and never silently lost.
+
+Deploy it in the repository's standing order — **migrations before functions**:
+
+```bash
+supabase db push --linked
+supabase secrets set ATTACHMENT_DELETION_WORKER_SECRET="$(openssl rand -hex 32)"
+supabase functions deploy delete-queued-attachments
+```
+
+For the SQL dispatch path to work, the same random value and the function URL must also exist in
+Vault (a name exists once, so use `vault.create_secret` only the first time):
+
+```sql
+select vault.create_secret('https://<project-ref>.supabase.co/functions/v1/delete-queued-attachments', 'attachment_deletion_worker_url');
+select vault.create_secret('<the same long random value>', 'attachment_deletion_worker_secret');
+select name from vault.decrypted_secrets where name like 'attachment_deletion_worker%';
+```
+
+Without both, `dispatch_attachment_deletion_worker()` raises a warning and returns
+`{"dispatched": false, "reason": "vault_secrets_missing"}` rather than failing the caller. Calling the
+function directly with the secret header works without Vault, which is what the verification probe
+does.
+
+**Status of the evidence:** the classification rule is unit-tested locally with a fake fetch
+(`supabase/functions/delete-queued-attachments/index_test.ts`, run with `deno test
+supabase/functions`), but the function has **never run against the live Storage API**, so which status
+code a not-found delete returns is unobserved. The code is written so that a wrong guess is safe: only
+an explicit 2xx is ever treated as `confirmed`, and everything else means "not erased". The real
+statuses are observed by the P06-024 probe against a throwaway fixture object, not against user data —
+see [`docs/qa/p06-isolated-verification-runbook.md`](../docs/qa/p06-isolated-verification-runbook.md)
+§6j.
+
 ## 5. Push notifications (Android and iOS)
 
 Notifications are decided by the **server**, not by the client: Postgres triggers forward the
@@ -472,6 +530,8 @@ none of which are shared between Android and iOS.
 | --- | --- |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Injected by the platform into every Edge Function, nothing to set. Manually: Dashboard > Project Settings > API (project URL) and API keys (the `service_role` / secret key — server side only, it must never reach the app). |
 | `PUSH_WEBHOOK_SECRET` | Invented here; nobody issues it: `openssl rand -hex 32`. The database trigger sends it as `x-metochat-push-secret`, so the same value goes into the Vault secret `notification_push_secret`, otherwise the function answers `401` to the triggers. |
+| `ATTACHMENT_DELETION_WORKER_SECRET` | Invented here too, independently of the push secret: `openssl rand -hex 32`. The P06-024 function `delete-queued-attachments` refuses any request that does not carry it as `x-metochat-attachment-deletion-secret`; the same value goes into the Vault secret `attachment_deletion_worker_secret` so `dispatch_attachment_deletion_worker()` can send it. See §4's *Attachment deletion worker*. |
+| Vault `attachment_deletion_worker_url` | `https://<project-ref>.supabase.co/functions/v1/delete-queued-attachments`. Optional: if this row is absent, the dispatch function derives it from `notification_push_url` by replacing the trailing `/send-push` with `/delete-queued-attachments`. |
 | Vault `notification_push_url` | `https://<project-ref>.supabase.co/functions/v1/send-push`; `<project-ref>` is the one in the dashboard URL (`supabase projects list`). Local stack: `http://kong:8000/functions/v1/send-push`. |
 | `FCM_SERVICE_ACCOUNT` | Firebase console > ⚙ Project settings > **Service accounts** > "Firebase Admin SDK" > **Generate new private key** → a `*-firebase-adminsdk-*.json` download. The whole file is the secret; the function reads `project_id`, `private_key` and `client_email` from it. |
 | `APNS_KEY_P8`, `APNS_KEY_ID` | Apple Developer > Certificates, Identifiers & Profiles > **Keys** > + > tick "Apple Push Notifications service (APNs)" > Register > Download. The file `AuthKey_<KEY_ID>.p8` can be downloaded **once** — keep it safe, and read the key id out of its name. One key serves both APNs environments. |
