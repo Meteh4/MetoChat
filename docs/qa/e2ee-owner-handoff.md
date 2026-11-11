@@ -9617,3 +9617,14 @@ actually moved. Those are the next step and they close P01-010, P01-012 and P01-
 
 **Why the identity tests live in `core:data`:** the types under test are public, so the tests can sit beside the rest of the vault tests instead of needing a second
 module's test task name guessed at. The module boundary is not what those cases are about.
+
+### AUDIT-214a: the red was the fake again
+
+`VaultCryptoKeyStoreTest 6 tests 1 failed` — `aSealedNameNeverReachesThePlainStore`. Two faults, both in the test double and neither in the code under test:
+
+1. the fake XORed on write and **did not undo it on read**, so it could not have proved a round trip at all;
+2. the "no plaintext in the vault" claim was asserted through a helper, `plaintextOf`, whose whole purpose was to record the plaintext — the assertion contradicted the fixture
+   that made it possible.
+
+Both are fixed the way `WrappingKeyVaultTest` already does it: a transforming fake that transforms both ways, and the claim measured against the **stored bytes**
+(`stored.decodeToString().contains(VALUE)` false) rather than against a bookkeeping map. The product code did not change.

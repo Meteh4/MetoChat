@@ -7,6 +7,7 @@ import com.metoly.metochat.core.crypto.KeyStoreRead
 import com.metoly.metochat.core.crypto.KeyStoreUnreadable
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -29,7 +30,11 @@ class VaultCryptoKeyStoreTest {
 
         assertEquals(VALUE, assertIs<KeyStoreRead.Value>(store.readState(SEALED)).value)
         assertNull(plain.read(SEALED), "the legacy store must not hold the value the vault sealed")
-        assertNull(vault.plaintextOf(SEALED), "and the vault must not hold it in the clear either")
+        val stored = requireNotNull(vault.stored(SEALED))
+        assertFalse(
+            stored.decodeToString().contains(VALUE),
+            "the vault must not hold it in the clear: ${stored.decodeToString()}",
+        )
     }
 
     @Test
@@ -85,30 +90,27 @@ class VaultCryptoKeyStoreTest {
 
         var locked = false
         private val sealed = mutableMapOf<String, ByteArray>()
-        private val clear = mutableMapOf<String, ByteArray>()
 
         fun stored(name: String): ByteArray? = sealed[name]
-        fun plaintextOf(name: String): ByteArray? = clear[name]
 
         override suspend fun read(name: String): ProtectedSecretRead {
             if (locked) return ProtectedSecretRead.Failed(VaultState.Locked)
             val bytes = sealed[name] ?: return ProtectedSecretRead.Absent
-            return ProtectedSecretRead.Available(SecretMaterial(bytes))
+            return ProtectedSecretRead.Available(SecretMaterial(transform(bytes)))
         }
 
         override suspend fun write(name: String, material: SecretMaterial): ProtectedSecretWrite {
             if (locked) return ProtectedSecretWrite.Refused(VaultState.Locked)
-            val bytes = material.bytes()
-            // A real provider transforms; this records the plaintext separately so the test can prove it is not what is stored.
-            clear[name] = bytes
-            sealed[name] = ByteArray(bytes.size) { (bytes[it].toInt() xor 0x5A).toByte() }
+            // A provider transforms, and a transforming fake has to undo it on the way back — otherwise no round trip is being tested.
+            sealed[name] = transform(material.bytes())
             return ProtectedSecretWrite.Stored
         }
 
         override suspend fun delete(name: String) {
             sealed.remove(name)
-            clear.remove(name)
         }
+
+        private fun transform(bytes: ByteArray): ByteArray = ByteArray(bytes.size) { (bytes[it].toInt() xor 0x5A).toByte() }
     }
 
     private companion object {
