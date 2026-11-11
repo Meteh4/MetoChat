@@ -8264,3 +8264,37 @@ registry still holds **48** objects; the journal is still **32 rows, max id 40**
 objects keep their bytes exactly as measured. If any of those moves, something deleted bytes and it was not this migration.
 
 **Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.
+
+## 2026-11-11 — AUDIT-167: the guard is live; the class is closed
+
+Push done by the owner. Measured, against the predictions written before it:
+
+| prediction | expected | measured | |
+| --- | --- | --- | --- |
+| ledger | 111 | **111** (`20270118123700_avatar_and_sticker_client_delete_guard`) | ✔ |
+| both DELETE policies carry the guard | 2 of 2 | avatar **and** sticker carry `NOT catalog_object_is_registered(bucket_id, name)` | ✔ |
+| no leftover wide policy | 3 DELETE policies total | **3** — chat-media, avatar, sticker, each with the guard | ✔ |
+| journal | 32 rows, max 40 | **32**, max **40** | ✔ |
+| unreferenced stickers / with bytes | 5 / 1 | **5** / **1** | ✔ |
+| avatar objects / with bytes | 5 / 3 | **5** / **3** | ✔ |
+| registry objects | 48 | **49** | ✖ — explained below |
+
+**The one number that moved, and why it is not the migration.** Registry objects went 48 → 49 between the two measurements, and the
+journal did not move, so nothing was deleted. The 49th object is `avatars/3d0398f2…/46b6a4af…jpg`, uploaded **12:00:33** — the photo
+the owner set during the avatar measurement (AUDIT-165). The 48 was counted **before** that replacement, so the delta is a registration,
+not a leak: an object appeared, none disappeared. A prediction that says "nothing changes" and meets a number that moved is worth
+chasing; here the chase ends in a timestamp.
+
+**What is now true, and can be said plainly:**
+
+- A signed-in client can delete a storage object in `avatars`, `sticker-library` or `chat-media` **only** if no registry row exists for it.
+  A registered object is erased by the worker through the service role, after the registry says its bytes should go.
+- Replacing an avatar, removing an avatar, deleting a sticker, removing or replacing a group photo: none of them erase bytes any more.
+  Each drops a reference, and the object becomes a candidate.
+- The bytes the **old** client erased remain visible as `uploaded` + `physical_state=missing` rows. Their resolution is the worker's
+  confirmation under the closed gates, not a policy change, and `retention_attachment_marking_enabled` stays closed.
+
+**The class is closed on three separate measurements** rather than one: the sticker delete (bytes kept, AUDIT-164), the avatar
+replacement (reference moved, bytes kept, AUDIT-165), and the policy (refusal now structural, AUDIT-167).
+
+**Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.
