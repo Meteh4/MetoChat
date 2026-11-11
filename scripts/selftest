@@ -39,6 +39,11 @@ status=0
     --no-build-cache \
     "$@" || status=$?
 
+# The blocked screen (P01-037) lives in :shared, which neither test task compiles. Without this step a UI break would not be seen by any run in this loop.
+./gradlew :shared:compileKotlinMetadata \
+    --no-build-cache \
+    "$@" || status=$?
+
 python3 - "$RESULTS" "$DB_RESULTS" "$status" <<'PY'
 import glob, os, sys
 import xml.etree.ElementTree as ET

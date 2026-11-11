@@ -10200,3 +10200,20 @@ open until a person can see the screen.
 
 **AUDIT-259a (compile): one parameter left without a default.** `No value passed for parameter 'ownerState'` in the retry case — the helper's `ownerState` was
 required even when the caller passed its own `owner` and never needed it. Defaulted to `LocalOwnerState.Inactive`; no test semantics changed. Same prediction: **313**.
+
+### AUDIT-260: 313/313, and the screen a person can finally see
+
+`LocalBlockedScreen` is in `:shared`, rendered by `App()` **above** the root graph: when `LocalBlockedState.reason` is not null, navigation is not composed at all. It is
+full screen and non-dismissible — a detail that is the whole point, since a dialog could be dismissed into a database nobody verified. Three messages, each about a
+different fact: an incompatible schema says the history is still there and this build is older; an unreadable file says nothing was deleted or replaced and the decision is
+the person's; an unfinished erase says nothing was handed over. Retry appears **only** for the unfinished erase, because the other two are not fixed by trying again. There
+is no "delete everything" button, by design: that is the behaviour P01-036 removed from the code.
+
+Copy is in `values` and `values-tr`. `scripts/selftest` gained a `:shared:compileKotlinMetadata` step — without it, neither test task compiles the module this screen lives
+in, and a UI break would be invisible to every run in this loop. That is the same "test outside the command" mistake twice already in this series (AUDIT-238, AUDIT-244),
+so the loop now covers the module.
+
+**Prediction: 313 unchanged.** The screen has no test of its own; the count moves only if the new compile step finds something.
+
+**P01-037 closes on this run if it does** — the state machine, the probe, the DI, the gate, the retry and the screen are all in place, and the acceptance ("the app does not
+silently erase history or regenerate keys to reach a usable state", visible to a person) is finally something a person can see.
