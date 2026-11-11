@@ -74,14 +74,40 @@ still installed after a platform upgrade, and is any row currently claiming abse
 This does **not** make the client's behaviour acceptable; it makes the registry truthful while the client is fixed.
 Local evidence: `tools/retention-tests/catalog-removal-physical-state.test.mjs`, **18 checks**.
 
-## 5. The policy question this opens, stated rather than decided
+## 5. The policy question — decided 2026-11-11: the registry decides
 
-`storage.objects` still carries a client `DELETE` policy for `chat-media`
-(`20261009120000_media_messages.sql:210`). Even after this box, an authenticated client can delete its own objects
-through the Storage API; the registry will now notice, but nothing prevents the erasure. Narrowing that policy is the
-real enforcement, and it is blocked on one thing: the uncommitted-upload cleanup above runs as the same role. The
-possible resolutions — a short-lived policy window tied to a reservation, a service-role cleanup endpoint, or accepting
-orphans instead of client deletes — are a decision, not a patch, and are left open here deliberately.
+`storage.objects` carried a client `DELETE` policy for `chat-media`. Its predicate protected *sent attachments* — it refused a
+delete when a `message_attachments` row pointed at the path — but a **group photo has a registry row and no
+`message_attachments` row**, so the predicate was satisfied and the client could erase it. That is the mechanism behind journal
+row 40.
+
+**The decision: a signed-in client may delete an object only when it has no registry row at all.**
+
+| option | verdict |
+| --- | --- |
+| Reservation-scoped time window | Rejected. Precise, but it couples the Storage policy to `reservation_expires_at`, and an object registered between the check and the delete would still be erasable. |
+| Service-role cleanup endpoint | Rejected. It adds a remote call on every cancelled upload and a new way for a client to ask the server to erase bytes — the shape ADR 0070 exists to remove. |
+| **The registry decides** | **Chosen.** An unregistered object is one no lifecycle path has claimed: a cancelled or failed upload. A registered object belongs to the lifecycle, and only the worker erases those. |
+
+**Implemented in** `20270118123100_registered_objects_undeletable_by_client.sql`: a `catalog_object_is_registered(bucket, name)`
+definer function (the policy predicate runs as the caller, which holds no privilege on the registry), and the `chat-media` delete
+policy rebuilt with the registry guard **added to** — not replacing — the older `message_attachments` guard. Keeping both matters:
+historical objects can carry a `message_attachments` row without a registry row, and swapping one guard for the other would reopen
+the hole the first was written for. Local evidence: **16 checks**, including that an abandoned unregistered upload is still
+deletable and a sent attachment is still refused.
+
+**Scope, deliberately narrow:** only `chat-media`. `avatars` and `sticker-library` have the same pattern, but their clients still
+delete replaced objects directly and narrowing them today would break avatar and sticker replacement in a way nobody has tested.
+They are follow-ups on this box, not silent half-changes.
+
+**The one flow this constrains later:** when the client adopts the reservation path (P06-011), an abandoned upload will have a
+`reserved` row and its delete will be refused. The correct exit is `release_upload_reservation`, not a wider policy — the
+reservation exists so cleanup is decided by the registry rather than by whoever holds the path.
+
+**What this does not do:** it does not make the client stop calling `media.delete`. It makes the call fail, which the client
+already handles (`suspendRunCatching`), so the user sees nothing and the object survives with zero references — the input the
+marking path wants. The Kotlin change in §3 remains the clean fix; this is the server refusing, so a client that forgets still
+cannot erase.
 
 ## 6. How to verify the fix
 

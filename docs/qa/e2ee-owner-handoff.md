@@ -7533,3 +7533,47 @@ check in that rerun is not the object count: **a client replacement must add no 
 ratchet OK (196 functions).
 
 **Census:** P06 **69 / 33 / 36**, total **803 / 136 / 667** open — 2 owner N/A, **665** actionable.
+
+## 2026-11-11 — AUDIT-141: the client's ability to erase is gone; only its habit remains
+
+**Deploy verified first.** Ledger **104**, head `20270118123000`. `catalog_deletion_trigger_status()` reports both triggers
+present, `rows_claiming_absent_bytes` **0**, `rows_unknown_while_absent` **0**, registry **46**.
+
+**The decision, taken rather than deferred.** P06-069 §5 asked how to narrow the `chat-media` client delete policy. The answer
+chosen is the one that removes the *ability* rather than the *intention*: **a signed-in client may delete an object only when it
+has no registry row at all.** An unregistered object is one no lifecycle path has claimed — a cancelled or failed upload. A
+registered object belongs to the lifecycle, and only the worker erases those.
+
+The two rejected options have reasons, not preferences. A reservation-scoped time window can still race a registration that
+happens between the check and the delete. A service-role cleanup endpoint adds a new way for a client to ask the server to erase
+bytes, which is the shape ADR 0070 exists to remove.
+
+**Why the old policy let this through, precisely:** it refused a delete when a `message_attachments` row pointed at the path, and a
+group photo has a registry row but **no** `message_attachments` row — so nothing refused. The new policy adds the registry guard
+**beside** the old one rather than replacing it: historical objects can carry the old row without a registry row, and swapping one
+guard for the other would reopen the hole the first was written for.
+
+**Mechanics worth knowing.** The predicate runs as the caller, and `authenticated` holds no privilege on `attachment_objects`, so
+the question is asked through `catalog_object_is_registered(bucket, name)` — a `security definer` function with an empty
+`search_path` that answers exactly this one thing and is granted to `authenticated` and `service_role`.
+
+**Scope, narrow on purpose.** Only `chat-media`. `avatars` and `sticker-library` have the same pattern, but their clients still
+delete replaced objects and narrowing them today would break replacement in a way nobody has tested — follow-ups on the same box
+rather than a silent half-change.
+
+**The constraint this creates, written before it bites.** When the client adopts the reservation path (P06-011), an abandoned
+upload will carry a `reserved` row, its delete will be refused, and the correct exit will be `release_upload_reservation` — not a
+wider policy. The reservation exists so cleanup is decided by the registry rather than by whoever holds the path.
+
+**Local evidence: 16 checks, 0 failures.** An abandoned unregistered upload is still deletable; a registered group photo is not; a
+sent attachment is still refused by the older clause; the helper is definer with an empty `search_path`; no other bucket is
+touched.
+
+**What changes on the device after deploy:** nothing visible. The client still calls `media.delete`, the call fails, and it is
+already wrapped in `suspendRunCatching` with a log line. The old photo survives with zero references, which is exactly the input
+the marking path wants — and the P06-044 rerun finally becomes meaningful.
+
+**Gates:** 17 retention suites, `unittest` OK, README cross-check OK (56 names, 105 migrations), product claims OK (17 rules),
+ratchet OK (**197** functions).
+
+**Census:** P06 **69 / 33 / 36**, total **803 / 136 / 667** open — 2 owner N/A, **665** actionable.
