@@ -1680,6 +1680,61 @@ internal class ChatViewModel(
      * website — is simply a mismatch. Cancellation stays quiet; permission denial and a missing
      * camera say so, and the field remains the fallback.
      */
+    /** Reads one MLS QR and reports only equality; it never writes the comparison ledger. */
+    private fun scanMlsSafetyNumber(action: ChatAction.ScanMlsSafetyNumber) {
+        if (!qrCodeScanner.isAvailable) {
+            _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
+            return
+        }
+        if (scanActive) return
+        scanActive = true
+        val callback = object : QrCodeScannerCallback {
+            private var finished: Boolean = false
+
+            private fun finish(block: () -> Unit = {}) {
+                if (finished) return
+                finished = true
+                scanActive = false
+                block()
+            }
+
+            override fun onCode(value: String) = finish {
+                val scanned = value.filter { it.isLetterOrDigit() }.uppercase()
+                val expected = action.safetyNumber.filter { it.isLetterOrDigit() }.uppercase()
+                _effects.trySend(
+                    if (scanned.isNotEmpty() && scanned == expected) {
+                        ChatEffect.MlsSafetyNumberMatched
+                    } else {
+                        ChatEffect.MlsSafetyNumberMismatch
+                    },
+                )
+            }
+
+            override fun onCancelled() = finish()
+
+            override fun onPermissionDenied() = finish {
+                _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
+            }
+
+            override fun onUnavailable() = finish {
+                _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
+            }
+        }
+        try {
+            qrCodeScanner.startScan(
+                accentArgb = action.accentArgb,
+                title = action.title,
+                subtitle = action.subtitle,
+                cancelLabel = action.cancelLabel,
+                callback = callback,
+            )
+        } catch (error: Exception) {
+            scanActive = false
+            log.w(error) { "Opening the scanner for an MLS comparison failed" }
+            _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
+        }
+    }
+
     private fun scanSafetyNumber(action: ChatAction.ScanSafetyNumber) {
         if (!qrCodeScanner.isAvailable) {
             _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
@@ -1951,6 +2006,7 @@ internal class ChatViewModel(
             is ChatAction.RecordManualComparison -> recordManualComparison(action.shownSafetyNumber)
             is ChatAction.VerifySafetyNumber -> verifySafetyNumber(action.entered)
             is ChatAction.ScanSafetyNumber -> scanSafetyNumber(action)
+            is ChatAction.ScanMlsSafetyNumber -> scanMlsSafetyNumber(action)
             is ChatAction.AcceptPeerKeyChange -> acceptPeerKeyChange(action.entered, action.shownSafetyNumber)
             ChatAction.DismissPeerKeyChange -> localState.update { local ->
                 local.copy(

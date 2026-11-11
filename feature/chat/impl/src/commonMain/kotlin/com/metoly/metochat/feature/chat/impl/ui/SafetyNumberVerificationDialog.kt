@@ -135,7 +135,7 @@ internal fun SafetyNumberVerificationDialog(
  * the QR: the user must scan the peer's own screen, not a code copied from this chat.
  */
 @Composable
-internal fun SafetyNumberQr(safetyNumber: String) {
+internal fun SafetyNumberQr(safetyNumber: String, isMls: Boolean = false) {
     val code = remember(safetyNumber) {
         val payload = safetyNumber.filter { char -> char.isLetterOrDigit() }.uppercase()
         if (payload.isEmpty()) null else runCatching { QrCodeEncoder.encode(payload) }.getOrNull()
@@ -153,7 +153,9 @@ internal fun SafetyNumberQr(safetyNumber: String) {
     MetoQrCode(
         matrixSize = code.size,
         darkModules = darkModules,
-        contentDescription = stringResource(Res.string.chat_e2ee_safety_number_qr_a11y),
+        contentDescription = stringResource(
+            if (isMls) Res.string.chat_mls_safety_number_qr_a11y else Res.string.chat_e2ee_safety_number_qr_a11y,
+        ),
         maxSize = MetoSpacing.qrCodeSize / 2,
     )
 }

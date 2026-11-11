@@ -605,6 +605,12 @@ internal fun ChatDestination(
             ChatEffect.EncryptionKeyPending -> scope.launch {
                 toastState.show(getString(Res.string.chat_e2ee_first_key_pending), MetoToastKind.Info)
             }
+            ChatEffect.MlsSafetyNumberMatched -> scope.launch {
+                toastState.show(getString(Res.string.chat_mls_comparison_scan_match), MetoToastKind.Info)
+            }
+            ChatEffect.MlsSafetyNumberMismatch -> scope.launch {
+                toastState.show(getString(Res.string.chat_mls_comparison_scan_mismatch), MetoToastKind.Error)
+            }
             // E2EE: explain missing preparation separately from a mismatched or unusable key.
             is ChatEffect.ShowDecryptionError -> scope.launch {
                 val kind = if (effect.reason == MessageError.KeyUnavailable) MetoToastKind.Info else MetoToastKind.Error
@@ -1681,6 +1687,8 @@ internal fun ChatScreen(
     val scanTitle = stringResource(Res.string.chat_e2ee_scan_title)
     val scanSubtitle = stringResource(Res.string.chat_e2ee_scan_subtitle)
     val scanCancel = stringResource(Res.string.chat_e2ee_scan_cancel)
+    val mlsScanTitle = stringResource(Res.string.chat_mls_safety_number_scan_title)
+    val mlsScanSubtitle = stringResource(Res.string.chat_mls_safety_number_scan_subtitle)
     val onScanSafetyNumber = remember(accentArgb, scanTitle, scanSubtitle, scanCancel, onAction) {
         { changedKeyNumber: String? ->
             onAction(
@@ -1690,6 +1698,22 @@ internal fun ChatScreen(
                     subtitle = scanSubtitle,
                     cancelLabel = scanCancel,
                     changedKeyNumber = changedKeyNumber,
+                ),
+            )
+        }
+    }
+    val onScanMlsSafetyNumber = remember(accentArgb, mlsScanTitle, mlsScanSubtitle, scanCancel, onAction) {
+        { comparison: MlsDeviceComparisonUi ->
+            onAction(
+                ChatAction.ScanMlsSafetyNumber(
+                    peerDeviceId = comparison.peerDeviceId,
+                    peerKeyVersion = comparison.peerKeyVersion,
+                    peerFingerprint = comparison.peerFingerprint,
+                    safetyNumber = comparison.safetyNumber,
+                    accentArgb = accentArgb,
+                    title = mlsScanTitle,
+                    subtitle = mlsScanSubtitle,
+                    cancelLabel = scanCancel,
                 ),
             )
         }
@@ -1717,7 +1741,9 @@ internal fun ChatScreen(
             isLoaded = securityUi.isMlsComparisonsLoaded,
             hasError = securityUi.isMlsComparisonsError,
             markingPeerDeviceId = securityUi.markingMlsPeerDeviceId,
+            canScan = securityUi.canScanSafetyNumber,
             onRetry = { onAction(ChatAction.OpenMlsComparisonDialog) },
+            onScan = onScanMlsSafetyNumber,
             onMarkCompared = { comparison ->
                 onAction(
                     ChatAction.MarkMlsDeviceCompared(
@@ -1978,6 +2004,7 @@ private suspend fun ChatEffect.message(): String = when (this) {
     ChatEffect.StickerRemoved, ChatEffect.PeerUnblocked, is ChatEffect.RequestForward, ChatEffect.OpenSearch,
     // The E2EE effects are toasted by the screen (see the handler above), not reported as text.
     is ChatEffect.ShowDecryptionError, is ChatEffect.KeyUntrusted, ChatEffect.EncryptionKeyPending,
+    ChatEffect.MlsSafetyNumberMatched, ChatEffect.MlsSafetyNumberMismatch,
     -> ""
 }
 

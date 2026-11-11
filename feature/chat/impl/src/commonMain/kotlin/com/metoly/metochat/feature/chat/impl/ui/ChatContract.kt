@@ -519,6 +519,19 @@ internal sealed interface ChatAction {
         val safetyNumber: String,
     ) : ChatAction
 
+    /** Scans one peer device's MLS number; a match never records comparison by itself. */
+    @Serializable
+    data class ScanMlsSafetyNumber(
+        val peerDeviceId: String,
+        val peerKeyVersion: Int,
+        val peerFingerprint: String,
+        val safetyNumber: String,
+        val accentArgb: Long,
+        val title: String,
+        val subtitle: String,
+        val cancelLabel: String,
+    ) : ChatAction
+
     @Serializable
     data object DismissSecurityDialog : ChatAction
 
@@ -638,6 +651,14 @@ internal sealed interface ChatEffect {
      */
     @Serializable
     data object SafetyNumberScanUnavailable : ChatEffect
+
+    /** The scanned MLS pairwise number matched; the person must still explicitly attest. */
+    @Serializable
+    data object MlsSafetyNumberMatched : ChatEffect
+
+    /** The scanned MLS pairwise number differed from the displayed device pair. */
+    @Serializable
+    data object MlsSafetyNumberMismatch : ChatEffect
 
     /** Notifications of this chat were silenced ([isMuted]), or switched back on. */
     @Serializable
