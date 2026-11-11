@@ -7010,3 +7010,48 @@ as a dry run, then for real on the stuck fixture, then a second call inside the 
 a budget-limit call to produce the dead letter. The box closes when that sequence is observed on the live project.
 
 **Census unchanged:** P06 **67 / 25 / 42** (P06-027 open), total **801 / 128 / 673** open (2 owner N/A, 671 actionable).
+
+## 2026-11-11 — AUDIT-128: P06-027 CLOSED — retry, backoff, dead letter, and a queue that finally reaches zero
+
+**Deployed and read back.** `20270118122600` at ledger **100** (head `20270118122600`): three columns present, the
+one-way dead-letter CHECK installed, `attachment_objects_retry_idx` present, both functions present, `deletion_queued`
+still 1 at that moment.
+
+**The live chain, step by step — each step's evidence rather than the next step's assumption:**
+
+| step | call | observed |
+| --- | --- | --- |
+| dry run | `recover_stuck_attachment_deletions()` | `would_requeue 1, requeued 0`, row still `deletion_queued`, attempts 0 |
+| real run | `(3, 900, 200, false)` | `requeued 1`; row → `deletion_eligible`, `attempts 1`, next attempt +1800 s |
+| worker retry | knob open + dispatch | response **1190**: `examined 1, claimed 1, processed 1, confirmed 0, **missing 1**, failed 0, outcomes_not_recorded 0`, `http_status 400`, `recorded true` |
+| backoff | `(3, 900, 200, false)` again | `waiting 1, requeued 0`, `next_attempt_in_seconds 1786` |
+| backoff, hostile input | `(2, 0, 200, false)` | still `waiting 1` — a zero base does **not** bypass a stored window |
+| budget | window advanced, `(2, 0, 200, false)` | `decision dead_letter, dead_lettered 1, attempts 2` |
+| terminal | knob open + dispatch | response: `examined 0, claimed 0, objects []` |
+
+**Final row state:** `quarantined | physical_state missing | deletion_attempts 2 | next_deletion_attempt_at null |
+deletion_dead_lettered_at 2026-11-11 09:22:05Z`. `deletion_queued` **0**, `deletion_eligible` **0**, `quarantined` **1**,
+candidate predicate **0**, knob `false`.
+
+**The acceptance, read literally.** *Failures remain visible*: the row carried `physical_state`, `physical_checked_at`,
+`deletion_attempts`, the next attempt and finally the dead-letter timestamp through every step — nothing was hidden to
+make the queue look clean. *And do not loop forever*: the loop stopped at a bounded attempt count and the worker then
+could not see the row at all. Both halves are observed, not argued.
+
+**Two honesty notes.** The stored `next_deletion_attempt_at` was advanced into the past by one UPDATE so the budget
+branch could be observed in-session instead of after thirty minutes — the backoff proof rests on that not being
+silently waited out, so it is recorded. And the hostile-input result (`p_base_backoff_seconds = 0` still waiting) is
+the best evidence that the wait lives on the row: a caller cannot shortcut another row's backoff by passing
+parameters.
+
+**Side effect, intended:** the deletion queue is **empty for the first time in this project's history**
+(`deletion_queued 0`). The dead-lettered fixture (`06024000-…-000000000002`) is terminal by its own history — its bytes
+never existed, so requeueing it would restart a loop that cannot succeed. `requeue_quarantined_attachment_deletion`
+remains the deliberate way back if that judgement ever changes.
+
+**What this does not close.** P06-028 (idempotency reconciliation), P06-034 (`physical_state`/`object_generation`),
+P06-038 (export expiry end to end) and the `retention_storage_reference_model_verified` gate are untouched. Retry is
+**operator-invoked**; scheduling it is an explicit open decision, not an omission — the cron job still only dispatches
+the worker, and a scheduled recovery would need its own inert-while-closed proof.
+
+**Census:** P06 **67 / 26 / 41**, total **801 / 129 / 672** open — 2 owner N/A, **670** actionable.
