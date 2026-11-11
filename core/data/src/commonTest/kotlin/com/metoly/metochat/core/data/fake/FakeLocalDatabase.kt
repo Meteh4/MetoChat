@@ -5,6 +5,7 @@ package com.metoly.metochat.core.data.fake
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.local.OwnerWork
 import com.metoly.metochat.core.database.LocalTransactions
 import com.metoly.metochat.core.database.dao.ComposerDraftDao
 import com.metoly.metochat.core.database.dao.MediaFileDao
@@ -275,7 +276,10 @@ internal object ImmediateTransactions : LocalTransactions {
     override suspend fun <R> write(block: suspend () -> R): R = block()
 }
 
-internal class FakeLocalDataOwner(userId: String?) : LocalDataOwner {
+internal class FakeLocalDataOwner(
+    userId: String?,
+    override val work: OwnerWork = OwnerWork.None,
+) : LocalDataOwner {
     override val userId: MutableStateFlow<String?> = MutableStateFlow(userId)
 }
 

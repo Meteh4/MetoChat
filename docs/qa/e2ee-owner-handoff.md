@@ -10108,3 +10108,14 @@ cancel that is never undone removes a feature from the next account; the case `w
 
 **Still open:** no production observer registers, so the wait still finds nothing to cancel on a real device. The next change wires `WidgetSnapshotPublisher` first —
 it already owns an application-scoped collector and is the one a user would notice disappearing.
+
+### AUDIT-254: 303/303, and the registry finally has a consumer
+
+`WidgetSnapshotPublisher` — the one observer a user would notice disappearing — now starts its collector through `owner.work.trackRestartable(RestartableWork { collect(applicationScope) })`
+instead of `launchIn(applicationScope)` and forgetting it. An erase cancels it before the tables are cleared; `restartAll()` brings it back once the next owner is
+`Active`. The case uses a recording `OwnerWork` so the registration and the started job are **observed**, not assumed, while the ten existing cases keep proving behaviour.
+
+**Prediction: 304** — 303 + 1 (`WidgetSnapshotPublisherTest` 10 → 11).
+
+**Still open on P01-028:** one consumer is wired; the message and notification collectors are not, and no test yet drives a full erase → restart → publish cycle through the
+real `SessionLocalDataOwner`. The box stays open until the cycle is proved end to end, not just at the registry.
