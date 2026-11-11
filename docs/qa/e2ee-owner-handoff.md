@@ -7978,3 +7978,32 @@ and the note that the gate is `true` today — with it off, none of these fire a
 migrations.
 
 **Census:** P06 **69 / 39 / 30**, total **803 / 143 / 660** open — 2 owner N/A, **658** actionable.
+
+## 2026-11-11 — AUDIT-156: the two silent deleters, and why the policy must wait for the client
+
+**One open question was left in P06-069's spec:** do avatars and stickers also delete objects client-side? It had been answered twice and
+wrong twice — first "yes" by pattern-matching the group-photo case, then "unverified, a search found no `media.delete` call". Reading the
+code settles it: **they do.**
+
+| class | call | where |
+| --- | --- | --- |
+| avatar | `avatars.delete(paths)` | `OfflineFirstProfileRepository.deletePreviousAvatar`, after a successful photo update |
+| sticker | `bucket.delete(path)` | `StickerLibraryBackupSynchronizer.deleteRemoteObject`, during backup reconcile |
+
+**Why the earlier search missed them** is worth keeping: the calls go through a **bucket-scoped** API, not `media.delete`. Searching for
+the shape one expects instead of the shape the code uses is how a "verified" negative becomes a false one.
+
+**The consequence is the reason those policies stay un-narrowed.** A Storage delete refused by RLS is a **no-op returning zero rows**, not
+an error. Narrowing `avatars` and `sticker-library` before the client stops calling delete would therefore orphan every replaced avatar and
+every reconciled sticker **silently** — no error to the user, objects intact, registry still saying `uploaded`. A silent orphan is worse
+than a visible failure. Order: client change per class, then the policy.
+
+**The sweep and the code now agree.** The four permanent `sticker` rows with `physical_state='missing'` and no journal row — recorded under
+P06-060 as "intended design, will never be queued" — are the **fingerprint of this exact client delete path**. They were never evidence of
+malice or corruption; they are what a client that erases bytes without telling the registry leaves behind. No avatar row is falsely
+`uploaded` today: the two deleted avatar objects are `deleted_confirmed`, so the live state is consistent and only the mechanism is wrong.
+
+**Updated:** `docs/qa/p06-069-client-erasure-spec.md` §5 (the table, the silent-no-op reasoning, and the retirement of the earlier hedge) and
+`docs/qa/p06-client-work-bundle.md` item 4, which is now a change with an ordering rule rather than a verification task.
+
+**Census:** P06 **69 / 39 / 30**, total **803 / 143 / 660** open — 2 owner N/A, **658** actionable.

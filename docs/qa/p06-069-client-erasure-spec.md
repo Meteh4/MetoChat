@@ -96,11 +96,20 @@ historical objects can carry a `message_attachments` row without a registry row,
 the hole the first was written for. Local evidence: **16 checks**, including that an abandoned unregistered upload is still
 deletable and a sent attachment is still refused.
 
-**Scope, deliberately narrow:** only `chat-media`. `avatars` and `sticker-library` carry delete policies of the same shape, but whether
-their clients delete replaced objects directly is **unverified** — a search of `core/data` found no `media.delete` call for either, which
-is not the same as proving there is none. Narrowing those policies without that check would risk breaking avatar and sticker replacement
-in a way nobody has tested, so they are follow-ups on this box, not silent half-changes. (The first draft of this paragraph asserted that
-their clients do delete; that was pattern-matching from the group-photo case and was corrected here.)
+**Scope, deliberately narrow:** only `chat-media`. `avatars` and `sticker-library` carry delete policies of the same shape, and
+**as of 2026-11-11 we know their clients do delete objects directly** — this replaces an earlier "unverified" note that was itself a
+correction of an earlier guess, so both the guess and the hedge are now discharged by reading the code:
+
+| class | the call | where | in which flow |
+| --- | --- | --- | --- |
+| avatar | `remote.deleteAvatars(listOf(path))` → `avatars.delete(paths)` | `OfflineFirstProfileRepository.deletePreviousAvatar` | after a **successful** profile-photo update, and for the uncommitted upload on failure |
+| sticker | `remote.deleteSticker(owned)` → `bucket.delete(path)` | `StickerLibraryBackupSynchronizer.deleteRemoteObject` | during backup reconcile, for tombstoned or relocated rows |
+
+Both are Storage API deletes of registry-covered objects. So narrowing those two policies **now** would not merely "risk breaking" a
+flow — it would fail **silently**: an RLS-refused Storage delete is a no-op that returns zero rows, so the object survives, no error
+reaches the user, and every replaced avatar and every reconciled sticker quietly becomes an orphan the registry still calls
+`uploaded`. That is worse than a crash, and it is the reason these two stay follow-ups: the client change comes first, then the
+policy, in that order, per class.
 
 **The one flow this constrains later:** when the client adopts the reservation path (P06-011), an abandoned upload will have a
 `reserved` row and its delete will be refused. The correct exit is `release_upload_reservation`, not a wider policy — the

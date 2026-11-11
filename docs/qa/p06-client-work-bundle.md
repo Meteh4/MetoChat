@@ -76,19 +76,28 @@ again), `reused: true, complete: true` (attach the object that already landed).
 
 ---
 
-## 4. Do not assume avatars and stickers behave like group photos (verification task, not a change)
+## 4. The same removal, for avatars and stickers (P06-069, second half)
 
-`avatars` and `sticker-library` carry delete policies of the same shape as the one just tightened for `chat-media`. Whether
-their clients delete replaced objects directly is **unverified**: a search of `core/data` found no `media.delete` call for
-either, which is not proof there is none. Before narrowing those policies, find the code path that replaces an avatar and a
-sticker and write down what it does. Narrowing a policy on a guess is how a working flow breaks in a way nobody tested.
+**This is no longer a verification task — it is verified, and the order matters.** Both paths delete objects directly:
 
----
+| class | call | where |
+| --- | --- | --- |
+| avatar | `remote.deleteAvatars(...)` → `avatars.delete(paths)` | `OfflineFirstProfileRepository.deletePreviousAvatar`, after a successful photo update |
+| sticker | `remote.deleteSticker(...)` → `bucket.delete(path)` | `StickerLibraryBackupSynchronizer.deleteRemoteObject`, during backup reconcile |
+
+**Do not narrow those two delete policies before the client stops calling them.** A refused Storage delete under RLS is a **no-op
+returning zero rows**, not an error: the object survives, nothing surfaces to the user, and every replaced avatar and reconciled
+sticker becomes an orphan the registry still calls `uploaded`. A silent orphan is worse than a visible failure, which is why the
+order is: client stops deleting (registry transition instead) → then the policy narrows, per class.
+
+**Change:** in both flows, replace the delete with the registry transition the group-photo path already uses, and let the worker
+erase. For the failed-uncommitted-upload case keep the delete — that object has no registry row, which is exactly the case the
+current `chat-media` policy still permits.
 
 ## Order and aftercare
 
 1. **Item 1 first**, because it unblocks the P06-044 rerun, and that rerun is the only evidence that the erase path is
-   right.
+   right. Item 4 has the same shape and can follow in the same pass — but the database policies must not be narrowed until it lands.
 2. **Item 2 and 3 next** — they are small and independent.
 3. **Item 4 last**, as a reading task.
 

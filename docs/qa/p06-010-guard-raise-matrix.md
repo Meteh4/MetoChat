@@ -50,3 +50,15 @@ The `... are required` raise stays untyped on purpose: a programming error in a 
 - The thumbnail variants were reasoned about, not measured. Saying so is cheaper than being wrong about them later.
 - The gate is **on** today. With it off, none of these fire at all — including the two that protect message integrity — so the matrix
   describes one configuration, not every one.
+
+## 5. Post-deploy (ledger 109)
+
+`20270118123500` deployed; the function's `prosrc` contains the typed clause. The same two probes, re-run against the live database:
+
+| probe | before | after |
+| --- | --- | --- |
+| held-path refusal | `P0001: register_attachment_object: path is in a deletion or held state` | **`MC032: register_attachment_object: path is in a deletion or held state`** |
+| a fresh path with no confirmed bytes | `MC032: attach_object_reference: upload_not_confirmed` | unchanged |
+
+Both ran inside a transaction that ended in an exception, so nothing persisted. **Every refusal a client can reach through the normal
+insert path now carries `MC032`** — the matrix's three reachable messages, all typed, with the diagnosis still in the prose.
