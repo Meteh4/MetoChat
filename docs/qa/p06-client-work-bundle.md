@@ -66,21 +66,20 @@ it is prose and will change.
 
 ---
 
-## 3. Mint one idempotency key per intended upload (P06-011)
+## 3. ~~Mint one idempotency key per intended upload~~ — **WITHDRAWN 2026-11-11, it was wrong**
 
-**File:** the media upload path (`core/data/.../media/`), wherever `media.upload(...)` is called for a chat attachment.
+**Do not do this.** The measurement behind the withdrawal: the Kotlin client never calls `reserve_upload_path` at all (zero hits
+repo-wide). Its upload folder is `${conversationId}/${userId}/${clientId}`, and `clientId` is the persisted client message id, so a
+retry re-enters the **same paths** and overwrites the same objects; `register_attachment_object` is idempotent by path. The retry
+requirement is met by construction, and adopting a reserve → upload → promote flow would move a working path onto machinery this client
+has never used, for no gain. See `docs/qa/p06-011-client-idempotency-measured.md`.
 
-**Change:** generate a key once per intended upload (`Uuid.random()` is fine — the server requires
-`^[A-Za-z0-9_-]{8,128}$`), store it with the pending upload, and pass it to `reserve_upload_path_keyed(...)` instead of
-`reserve_upload_path(...)`. Reuse it on every retry of the same upload; mint a new one only when the user picks a new
-file.
+**If a retry-ordering change ever makes a stable path impossible**, `reserve_upload_path_keyed` is deployed and takes a caller-supplied
+key: one key returns one object (`reused` false, then true — measured live).
 
-**Why:** `reserve_upload_path` mints a fresh path segment per call, so a retried upload used to reserve a second object for
-one intended file. Verified live: two calls with one key → same object, same path, **one row**; second call reports
-`reused: true`. Handle the three answers — `reused: false` (new), `reused: true, complete: false` (upload to that path
-again), `reused: true, complete: true` (attach the object that already landed).
-
----
+**The one place a stable path is missing, and it is optional:** group photos, avatars and stickers mint `Uuid.random()` per attempt, so
+a retried upload leaves an unreferenced object behind. It is collectable garbage, not a conflict, and the small fix is to derive the path
+from a stable identity the way message attachments do.
 
 ## 4. The same removal, for avatars and stickers (P06-069, second half)
 

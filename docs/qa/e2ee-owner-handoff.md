@@ -8081,3 +8081,30 @@ generated-resource class, cleared by a clean build. **One link is still unobserv
 raises the code (measured), the mapping is compiled and unit-tested, but nobody has watched it land. The box stays open for that.
 
 **Census:** P06 **69 / 40 / 29**, total **803 / 144 / 659** open — 2 owner N/A, **657** actionable.
+
+## 2026-11-11 — AUDIT-160: the client half of P06-011 was already true, and my plan for it was wrong
+
+**The measurement that stopped a bad change.** Before writing the idempotency key, check whether the client reserves anything. It does
+not: **zero references** to `reserve_upload_path`, `reserve_upload_path_keyed`, `promote_reserved_upload` or `release_upload_reservation`
+exist anywhere in Kotlin. The upload folder is `${conversationId}/${userId}/${clientId}`, where `clientId` is the **persisted client
+message id**, and the delivery plan with `uploadedPaths` is persisted per `clientId`. A retry therefore re-enters the same paths, overwrites
+the same objects, and `register_attachment_object` — idempotent by path — returns the existing row. **Acceptance met by construction.**
+
+**What would have happened if I had written item 3 as specified:** this client would have adopted a new RPC, moved a working upload path
+onto a reserve → upload → promote flow it has never used, and gained nothing — while creating a new failure surface at exactly the moment
+the retry path is under stress. The plan was wrong, and the only reason it was caught is that the box asked for a measurement first.
+
+**Where the client genuinely is not idempotent, stated rather than hidden:** group photos, avatars and stickers mint `Uuid.random()` per
+attempt, so a retried upload leaves a second object and a second row. That is **not** the conflict the acceptance forbids — each attempt is
+a real object with its own path, and the loser is unreferenced and becomes a deletion candidate, which the device run measured directly
+(two new group-photo rows, both candidates). It is a cost: a retried avatar upload leaves garbage until retention runs, and retention is
+knob-gated. The fix is small and named — derive the path from a stable identity — and deliberately **not** smuggled into this box.
+
+**What stands:** `20270118123300` is deployed and live-verified (one key → one row, `reused` false then true). No current caller needs it;
+it exists because `reserve_upload_path`'s fresh-uuid-per-call behaviour is exactly the trap that produces this defect the moment a caller
+without a stable path adopts it.
+
+**Deliverables:** `docs/qa/p06-011-client-idempotency-measured.md`, and bundle item 3 **withdrawn in place** rather than deleted, with the
+reason and the conditional that would revive it.
+
+**Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.
