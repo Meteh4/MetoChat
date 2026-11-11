@@ -10534,3 +10534,21 @@ that cannot, and **every** directory row appears — including revoked and legac
 The box stays **open**: the acceptance is that a person can tell their device from the others, and a model that no screen renders has not shown anybody anything.
 
 **Prediction: 378 tests, 52 classes** — 370 + 8, one new class.
+
+### AUDIT-277: five banners, one "verified", and a notice with no dismiss
+
+378/378 was exact, and P02-014 closes on it — with its limit stated in the same breath: the **client** orders by key version and refuses to move backwards, the **server**
+still does not, so two clients can disagree about what is current. That is P02-015 and it is not written yet.
+
+**The banner (P02-022)** is built from two separate inputs — what a person decided, and what the directory is doing now — and produces five distinct labels: first
+contact, pinned-but-uncompared, unreviewed change, rollback, verified. Only one says verified. A verified device whose key is being replaced **stops showing verified**,
+because the decision was about a fingerprint and that fingerprint is no longer on offer. First contact and "pinned, still uncompared" are different labels on purpose: the
+same word after an hour and after a year is how a warning becomes furniture. The labels are resource keys, so the security copy lives with its translations.
+
+**The notice (P02-023)** has `observe`, `approve`, `refuse` — and **no `dismiss`**. The acceptance is that a background refresh cannot clear it, and the surest way to
+guarantee that is not to offer the operation. Repetition keeps exactly one notice; returning to the accepted key resolves it; a rollback is an *alarm*, not a question.
+Approval must name the version **and** fingerprint that were displayed — approving "the device" while the directory has moved on is how a review becomes a formality.
+
+Both boxes stay open for one reason each: nothing renders them yet.
+
+**Prediction: 393 tests, 54 classes** — 378 + 15 (7 + 8), two new classes.
