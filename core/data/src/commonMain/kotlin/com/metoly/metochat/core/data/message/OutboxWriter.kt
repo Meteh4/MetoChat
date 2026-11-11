@@ -72,8 +72,8 @@ internal class OutboxWriter(
                 }
                 val result = suspendRunCatching {
                     when (operation) {
-                        is Operation.Save -> save(operation.userId, operation.record)
-                        is Operation.SaveConfirmed -> save(operation.userId, operation.record)
+                        is Operation.Save -> persist(operation.userId, operation.record)
+                        is Operation.SaveConfirmed -> persist(operation.userId, operation.record)
                         is Operation.Remove -> outbox.delete(operation.clientId)
                     }
                 }.onFailure { log.e(it) { "Writing the outbox failed" } }
@@ -97,16 +97,19 @@ internal class OutboxWriter(
         operations.trySend(Operation.Remove(userId, clientId.value))
     }
 
-    /** Every stored message, oldest first. */
-    suspend fun readAll(): List<OutboxRecord> = outbox.all().mapNotNull { entity -> read(entity) }
+    /** Every stored message, oldest first. Reading one is a vault call, so this is a loop and not a `mapNotNull`. */
+    suspend fun readAll(): List<OutboxRecord> {
+        val records = mutableListOf<OutboxRecord>()
+        for (entity in outbox.all()) read(entity)?.let(records::add)
+        return records
+    }
 
     /**
      * Sealed **before** it is durable (P01-016). A payload the vault refuses to seal is not written at all — a `SaveConfirmed` then answers `false`, which is the
      * barrier the direct-encryption path waits on before any RPC, so a message is never sent with an outbox row that does not exist.
      */
-    private suspend fun save(userId: String, record: OutboxRecord) {
-        val entity = record.toEntity(userId)
-        outbox.upsert(entity)
+    private suspend fun persist(userId: String, record: OutboxRecord) {
+        outbox.upsert(record.toEntity(userId))
     }
 
     private suspend fun read(entity: OutboxEntity): OutboxRecord? {

@@ -9738,3 +9738,8 @@ gone green, done deliberately: two implementations of a security-relevant format
 **Test edits that are not new coverage, stated plainly:** the message repository's tests decoded `deliveryJson` from the row in nine places. They now read through
 `storedPayload()` / `storedDelivery()`, which open the sealed payload exactly as a retry does, and the one test that rewrote a row to clear `sealedContent` now re-seals
 it (a plaintext rewrite would be a row the writer cannot read). The test class keeps its six tests and its known-red members unchanged in identity.
+
+**AUDIT-222: two errors caught by reading the file instead of by a build.** Before asking for the run, `OutboxWriter` was read top to bottom and two things that
+would have failed the compile were found: a `private suspend fun save(userId, record)` that **clashed with the public `save`** of the same signature (renamed
+`persist`), and `outbox.all().mapNotNull { read(it) }` where `read` is now a suspend function (turned into a loop — `mapNotNull` takes a non-suspend lambda).
+Both are the kind of mistake that comes from patching a working file in place, and both were cheaper to find by reading than to find by making the owner run twice.
