@@ -1,0 +1,98 @@
+# P06-069 — the client must stop erasing media bytes (implementation spec)
+
+**Status:** server-side defence written and not deployed (`20270118123000`); the client change below is **not** applied.
+**Why this exists:** a real user action on 2026-11-11 produced a registry-versus-bytes drift in nine seconds, and the
+cause was in this repository rather than in the database.
+
+## 1. The defect, with the evidence that found it
+
+The owner set a group photo, then replaced it. The database did everything right: two `group_photo` objects were
+registered, one reference existed, and after the replacement the old object was unreferenced while still registered.
+
+Then the client deleted the old object's bytes itself. Journal row **40**: bucket `chat-media`, the replaced photo's
+path, `deleted_by_role = supabase_storage_admin`, `physical_state = unknown`, `deleted_at = 10:35:04` — nine seconds
+after the object was created at `10:34:55`. Its registry row still said `uploaded`, and `storage.objects` no longer
+had it. Both marking paths require *zero references*, so nothing would ever have queued it; the row would have sat
+there claiming bytes that were gone until somebody noticed.
+
+## 2. The two call sites
+
+`core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/group/OfflineFirstGroupRepository.kt`
+
+**Replacement — `uploadGroupPhoto`, after `remote.setGroupPhoto(...)` succeeds:**
+
+```kotlin
+current.groupPhotoPath?.let { oldPath ->
+    suspendRunCatching { media.delete(listOf(oldPath)) }
+        .onFailure { log.w(it) { "Deleting the previous group photo failed" } }
+}
+```
+
+**Removal — `removeGroupPhoto`, after `remote.removeGroupPhoto(...)` succeeds:**
+
+```kotlin
+current.groupPhotoPath?.let { oldPath ->
+    suspendRunCatching { media.delete(listOf(oldPath)) }
+        .onFailure { log.w(it) { "Deleting the removed group photo failed" } }
+}
+```
+
+The comment above the second one calls it "housekeeping". It is not: it is a direct Storage API erasure of a
+`chat-media` object, which ADR 0070 reserves to the worker, and it is what defeated P06-044's acceptance.
+
+## 3. Required behaviour
+
+1. **Delete neither block.** After a successful `setGroupPhoto`/`removeGroupPhoto`, the conversation's reference
+   transition is already complete on the server: the previous subject's references are dropped by the capture trigger,
+   and the registry row stays with zero references. That row is the input the marking path consumes. Removing the
+   client delete is the whole client fix.
+2. **Do not add a replacement RPC.** The object is already unreferenced; queueing it is
+   `mark_attachment_deletion_candidates`'s job and erasing it is the worker's. A client-side "please delete this"
+   endpoint would recreate the same bypass with extra steps.
+3. **Keep the uncommitted-upload cleanup.** The `catch` block's `media.delete(listOf(photoPath))` removes an object
+   whose `setGroupPhoto` never ran. It has no registry row and no reference; deleting it is the only way to avoid an
+   orphan on a failed upload. Leave it, and note in the comment that it is a client-side delete of an **unregistered**
+   object — the one case where the client may still touch Storage. If that delete fails, the object becomes P06-035
+   inventory, which is visible and counted.
+4. **Add the missing UI action.** `removeGroupPhoto` exists in the repository and is exercised by tests; no surface
+   reaches it. A removal affordance for group admins, with the existing confirmation pattern, is part of this box
+   because a removal users cannot perform is a removal they will ask an operator to perform — which is how this box
+   was discovered.
+5. **Say what changed, in the UI.** After P06-069 the old photo's bytes remain in Storage until the owner opens the
+   marking and worker knobs. That is correct (retention with a record) but it means "remove photo" removes it from the
+   conversation immediately and from Storage later. The label must not promise otherwise; ADR 0036 §5 is the wording
+   precedent.
+
+## 4. Server-side defence, written and pending deploy
+
+`20270118123000_catalog_removal_physical_state.sql` adds an `AFTER DELETE` trigger on `storage.objects` that sets the
+matching registry row's `physical_state = 'missing'` and stamps `physical_checked_at`. It changes no lifecycle state,
+edits no reference, writes no journal row, and raises nothing (a registry repair must never make a legitimate delete
+fail). It also adds `catalog_deletion_trigger_status()`, the P00-101 self-check: are both `storage.objects` triggers
+still installed after a platform upgrade, and is any row currently claiming absent bytes.
+
+This does **not** make the client's behaviour acceptable; it makes the registry truthful while the client is fixed.
+Local evidence: `tools/retention-tests/catalog-removal-physical-state.test.mjs`, **18 checks**.
+
+## 5. The policy question this opens, stated rather than decided
+
+`storage.objects` still carries a client `DELETE` policy for `chat-media`
+(`20261009120000_media_messages.sql:210`). Even after this box, an authenticated client can delete its own objects
+through the Storage API; the registry will now notice, but nothing prevents the erasure. Narrowing that policy is the
+real enforcement, and it is blocked on one thing: the uncommitted-upload cleanup above runs as the same role. The
+possible resolutions — a short-lived policy window tied to a reservation, a service-role cleanup endpoint, or accepting
+orphans instead of client deletes — are a decision, not a patch, and are left open here deliberately.
+
+## 6. How to verify the fix
+
+Run the P06-044 procedure again (`docs/qa/p06-044-group-photo-procedure.md`), with the knobs still closed:
+
+| after | expected with P06-069 applied | what it was before |
+| --- | --- | --- |
+| set | 1 group with photo, 2 `group_photo` rows, 1 reference | same |
+| replace | old row `uploaded`, **0 references**, catalog object **still present** | catalog object gone, journal row added |
+| remove | 0 references, 0 groups with photo, both rows still `uploaded` | same, but one object already destroyed |
+| `catalog_deletion_trigger_status()` | `rows_claiming_absent_bytes = 0` | drift until reconciled by hand |
+
+The decisive check is not the count of objects but the journal: **a client replacement must add no `storage_deletion_journal`
+row.** If it does, the client is still erasing.

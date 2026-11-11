@@ -7491,3 +7491,45 @@ there is no surface for it. That belongs to P06-069 rather than to a new box, be
 does not erase client-side.
 
 **Census:** P06 **69 / 33 / 36**, total **803 / 136 / 667** open — 2 owner N/A, **665** actionable.
+
+## 2026-11-11 — AUDIT-140: P06-069's server defence; the drift can no longer persist, the erasure can still happen
+
+**Two artifacts, each doing one thing and saying what it does not do.**
+
+**1. The registry can no longer claim bytes that are gone** — `20270118123000_catalog_removal_physical_state.sql`, written and
+**not deployed**. An `AFTER DELETE` trigger on `storage.objects` sets the matching registry row `physical_state = 'missing'` and
+stamps `physical_checked_at`. It changes no lifecycle state, edits no reference, writes no journal row, and raises nothing: a
+registry repair must never make a legitimate Storage delete fail, because the journal is the fail-closed path and this is truth
+maintenance. It covers every bucket, not just `chat-media`, and it leaves `deleted_confirmed` rows alone — re-stating history for
+no gain is how a table stops meaning anything.
+
+It also adds `catalog_deletion_trigger_status()`, which is the P00-101 self-check the journal migration asked for in a comment and
+never received: are both `storage.objects` triggers still installed after a platform upgrade, and is any row claiming absent
+bytes right now. Both triggers live on a platform-owned table, so "the upgrade dropped it" is a realistic failure and it should
+show up as a read rather than as silent drift.
+
+Local rehearsal: `tools/retention-tests/catalog-removal-physical-state.test.mjs`, **18 checks, 0 failures** — unknown→missing,
+present→missing, `deleted_confirmed` untouched, a non-`chat-media` bucket covered, an unregistered object harmless, and the status
+function reporting both trigger flags and both drift counters.
+
+**2. What the client has to change** — `docs/qa/p06-069-client-erasure-spec.md`. The two call sites are named with their code,
+and the required change is small: delete both `media.delete(listOf(oldPath))` blocks, add no replacement RPC (the object is
+already unreferenced, which is exactly the marking path's input), **keep** the uncommitted-upload cleanup in the `catch` block
+because that object has no registry row and deleting it is the only way to avoid an orphan, add the missing removal action to the
+UI, and word the label so it does not promise byte erasure.
+
+**The policy question, left open on purpose.** `storage.objects` still carries a client `DELETE` policy for `chat-media`
+(`20261009120000_media_messages.sql:210`). Even after this box, an authenticated client can delete its own objects; the registry
+will now notice, but nothing prevents it. Narrowing that policy is the real enforcement, and it is blocked by the same
+uncommitted-upload cleanup that runs as the client role. The three plausible resolutions — a reservation-scoped policy window, a
+service-role cleanup endpoint, or accepting orphans instead of client deletes — are a decision, not a patch. Recorded in §5 of the
+spec rather than chosen here.
+
+**Why the box stays open.** The Kotlin change needs a build and a device run this environment cannot do, and the acceptance is a
+rerun of the P06-044 procedure showing a reference-and-registry transition where the old photo used to simply vanish. The decisive
+check in that rerun is not the object count: **a client replacement must add no journal row.**
+
+**Gates:** 16 retention suites, `unittest` OK, README cross-check OK (56 names, 104 migrations), product claims OK (17 rules),
+ratchet OK (196 functions).
+
+**Census:** P06 **69 / 33 / 36**, total **803 / 136 / 667** open — 2 owner N/A, **665** actionable.
