@@ -65,23 +65,34 @@ internal object ScratchFiles {
      * Which directories under an owner's scratch root may be deleted now.
      *
      * [keepClientIds] is every id a live delivery still claims: those are never stale, however old they are — a message waiting for the network overnight is
-     * not rubbish. Everything else is stale once it is older than [retentionMillis], which is what stops a failed send nobody retried and nobody discarded
-     * from holding plaintext for ever.
+     * not rubbish. Everything else is stale once its **newest** file is older than [retentionMillis], which is what stops a failed send nobody retried and nobody
+     * discarded from holding plaintext for ever, without deleting a directory that a slow attempt is still writing into.
      */
     fun staleDirectories(
+        ownerDirectory: String,
         entries: List<LocalFileEntry>,
         keepClientIds: Set<String>,
         nowMillis: Long,
         retentionMillis: Long = DEFAULT_RETENTION_MILLIS,
     ): List<String> {
         if (retentionMillis < 0) return emptyList()
+        val prefix = ownerDirectory.trimEnd('/') + "/"
         val kept = keepClientIds.mapTo(mutableSetOf()) { segment(it) }
-        return entries
-            .filter { entry ->
-                val name = entry.path.trimEnd('/').substringAfterLast('/')
-                name.isNotEmpty() && name !in kept && nowMillis - entry.modifiedAtMillis >= retentionMillis
-            }
-            .map { it.path }
+        // A directory is as fresh as its **newest** file: one leftover from an old attempt does not make a directory that is still being written stale.
+        val newest = mutableMapOf<String, Long>()
+        for (entry in entries) {
+            val relative = entry.path.trimEnd('/').removePrefix(prefix)
+            val name = relative.substringBefore('/')
+            if (name.isEmpty() || relative == name) continue
+            val seen = newest[name]
+            if (seen == null || entry.modifiedAtMillis > seen) newest[name] = entry.modifiedAtMillis
+        }
+        return newest
+            .filterKeys { it !in kept }
+            .filterValues { nowMillis - it >= retentionMillis }
+            .keys
+            .sorted()
+            .map { "$prefix$it" }
     }
 
     /**

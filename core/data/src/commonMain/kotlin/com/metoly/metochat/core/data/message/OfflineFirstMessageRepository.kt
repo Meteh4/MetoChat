@@ -1901,10 +1901,9 @@ internal class OfflineFirstMessageRepository(
     private suspend fun sweepOrphanedScratch() {
         val ownerId = owner.userId.value ?: return
         val claimed = stores.value.values.flatMapTo(mutableSetOf<String>()) { store -> store.deliveries.value.keys.map { it.value } }
-        val entries = suspendRunCatching {
-            files.entries(ScratchFiles.ownerDirectory(files.outboxRoot(), ownerId), recursive = false)
-        }.getOrNull() ?: return
-        val stale = ScratchFiles.staleDirectories(entries, claimed, clock.now().toEpochMilliseconds())
+        val ownerDirectory = ScratchFiles.ownerDirectory(files.outboxRoot(), ownerId)
+        val entries = suspendRunCatching { files.entries(ownerDirectory, recursive = true) }.getOrNull() ?: return
+        val stale = ScratchFiles.staleDirectories(ownerDirectory, entries, claimed, clock.now().toEpochMilliseconds())
         for (path in stale) {
             suspendRunCatching { files.delete(path) }.onFailure { log.w(it) { "Deleting an orphaned work directory failed" } }
         }

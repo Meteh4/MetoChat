@@ -9543,3 +9543,20 @@ deletes the directory, and so does the discard path.
   instead of writing a negative timestamp into a fake.
 
 **Census:** P01 **60 / 13 / 47**, task lines **793 / 159 / 634**, snapshot **804 / 160 / 644**, **632 actionable**.
+
+### AUDIT-211: the two observations AUDIT-210 named, and the bug writing them found
+
+**Prediction: 179 tests** — 171 (AUDIT-208 baseline) + 4 repository cases from AUDIT-209 + **2** more repository cases + **2** more in `ScratchFilesTest`, which went from
+13 to 15 because the sweep's contract changed (below).
+
+**`aPermanentFailureDeletesTheWorkDirectory`.** `StorageRejectedException(Reason.TooLarge, …)` reaches the mapper as `FileTooLarge`, which the policy does not classify
+as retryable, so the work directory must be gone after the send fails. This is the branch that had never been exercised: the only error the harness raised before now was
+`Unknown`, which is retryable by design.
+
+**`anOwnerChangeSweepsAWorkDirectoryNobodyClaims`.** The repository's own `Clock` parameter is now injectable from the test helper, so the sweep is measured against a
+clock thirty days ahead. A directory written at epoch zero is swept on the next owner change — no negative timestamp, no fixture lying about time.
+
+**Writing them found a real weakness in the policy.** `staleDirectories` used to take leaf-file names and compare each entry individually, which on a recursive listing
+would delete a directory that still contains a file being written right now. It now groups by directory and takes the **newest** file as the directory's age, so an old
+leftover beside a fresh one keeps the whole directory. Two tests in `ScratchFilesTest` were added for exactly that case and for a stray file sitting directly under the
+owner root.

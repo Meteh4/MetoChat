@@ -20,6 +20,8 @@ status=0
     --tests "*OfflineFirstMessageRepositoryTest.theRetryRemovesTheWorkDirectoryOnceTheSendSucceeds" \
     --tests "*OfflineFirstMessageRepositoryTest.discardingAFailedMediaSendRemovesItsWorkDirectory" \
     --tests "*OfflineFirstMessageRepositoryTest.anOwnerSwitchRemovesTheWorkDirectoryOfACancelledSend" \
+    --tests "*OfflineFirstMessageRepositoryTest.aPermanentFailureDeletesTheWorkDirectory" \
+    --tests "*OfflineFirstMessageRepositoryTest.anOwnerChangeSweepsAWorkDirectoryNobodyClaims" \
     --no-build-cache \
     "$@" || status=$?
 

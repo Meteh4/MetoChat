@@ -29,6 +29,7 @@ import com.metoly.metochat.core.data.local.LocalJson
 import com.metoly.metochat.core.data.media.EncryptedFiles
 import com.metoly.metochat.core.data.media.ImageCompressor
 import com.metoly.metochat.core.data.media.NoVideoTranscoder
+import com.metoly.metochat.core.data.media.ScratchFiles
 import com.metoly.metochat.core.data.media.VideoDetails
 import com.metoly.metochat.core.data.media.VideoInspector
 import com.metoly.metochat.core.data.media.VideoTranscoder
@@ -60,6 +61,7 @@ import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.database.entity.MetadataEntity
 import com.metoly.metochat.core.network.e2ee.GroupEncryptionStateDto
+import com.metoly.metochat.core.network.media.StorageRejectedException
 import com.metoly.metochat.core.network.e2ee.GroupKeyDeliveryDto
 import com.metoly.metochat.core.network.e2ee.GroupKeyDeliveryWriteDto
 import com.metoly.metochat.core.network.e2ee.GroupKeyRemoteDataSource
@@ -170,6 +172,9 @@ class OfflineFirstMessageRepositoryTest {
         videoInspector: VideoInspector = FakeVideoInspector(),
         groupGate: GroupEncryptionGate? = null,
         groupSession: GroupMessageCipherSession? = null,
+        clock: Clock = object : Clock {
+            override fun now(): Instant = Instant.fromEpochSeconds(0)
+        },
     ): OfflineFirstMessageRepository {
         var nextClientId = 0
         return OfflineFirstMessageRepository(
@@ -194,9 +199,7 @@ class OfflineFirstMessageRepositoryTest {
             owner = owner,
             network = network,
             applicationScope = scope,
-            clock = object : Clock {
-                override fun now(): Instant = Instant.fromEpochSeconds(0)
-            },
+            clock = clock,
             groupGate = groupGate,
             groupSession = groupSession,
             newClientId = { "client-${++nextClientId}" },
@@ -2135,6 +2138,50 @@ class OfflineFirstMessageRepositoryTest {
             emptyList(),
             scratchPaths(),
             "a cancelled send leaves nothing behind for the next owner: ${scratchPaths()}",
+        )
+    }
+
+    @Test
+    fun aPermanentFailureDeletesTheWorkDirectory() = runTest {
+        verifyDirectChat()
+        val repository = repository()
+        observe(repository)
+        val photo = aPickedPhoto()
+        // Storage refuses the object for a reason no retry changes: the mapper turns this into FileTooLarge, not into the retryable Unknown.
+        media.uploadError = StorageRejectedException(StorageRejectedException.Reason.TooLarge, "media/1.jpg")
+
+        repository.sendMessage(conversationId, MessageDraft.Images(listOf(photo)))
+        runCurrent()
+
+        assertEquals(
+            OutgoingMessageStatus.Failed(MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES)),
+            latest.outgoing.single().status,
+        )
+        assertEquals(emptyList(), scratchPaths(), "a failure no retry can fix must not hold the plaintext: ${scratchPaths()}")
+    }
+
+    @Test
+    fun anOwnerChangeSweepsAWorkDirectoryNobodyClaims() = runTest {
+        verifyDirectChat()
+        // A clock that has moved on: the sweep's window is measured against it, not against a timestamp written into the fake.
+        val late = Instant.fromEpochSeconds(30L * 24 * 60 * 60)
+        val repository = repository(clock = object : Clock {
+            override fun now(): Instant = late
+        })
+        observe(repository)
+        val abandoned = ScratchFiles.directoryFor(files.outboxRoot(), ME, "client-abandoned")
+        files.files["$abandoned/photo.jpg"] = ByteArray(10)
+        files.modifiedAtMillis["$abandoned/photo.jpg"] = 0
+
+        owner.userId.value = null
+        runCurrent()
+        owner.userId.value = ME
+        runCurrent()
+
+        assertEquals(
+            emptyList(),
+            files.files.keys.filter { it.startsWith(abandoned) },
+            "a work directory nobody claims and nobody touched for a month is swept on the next owner",
         )
     }
 

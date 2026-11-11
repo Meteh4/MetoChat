@@ -79,36 +79,56 @@ class ScratchFilesTest {
 
     @Test
     fun aDirectoryOlderThanTheWindowThatNoDeliveryClaimsIsStale() {
-        val entries = listOf(LocalFileEntry("$ROOT/owner/client-1", NOW - RETENTION - 1))
+        val entries = listOf(LocalFileEntry("$OWNER/client-1/photo.jpg", NOW - RETENTION - 1))
 
-        assertEquals(listOf("$ROOT/owner/client-1"), ScratchFiles.staleDirectories(entries, emptySet(), NOW))
+        assertEquals(listOf("$OWNER/client-1"), ScratchFiles.staleDirectories(OWNER, entries, emptySet(), NOW))
     }
 
     @Test
     fun aDirectoryInsideTheWindowIsLeftAlone() {
-        val entries = listOf(LocalFileEntry("$ROOT/owner/client-1", NOW - RETENTION + 1))
+        val entries = listOf(LocalFileEntry("$OWNER/client-1/photo.jpg", NOW - RETENTION + 1))
 
-        assertTrue(ScratchFiles.staleDirectories(entries, emptySet(), NOW).isEmpty())
+        assertTrue(ScratchFiles.staleDirectories(OWNER, entries, emptySet(), NOW).isEmpty())
     }
 
     @Test
     fun aDirectoryALiveDeliveryClaimsIsNeverStaleHoweverOld() {
-        val entries = listOf(LocalFileEntry("$ROOT/owner/${ScratchFiles.segment("client-1")}", 0))
+        val name = ScratchFiles.segment("client-1")
+        val entries = listOf(LocalFileEntry("$OWNER/$name/photo.jpg", 0))
 
-        assertTrue(ScratchFiles.staleDirectories(entries, setOf("client-1"), NOW).isEmpty())
+        assertTrue(ScratchFiles.staleDirectories(OWNER, entries, setOf("client-1"), NOW).isEmpty())
+    }
+
+    @Test
+    fun aDirectoryIsAsFreshAsItsNewestFile() {
+        // An old leftover next to a file that is still being written is not rubbish.
+        val entries = listOf(
+            LocalFileEntry("$OWNER/client-1/first.jpg", NOW - RETENTION - 1),
+            LocalFileEntry("$OWNER/client-1/second.jpg", NOW - 1),
+        )
+
+        assertTrue(ScratchFiles.staleDirectories(OWNER, entries, emptySet(), NOW).isEmpty())
+    }
+
+    @Test
+    fun aFileDirectlyUnderTheOwnerDirectoryBelongsToNoMessageAndIsNotSweptAsOne() {
+        val entries = listOf(LocalFileEntry("$OWNER/stray.bin", 0))
+
+        assertTrue(ScratchFiles.staleDirectories(OWNER, entries, emptySet(), NOW).isEmpty())
     }
 
     @Test
     fun theSweepMatchesIdsThroughTheSameSegmentTheWriterUsed() {
         val path = ScratchFiles.directoryFor(ROOT, "owner", "client-1")
-        val entries = listOf(LocalFileEntry(path, 0))
+        val entries = listOf(LocalFileEntry("$path/photo.jpg", 0))
 
-        assertTrue(ScratchFiles.staleDirectories(entries, setOf("client-1"), NOW).isEmpty())
-        assertEquals(listOf(path), ScratchFiles.staleDirectories(entries, setOf("client-2"), NOW))
+        assertTrue(ScratchFiles.staleDirectories(OWNER, entries, setOf("client-1"), NOW).isEmpty())
+        assertEquals(listOf(path), ScratchFiles.staleDirectories(OWNER, entries, setOf("client-2"), NOW))
     }
 
     private companion object {
         const val ROOT = "files/outbox"
+        const val OWNER = "files/outbox/owner"
         const val RETENTION = ScratchFiles.DEFAULT_RETENTION_MILLIS
         const val NOW = 1_700_000_000_000L
     }
