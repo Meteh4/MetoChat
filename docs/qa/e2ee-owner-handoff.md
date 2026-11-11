@@ -9000,3 +9000,15 @@ worth writing down: **nothing in this repository has ever shown the transition e
 **Predictions:** `SessionLocalDataOwnerTest` **3/3**, `AccountFilesTest` **2/2**, and no other change.
 
 **Census:** P06 **70 / 46 / 24**, total **793 / 148 / 645** — 2 owner N/A, **643** actionable.
+
+### AUDIT-188, run 4: it did not compile — the helper lost its receiver
+
+`Unresolved reference 'backgroundScope'` at the helper I had just rewritten, plus the follow-on `runCurrent` mismatch. `backgroundScope` and
+`runCurrent()` are `TestScope` members; the helper is `TestScope.localDataOwner(...)` again, which is what it was before the rewrite and what
+the call sites need.
+
+**Third compile error of this campaign, same root as the first two:** rewriting a file wholesale and not re-checking what the pieces depended
+on. The check that would have caught it is one line — does every use of `backgroundScope` / `runCurrent` sit inside a `TestScope` extension or a
+`runTest` body? — and it is now part of how this file is read before it is committed.
+
+Also removed: the `AuthState` import, which survived the rewrite only as a comment reference.

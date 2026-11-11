@@ -7,10 +7,10 @@ import com.metoly.metochat.core.data.message.FakeLocalFileStore
 import com.metoly.metochat.core.data.message.FakeSessionRepository
 import com.metoly.metochat.core.database.LocalDataEraser
 import com.metoly.metochat.core.database.entity.MetadataEntity
-import com.metoly.metochat.core.model.auth.AuthState
 import kotlin.test.Test
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -93,7 +93,7 @@ class SessionLocalDataOwnerTest {
         )
     }
 
-    private fun localDataOwner(
+    private fun TestScope.localDataOwner(
         session: FakeSessionRepository,
         files: FakeLocalFileStore,
         erased: MutableList<String>,
