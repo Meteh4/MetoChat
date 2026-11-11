@@ -7450,3 +7450,44 @@ today, and the roadmap annotation says all of this in the box itself so a later 
 implementation.
 
 **Census unchanged:** P06 **68 / 33 / 35**, total **802 / 136 / 666** open — 2 owner N/A, **664** actionable.
+
+## 2026-11-11 — AUDIT-139: the P06-044 run FAILED its acceptance, and the failure is the finding
+
+**What the owner did.** Created a group, set a photo, replaced it. Removal does not exist in the UI, so the agent performed it as
+the transition the client would make — `update public.conversations set group_photo_path = null where kind = 'group'` — which
+returned one row.
+
+**What the database did, measured at each step.**
+
+| step | groups with photo | `group_photo` objects | references | object states |
+|---|---|---|---|---|
+| after set | 1 | 2 | 1 | `uploaded, uploaded` |
+| after replace | 1 | 2 | 1 | `uploaded, uploaded` (old one unreferenced, still registered) |
+| after removal (agent) | 0 | 2 | 0 | `uploaded, uploaded`; **nothing queued** |
+
+So the trigger behaved exactly as P06-039's rehearsal said it would: the previous subject's reference ends, the current one is
+written, and the object row survives with zero references instead of being dropped.
+
+**What falsified the acceptance.** P06-044 wants "only the old unreferenced object becomes an eligible candidate". It did not
+become a candidate — it was **destroyed before the lifecycle could see it**. `OfflineFirstGroupRepository.updateGroupPhoto` ends
+with `media.delete(listOf(oldPath))`, and `removeGroupPhoto` does the same. A Storage-level audit trigger recorded the erasure as
+journal row **40**: `chat-media`, the replaced photo's path, `deleted_by_role = supabase_storage_admin`, `physical_state =
+unknown`, at 10:35:04 — nine seconds after the object was created. Its registry row still said `uploaded`, and the catalog no
+longer had it (`in_catalog = 0`). That is a registry-versus-bytes drift produced in nine seconds by a normal user action.
+
+**Repaired immediately, dry first.** `reconcile_registry_physical_state(200, true)` → `would_repair 1`; real run → `repaired 1`,
+`unknown → missing`, `deletes_nothing`, `changes_no_lifecycle_state`, `touches_no_storage_object`. The registry no longer claims
+bytes it does not have.
+
+**Two boxes changed because of one user action.** **P06-044 stays open**: its acceptance is precisely the thing that failed, and
+the procedure is the right test — it must be run again after P06-069. **P06-039 stays open with a new reason**: the trigger is
+right and the writer is wrong, so it closes only when the client stops erasing and a rerun shows the old object at
+`deletion_eligible` rather than gone. **New P06-069** was opened with the evidence, the required change (the client stops calling
+`media.delete` for `chat-media` group photos) and its cost stated: with both knobs `false`, replaced bytes would then persist until
+the owner opens them, which is retention with a record but a real behaviour change.
+
+**The UI gap is real and was stated by the owner, not inferred:** `removeGroupPhoto` exists in the repository and is tested;
+there is no surface for it. That belongs to P06-069 rather than to a new box, because a removal that works must be a removal that
+does not erase client-side.
+
+**Census:** P06 **69 / 33 / 36**, total **803 / 136 / 667** open — 2 owner N/A, **665** actionable.
