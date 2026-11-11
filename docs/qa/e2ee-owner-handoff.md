@@ -9579,3 +9579,23 @@ mapper, as `FileTooLarge`), and the seven-day sweep on an owner change measured 
 (P01-012 identity, P01-013 metadata keys, P01-014 group keys, P01-015 drafts, P01-016 outbox), with P01-023's iOS half and P01-017/018's cache policy still behind them.
 
 **Census:** P01 **60 / 14 / 46**, task lines **793 / 160 / 633**, snapshot **804 / 161 / 643**, **631 actionable**.
+
+### AUDIT-213: the cache policy closes, the vault gets durable storage, and the identity swap gets an honest note
+
+**Prediction: 189 tests** — 179 from AUDIT-212 plus **10** in `VaultStorageTest`. No script change: the new tests live in the `e2ee` package the filter already covers.
+
+**P01-017 closed** on `docs/security/message-cache-policy.md`. Measured for it: a sealed conversation's `content_json` is the serialised `MessageContent.Encrypted` —
+ciphertext and nonce only; `paging_states` holds cursors, so **pagination adds no copy to review**; no FTS table or plaintext index exists; the decrypted media cache is
+bounded by P06-017's triggers; widget snapshots are already sealed. Named and not glossed: a **plaintext conversation is not protected at rest** (a product choice, not a
+cache decision), and the iOS notification snapshot's protection class is still unmeasured.
+
+**P01-019's durable half** — `MetadataSecretCiphertextStore` (`vault:`) and `MetadataMigrationJournal` (`vault.migration:`), namespaces chosen so a legacy `crypto:` secret
+and its sealed successor can coexist during a migration. The test that matters most is `aMarkedClassSurvivesANewProcess`: a marker written by one journal instance and
+read by the next, which is the durability AUDIT-206 had to leave unproven.
+
+**P01-019 stays open**, because its acceptance is about removing plaintext writes for a *migrated* class and no class is migrated yet. `docs/security/identity-migration-note.md`
+records why the obvious decorator is a trap: `CryptoKeyStore.read` returns `String?`, so `Locked`, `Corrupt` and `Absent` all collapse to `null`, and `CryptoPlatform`
+correctly reads `null` as "no identity yet" — which on a locked device means a regenerated identity and unreadable history. The interface has to change before the
+migration can be honest.
+
+**Census:** P01 **60 / 15 / 45**, task lines **793 / 161 / 632**, snapshot **804 / 162 / 642**, **630 actionable**.
