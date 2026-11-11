@@ -56,6 +56,11 @@ if [ "$(uname -s)" = "Darwin" ]; then
         "$@" || status=$?
 fi
 
+# The desktop target of the same module (P01-057/058) is compiled by nothing here either, and it is the other half of the vault story.
+./gradlew :core:data:compileKotlinJvm \
+    --no-build-cache \
+    "$@" || status=$?
+
 # The Android panel (P01-031) lives in :androidApp, which no test task compiles either.
 ./gradlew :androidApp:compileDebugKotlin \
     --no-build-cache \

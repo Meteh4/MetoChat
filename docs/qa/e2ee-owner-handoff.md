@@ -10317,3 +10317,25 @@ arguing with it — `CFDataGetBytePtr(data)?.let { bytes -> bytes.reinterpret<By
 replaces the per-element conversion entirely.
 
 Both iOS compile rounds had the same shape: the errors were about what Kotlin could prove, not about what CoreFoundation does. **Prediction: 318 unchanged.**
+
+### AUDIT-266: the iOS root compiles, and P02 opens with its vocabulary
+
+`:core:data:compileKotlinIosSimulatorArm64` is **green**. P01-004 stays open for the device half — the acceptance is about what the platform does with the accessibility
+attributes, and P01-047 is that check. Two reds were spent to get here and both were the same lesson: cinterop errors are about what Kotlin can prove, not about what
+CoreFoundation does.
+
+**P01's implementable work is now exhausted** except the desktop chain (P01-057/058), which is a different kind of project: a Rust `keyring` helper behind an FFI boundary,
+whose acceptance says the secret "never crosses into JVM memory". That cannot be half-written from here, and it should be a decision (with P01-060's fallback question)
+rather than an afternoon. The desktop target of `:core:data` had also been compiled by **nothing** in this loop; `scripts/selftest` now runs `:core:data:compileKotlinJvm`
+so that work at least has a gate waiting for it.
+
+**So P02 begins.** `docs/adr/0065-identity-trust-and-recovery-separation.md` (status **Proposed**) separates what ADR 0052 deliberately fused: the account session, the
+account trust root, the MLS leaf credential/signature identity, KeyPackage material, and recovery authority. Each entry states what it proves and what it may never be used
+for, because the failure in this area is always the same one — treating something convenient as proof of something important.
+
+ADR 0052 is **not** superseded. Its status line now points at 0065 as a proposal explicitly *not in force*; that is the acceptance, and flipping it would be a decision
+nobody has made. The record also writes the migration posture for the day it is approved, including the awkward case: an installation that already holds the shared account
+key is treated as a device whose identity must be **replaced**, not one to keep in new-protocol groups.
+
+**Prediction: 318 unchanged.** One document, one compile step, no new tests — and the desktop compile step is the only new thing that could move, by failing on
+pre-existing desktop breakage rather than on anything this turn wrote.

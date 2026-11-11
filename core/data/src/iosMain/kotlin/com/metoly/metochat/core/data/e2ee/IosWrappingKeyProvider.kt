@@ -119,11 +119,11 @@ internal class IosWrappingKeyProvider(
     private fun provisionKey(): ByteArray? {
         val fresh = crypto.randomBytes(KEY_BYTES)
         val status = addToKeychain(fresh)
-        if (status == errSecDuplicateItem.toInt()) {
+        if (status == errSecDuplicateItem) {
             // Another thread or process provisioned it first; the winner's key is the one that may be used.
             return (readWrappingKey() as? KeychainRead.Found)?.bytes?.also { cachedKey = it }
         }
-        if (status != errSecSuccess.toInt()) return null
+        if (status != errSecSuccess) return null
         cachedKey = fresh
         return fresh
     }
@@ -134,7 +134,7 @@ internal class IosWrappingKeyProvider(
         val status = SecItemCopyMatching(query, result.ptr)
         CFRelease(query)
         when {
-            status.toInt() == errSecSuccess.toInt() -> {
+            status == errSecSuccess -> {
                 val ref = result.value ?: return@memScoped KeychainRead.Failed(VaultState.Corrupt)
                 // The Keychain hands back a `CFTypeRef`; the query asked for data, so the destination type names the cast and no private
                 // CoreFoundation struct has to be referenced by name.
@@ -152,9 +152,9 @@ internal class IosWrappingKeyProvider(
                     else -> KeychainRead.Found(copy)
                 }
             }
-            status.toInt() == errSecItemNotFound.toInt() -> KeychainRead.Absent
+            status == errSecItemNotFound -> KeychainRead.Absent
             // The item is there, but the device has not been unlocked since boot or data protection refuses this process.
-            status.toInt() == errSecInteractionNotAllowed.toInt() -> KeychainRead.Failed(VaultState.Locked)
+            status == errSecInteractionNotAllowed -> KeychainRead.Failed(VaultState.Locked)
             else -> KeychainRead.Failed(VaultState.Unavailable)
         }
     }
@@ -172,7 +172,7 @@ internal class IosWrappingKeyProvider(
         val status = SecItemAdd(attributes, null)
         CFRelease(value)
         CFRelease(attributes)
-        status.toInt()
+        status
     }
 
     /** Class, service and account: the identity of the item, for every call. The caller releases it. */
