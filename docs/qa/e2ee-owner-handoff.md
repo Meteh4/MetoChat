@@ -7096,3 +7096,47 @@ product-claims OK; **101** migrations.
 The box closes on that sequence.
 
 **Census unchanged:** P06 **67 / 26 / 41** (P06-034 open), total **801 / 129 / 672** open (2 owner N/A, 670 actionable).
+
+## 2026-11-11 — AUDIT-130: P06-034 CLOSED — the registry now says "missing" about bytes that are not there
+
+**Deployed and read back.** `20270118122700` at ledger **101** (head `20270118122700`); the report came back
+`volatile=s`, the repair `volatile=v`.
+
+**The report, live — and every number was predicted before the deploy:**
+
+| measure | value |
+| --- | --- |
+| registry rows / catalog objects | 44 / 31 |
+| catalog-absent | **13** |
+| `expected_after_erasure` | 7 |
+| `dead_letter` | 1 |
+| `referenced_object_missing` | **5** |
+| `claiming_uploaded_while_absent` | 5 |
+| `physical_state_unknown_while_absent` | 5 |
+| `phantom_without_reference` | 0 |
+
+`by_class` named the five: **4 sticker** objects, **1 DSAR export** object, each still carrying a reference.
+
+**The repair.** Dry run `would_repair 5, repaired 0`; real run `repaired 5, would_repair 0`. After: `physical_state`
+`confirmed 7 / missing 6 / unknown 31`, with `physical_state_unknown_while_absent` **0**. Unmoved, as required:
+lifecycle `deleted_confirmed 7 / quarantined 1 / uploaded 36`, references **36**, registry **44**, catalog **31**,
+`owner_uuid` untouched (4 rows still null), candidate predicate **0**, `deletion_queued` **0**.
+
+**The acceptance, literally.** *Reported*: classified, counted, fingerprinted, and reconciled against the registry total
+by including the confirmed erasures. *Repaired*: `unknown` became `missing` with a timestamp, so the registry stops
+asserting bytes it cannot see. *Under policy, without guessing ownership*: no lifecycle transition, no reference edit,
+no owner inference, no catalog write — because whether a missing-but-referenced object is restored, tolerated or declared
+lost produces a user-visible outcome, and that is the owner's call.
+
+**What is deliberately left standing.** The five rows still sit at `uploaded` while their `physical_state` says
+`missing`, and the report exposes that pair as `claiming_uploaded_while_absent 5`. That pair is the truth about an object
+nobody has decided on. Collapsing `uploaded` into something else would have been this audit inventing a retention
+policy in a reconciliation function.
+
+**What this does not fix.** The bytes are still gone — 4 sticker files and 1 export. This box makes the loss *known*
+and stops the registry from lying about it; whether those packs must be regenerated, whether the export must be
+re-requested, or whether the loss is accepted, is a decision that now has a report to be made against.
+`object_generation` is still unfilled on every row (P06-024 territory), so a re-created object at the same path could
+not be distinguished from the original.
+
+**Census:** P06 **67 / 27 / 40**, total **801 / 130 / 671** open — 2 owner N/A, **669** actionable.
