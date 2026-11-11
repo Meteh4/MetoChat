@@ -11,6 +11,11 @@ import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeMessageDao
 import com.metoly.metochat.core.data.fake.FakeMetadataDao
 import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
+import com.metoly.metochat.core.data.e2ee.OutboxPayloadProtector
+import com.metoly.metochat.core.data.e2ee.ProtectedRecordStore
+import com.metoly.metochat.core.data.e2ee.RecordTestVault
+import com.metoly.metochat.core.data.e2ee.VaultForTest
+import com.metoly.metochat.core.data.e2ee.WrappingKeyVault
 import com.metoly.metochat.core.data.fake.FakeOutboxDao
 import com.metoly.metochat.core.data.fake.FakePagingStateDao
 import com.metoly.metochat.core.data.fake.ImmediateTransactions
@@ -52,6 +57,10 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
     private val pagingStates = FakePagingStateDao()
     private val metadata = FakeMetadataDao()
     private val owner = FakeLocalDataOwner(ME)
+    private val recordVault = RecordTestVault.store()
+    private val outboxProtector = OutboxPayloadProtector(
+        ProtectedRecordStore(WrappingKeyVault(VaultForTest(recordVault), recordVault), CryptoPlatform()),
+    )
     private val cryptoPlatform = CryptoPlatform()
     private val deviceKeys = FakeDeviceKeyRemoteDataSource()
     private val network = FakeNetworkMonitor()

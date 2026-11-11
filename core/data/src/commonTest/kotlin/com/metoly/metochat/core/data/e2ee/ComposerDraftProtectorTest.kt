@@ -18,11 +18,11 @@ import kotlinx.coroutines.test.runTest
  */
 class ComposerDraftProtectorTest {
 
-    private val store = DraftTestVault.store()
+    private val store = RecordTestVault.store()
     private val crypto = CryptoPlatform()
     private val protector = draftProtector(store)
 
-    private fun draftProtector(store: DraftTestVault.MapBackedCiphertextStore): ComposerDraftProtector =
+    private fun draftProtector(store: RecordTestVault.MapBackedCiphertextStore): ComposerDraftProtector =
         ComposerDraftProtector(ProtectedRecordStore(WrappingKeyVault(VaultForTest(store), store), crypto))
 
     @Test
@@ -75,7 +75,7 @@ class ComposerDraftProtectorTest {
 
     @Test
     fun aLockedVaultSavesNothingAndSaysWhy() = runTest {
-        val locked = DraftTestVault.store()
+        val locked = RecordTestVault.store()
         locked.lock()
         val protectorOverLockedVault = draftProtector(locked)
 

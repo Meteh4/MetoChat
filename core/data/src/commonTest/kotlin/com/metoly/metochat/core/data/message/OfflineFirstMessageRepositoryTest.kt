@@ -22,6 +22,13 @@ import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeMessageDao
 import com.metoly.metochat.core.data.fake.FakeMetadataDao
 import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
+import com.metoly.metochat.core.data.e2ee.OutboxOpen
+import com.metoly.metochat.core.data.e2ee.OutboxPayloadProtector
+import com.metoly.metochat.core.data.e2ee.OutboxStoredPayload
+import com.metoly.metochat.core.data.e2ee.ProtectedRecordStore
+import com.metoly.metochat.core.data.e2ee.RecordTestVault
+import com.metoly.metochat.core.data.e2ee.VaultForTest
+import com.metoly.metochat.core.data.e2ee.WrappingKeyVault
 import com.metoly.metochat.core.data.fake.FakeOutboxDao
 import com.metoly.metochat.core.data.fake.FakePagingStateDao
 import com.metoly.metochat.core.data.fake.ImmediateTransactions
@@ -110,6 +117,10 @@ class OfflineFirstMessageRepositoryTest {
     private val pagingStates = FakePagingStateDao()
     private val metadata = FakeMetadataDao()
     private val owner = FakeLocalDataOwner(ME)
+    private val recordVault = RecordTestVault.store()
+    private val outboxProtector = OutboxPayloadProtector(
+        ProtectedRecordStore(WrappingKeyVault(VaultForTest(recordVault), recordVault), CryptoPlatform()),
+    )
     private val cryptoPlatform = CryptoPlatform()
     private val deviceKeys = FakeDeviceKeyRemoteDataSource()
     private val network = FakeNetworkMonitor()
@@ -195,7 +206,7 @@ class OfflineFirstMessageRepositoryTest {
             pagingStates = pagingStates,
             metadata = metadata,
             transactions = ImmediateTransactions,
-            outbox = OutboxWriter(outboxDao, owner, scope),
+            outbox = OutboxWriter(outboxDao, owner, outboxProtector, scope),
             owner = owner,
             network = network,
             applicationScope = scope,
@@ -778,8 +789,7 @@ class OfflineFirstMessageRepositoryTest {
         first.sendMessage(conversationId, MessageDraft.Text("same ciphertext after restart"))
         runCurrent()
 
-        val saved = LocalJson.decodeFromString(Delivery.serializer(),
-            requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson)
+        val saved = storedDelivery()
         val sealed = assertNotNull(saved.sealedContent, "ciphertext must be durable before the RPC")
         assertEquals(peerKey, saved.encryptedForPeerKey)
         firstRun.cancel()
@@ -816,8 +826,7 @@ class OfflineFirstMessageRepositoryTest {
 
         assertEquals(listOf("client-1"), remote.sentClientIds)
         assertEquals(OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown), latest.outgoing.single().status)
-        val saved = LocalJson.decodeFromString(Delivery.serializer(),
-            requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson)
+        val saved = storedDelivery()
         assertNotNull(saved.sealedContent)
         assertEquals("old plaintext", remote.stored.single().body)
 
@@ -1013,8 +1022,7 @@ class OfflineFirstMessageRepositoryTest {
 
         assertEquals(1, remote.sentGroupRequests.size)
         assertEquals(OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown), latest.outgoing.single().status)
-        val saved = LocalJson.decodeFromString(Delivery.serializer(),
-            requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson)
+        val saved = storedDelivery()
         assertTrue(saved.sealedGroupIntent)
         assertNotNull(saved.sealedContent)
         assertEquals("legacy group text", remote.stored.single().body)
@@ -1103,9 +1111,7 @@ class OfflineFirstMessageRepositoryTest {
         assertEquals(listOf("application/octet-stream"), media.uploadedTypes)
         assertEquals(1, media.objects.size)
         assertTrue(remote.sentClientIds.isEmpty())
-        val attempted = LocalJson.decodeFromString(
-            Delivery.serializer(), requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson,
-        )
+        val attempted = storedDelivery()
         assertTrue(attempted.sealedGroupIntent)
         assertTrue(attempted.mediaKeys.isNotEmpty())
     }
@@ -1168,7 +1174,7 @@ class OfflineFirstMessageRepositoryTest {
         assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
         assertEquals(listOf("application/octet-stream"), media.uploadedTypes)
         val stored = requireNotNull(outboxDao.rows.value["client-1"])
-        val attempted = LocalJson.decodeFromString(Delivery.serializer(), stored.deliveryJson)
+        val attempted = storedDelivery()
         assertTrue(attempted.sealedGroupIntent)
         assertTrue(remote.sentClientIds.isEmpty())
         firstRun.cancel()
@@ -1201,11 +1207,18 @@ class OfflineFirstMessageRepositoryTest {
         runCurrent()
 
         val savedEntity = requireNotNull(outboxDao.rows.value["client-1"])
-        val attempted = LocalJson.decodeFromString(Delivery.serializer(), savedEntity.deliveryJson)
+        val attempted = storedDelivery()
         assertNotNull(attempted.sealedContent)
-        outboxDao.rows.value = outboxDao.rows.value + ("client-1" to savedEntity.copy(
-            deliveryJson = LocalJson.encodeToString(Delivery.serializer(), attempted.copy(sealedContent = null)),
-        ))
+        val resealed = assertNotNull(
+            outboxProtector.seal(
+                ME,
+                "client-1",
+                storedPayload().copy(
+                    deliveryJson = LocalJson.encodeToString(Delivery.serializer(), attempted.copy(sealedContent = null)),
+                ),
+            ),
+        )
+        outboxDao.rows.value = outboxDao.rows.value + ("client-1" to savedEntity.copy(contentJson = resealed))
         firstRun.cancel()
         runCurrent()
         remote.sendGate = null
@@ -1233,7 +1246,7 @@ class OfflineFirstMessageRepositoryTest {
         first.sendMessage(conversationId, MessageDraft.Text("not safe to retarget"))
         runCurrent()
         val attempted = assertNotNull(outboxDao.rows.value["client-1"])
-        assertTrue(attempted.deliveryJson.contains(firstKey), "recipient binding must be durable before the RPC")
+        assertTrue(storedPayload().deliveryJson.contains(firstKey), "recipient binding must be durable before the RPC")
         firstRun.cancel()
         runCurrent()
         gate.complete(Unit)
@@ -1248,8 +1261,7 @@ class OfflineFirstMessageRepositoryTest {
         assertEquals(OutgoingMessageStatus.Failed(MessageError.KeyChangedDuringSend), latest.outgoing.single().status)
         assertTrue(remote.stored.isEmpty())
         assertTrue(remote.sentClientIds.isEmpty())
-        assertEquals(firstKey, LocalJson.decodeFromString(Delivery.serializer(),
-            requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson).encryptedForPeerKey)
+        assertEquals(firstKey, storedDelivery().encryptedForPeerKey)
     }
 
     @Test
@@ -1263,8 +1275,7 @@ class OfflineFirstMessageRepositoryTest {
         first.sendMessage(conversationId, MessageDraft.Text("do not replay from another identity"))
         runCurrent()
         val originalSender = cryptoPlatform.identityOrNull()!!.keyId
-        val attempted = LocalJson.decodeFromString(Delivery.serializer(),
-            requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson)
+        val attempted = storedDelivery()
         assertEquals(originalSender, attempted.encryptedSenderKeyId)
         firstRun.cancel()
         runCurrent()
@@ -1646,8 +1657,7 @@ class OfflineFirstMessageRepositoryTest {
 
         first.sendMessage(conversationId, MessageDraft.Text("Answer"), replyTo = reply)
         runCurrent()
-        val saved = LocalJson.decodeFromString(Delivery.serializer(),
-            requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson)
+        val saved = storedDelivery()
         assertEquals(reply, saved.replyTo)
         val sealed = assertNotNull(saved.sealedContent)
         firstRun.cancel()
@@ -2199,6 +2209,16 @@ class OfflineFirstMessageRepositoryTest {
         override suspend fun publishDeliveries(groupId: String, epoch: Int, deliveries: List<GroupKeyDeliveryWriteDto>) = Unit
         override suspend fun fetchDeliveries(groupId: String, epoch: Int): List<GroupKeyDeliveryDto> = emptyList()
     }
+
+    /** The sealed payload of a stored outbox row, opened the way a retry opens it. */
+    private suspend fun storedPayload(clientId: String = "client-1"): OutboxStoredPayload {
+        val row = requireNotNull(outboxDao.rows.value[clientId]) { "no outbox row for $clientId" }
+        val opened = outboxProtector.open(ME, clientId, row.contentJson)
+        return (opened as? OutboxOpen.Sealed)?.payload ?: error("the outbox row is not sealed: $opened")
+    }
+
+    private suspend fun storedDelivery(clientId: String = "client-1"): Delivery =
+        LocalJson.decodeFromString(Delivery.serializer(), storedPayload(clientId).deliveryJson)
 
     private companion object {
         const val AUDIO_DURATION_MILLIS = 95_000L

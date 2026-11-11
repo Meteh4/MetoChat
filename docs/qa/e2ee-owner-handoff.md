@@ -9683,7 +9683,7 @@ it was migrated out of. The box was held open across the change that fixes it, w
 new one" — a sealed-set entry alone would turn a lock screen into a silent re-key and a forgotten pin. They need a state-aware consumer like the identity got, or the record
 mechanism. That is recorded in `docs/security/identity-migration-note.md` §Which class goes where.
 
-**Census:** P01 **60 / 18 / 42**, task lines **793 / 165 / 628**, snapshot **804 / 165 / 637**, **625 actionable**.
+**Census:** P01 **60 / 19 / 41**, task lines **793 / 166 / 627**, snapshot **804 / 166 / 636**, **624 actionable**.
 
 ### AUDIT-218: drafts sealed under owner and conversation
 
@@ -9713,3 +9713,28 @@ half-applied; the fix here is the same as AUDIT-217's: after any patch, `grep` *
 The whole changed surface was then re-read against the declarations it calls rather than against the names it remembers: `ProtectedRecordUnseal` member names,
 `MetadataSecretCiphertextStore.encodeBytes`, `WrappingKeyVault(provider, store)`, `ProtectedRecordContext` fields, `VaultState` members, `ComposerDraft` being a data
 class (the new equality assertion depends on it). Every one matched; the compile error is the only one, and the prediction stays **213**.
+
+### AUDIT-221: the outbox is sealed, and the sealed-text mechanism is now shared
+
+**Prediction: 223 tests** — 217 from AUDIT-220 plus **6** in `OutboxPayloadProtectorTest`.
+
+What used to sit in the `outbox` table until a message was sent: the typed text (`content_json`), the draft, the quote, the exact ciphertext and the key it was sealed for
+(`delivery_json`), and the error that stopped it (`failure_json`). All three now travel in **one** sealed record in `content_json`, bound to the owner and the client
+message id. The acceptance is asserted the way P01-015's was: open the same row for another owner, and under another client id, and both must refuse.
+
+Three decisions:
+
+- **A locked vault keeps the row.** Drafts are dropped when they cannot be sealed (the file already calls that acceptable); an outbox entry can be a message already
+  half-sent, so the writer logs, leaves the row, and a later launch resumes it. Deleting it would turn a lock screen into a lost message.
+- **Sealing happens in the writer's ordered loop, before the upsert**, so the payload is sealed before it is durable and the ordering of writes is unchanged. A refusal
+  writes nothing and `saveDurably` answers `false` — the barrier the direct-encryption path waits on before its RPC, so a message cannot be sent with an outbox row that
+  was never stored.
+- **`delivery_json` is empty on sealed rows.** Keeping it as a redacted view was the alternative and was rejected: the fields the tests inspect (media keys, the sealed
+  content, the recipient binding) are inside the sealed payload, and a second, partly-redacted encoding is exactly the kind of copy that drifts.
+
+The `sealed1:` mechanism was extracted from `ComposerDraftProtector` into `SealedRecordText` and both protectors now use it. That is a refactor of code that had just
+gone green, done deliberately: two implementations of a security-relevant format would have to agree forever, and the draft's seven tests now guard the shared one.
+
+**Test edits that are not new coverage, stated plainly:** the message repository's tests decoded `deliveryJson` from the row in nine places. They now read through
+`storedPayload()` / `storedDelivery()`, which open the sealed payload exactly as a retry does, and the one test that rewrote a row to clear `sealedContent` now re-seals
+it (a plaintext rewrite would be a row the writer cannot read). The test class keeps its six tests and its known-red members unchanged in identity.

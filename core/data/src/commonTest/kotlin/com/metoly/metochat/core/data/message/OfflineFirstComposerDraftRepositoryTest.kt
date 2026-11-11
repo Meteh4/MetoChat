@@ -4,7 +4,7 @@ package com.metoly.metochat.core.data.message
 
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.data.e2ee.ComposerDraftProtector
-import com.metoly.metochat.core.data.e2ee.DraftTestVault
+import com.metoly.metochat.core.data.e2ee.RecordTestVault
 import com.metoly.metochat.core.data.e2ee.ProtectedRecordStore
 import com.metoly.metochat.core.data.e2ee.VaultForTest
 import com.metoly.metochat.core.data.e2ee.WrappingKeyVault
@@ -40,7 +40,7 @@ class OfflineFirstComposerDraftRepositoryTest {
     private val clock = object : Clock {
         override fun now(): Instant = Instant.fromEpochSeconds(UPDATED_AT_SECONDS)
     }
-    private val vaultStore = DraftTestVault.store()
+    private val vaultStore = RecordTestVault.store()
     private val protector = ComposerDraftProtector(
         ProtectedRecordStore(WrappingKeyVault(VaultForTest(vaultStore), vaultStore), CryptoPlatform()),
     )

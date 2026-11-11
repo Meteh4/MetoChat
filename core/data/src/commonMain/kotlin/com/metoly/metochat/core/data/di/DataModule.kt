@@ -23,6 +23,7 @@ import com.metoly.metochat.core.data.e2ee.GroupSenderKeyDistributor
 import com.metoly.metochat.core.data.e2ee.MetadataCryptoKeyStore
 import com.metoly.metochat.core.data.e2ee.ProtectedRecordStore
 import com.metoly.metochat.core.data.e2ee.ComposerDraftProtector
+import com.metoly.metochat.core.data.e2ee.OutboxPayloadProtector
 import com.metoly.metochat.core.data.e2ee.MetadataMigrationJournal
 import com.metoly.metochat.core.data.e2ee.MetadataSecretCiphertextStore
 import com.metoly.metochat.core.data.e2ee.MigrationJournal
@@ -184,6 +185,7 @@ public val dataModule: Module = module {
     single<MigrationJournal> { MetadataMigrationJournal(metadata = get()) }
     single { ProtectedRecordStore(vault = get(), crypto = get()) }
     single { ComposerDraftProtector(records = get()) }
+    single { OutboxPayloadProtector(records = get()) }
     single<CryptoKeyStore> {
         VaultCryptoKeyStore(
             vault = get(),
@@ -407,7 +409,7 @@ public val dataModule: Module = module {
     single<LocationRepository> {
         OsmLocationRepository(device = get(), geocoding = get(), languageTag = ::deviceLanguageTag)
     }
-    single { OutboxWriter(outbox = get(), owner = get(), scope = get(named(APPLICATION_SCOPE))) }
+    single { OutboxWriter(outbox = get(), owner = get(), protector = get(), scope = get(named(APPLICATION_SCOPE))) }
     // Eager: messages left in the outbox by the previous run are sent without opening their chat.
     single<MessageRepository>(createdAtStart = true) {
         OfflineFirstMessageRepository(

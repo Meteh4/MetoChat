@@ -39,61 +39,31 @@ internal class ComposerDraftProtector(
     private val records: ProtectedRecordStore,
 ) {
 
+    private val text = SealedRecordText(records, label = LABEL, schemaGeneration = SCHEMA_GENERATION)
+
     /** Seals a draft, or returns `null` when it cannot be sealed (with the reason in [lastState]). */
     suspend fun seal(ownerId: String, conversationId: String, text: String, replyJson: String?): String? {
-        records.ensureMasterKey()?.let { state ->
-            lastState = state
-            return null
-        }
         val payload = Json.encodeToString(DraftPayload.serializer(), DraftPayload(text = text, reply = replyJson))
-        val sealed = when (val result = records.write(context(ownerId, conversationId), payload.encodeToByteArray())) {
-            is ProtectedRecordSeal.Stored -> result.bytes
-            is ProtectedRecordSeal.Refused -> {
-                lastState = result.state
-                return null
-            }
-            ProtectedRecordSeal.NoMasterKey -> {
-                lastState = VaultState.Unavailable
-                return null
-            }
-        }
-        lastState = null
-        return SEALED_PREFIX + MetadataSecretCiphertextStore.encodeBytes(sealed)
+        return this.text.seal(ownerId, conversationId, payload)
     }
 
     /** Opens what [stored] holds for this owner and conversation. */
     suspend fun open(ownerId: String, conversationId: String, stored: String): DraftOpen {
-        if (!stored.startsWith(SEALED_PREFIX)) return DraftOpen.Legacy(text = stored, replyJson = null)
-        val bytes = MetadataSecretCiphertextStore.decodeBytes(stored.removePrefix(SEALED_PREFIX))
-            ?: return DraftOpen.Refused(null)
-        return when (val result = records.open(context(ownerId, conversationId), bytes)) {
-            is ProtectedRecordUnseal.Plaintext -> {
-                val payload = runCatching { Json.decodeFromString(DraftPayload.serializer(), result.bytes.decodeToString()) }.getOrNull()
-                    ?: return DraftOpen.Refused(null)
-                DraftOpen.Sealed(text = payload.text, replyJson = payload.reply)
-            }
-            is ProtectedRecordUnseal.Refused -> DraftOpen.Refused(result.state)
-            ProtectedRecordUnseal.NoMasterKey -> DraftOpen.Refused(VaultState.Unavailable)
-            ProtectedRecordUnseal.NotAuthenticated, ProtectedRecordUnseal.Unreadable -> DraftOpen.Refused(VaultState.Corrupt)
+        val payload = when (val opened = text.open(ownerId, conversationId, stored)) {
+            is SealedTextOpen.Legacy -> return DraftOpen.Legacy(text = opened.plaintext, replyJson = null)
+            is SealedTextOpen.Refused -> return DraftOpen.Refused(opened.state)
+            is SealedTextOpen.Opened -> runCatching { Json.decodeFromString(DraftPayload.serializer(), opened.plaintext) }.getOrNull()
+                ?: return DraftOpen.Refused(null)
         }
+        return DraftOpen.Sealed(text = payload.text, replyJson = payload.reply)
     }
 
     /** Why the last [seal] answered `null`, for the log line the repository writes. */
-    var lastState: VaultState? = null
-        private set
-
-    private fun context(ownerId: String, conversationId: String) = ProtectedRecordContext(
-        ownerId = ownerId,
-        label = LABEL,
-        recordKey = conversationId,
-        schemaGeneration = SCHEMA_GENERATION,
-    )
+    val lastState: VaultState?
+        get() = text.lastState
 
     private companion object {
         const val LABEL = "composer-draft"
         const val SCHEMA_GENERATION = 1
-
-        /** Marks a sealed row. A draft without it was written before this class existed and is read as it is. */
-        const val SEALED_PREFIX = "sealed1:"
     }
 }

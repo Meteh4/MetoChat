@@ -3,12 +3,12 @@
 package com.metoly.metochat.core.data.e2ee
 
 /**
- * The vault plumbing the draft tests need, in one place: a wrapping key that transforms in both directions and a ciphertext map that behaves like the store.
+ * The vault plumbing the record tests need, in one place: a wrapping key that transforms in both directions and a ciphertext map that behaves like the store.
  *
  * Deliberately not a mock of the vault: sealing a draft goes through [WrappingKeyVault] and [MetadataSecretCiphertextStore] shapes that the production code also uses,
- * so a draft test that passes is a statement about the real chain with a fake key, not about a fake chain.
+ * so a test that passes is a statement about the real chain with a fake key, not about a fake chain.
  */
-internal object DraftTestVault {
+internal object RecordTestVault {
 
     fun store(): MapBackedCiphertextStore = MapBackedCiphertextStore()
 
@@ -42,8 +42,8 @@ internal object DraftTestVault {
     }
 }
 
-/** A provider over [DraftTestVault.MapBackedCiphertextStore] that reports the same lock. */
-internal class VaultForTest(private val store: DraftTestVault.MapBackedCiphertextStore) : WrappingKeyProvider {
+/** A provider over [RecordTestVault.MapBackedCiphertextStore] that reports the same lock. */
+internal class VaultForTest(private val store: RecordTestVault.MapBackedCiphertextStore) : WrappingKeyProvider {
 
     override fun usability(): VaultState? = if (store.locked) VaultState.Locked else null
 
