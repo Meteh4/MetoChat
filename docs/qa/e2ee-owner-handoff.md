@@ -7055,3 +7055,44 @@ P06-038 (export expiry end to end) and the `retention_storage_reference_model_ve
 the worker, and a scheduled recovery would need its own inert-while-closed proof.
 
 **Census:** P06 **67 / 26 / 41**, total **801 / 129 / 672** open — 2 owner N/A, **670** actionable.
+
+## 2026-11-11 — AUDIT-129: P06-034 artifact — the registry can be wrong about bytes, and this is how it is told
+
+**The measurement that started it.** 44 registry rows against 31 catalog objects. Of the 13 rows with no catalog
+object: **7 `deleted_confirmed`** (absent because they were erased — agreement, not a defect), **1 dead letter**
+(P06-027's fixture, already `missing`), and **5 `uploaded` rows whose bytes are gone** — 4 sticker objects and 1 DSAR
+export object, every one still carrying a reference. `uploaded` means "the bytes are there". For those five it was not
+true, and nothing in the system said so.
+
+**Why that matters more than a tidy-up.** A referenced-but-absent object is the shape of a restore-from-nowhere: the
+application believes a sticker pack or an export file is retrievable and will fail at the point of use, and any later
+audit that trusts `physical_state = 'unknown'` has no reason to look. The registry's whole claim to authority is that
+its `physical_state` is honest.
+
+**What was written.** Two functions, `attachment_registry_catalog_report` (read-only; classifies every absent row as
+`expected_after_erasure` / `referenced_object_missing` / `phantom_without_reference` / `dead_letter`, with counts, class
+totals and fingerprints instead of paths, and includes the confirmed erasures so the report reconciles against the
+registry total) and `reconcile_registry_physical_state` (repairs `physical_state` `unknown → missing` with a timestamp,
+dry by default, idempotent).
+
+**What it refuses to do, each refusal being the acceptance.** No lifecycle change — "restore it, tolerate it, or declare
+it lost" is a policy decision with user-visible consequences and this audit does not get to make it. No reference
+deletion — the reference is the evidence that something points at nothing. No ownership inference — `owner_uuid` stays
+exactly as it is, null included. No `storage.objects` write. No phantom enqueue — marking is P06-022/023's surface and
+that count is 0 today, so an unexercised branch would be a guess with a function name.
+
+**One subtlety worth recording.** The repair touches only rows whose `physical_state` is still `unknown`. A row already
+at `missing`, `failed` or `confirmed` has been inspected before, and re-writing it would reset the `physical_checked_at`
+clock that P06-027's backoff reads — so a "harmless" reconciliation would have silently re-armed retries. That is why the
+guard is in both the cursor and the `UPDATE`.
+
+**Gates.** 12 retention suites green; the new one has **40 checks** — five row shapes classified, a dry run that writes
+nothing, lifecycle/ownership/references verified unchanged after a real run, the present object untouched, and a second
+run that repairs 0. `unittest` OK; ratchet `OK (191 functions, 0 known-unsafe baselined)`; migration-schemas OK;
+product-claims OK; **101** migrations.
+
+**Not acceptance.** Deploy (`db push`, ledger 100 → 101), then the report on live data (expected
+`referenced_object_missing 5`), then the repair, then the report again (expected `physical_state_unknown_while_absent 0`).
+The box closes on that sequence.
+
+**Census unchanged:** P06 **67 / 26 / 41** (P06-034 open), total **801 / 129 / 672** open (2 owner N/A, 670 actionable).
