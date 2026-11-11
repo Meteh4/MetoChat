@@ -10362,3 +10362,23 @@ No consumer yet — P03 wires the directory — and that is said in the boxes ra
 rule reviewable before anything depends on it.
 
 **Prediction: 335 tests, 46 classes** — 318 + 17, two new classes.
+
+### AUDIT-268: the claim, the proof, and the approval
+
+Three boxes that only make sense together, because each one is the thing the next one consumes.
+
+**P02-004 — the bytes.** A credential identity is not self-authenticating under `BasicCredential` (ADR 0064), so the payload *is* the claim: account, device, key version,
+ciphersuite, key fingerprint, encoded as a domain tag, a format version, and length-prefixed fields in fixed order. Two details earn their place. Length prefixes, because
+`("ab","c")` and `("a","bc")` concatenate to the same bytes and one signature would then cover two different bindings. Fixed order, because a map's iteration order is an
+implementation detail and a signature must never depend on one. The ciphersuite is *inside* the payload so a downgrade is a refusal rather than a re-interpretation of the
+same signature.
+
+**P02-005 — the proof.** A signature over the payload plus the server's one-shot challenge, length-prefixed for the same reason. Four refusals, each meaning something
+different: absent, wrong challenge, another device, key not possessed. A copied **public** key is publishable by nobody — the one thing the publisher would need to answer
+is the private half it does not have. The verifier is a parameter: the leaf key arrives with P02-003, and the rule is what should be reviewable before it exists.
+
+**P02-008 — the approval.** Bound to the device id **and** the key fingerprint, because an id is not a key. Only a pending row can be activated; revoked and replaced rows
+need a new registration; an active row answers "already approved" rather than transition twice. Pairing and recovery follow the same rule — the source says who decided, not
+how much they may decide.
+
+**Prediction: 353 tests, 49 classes** — 335 + 18, three new classes.
