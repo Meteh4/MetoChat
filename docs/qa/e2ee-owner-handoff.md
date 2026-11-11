@@ -10414,3 +10414,25 @@ constant had drifted before this turn. It is now 112 with the drift noted rather
 a ledger.
 
 **Prediction: 353 unchanged.** SQL and two shell constants; no Kotlin, no test.
+
+### AUDIT-271: the migration runs — the live state, measured; the SQL, executed
+
+**The live project, read back through the connector (read-only):** `supabase_migrations.schema_migrations` holds **111** rows, head `20270118123700`;
+`public.device_keys` exists with **9** rows; `public.mls_devices` does **not** exist. So the branch's single new migration is the only unapplied one, which is exactly the
+state the roadmap claims for P02-009/010 — measured rather than assumed, for once.
+
+**The SQL, executed.** `tools/p02-directory-tests` applies the migration to a real Postgres (PGlite, the same engine the group tests use) and asserts eleven groups:
+
+- a new row defaults to `pending_approval` with no `activated_at` — the state that cannot act;
+- `(user, device, key_version)` is unique, while a rotated key version is accepted;
+- a second `active` row for one device is refused by name, and so is the same signing key in a second account;
+- malformed, uppercase and **v1** identifiers are refused by the database;
+- a foreign ciphersuite, `active` without `activated_at` and `revoked` without `retired_at` are refused;
+- `authenticated` holds `SELECT` and **no** insert/update/delete; `anon` holds nothing; two read policies exist;
+- the legacy directory keeps its six columns and its row.
+
+**Both boxes still stay open**, and the reason is now sharper than before: a green local run says the SQL executes and the constraints behave on a fresh database. It does
+not say the migration is deployed, and it is not the probe. What changed is the level of doubt — from "does this SQL even run" to "does production match this file", which
+is a question the owner's push answers.
+
+**Prediction: 353 unchanged.** One harness, one README, two documents; no Kotlin, no test class.
