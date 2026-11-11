@@ -8,6 +8,15 @@
 > `list_projects` returns exactly one project. The filename is kept only because a dozen documents link to
 > it; every target below is now the single project **`wflcfgmqwymgqnuuxwqc`**.
 
+> **On the catalog deletes in this document (P06-042).** Every `delete from storage.objects` below removes
+> **throwaway probe fixtures only** — rows named `p06-probe-*` that this runbook itself created, inside the
+> single project where all data is disposable by owner decision. It is **not an erasure path**: it removes
+> metadata and leaves bytes, which is precisely the failure recorded in
+> `docs/security/incident-storage-erasure-failure.md`. It must never be used on a real object, and it is not
+> what production erasure does — that is the worker in `supabase/README.md`, which deletes through the Storage
+> API and confirms the physical result. The one exception in behaviour is also stated below: it needs
+> `storage.allow_delete_query` set transaction-locally, because the catalog protects its own rows.
+
 **Who runs this:** the **agent**, through the Supabase connector's `execute_query`, by the owner's explicit
 decision of 2026-11-10. Three disciplines replace the "owner runs it by hand" rule, and they are what make an
 agent-run probe trustworthy:
@@ -5964,6 +5973,8 @@ begin
     get diagnostics v_rows = row_count;
     v_lines := array_append(v_lines, '7d.4_messages_deleted=' || v_rows);
 
+    -- Fixture cleanup, not erasure: these are this probe's own throwaway rows. The bytes are left
+    -- behind on purpose; the probe does not claim to have erased anything (P06-042).
     perform set_config('storage.allow_delete_query', 'true', true);
     delete from storage.objects
      where name in (select v from public.p06_probe_h where k like '%_path')
@@ -6058,6 +6069,7 @@ begin
     get diagnostics v_rows = row_count;
     v_lines := array_append(v_lines, '7e.5_conversations_deleted=' || v_rows);
 
+    -- Fixture cleanup, not erasure (P06-042): same reasoning as 7d.5 above.
     perform set_config('storage.allow_delete_query', 'true', true);
     delete from storage.objects
      where name like 'p06-probe-i/%';

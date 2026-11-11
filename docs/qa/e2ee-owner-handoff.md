@@ -7297,3 +7297,49 @@ rewritten and nothing was lost. Recorded because a future "everything is modifie
 artefact until `git rev-parse HEAD` and `FETCH_HEAD` are compared.
 
 **Census:** P06 **68 / 30 / 38**, total **802 / 133 / 669** open — 2 owner N/A, **667** actionable.
+
+## 2026-11-11 — AUDIT-135: P06-042 CLOSED; the Storage page was describing a worker that no longer exists
+
+**What the box asked for** — grants, worker authority, lifecycle states, manual deployment order, and two acceptance
+clauses (no client receives the service-role key; no SQL-delete shortcut documented). The README already had a worker
+section, but it had been written at P06-024 and two of its sentences had since become false:
+
+- *"There is no schedule: nothing calls `dispatch_attachment_deletion_worker()` automatically, and no `pg_cron` job is
+  created."* — `20270118122400` registers exactly one `pg_cron` job, with the knob guard inside the command text.
+- *"There is also no lease expiry and no retry yet (P06-027)."* — `20270118122600` re-offers `deletion_queued` rows once
+  `next_deletion_attempt_at` passes, increments `deletion_attempts`, and dead-letters to `quarantined` at the limit.
+
+An operator reading the old page would have concluded that a failed erasure neither retries nor ends. That is the class of
+defect this box exists to prevent, and it was sitting in the page an incident responder would open first.
+
+**What the page says now:** the three-table model and the rule that a reference is only a reference if its subject still
+exists (with the dangling report as the check and `restore_message_attachment_rows` as the repair); the seven lifecycle
+states with the writer of each, including `deletion_failed` — allowed by the schema, written by nothing, so a row there is
+a finding rather than a state; the authority section (no client holds `service_role`, catalog writes are `security
+definer` with `EXECUTE` revoked from public/anon/authenticated, and both catalog deletions are catalog losses rather than
+erasures); an operator-function table with read/write and *when* for each; the schedule and its guard; bounded retries;
+and the deployment order with the Vault names as a separate step.
+
+**Writing it caught two invented names.** I named `reserve_attachment_upload` and `retry_failed_attachment_deletions` from
+memory. A live `pg_proc` read across the fourteen functions the page names returned **12**. The real names are
+`reserve_upload_path` and `recover_stuck_attachment_deletions`, with `requeue_quarantined_attachment_deletion` for a manual
+release of one dead-lettered object. Both were corrected.
+
+**The gate, so the class stays closed:** `tools/verify-readme-functions.py` collects every `public.<name>(` call and every
+`` `snake_case(` `` token inside a table cell, and requires a `create … function public.<name>` in the migration set —
+**56 documented names across 103 migrations, OK**. `tools/test_verify_readme_functions.py` puts it under `unittest`, so it
+runs with the other gates rather than when someone remembers. Two exclusions are named with their reasons: `auth.
+reauthenticate()` is a GoTrue client call, and `max(...)` is an aggregate in prose.
+
+**Acceptance, both halves, checked rather than asserted.** No client receives the service-role key: the README states it,
+and `verify-storage-erasure.py` reports **client/Edge catalog access: none**. No SQL-delete shortcut is documented: the
+README now says plainly that `delete from storage.objects` removes metadata and leaves bytes, and that
+`delete from attachment_objects` removes the only record an object has and is refused wherever bytes may exist. The
+runbook's five `delete from storage.objects` occurrences are fixture cleanups of its own `p06-probe-*` rows; they now carry
+a document-level note and two inline labels stating that they are not an erasure path, next to the one that was already
+labelled "not the pattern ADR 0070 requires".
+
+**Gates:** 15 retention suites green, `unittest` **98 tests OK**, README cross-check OK, product-claims OK, ratchet
+`OK (194 functions, 0 known-unsafe baselined)`.
+
+**Census:** P06 **68 / 31 / 37**, total **802 / 134 / 668** open — 2 owner N/A, **666** actionable.
