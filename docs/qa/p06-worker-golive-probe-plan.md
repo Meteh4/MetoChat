@@ -23,27 +23,39 @@ is interpreted after the fact is not evidence.
 | 3 | `pg_cron` available and running | `pg_cron 1.6.4`, **3** jobs, **29 511** historical runs (`retention-daily`, presence, device sessions) |
 | 4 | `pg_net` available for outbound HTTP | `pg_net 0.20.4` |
 | 5 | Worker deployed | `delete-queued-attachments`, **version 2**, `ACTIVE`, `verify_jwt: false`, `ezbr_sha256 1a01a838…` |
-| 6 | Worker secret present | `ATTACHMENT_DELETION_WORKER_SECRET` exists, stored as a 64-hex digest `ee5437d2…` — the value is never read or written by this audit |
+| 6 | Worker secret present as an **Edge** secret | `ATTACHMENT_DELETION_WORKER_SECRET`, 64-hex digest `ee5437d2…` — the value is never read or written by this audit |
+| 6b | Worker secret present in **Vault** | **No** — `vault.secrets` holds `notification_push_secret` and `notification_push_url` only. This is the one missing piece (§2). |
 | 7 | Claim RPC works and is closed | `claim_queued_attachment_deletions(5)` → `worker_enabled: false`, `claimed: 0`, `reason: knob_closed`, `storage_api_called: false` |
 | 8 | Queue state | `deletion_eligible` **0**; `deletion_queued` **1** (stuck since the 2026-11-11 probe); registry **25**, catalog **37**; knobs `worker`, `marking`, `orphan_cleanup` all `false` |
 
-## 2. The blocking gap this plan found
+## 2. The dispatch path already exists — one Vault secret is what is missing
 
-**Nothing can call the worker with credentials yet.** The function has `verify_jwt: false` and authorises itself
-with a custom header carrying `ATTACHMENT_DELETION_WORKER_SECRET`. A `pg_cron` job can only make an HTTP call through
-`pg_net`, and `pg_net` needs that header value **from inside the database**. Writing it into a migration is
-forbidden (secrets never enter the repository or a migration), and it is not in `retention_config`.
+**This section replaces an earlier draft that claimed nothing could call the worker with credentials. That was
+wrong, and the deployed source says so.** `public.dispatch_attachment_deletion_worker()`
+(`20270118121800:491`) is already deployed: it reads `attachment_deletion_worker_secret` — and optionally
+`attachment_deletion_worker_url` — from Vault, derives the endpoint from `notification_push_url` when the URL secret
+is absent, and issues one `net.http_post` carrying the header `x-metochat-attachment-deletion-secret`. The secret is
+never written to a table, a log, a shell or a return value. The function deliberately adds **no cron schedule**, with
+the reason stated in its own comment: *"production enablement is an open ADR 0070 owner decision, so nothing makes
+the worker run by itself."*
 
-So scheduling is blocked on a decision, not on code:
+Measured on 2026-11-11, read-only and side-effect-free precisely because the secret is absent — the function returns
+before `net.http_post`:
 
-| Option | How the secret reaches the call | Trade-off |
-|---|---|---|
-| **A — Vault (recommended)** | Store the secret in Supabase Vault; a `security definer` function `public.invoke_attachment_deletion_worker()` reads `vault.decrypted_secrets` at call time and posts with `net.http_post`. Cron schedules the function, never the URL. | The secret is encrypted at rest and never in a file. Adds one function whose body is a policy surface of its own, and vault reads are privileged — the function must be `service_role`-only and must not return the header. |
-| **B — service_role JWT** | Re-enable `verify_jwt` and let cron send a `service_role` key from the same vault mechanism. | Moves the authorisation from a dedicated worker secret to the most powerful key in the project, spread to one more place. Worse. |
-| **C — manual invocation** | No schedule; the owner runs the function when they choose. | Honest and zero new privilege, but "retention" then depends on a human remembering. Acceptable for the *first* run — see Stage A0. |
+```
+select public.dispatch_attachment_deletion_worker();
+→ {"dispatched": false, "reason": "vault_secrets_missing",
+   "endpoint_configured": true, "secret_configured": false}
+```
 
-This audit recommends **A**, preceded by **A0**: run the worker manually with the knob closed exactly once, so the
-HTTP path, the secret and the response text are proven before any scheduling exists.
+Vault holds `notification_push_secret` and `notification_push_url` only. So the endpoint already resolves through the
+push-URL fallback and **exactly one thing is missing: the Vault secret `attachment_deletion_worker_secret`**, whose
+value must equal the deployed Edge secret `ATTACHMENT_DELETION_WORKER_SECRET`. Everything else — dispatch, fallback,
+header, and the warning-instead-of-exception behaviour — is built and deployed.
+
+That changes the shape of go-live. No new mechanism is needed: the work is (a) the Vault secret, (b) a reviewed
+schedule, (c) the knob. The earlier draft's three options (Vault / service_role JWT / manual) collapse into the first
+one, because it is already implemented.
 
 ## 3. One thing to do before any of it: redeploy the worker
 
@@ -59,32 +71,45 @@ own statuses are unknown. Redeploy to **version 3** first; the change is respons
 Each stage is separately approvable and separately abortable. **Stop after any stage whose observed result differs
 from the expectation** — a mismatch is a finding, not a step to retry.
 
-### Stage A0 — manual invocation, knob closed (proves: HTTP path, auth, response text)
+### Stage A0 — dispatch with the knob closed (proves: endpoint, secret, auth, response text)
 
-*Invoke:* the deployed function with `{ "batch_limit": 5 }` and the worker secret header, `retention_attachment_worker_enabled = 'false'`.
+*Precondition:* the Vault secret exists (§2).
+*Run:* `select public.dispatch_attachment_deletion_worker();`
+
+Expected return — and it must contain no endpoint and no secret:
+
+```
+{"dispatched": true, "reason": "queued_via_pg_net", "endpoint_configured": true, "secret_configured": true}
+```
+
+Then read the worker's answer from `net._http_response`, taking the row with the highest `id` after the call:
 
 | Field | Expected |
 |---|---|
 | `worker_enabled` | `false` |
 | `claimed` | `0` |
 | `reason` | `knob_closed` |
-| `storage_api_called` | `false` |
-| `storage_objects_written` | `0` |
+| `note` | `retention_attachment_worker_enabled is not 'true'; nothing was claimed or deleted` |
 | registry `deletion_eligible` before / after | `0` / `0` |
 | catalog rows before / after | `37` / `37` |
 
-Fail if: any claim, any Storage API call, any count moves, or the response asserts the statuses are unobserved
-(that last one is P06-059 showing itself).
+Fail if: the dispatch returns `dispatched: false`; the answer is `401` (the two secrets differ) or `500` (worker not
+configured); or any count moves.
+
+**Expect one extra field on this run, and it is P06-059 showing itself.** The deployed worker is **version 2**, so
+its response still carries `outcome_semantics_observed: false` with the note claiming the live statuses have "not been
+observed yet" — a sentence probe N proved false. That is why §3 exists: redeploy before recording any erasure.
 
 ### Stage B — schedule, knob still closed (proves: cron + secret delivery, and that scheduling erases nothing)
 
-Apply the reviewed migration for option A (**or** schedule with option A0's manual path and skip this stage).
+Apply the reviewed schedule migration. It gates the dispatch on the knob, so a closed knob costs no function invocations and an open one starts working within one interval.
 
 | Field | Expected |
 |---|---|
 | cron job exists with the intended schedule | `1` job, name as reviewed |
+| `cron.job.command` | contains the knob guard and the dispatch call, and nothing else |
 | first runs recorded | `cron.job_run_details` shows the job, `status = 'succeeded'` |
-| worker responses | `worker_enabled: false`, `claimed: 0`, `reason: knob_closed` |
+| `net._http_response` | **no new rows** while the knob is closed — the guard means the worker is not even invoked |
 | catalog / registry / `deletion_eligible` | unchanged: `37` / `25` / `0` |
 
 Fail if: the job runs and any count moves, the job cannot authenticate, or the schedule fires more often than
