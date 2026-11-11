@@ -8716,3 +8716,54 @@ and both would have been found by the first execution.
 **Predictions for the next run:** `AttachmentManifestTest` **18/18** green; nothing else changes.
 
 **Census:** P06 **69 / 45 / 24**, total **792 / 147 / 645** — 2 owner N/A, **643** actionable.
+
+## 2026-11-12 — AUDIT-184: the reader's half of P06-014, at the one place every reader passes
+
+**What was open.** v2 puts the conversation inside the manifest's tag, and the sender fills it. Nothing compared it on the way in: a copied
+manifest still verified because the downloader only ever sees a `MediaSource` — object path, key, sizes — and no conversation. The box stayed
+open on that, correctly.
+
+**Where the comparison went, and why there.** The first draft threaded `expectedContext` through `DownloadMediaUseCase`, the three media use
+cases and `ensureDownloaded`'s ~5 call sites. That closes the **durable store** and leaves the other receive path open: images in bubbles render
+through `MediaRemoteDataSource.decryptedCopy` / `loadImageBytes`, which take a `MediaSource` too, and a conversation id would have to be pushed
+through the image loader's request keys to reach them.
+
+The gate instead sits in **`SealedContent.open`** — the one function every reader already calls, and which already takes the conversation the
+payload is being opened *for*: the chat, the media viewer, the gallery, search, starred messages, the notification preview and the export all
+arrive here. `MessageContent.manifestsSealedOutside(conversationId)` walks every file a message names — an album's photos, a video **and its
+poster frame**, a voice note, an audio file, a document, an uploaded sticker — and a non-empty result refuses the whole payload as
+`DecryptionFailed`. One refusal, not one per call site, and no caller can forget what it does not have to remember.
+
+**v1 stays readable.** A manifest with no context claims nothing and is never refused; treating "unknown" as "wrong" would hide every photo
+sent before the change.
+
+**Recorded, not claimed.** `ensureDownloaded` and `downloadToCache` still verify object, key and digest without comparing a conversation. What
+reaches them has already been accepted as part of a message read in its own conversation, so this is defence in depth; the spec and the roadmap
+say exactly that instead of implying the store compares.
+
+**A bug found while writing it, before it could run.** The traversal first named its local helper `add` inside `buildList`. That compiles —
+and the `add(source)` inside the helper resolves to the helper, so it recurses until the stack ends. Renamed `addRemote`, with the reason in a
+comment. Nothing ran; it was caught by reading the function back.
+
+**Commands (each one matches what it claims — AUDIT-180):**
+
+```
+./gradlew :core:crypto:cleanTestAndroidHostTest :core:crypto:testAndroidHostTest --tests com.metoly.metochat.core.crypto.AttachmentManifestTest
+./gradlew :core:model:cleanTestAndroidHostTest :core:model:testAndroidHostTest --tests com.metoly.metochat.core.model.message.MessageAttachmentContextTest
+./gradlew :core:data:cleanTestAndroidHostTest :core:data:testAndroidHostTest --tests com.metoly.metochat.core.data.message.DecryptMessageUseCaseSecurityTest
+```
+
+**Predictions, written before the run:**
+
+1. `AttachmentManifestTest` **18/18** — the two stale cases fixed in `a04e202` now pass, the v2 vector `06b6657b…` matches and the v1 vector
+   `d1fdabcd…` still does.
+2. `MessageAttachmentContextTest` **8/8** — including `anEnvelopeCarryingAnotherConversationsFileIsRefusedWhenItIsOpened`.
+3. `DecryptMessageUseCaseSecurityTest` **12/12** — the two new cases (`aPhotoSealedForAnotherConversationIsNotShownInThisConversation` fails
+   as `DecryptionFailed`, `aPhotoSealedForThisConversationIsShownWithItsManifestIntact` opens with the manifest unchanged) plus the ten that
+   were there.
+4. **Nothing else in the app changes behaviour:** no message in the archive carries a v2 manifest yet, and v1 manifests are not refused.
+
+**If any of that is wrong the guess was wrong, not the measurement.** The third command is a filtered run: it says nothing about the rest of
+`core:data`.
+
+**Census:** P06 **69 / 45 / 24**, total **792 / 147 / 645** — 2 owner N/A, **643** actionable.

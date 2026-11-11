@@ -86,8 +86,28 @@ verifying byte for byte, because those manifests are in flight and in archives.
 | v2 | all of v1 **plus** the conversation | the same object offered to another conversation, **when the reader knows its own conversation** |
 
 **The condition in that last cell is the honest part.** The check is a comparison, so it needs both sides: the manifest's context and the
-conversation the message arrived in. The sender writes it; a reader that does not pass `expectedContext` keeps the v1 behaviour. The spec
-states this instead of claiming a guarantee the call graph does not yet carry.
+conversation the message arrived in. The sender writes it; a reader that does not pass `expectedContext` keeps the v1 behaviour.
+
+### 2b.1 The reader's half, and where it sits
+
+The comparison is made in **`SealedContent.open`**, which already knows the conversation a payload is being opened *for* (`Context`).
+Every reader goes through it — the chat, the media viewer, the gallery, search, starred messages, the notification preview and the export —
+so the gate is one function instead of seven remembered call sites. `MessageContent.manifestsSealedOutside(conversationId)` walks every file a
+message names (an album's photos, a video and its poster frame, a voice note, an audio file, a document, an uploaded sticker) and returns the
+manifests that claim a different conversation. A non-empty list refuses the whole payload: a message built from another conversation's copy is
+not shown with one picture missing, it is not shown.
+
+**A refused message is reported as `DecryptionFailed`**, which is what it is from this device's point of view: the content did not authenticate
+for the conversation it arrived in. Refusing is cheap — it happens on the opened plaintext, before any download, and no key material leaves.
+
+**What is still not comparing.** The durable media store (`MediaFileRepository.ensureDownloaded`) and the playback cache
+(`SupabaseMediaRepository.downloadToCache`) verify a manifest against the object path and the key, but take a `MediaSource` and no conversation,
+so they keep the v1 behaviour. That is deliberate and it is not the guarantee: a manifest that reaches them has already been accepted as part of
+a message that belongs where it was read. Threading the conversation into their signatures is defence in depth, recorded as open work rather
+than claimed here.
+
+**v1 stays readable.** A manifest with no context makes no claim about a conversation and is never refused; treating "unknown" as "wrong" would
+hide every photo sent before this change.
 
 **The version and the field cannot disagree.** `problem()` refuses a v2 manifest without a context and a v1 manifest that carries one —
 the first would look bound while claiming nothing, the second would claim a binding its tag never authenticated.
