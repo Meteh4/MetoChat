@@ -2049,6 +2049,95 @@ class OfflineFirstMessageRepositoryTest {
         assertEquals(emptyList(), latest.messages.single().reactions)
     }
 
+    // ---- P01-021 / P01-022: what the work directory does when a send does not finish ----
+
+    /** Every file a send wrote under the outbox root, however it was addressed. */
+    private fun scratchPaths(): List<String> = files.files.keys.filter { it.startsWith(files.outboxRoot()) }
+
+    private fun aPickedPhoto(): LocalFile {
+        files.files["picked/1.jpg"] = ByteArray(100) { 1 }
+        return LocalFile("picked/1.jpg", "1.jpg", 100, "image/jpeg")
+    }
+
+    @Test
+    fun aFailedMediaSendKeepsItsWorkDirectoryForTheRetry() = runTest {
+        verifyDirectChat()
+        val repository = repository()
+        observe(repository)
+        val photo = aPickedPhoto()
+        media.uploadError = rejected
+
+        repository.sendMessage(conversationId, MessageDraft.Images(listOf(photo)))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.Unknown), latest.outgoing.single().status)
+        assertTrue(
+            scratchPaths().isNotEmpty(),
+            "a failure a retry can change keeps the sealed copy it will reuse: ${scratchPaths()}",
+        )
+    }
+
+    @Test
+    fun theRetryRemovesTheWorkDirectoryOnceTheSendSucceeds() = runTest {
+        verifyDirectChat()
+        val repository = repository()
+        observe(repository)
+        val photo = aPickedPhoto()
+        media.uploadError = rejected
+
+        repository.sendMessage(conversationId, MessageDraft.Images(listOf(photo)))
+        runCurrent()
+        assertTrue(scratchPaths().isNotEmpty())
+
+        media.uploadError = null
+        repository.retryMessage(conversationId, ClientMessageId("client-1"))
+        runCurrent()
+
+        assertTrue(latest.outgoing.isEmpty())
+        assertEquals(emptyList(), scratchPaths(), "a delivered send leaves nothing under the outbox root")
+    }
+
+    @Test
+    fun discardingAFailedMediaSendRemovesItsWorkDirectory() = runTest {
+        verifyDirectChat()
+        val repository = repository()
+        observe(repository)
+        val photo = aPickedPhoto()
+        media.uploadError = rejected
+
+        repository.sendMessage(conversationId, MessageDraft.Images(listOf(photo)))
+        runCurrent()
+        assertTrue(scratchPaths().isNotEmpty())
+
+        repository.discardMessage(conversationId, ClientMessageId("client-1"))
+        runCurrent()
+
+        assertEquals(emptyList(), scratchPaths(), "a discarded send leaves nothing under the outbox root")
+    }
+
+    @Test
+    fun anOwnerSwitchRemovesTheWorkDirectoryOfACancelledSend() = runTest {
+        verifyDirectChat()
+        val repository = repository()
+        observe(repository)
+        val photo = aPickedPhoto()
+        // The upload never returns, so the send is mid-flight when the owner changes underneath it.
+        media.uploadGate = CompletableDeferred()
+
+        repository.sendMessage(conversationId, MessageDraft.Images(listOf(photo)))
+        runCurrent()
+        assertTrue(scratchPaths().isNotEmpty(), "the send is mid-flight: ${scratchPaths()}")
+
+        owner.userId.value = null
+        runCurrent()
+
+        assertEquals(
+            emptyList(),
+            scratchPaths(),
+            "a cancelled send leaves nothing behind for the next owner: ${scratchPaths()}",
+        )
+    }
+
     private class StubGroupRemote : GroupKeyRemoteDataSource {
         var state: GroupEncryptionStateDto? = null
         var snapshot: List<GroupKeySnapshotMemberDto> = emptyList()

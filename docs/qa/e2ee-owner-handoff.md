@@ -9509,3 +9509,17 @@ method — send, cancel, assert `outboxRoot()` is empty — runnable on its own 
 `--tests "*OfflineFirstMessageRepositoryTest.<name>"`, so the six known reds in that class stay out of the way.
 
 **Census:** P01 **60 / 12 / 48**, task lines **793 / 158 / 635**, snapshot **804 / 159 / 645**, **633 actionable**.
+
+### AUDIT-209: four tests that watch the wiring, filtered by name
+
+**Prediction: 175 tests** — 171 from AUDIT-208 plus four new methods in `OfflineFirstMessageRepositoryTest`. The script runs those four **by name**, so the class's six
+known reds never enter this filter:
+
+- `anOwnerSwitchRemovesTheWorkDirectoryOfACancelledSend` — the upload is held on a gate, the owner signs out, and the work directory of the cancelled job must be gone;
+- `discardingAFailedMediaSendRemovesItsWorkDirectory`;
+- `aFailedMediaSendKeepsItsWorkDirectoryForTheRetry` — the keep half, asserted rather than implied;
+- `theRetryRemovesTheWorkDirectoryOnceTheSendSucceeds`.
+
+**What is still unobserved, and why:** `ScratchFiles.staleDirectories` (the seven-day bound). The harness clock is frozen at `Instant.fromEpochSeconds(0)`, so no entry can
+be older than the window unless a negative timestamp is invented — and a test that has to lie about time is not evidence about time. The function is covered by
+`ScratchFilesTest` as a pure decision; the sweep's call site on owner change is what waits for a clock the test can move.
