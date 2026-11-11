@@ -8569,3 +8569,27 @@ the constraint and the unchanged download paths; it does not prove that a retrie
 which is a device scenario worth doing once with the network off mid-send.
 
 **Census:** P06 **69 / 42 / 27**, total **792 / 144 / 648** — 2 owner N/A, **646** actionable.
+
+## 2026-11-12 — AUDIT-178: P06-021 closes, and the retry fix is proven on a device
+
+**Owner, both in one message:** the suite is green and the retry works — a photo send failed in flight mode, the network came back, the
+resend went through.
+
+**Why that is the evidence P06-021 was missing.** Its acceptance is about what happens **before** work starts, and the two cases that prove it
+ran in that green suite: a manifest claiming a million chunks and a manifest built for another object, each refused with
+`downloadAttempts == 0` — no request, no temporary file, no allocation. A legal manifest was accepted on a real device the same day, so the
+gate is measured in both directions rather than only described.
+
+**Why it stayed open for three days, stated plainly.** I wrote those tests and never ran them, because this environment cannot compile
+Kotlin. Three days of "written, waiting" for a box whose whole subject is behaviour I could not observe. The owner's build has now closed
+four boxes in two days that months of careful reading had left open, and the pattern is not subtle: **when a claim is about runtime
+behaviour, the box closes on a run, and the run has to be scheduled rather than hoped for.**
+
+**The retry fix (AUDIT-177) is proven by that second result.** Flight mode, a failed upload, the network back, a successful resend — that is
+exactly the path that would have sealed a second time under a spent key and thrown forever. The defect was real, and the fix is verified the
+only way it could be.
+
+**Census:** P06 **69 / 43 / 26**, total **792 / 145 / 647** — 2 owner N/A, **645** actionable.
+
+**Next:** P06-010 and P06-038 both have migrations written and **not deployed**. They are the two remaining boxes whose evidence is one
+owner push away, and the push is the next step rather than more authoring.
