@@ -8593,3 +8593,30 @@ only way it could be.
 
 **Next:** P06-010 and P06-038 both have migrations written and **not deployed**. They are the two remaining boxes whose evidence is one
 owner push away, and the push is the next step rather than more authoring.
+
+## 2026-11-12 — AUDIT-179: two boxes said "not deployed" and were deployed months of notes ago
+
+**Measured read-only through the connector, before touching anything:** `supabase_migrations.schema_migrations` holds **111** rows against
+**111** files in the repository, head `20270118123700`, and both versions the roadmap called undeployed are in it —
+`20270118122200_dsar_export_cleanup_registry_queue` (P06-038) and `20270118123200_attachment_guard_error_codes` (P06-010). "Not deployed"
+had become "not deployed as of the day I wrote that note", and the roadmap read as though the work were owed.
+
+**Why the notes were not simply corrected and left.** Both boxes now have a real remainder, and it is smaller and different:
+
+- **P06-010** — server raises `MC032`, client maps it, but **nobody has seen the screen**. Force it and the acceptance is met; leave it and
+  the box is a claim about a UI nobody has looked at.
+- **P06-038** — the forward half is live; the acceptance is *an export cleanup that records a physical deletion result*, which requires an
+  expired DSAR job and therefore a fixture. That is a write and gets its own approval, not a quiet INSERT in the middle of a documentation
+  pass.
+
+**And two boxes that looked like new work were already built.** P06-015 (dropped/reordered/duplicate chunks) and P06-016 (digest and size
+before exposure) describe exactly the machinery that went in with the manifest, and neither had a word of status. Both are now annotated
+with the mechanism and the tests rather than with an intention, and P06-015 gained the two cases it was missing: **reordered** and
+**duplicated** chunks, the second of which keeps the object's length exactly right so that "the file is the right size" is demonstrably not
+the check.
+
+**Predictions for the next run, written down before it:** `:core:data:testAndroidHostTest` stays green and `EncryptedFilesTest` reports
+**7** tests instead of 5. If the reorder or duplicate test fails, the index binding is weaker than the code says it is, and that would be a
+finding about the format rather than about the test.
+
+**Census:** P06 **69 / 43 / 26**, total **792 / 145 / 647** — 2 owner N/A, **645** actionable.

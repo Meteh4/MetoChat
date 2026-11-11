@@ -89,6 +89,40 @@ class EncryptedFilesTest {
     }
 
     @Test
+    fun reorderedChunksDoNotOpen() {
+        // P06-015: the chunk index is bound **both** in the nonce and in the associated data, so a chunk that is a perfectly valid
+        // ciphertext in the wrong place fails its tag instead of decrypting into the wrong position of the file.
+        val key = crypto.newFileKey(chunkSizeBytes = chunkSize)
+        val sealedBytes = seal(key, bytes(chunkSize * 2)).readByteArray()
+        val sealedChunk = chunkSize + 16
+        assertEquals(2 * sealedChunk, sealedBytes.size)
+
+        val swapped = Buffer().apply {
+            write(sealedBytes.copyOfRange(sealedChunk, sealedBytes.size))
+            write(sealedBytes.copyOfRange(0, sealedChunk))
+        }
+        assertFailsWith<CryptoException> {
+            EncryptedFiles.open(crypto, key, swapped, Buffer())
+        }
+    }
+
+    @Test
+    fun aDuplicatedChunkDoesNotOpen() {
+        // P06-015: the same chunk twice keeps the object's length right, which is exactly why length alone cannot be the check.
+        val key = crypto.newFileKey(chunkSizeBytes = chunkSize)
+        val sealedBytes = seal(key, bytes(chunkSize * 2)).readByteArray()
+        val sealedChunk = chunkSize + 16
+
+        val duplicated = Buffer().apply {
+            write(sealedBytes.copyOfRange(0, sealedChunk))
+            write(sealedBytes.copyOfRange(0, sealedChunk))
+        }
+        assertFailsWith<CryptoException> {
+            EncryptedFiles.open(crypto, key, duplicated, Buffer())
+        }
+    }
+
+    @Test
     fun anotherKeyDoesNotOpenTheObject() {
         val key = crypto.newFileKey(chunkSizeBytes = chunkSize)
         val sealedBytes = seal(key, bytes(1000)).readByteArray()
