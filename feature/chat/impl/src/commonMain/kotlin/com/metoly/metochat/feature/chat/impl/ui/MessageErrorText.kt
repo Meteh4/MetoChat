@@ -48,6 +48,7 @@ internal fun MessageError.textResource(): StringResource = when (this) {
     is MessageError.VideoTooLargeAsPicked -> Res.string.chat_error_video_too_large_as_picked
     MessageError.UnsupportedFile -> Res.string.chat_error_unsupported_file
     MessageError.FileUnreadable -> Res.string.chat_error_file_unreadable
+    MessageError.AttachmentNotReady -> Res.string.chat_error_attachment_not_ready
     MessageError.InvalidLocation -> Res.string.chat_error_invalid_location
     MessageError.InvalidPoll -> Res.string.chat_error_invalid_poll
     MessageError.ConversationNotFound -> Res.string.chat_error_conversation_not_found
@@ -79,6 +80,7 @@ internal suspend fun messageErrorText(error: MessageError): String = when (error
     MessageError.Blank,
     MessageError.UnsupportedFile,
     MessageError.FileUnreadable,
+    MessageError.AttachmentNotReady,
     MessageError.InvalidLocation,
     MessageError.InvalidPoll,
     MessageError.ConversationNotFound,

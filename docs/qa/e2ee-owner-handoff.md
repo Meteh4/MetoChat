@@ -8007,3 +8007,27 @@ malice or corruption; they are what a client that erases bytes without telling t
 `docs/qa/p06-client-work-bundle.md` item 4, which is now a change with an ordering rule rather than a verification task.
 
 **Census:** P06 **69 / 39 / 30**, total **803 / 143 / 660** open — 2 owner N/A, **658** actionable.
+
+## 2026-11-11 — AUDIT-157: the first Kotlin, written where it can be seen rather than compiled
+
+**Why now:** the owner asked, plainly, what was left for them and whether work had stopped. Everything server-side is done, and the four
+client items had been sitting in a document. Two of them are small enough to write without guessing, so they are written:
+`OfflineFirstGroupRepository` no longer deletes the replaced or removed group photo, and `MC032` now has a typed home in the client.
+
+**What the MC032 change actually took** — and why it is not a one-line edit: `MessageError` is a **sealed** interface, so adding a variant
+breaks every exhaustive `when`. Four files moved together: the constant, the variant, the mapper branch, both `when`s in
+`MessageErrorText.kt` (which is exhaustive **on purpose**, so a new error carrying arguments cannot silently fall into a no-argument
+`getString`), plus one string and two tests asserting the mapping and that it does not alias MC008/MC009/MC010/MC011.
+
+**Two behaviour notes recorded rather than left to be discovered:**
+- the commit retry triggers **only** on MC009 (`isAttachmentMissing`), so MC032 fails the message instead of re-uploading to a path that may
+  be dead — correct, and it means a held path needs a fresh reservation (bundle item 3) rather than a resend;
+- the uncommitted-upload cleanup in the group repository is **kept**: that object has no registry row, which is exactly the case the
+  current `chat-media` delete policy still permits.
+
+**What is not claimed:** the code is **not compiled**. Gradle cannot reach a repository from this sandbox, and saying "written" is the
+honest word; "works" would not be. Both boxes stay open until a build and, for the group photo, the P06-044 rerun.
+
+**Gates that did run:** product-claims lint (21 rules), compose-resources (1380 values, +1), chat-encryption UI gate — all green.
+
+**Census:** P06 **69 / 39 / 30**, total **803 / 143 / 660** open — 2 owner N/A, **658** actionable.

@@ -78,6 +78,17 @@ internal object RemoteErrorCodes {
     /** `retention_run`: pg_cron not installed / retention job not available. */
     const val RETENTION_NOT_AVAILABLE: String = "MC031"
 
+    /**
+     * P06-010: the attachment commit boundary refused the message. One code for every reason:
+     * the object is unregistered, already on a deletion path, never confirmed as uploaded, or the
+     * reference that published it is missing. The user obligation is the same in all of them —
+     * nothing was sent — and the reason stays in the message text, never in a second code.
+     *
+     * Deployed in `20270118123200_attachment_guard_error_codes.sql` and `20270118123500_held_path_error_code.sql`.
+     * Measured reachability: `docs/qa/p06-010-guard-raise-matrix.md`.
+     */
+    const val ATTACHMENT_NOT_COMMITTABLE: String = "MC032"
+
     const val NOT_AUTHENTICATED: String = "MC401"
 
     // E2EE (ADR 0048). Raised by the encrypted-message and key-directory RPCs.

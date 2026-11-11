@@ -9,7 +9,10 @@ difference between a backend that *can* enforce a rule and a product that *does*
 
 ---
 
-## 1. Delete the two `media.delete` calls on group photos (P06-069)
+## 1. Delete the two `media.delete` calls on group photos (P06-069) — **WRITTEN 2026-11-11**
+
+> `OfflineFirstGroupRepository` no longer deletes the replaced or removed photo; only the cleanup of an *uncommitted* upload
+> remains, and it must stay (that object has no registry row). Compile and device run still open.
 
 **File:** `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/group/OfflineFirstGroupRepository.kt`
 
@@ -38,7 +41,10 @@ registry row is still `uploaded` with zero references.
 
 ---
 
-## 2. Map `MC032` to a typed failure (P06-010)
+## 2. Map `MC032` to a typed failure (P06-010) — **WRITTEN 2026-11-11**
+
+> `RemoteErrorCodes.ATTACHMENT_NOT_COMMITTABLE`, `MessageError.AttachmentNotReady`, the mapper branch, both exhaustive `when`s in
+> `MessageErrorText.kt`, the `chat_error_attachment_not_ready` string, and a mapper test. Compile and device run still open.
 
 **Files:** `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/common/RemoteErrorCodes.kt` and the send path.
 

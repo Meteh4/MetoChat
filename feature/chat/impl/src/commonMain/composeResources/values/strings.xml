@@ -89,6 +89,7 @@
     <string name="chat_error_video_too_large_as_picked">This video is over %1$s, the most one message can carry, and this device cannot make it smaller. Pick a smaller video or send it from a phone.</string>
     <string name="chat_error_unsupported_file">This file type can't be sent.</string>
     <string name="chat_error_file_unreadable">A file couldn't be read.</string>
+    <string name="chat_error_attachment_not_ready">The attachment could not be sent. Nothing was sent — check your connection and try again.</string>
     <string name="chat_error_invalid_location">This location is not valid.</string>
     <string name="chat_error_media_not_found">This file is no longer available.</string>
     <string name="chat_error_recording_permission">Allow microphone access in Settings to record voice messages.</string>
