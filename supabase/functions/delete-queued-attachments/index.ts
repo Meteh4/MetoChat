@@ -210,9 +210,21 @@ export async function handleRequest(
     generation_verified: false,
     generation_reason:
       "object_generation is unfilled on every registry row, so nothing was matched; populating it is P06-034",
-    outcome_semantics_observed: false,
+    // OBSERVED, not assumed: probe N (2026-11-11, AUDIT-107) produced both live statuses on a
+    // throwaway fixture — a delete that succeeds answers 200, and a delete that finds nothing
+    // answers 400 with a body naming the object. Those two are the ONLY responses anybody has seen
+    // from the real API, so the rest of the table stays labelled as unproven: nothing in this
+    // response may be read as "the whole classification is validated".
+    outcome_semantics_observed: true,
+    outcome_semantics_observed_status_codes: [200, 400],
+    outcome_semantics_unobserved_branches: [
+      "404 (never produced: for a missing object the live API answers 400 with a not-found body)",
+      "401/403",
+      "5xx",
+      "network failure",
+    ],
     outcome_semantics_note:
-      "the live Storage API status for success and for not-found has not been observed yet; only an explicit 2xx is treated as confirmed, so a wrong guess records 'not erased'",
+      "success was observed as 200 and not-found as 400 with a body naming the object; every other branch is still a hypothesis, so only an explicit 2xx is treated as confirmed and a wrong guess records 'not erased'",
   };
 
   // One line, no identifiers and no credentials: enough to see that the worker ran and what it did.

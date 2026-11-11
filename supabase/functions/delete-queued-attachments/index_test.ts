@@ -556,3 +556,51 @@ Deno.test("the worker only ever calls the two RPCs and the single-object delete 
     fake.restore();
   }
 });
+
+// ---------------------------------------------------------------- observed semantics (P06-059)
+
+// The response used to assert that the live Storage API statuses had "not been observed yet". Probe N
+// observed them, which made that sentence false in production. This pins the correction to what was
+// actually seen, and — more importantly — pins the refusal to generalise from it: only 200 and 400
+// have ever come back from the real API, so every other branch must stay named as unproven.
+Deno.test("the response states exactly what was observed and refuses to imply the rest", async () => {
+  const fake = installFakeFetch(router({
+    claims: [claim("11111111-1111-1111-1111-111111111111", "p06-probe-n/a.bin")],
+    storageStatuses: [200],
+    storageBodies: [""],
+  }));
+  const logs = captureConsole();
+  try {
+    const body = await (await handleRequest(post({}), config)).json() as Record<string, unknown>;
+
+    equal(
+      body.outcome_semantics_observed,
+      true,
+      "probe N observed both live statuses on 2026-11-11, so the flag may no longer say false",
+    );
+    deepEqual(
+      body.outcome_semantics_observed_status_codes,
+      [200, 400],
+      "exactly these two were produced by the real Storage API and nothing else",
+    );
+
+    const unobserved = body.outcome_semantics_unobserved_branches as string[];
+    equal(unobserved.length, 4, "every unproven branch must be named, not summarised away");
+    ok(unobserved.some((b) => b.startsWith("404")), "the 404 branch has never been produced");
+    ok(unobserved.some((b) => b.includes("401")), "the unauthorized branch has never been produced");
+    ok(unobserved.some((b) => b.startsWith("5xx")), "the server-error branch has never been produced");
+    ok(unobserved.some((b) => b.toLowerCase().includes("network")), "the network branch has never been produced");
+
+    const note = body.outcome_semantics_note as string;
+    equal(
+      note.includes("not been observed yet"),
+      false,
+      "that sentence was made false by the very call that produced the statuses",
+    );
+    ok(note.includes("200") && note.includes("400"), "the note names what was seen");
+    ok(note.includes("hypothesis"), "the note still says the rest is unproven");
+  } finally {
+    fake.restore();
+    logs.restore();
+  }
+});

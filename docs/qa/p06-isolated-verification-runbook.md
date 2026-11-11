@@ -5451,6 +5451,16 @@ untrue. Fixing it means editing `index.ts`, adding a test and redeploying — wh
 bundle differ from the code this probe just verified — so it is left as follow-up for the owner's decision
 rather than smuggled into the closure.
 
+> **SUPERSEDED 2026-11-11 by P06-059 (AUDIT-115) — this section is history and is left as written.**
+> `index.ts` no longer says the statuses are unobserved. It now returns `outcome_semantics_observed: true`,
+> `outcome_semantics_observed_status_codes: [200, 400]`, and `outcome_semantics_unobserved_branches` naming
+> **404**, **401/403**, **5xx** and network failure individually, with a note that says only an explicit 2xx
+> is treated as confirmed. The table above (`outcome_semantics_observed: false`) and the two later
+> references to the "not been observed yet" sentence at ~5615 and in the handoff describe what N3.6 saw on
+> that date, not what production emits now. The change is an Edge Function edit only — no worker behaviour
+> moved — and it is **not deployed**: until the function is redeployed, the false sentence is still what
+> callers receive, which is why P06-059 stays open.
+
 **The dashboard log line is OWNER-CONFIRMED, not agent-verified.** The owner reports exactly the one
 expected sentence, `attachment deletion worker: claimed 2, confirmed 1, missing 1, failed 0`, with no path,
 key or secret in it. That is recorded as testimony and labelled as such, because neither the connector nor
@@ -5612,6 +5622,7 @@ Any other difference is a failure of containment, not of the worker: report it a
   (P06-035), and the marking→claim→delete chain has never run end to end, because marking is closed and
   the fixtures were placed by hand.
 * **The response emits a sentence that is now false — boxed as P06-059, deliberately not fixed here.**
+  *(superseded by P06-059, AUDIT-115 — kept as history; see the note above)*
   `outcome_semantics_note` says the live Storage API statuses have "not been observed yet", and N3.6 observed
   both: **200** for success, **400** with a body naming the object for not-found. The classifier's behaviour
   is correct and now empirically validated, so nothing functional is wrong, but production tells its caller
