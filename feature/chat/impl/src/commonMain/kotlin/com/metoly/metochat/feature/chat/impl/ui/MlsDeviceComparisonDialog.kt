@@ -29,6 +29,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_mls_comparison_loadi
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_comparison_mark
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_comparison_number
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_comparison_retry
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_comparison_scan
 import kotlinx.collections.immutable.ImmutableList
 import org.jetbrains.compose.resources.stringResource
 
@@ -40,7 +41,9 @@ internal fun MlsDeviceComparisonDialog(
     isLoaded: Boolean,
     hasError: Boolean,
     markingPeerDeviceId: String?,
+    canScan: Boolean,
     onRetry: () -> Unit,
+    onScan: (MlsDeviceComparisonUi) -> Unit,
     onMarkCompared: (MlsDeviceComparisonUi) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -56,6 +59,18 @@ internal fun MlsDeviceComparisonDialog(
             loading = markingPeerDeviceId == comparison.peerDeviceId,
         )
     }
+    val scanActions = if (canScan) comparisons.map { comparison ->
+        MetoDialogAction(
+            text = stringResource(
+                Res.string.chat_mls_comparison_scan,
+                comparison.peerDeviceId.takeLast(8),
+            ),
+            onClick = { onScan(comparison) },
+            enabled = markingPeerDeviceId == null,
+        )
+    } else {
+        emptyList()
+    }
     MetoAlertDialog(
         onDismissRequest = onDismiss,
         title = stringResource(Res.string.chat_mls_comparison_dialog_title),
@@ -70,7 +85,7 @@ internal fun MlsDeviceComparisonDialog(
             )
             else -> null
         },
-        alternatives = actions.drop(1) + listOfNotNull(
+        alternatives = actions.drop(1) + scanActions + listOfNotNull(
             if (hasError && actions.isNotEmpty()) MetoDialogAction(
                 text = stringResource(Res.string.chat_mls_comparison_retry),
                 onClick = onRetry,
@@ -122,6 +137,9 @@ private fun MlsDeviceComparisonRow(comparison: MlsDeviceComparisonUi) {
         MetoSectionCaption(title = mlsAssuranceLabel(comparison.assuranceLabelKey))
         MetoSectionCaption(title = stringResource(Res.string.chat_mls_comparison_number))
         SafetyNumberBlock(comparison.safetyNumber, groupSize = 5)
+        // The QR carries only this MLS credential pair's number; it does not itself attest identity.
+        // The separate explicit action records the user's local comparison decision.
+        SafetyNumberQr(comparison.safetyNumber, isMls = true)
     }
 }
 

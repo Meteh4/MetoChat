@@ -687,6 +687,75 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun scanningMlsNumberReportsMatchButNeverMarksThePairVerified() = runTest(dispatcher) {
+        val number = "12345 23456 34567 45678 56789 67890 78901 89012 90123 01234 12345 23456"
+        var markedCalls = 0
+        val repository = object : MlsDeviceComparisonRepository {
+            override suspend fun compareWith(peerAccountId: String): AppResult<List<MlsDeviceComparison>, String> =
+                AppResult.Success(
+                    listOf(
+                        MlsDeviceComparison(
+                            localDeviceId = "local-device",
+                            localKeyVersion = 1,
+                            localFingerprint = "SHA256:LOCAL",
+                            peerDeviceId = "peer-device",
+                            peerKeyVersion = 2,
+                            peerFingerprint = "SHA256:PEER",
+                            safetyNumber = number,
+                            assuranceLabelKey = "security.banner.first_contact",
+                            isVerified = false,
+                            canMarkCompared = true,
+                        ),
+                    ),
+                )
+
+            override suspend fun markCompared(
+                peerAccountId: String,
+                peerDeviceId: String,
+                peerKeyVersion: Int,
+                peerFingerprint: String,
+                safetyNumber: String,
+            ): AppResult<Boolean, String> {
+                markedCalls++
+                return AppResult.Success(true)
+            }
+        }
+        val scanner = ManualQrCodeScanner()
+        conversations.conversation.value = AppResult.Success(preview())
+        val (viewModel, effects) = createViewModel(
+            qrCodeScanner = scanner,
+            mlsComparisonRepository = repository,
+        )
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.OpenMlsComparisonDialog)
+        advanceUntilIdle()
+        val comparison = viewModel.securityState.value.mlsComparisons.single()
+        val scanAction = ChatAction.ScanMlsSafetyNumber(
+            peerDeviceId = comparison.peerDeviceId,
+            peerKeyVersion = comparison.peerKeyVersion,
+            peerFingerprint = comparison.peerFingerprint,
+            safetyNumber = comparison.safetyNumber,
+            accentArgb = 0L,
+            title = "Scan MLS number",
+            subtitle = "Scan the peer device's screen",
+            cancelLabel = "Cancel",
+        )
+
+        viewModel.onAction(scanAction)
+        scanner.deliver("  ${number.replace(" ", "")}  ")
+        advanceUntilIdle()
+        assertTrue(effects.contains(ChatEffect.MlsSafetyNumberMatched))
+        assertFalse(viewModel.securityState.value.mlsComparisons.single().isVerified)
+        assertEquals(0, markedCalls, "A matching QR must not write the comparison ledger by itself")
+
+        viewModel.onAction(scanAction)
+        scanner.deliver(number.replaceFirst("12345", "54321"))
+        advanceUntilIdle()
+        assertTrue(effects.contains(ChatEffect.MlsSafetyNumberMismatch))
+        assertEquals(0, markedCalls)
+    }
+
+    @Test
     fun sendingTrimsTheTextAndStopsTyping() = runTest(dispatcher) {
         val (viewModel, effects) = createViewModel()
         advanceUntilIdle()
