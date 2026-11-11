@@ -50,6 +50,9 @@ internal class SealedRecordText(
         }
     }
 
+    /** Whether [stored] carries the marker this class writes. */
+    fun isSealed(stored: String): Boolean = stored.startsWith(PREFIX)
+
     /** Why the last [seal] answered `null`, for the log line the caller writes. */
     var lastState: VaultState? = null
         private set
@@ -65,7 +68,6 @@ internal class SealedRecordText(
         /** Marks a sealed row. A row without it was written before this mechanism existed and is read as it is. */
         const val PREFIX = "sealed1:"
 
-        fun isSealed(stored: String): Boolean = stored.startsWith(PREFIX)
     }
 }
 

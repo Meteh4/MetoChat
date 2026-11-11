@@ -24,6 +24,7 @@ import com.metoly.metochat.core.data.e2ee.GROUP_SECRET_PREFIXES
 import com.metoly.metochat.core.data.e2ee.MetadataCryptoKeyStore
 import com.metoly.metochat.core.data.e2ee.ProtectedRecordStore
 import com.metoly.metochat.core.data.e2ee.ComposerDraftProtector
+import com.metoly.metochat.core.data.e2ee.MessageMetadataProtector
 import com.metoly.metochat.core.data.e2ee.OutboxPayloadProtector
 import com.metoly.metochat.core.data.e2ee.MetadataMigrationJournal
 import com.metoly.metochat.core.data.e2ee.MetadataSecretCiphertextStore
@@ -187,6 +188,7 @@ public val dataModule: Module = module {
     single { ProtectedRecordStore(vault = get(), crypto = get()) }
     single { ComposerDraftProtector(records = get()) }
     single { OutboxPayloadProtector(records = get()) }
+    single { MessageMetadataProtector(records = get()) }
     single<CryptoKeyStore> {
         VaultCryptoKeyStore(
             vault = get(),
@@ -427,6 +429,7 @@ public val dataModule: Module = module {
             metadata = get(),
             transactions = get(),
             outbox = get(),
+            metadataProtector = get(),
             owner = get(),
             network = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),

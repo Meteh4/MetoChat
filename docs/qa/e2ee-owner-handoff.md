@@ -9805,3 +9805,25 @@ user ids and emoji, which are identifiers rather than content, and are left alon
 
 Cost, measured: `Message.toEntity()` has **eight** call sites, all already inside suspend functions, so the mapper becomes a suspend call. Three changes, three runs —
 which is why this turn's deliverable is the plan in `message-cache-policy.md` rather than a half-applied write path.
+
+### AUDIT-232: P01-018 part 1 — the quote beside the ciphertext is sealed
+
+**Prediction: 238 tests** — 232 from AUDIT-230 plus **6** in `MessageMetadataProtectorTest`.
+
+Wired at nine places, chosen by asking what each one does to the row:
+
+| site | what it does now |
+|---|---|
+| `storeIfPresent`, page fetch, changes fetch | seal before the upsert; the two fetches became loops because sealing is a vault call and `map` cannot suspend |
+| deletion tombstone | seals; a tombstone has no quote of its own anyway |
+| confirmed outgoing message, unfurl write-back | seal, because these are where a plaintext quote is created locally |
+| `decoded()` (the one funnel that decodes rows for the UI), `storedMessage` | open before decoding |
+| reaction and vote paths | **keep the row's existing columns** — they re-encode a decoded row, and a decoded sealed row has no plaintext quote, so without this an emoji would silently delete the quote |
+
+That last line is the one worth remembering: the bug would not have been a leak, it would have been data loss on every reaction.
+
+Scope is `is_encrypted = 1` only; a plaintext conversation keeps today's behaviour, which the policy states as a product choice. A locked vault leaves the row exactly
+as it was rather than storing it without its quote — recorded in the test name so nobody reads it as an oversight.
+
+**Two compile hazards were caught by reading before asking for the run:** `metadata` was already the `MetadataDao` parameter (the protector is `metadataProtector`),
+and both fetch paths used `map { sealRow(...) }`, which cannot call a suspend function.

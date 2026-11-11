@@ -23,6 +23,7 @@ import com.metoly.metochat.core.data.fake.FakeMessageDao
 import com.metoly.metochat.core.data.fake.FakeMetadataDao
 import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
 import com.metoly.metochat.core.data.e2ee.OutboxOpen
+import com.metoly.metochat.core.data.e2ee.MessageMetadataProtector
 import com.metoly.metochat.core.data.e2ee.OutboxPayloadProtector
 import com.metoly.metochat.core.data.e2ee.OutboxStoredPayload
 import com.metoly.metochat.core.data.e2ee.ProtectedRecordStore
@@ -118,9 +119,9 @@ class OfflineFirstMessageRepositoryTest {
     private val metadata = FakeMetadataDao()
     private val owner = FakeLocalDataOwner(ME)
     private val recordVault = RecordTestVault.store()
-    private val outboxProtector = OutboxPayloadProtector(
-        ProtectedRecordStore(WrappingKeyVault(VaultForTest(recordVault), recordVault), CryptoPlatform()),
-    )
+    private val recordStore = ProtectedRecordStore(WrappingKeyVault(VaultForTest(recordVault), recordVault), CryptoPlatform())
+    private val outboxProtector = OutboxPayloadProtector(recordStore)
+    private val metadataProtector = MessageMetadataProtector(recordStore)
     private val cryptoPlatform = CryptoPlatform()
     private val deviceKeys = FakeDeviceKeyRemoteDataSource()
     private val network = FakeNetworkMonitor()
@@ -207,6 +208,7 @@ class OfflineFirstMessageRepositoryTest {
             metadata = metadata,
             transactions = ImmediateTransactions,
             outbox = OutboxWriter(outboxDao, owner, outboxProtector, scope),
+            metadataProtector = metadataProtector,
             owner = owner,
             network = network,
             applicationScope = scope,

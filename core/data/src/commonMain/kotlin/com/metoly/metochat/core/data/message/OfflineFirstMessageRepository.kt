@@ -11,6 +11,7 @@ import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
 import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
+import com.metoly.metochat.core.data.e2ee.MessageMetadataProtector
 import com.metoly.metochat.core.data.e2ee.GroupSendMode
 import com.metoly.metochat.core.data.e2ee.GroupMessageSeal
 import com.metoly.metochat.core.data.e2ee.GroupPollBallot
@@ -164,6 +165,7 @@ internal class OfflineFirstMessageRepository(
     private val metadata: MetadataDao,
     private val transactions: LocalTransactions,
     private val outbox: OutboxWriter,
+    private val metadataProtector: MessageMetadataProtector,
     private val owner: LocalDataOwner,
     private val network: NetworkMonitor,
     private val applicationScope: CoroutineScope,
@@ -213,7 +215,10 @@ internal class OfflineFirstMessageRepository(
             applicationScope = applicationScope,
             onRefreshed = { syncChanges(conversationId.value) },
         ) { before, limit ->
-            remote.fetchMessages(conversationId.value, before?.toMessageCursor(), limit).map { it.toDomain().toEntity() }
+            val fetched = remote.fetchMessages(conversationId.value, before?.toMessageCursor(), limit).map { it.toDomain() }
+            val entities = mutableListOf<MessageEntity>()
+            for (message in fetched) entities += sealRow(message.toEntity())
+            entities
         }
     }
 
@@ -841,7 +846,7 @@ internal class OfflineFirstMessageRepository(
                     mentions = emptyList(),
                     linkPreview = null,
                 )
-                messages.upsert(listOf(deleted.toEntity()))
+                messages.upsert(listOf(sealRow(deleted.toEntity())))
             }
             if (paths.isNotEmpty()) {
                 // Best effort: an orphaned file is invisible (no message references it anymore).
@@ -862,7 +867,7 @@ internal class OfflineFirstMessageRepository(
         val viewerId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
         val before = messages.get(messageId.value)
-        val previewed = before?.toDomain()?.withReaction(UserId(viewerId), emoji)?.toEntity()
+        val previewed = before?.let { row -> row.toDomain().withReaction(UserId(viewerId), emoji).toEntity().keepingMetadataOf(row) }
         if (previewed != null) messages.upsert(listOf(previewed))
         suspendRunCatching { remote.setReaction(messageId.value, emoji).toDomain() }
             .onSuccess { updated ->
@@ -932,7 +937,7 @@ internal class OfflineFirstMessageRepository(
         if (stored?.content is MessageContent.Encrypted) {
             return voteEncryptedPoll(conversationId, stored, optionIds)
         }
-        val previewed = before?.toDomain()?.withVotes(optionIds)?.toEntity()
+        val previewed = before?.let { row -> row.toDomain().withVotes(optionIds).toEntity().keepingMetadataOf(row) }
         if (previewed != null) messages.upsert(listOf(previewed))
         suspendRunCatching { remote.votePoll(messageId.value, optionIds) }.onFailure { error ->
             log.w(error) { "Voting on a poll failed" }
@@ -1025,7 +1030,8 @@ internal class OfflineFirstMessageRepository(
         transactions.write { if (messages.get(original.id) == preview) messages.upsert(listOf(original)) }
     }
 
-    override suspend fun storedMessage(messageId: MessageId): Message? = messages.get(messageId.value)?.toDomain()
+    override suspend fun storedMessage(messageId: MessageId): Message? =
+        messages.get(messageId.value)?.let { row -> openRow(row).toDomain() }
 
     /** A server-side copy cannot encrypt for the target; callers must re-send from this device. */
     override suspend fun forwardMessage(sourceMessageId: MessageId, targetConversationId: ConversationId): EmptyResult<MessageError> =
@@ -1113,11 +1119,37 @@ internal class OfflineFirstMessageRepository(
     }
 
     /**
+     * The columns beside a sealed row's ciphertext are sealed too (P01-018): the quote's text and the resolved link title are content, and they used to sit in the
+     * clear in the same row. Only `is_encrypted` rows are touched — a plaintext conversation is stored as the user typed it, which the cache policy states as a
+     * product choice.
+     */
+    private suspend fun sealRow(entity: MessageEntity): MessageEntity {
+        val userId = owner.userId.value ?: return entity
+        return metadataProtector.sealEntity(userId, entity)
+    }
+
+    private suspend fun openRow(entity: MessageEntity): MessageEntity {
+        val userId = owner.userId.value ?: return entity
+        return metadataProtector.openEntity(userId, entity)
+    }
+
+    /**
+     * Keeps the sealed metadata columns of [before] on a row that only changes its reactions, votes or deleted state.
+     *
+     * Those paths decode the row, change one field and write it back; without this the quote and the preview would be dropped on a reaction, because the decoded
+     * row has no plaintext quote to re-encode.
+     */
+    private fun MessageEntity.keepingMetadataOf(before: MessageEntity): MessageEntity = copy(
+        replyJson = before.replyJson,
+        linkPreviewJson = before.linkPreviewJson,
+    )
+
+    /**
      * Replaces the stored copy of [message]. A message that is not on the device is left alone:
      * storing it could create a gap in the stored timeline; it arrives with its page.
      */
     private suspend fun storeIfPresent(message: Message) {
-        val entity = message.toEntity()
+        val entity = sealRow(message.toEntity())
         transactions.write {
             if (messages.storedIds(listOf(entity.id)).isNotEmpty()) messages.upsert(listOf(entity))
         }
@@ -1148,7 +1180,8 @@ internal class OfflineFirstMessageRepository(
         changes.clearedAt?.let { clearedAt -> messages.deleteSentUpTo(conversationId, clearedAt.toEpochMicros()) }
         for (chunk in changes.removedIds.chunked(MAX_IDS_PER_STATEMENT)) messages.delete(chunk)
         if (changes.messages.isEmpty()) return
-        val rows = changes.messages.map { it.toDomain().toEntity() }
+        val rows = mutableListOf<MessageEntity>()
+        for (change in changes.messages) rows += sealRow(change.toDomain().toEntity())
         val stored = HashSet<String>()
         for (chunk in rows.chunked(MAX_IDS_PER_STATEMENT)) stored += messages.storedIds(chunk.map { it.id })
         // Messages not on the device are fetched whole when their page is loaded.
@@ -1200,7 +1233,7 @@ internal class OfflineFirstMessageRepository(
                     val next = HashMap<String, Pair<MessageEntity, Message>>(event.list.items.size)
                     val items = event.list.items.map { row ->
                         val cached = known[row.id]?.takeIf { (entity, _) -> entity == row }?.second
-                        (cached ?: row.toDomain()).also { next[row.id] = row to it }
+                        (cached ?: openRow(row).toDomain()).also { next[row.id] = row to it }
                     }
                     known = next
                     emit(PagerEvent.Loaded(PagedList(items, event.list.hasMore, event.list.isLoaded)))
@@ -1754,7 +1787,7 @@ internal class OfflineFirstMessageRepository(
             } else {
                 withReply
             }
-            store.pager.insert(listOf(mergedLocal.toEntity()))
+            store.pager.insert(listOf(sealRow(mergedLocal.toEntity())))
             store.outgoing.update { current -> current.filterNot { it.clientId == clientId } }
             store.deliveries.update { it - clientId }
             outbox.remove(store.userId, clientId)
@@ -1807,7 +1840,7 @@ internal class OfflineFirstMessageRepository(
                             val fresh = messages.get(message.id.value)?.toDomain() ?: return@write
                             val canReplace = fresh.linkPreview == null || fresh.linkPreview == optimisticFallback
                             if (fresh.content == message.content && canReplace) {
-                                messages.upsert(listOf(fresh.copy(linkPreview = resolved).toEntity()))
+                                messages.upsert(listOf(sealRow(fresh.copy(linkPreview = resolved).toEntity())))
                             }
                         }
                     }
