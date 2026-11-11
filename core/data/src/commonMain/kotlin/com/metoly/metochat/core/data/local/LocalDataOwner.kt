@@ -105,6 +105,12 @@ internal class SessionLocalDataOwner(
         // Media another account downloaded is that account's, not this device's to keep.
         suspendRunCatching { files.delete(files.mediaDirectory()) }
             .onFailure { log.w(it) { "Deleting the downloaded media files failed" } }
+        // P06-017: the same account's **decrypted** copies — what an image loader needed to draw a sealed photo or a poster
+        // frame — live in the cache, not in the media directory, and no record names them. Signing out is the one moment the
+        // device promises to hold nothing of that account, so the cache goes with everything else; leaving it would keep the
+        // plaintext of protected photos after the account it belonged to is gone.
+        suspendRunCatching { files.delete(files.downloadsDirectory()) }
+            .onFailure { log.w(it) { "Deleting the decrypted media cache failed" } }
         suspendRunCatching { files.delete(files.exportsDirectory()) }
             .onFailure { log.w(it) { "Deleting the exported data archives failed" } }
     }

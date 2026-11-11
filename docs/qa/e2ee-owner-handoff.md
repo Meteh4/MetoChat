@@ -8842,3 +8842,39 @@ roadmap fixes in prose everywhere else.
 
 **Census (change-log convention, gates excluded):** P06 **69 / 46 / 23**, total **792 / 148 / 644** — 2 owner N/A, **642** actionable.
 **Next:** P06-017's two remaining halves — a lifetime for decrypted copies, and the erase path as a call site.
+
+## 2026-11-12 — AUDIT-187: P06-017's second call site — the cache outlived the account
+
+**Where the erase happens.** Signing out and switching accounts both run `SessionLocalDataOwner.erase()`
+(`core/data/…/local/LocalDataOwner.kt`), driven by the `AuthState` flow. It deleted the database, the outbox, the sticker library, the media
+directory and the exports directory — and **not** `downloadsDirectory()`, the cache that holds the decrypted copies an image loader needed to
+draw a sealed photo or a sealed video's poster frame.
+
+So on a shared device, the plaintext of one account's protected photos stayed on disk after that account was gone, reachable by whatever the
+next sign-in could run. This is the same gap AUDIT-185 fixed for "free the space", at the other call site.
+
+**Fixed in the same function**, with the reason beside the line rather than only in a commit message.
+
+**This class had no tests at all.** It now has two, and they are the first evidence that the erase reaches what it claims:
+
+- `signingOutErasesTheDecryptedCopiesTheCacheHeld` — signed in as the stored owner, nothing is erased and the cache survives (that is what
+  makes an offline start show data at once); after `SignedOut`, the database eraser ran once, the cache is empty and the owner is `null`.
+- `switchingAccountsErasesTheCacheBeforeTheNewOwnerIsPublished` — a different account signs in, the previous account's cache is gone, and the
+  new owner is published only afterwards.
+
+**Command:**
+
+```
+./gradlew :core:data:cleanTestAndroidHostTest :core:data:testAndroidHostTest --tests "com.metoly.metochat.core.data.local.SessionLocalDataOwnerTest"
+```
+
+**Prediction:** **2/2** green; nothing else changes.
+
+**How this could be wrong, said in advance:** the collector runs in `backgroundScope`, so a `runTest` that returns before the flow processed the
+state change would make the first assertion the only one that runs. If the run fails there, the fix is the test's scheduling, not the erase —
+and I will say which it was.
+
+**P06-017 stays open on its last half:** decrypted copies have no time-based or per-conversation eviction, so a device that stays signed in keeps
+them until "free the space" or the OS evicts the cache. The roadmap says that instead of implying the cache now has a lifetime it does not have.
+
+**Census unchanged** (the two new tests are evidence inside an open box): P06 **69 / 46 / 23**, total **792 / 148 / 644**, 642 actionable.
