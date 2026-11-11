@@ -330,6 +330,43 @@ class SessionLocalDataOwnerTest {
         }
     }
 
+    @Test
+    fun anAccountSwitchCancelsOwnerWorkAndStartsItAgainForTheNewOwner() = runTest {
+        // P01-028 end to end through the real owner: register, let the switch erase, and require the work to have been started a second time — once for the account
+        // that left, once for the one that stayed. This is the cycle the registry alone cannot prove.
+        val session = FakeSessionRepository(userId = OTHER)
+        val metadata = FakeMetadataDao()
+        metadata.rows.value = mapOf(MetadataEntity.OWNER_USER_ID to STORED_OWNER)
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val work = OwnerWorkRegistry()
+        var starts = 0
+        try {
+            work.trackRestartable(
+                RestartableWork {
+                    starts += 1
+                    scope.launch { delay(60.seconds) }
+                },
+            )
+            val owner = SessionLocalDataOwner(
+                sessionRepository = session,
+                metadata = metadata,
+                eraser = object : LocalDataEraser {
+                    override suspend fun eraseAll() = Unit
+                },
+                vault = VaultEraser { VaultEraseOutcome.Complete },
+                files = FakeLocalFileStore(),
+                applicationScope = scope,
+                ownerWork = work,
+            )
+            advanceUntilIdle()
+
+            check(owner.userId.value == OTHER) { "the switch did not complete: owner=${owner.userId.value} state=${owner.state.value}" }
+            check(starts == 2) { "owner work was started $starts times; a cancelled registration must be started again for the new owner" }
+        } finally {
+            scope.cancel()
+        }
+    }
+
     private fun TestScope.localDataOwner(
         session: FakeSessionRepository,
         files: FakeLocalFileStore,

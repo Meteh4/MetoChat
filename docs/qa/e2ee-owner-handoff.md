@@ -10124,3 +10124,14 @@ real `SessionLocalDataOwner`. The box stays open until the cycle is proved end t
 default, which does nothing at all; the publisher's `init` therefore never started its collector under a fake owner, and every existing widget case saw an empty sink. The
 mistake was in the meaning of `None`: it says "no registry to track in", not "this work should not run". `None` now starts the work and skips only the tracking, which is
 exactly the difference between a fake and a device, and the new recording-work case keeps checking the tracking side. Same prediction: **304**.
+
+### AUDIT-255: 304/304, and the cycle the registry could not prove on its own
+
+`anAccountSwitchCancelsOwnerWorkAndStartsItAgainForTheNewOwner` drives the real `SessionLocalDataOwner` through an account switch with a registered restartable work and
+requires **two starts**: one at registration, one after the new owner became `Active`. The registry's own case only proved that `restartAll()` starts things; this one proves
+the owner actually calls it, at the right moment, after an erase that succeeded.
+
+**Prediction: 305** — 304 + 1 (`SessionLocalDataOwnerTest` 10 → 11).
+
+**Still open on P01-028:** the message and notification collectors do not register, so the wait guards one consumer rather than all owner-scoped work; and the blocked
+screen (P01-037) still has no retry for an erase that a stuck job blocked.
