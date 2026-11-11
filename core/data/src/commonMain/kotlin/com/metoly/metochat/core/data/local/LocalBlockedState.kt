@@ -34,7 +34,7 @@ public sealed interface BlockedReason {
  * `null` is also the answer while the database probe has not measured anything yet — the app does not claim "fine" before it knows, and the same `null` covers "still
  * checking" and "verified usable". The difference is deliberate: the screen is a *block*, so the only question it answers is whether to show one.
  */
-public class LocalBlockedState(
+public class LocalBlockedState internal constructor(
     availability: LocalDatabaseAvailability,
     private val owner: LocalDataOwner,
     scope: CoroutineScope,

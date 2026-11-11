@@ -10217,3 +10217,10 @@ so the loop now covers the module.
 
 **P01-037 closes on this run if it does** — the state machine, the probe, the DI, the gate, the retry and the screen are all in place, and the acceptance ("the app does not
 silently erase history or regenerate keys to reach a usable state", visible to a person) is finally something a person can see.
+
+**AUDIT-260a (compile): `'public' function exposes its 'internal' parameter type`.** The gate became public for the screen but its constructor still takes the internal
+`LocalDataOwner`; the visibility rule is right, and the answer is not to make the owner public but to keep the *constructor* internal — `DataModule` constructs it inside the
+same module, and `:shared` only reads `reason` and calls `retry()`. Same prediction: **313**.
+
+Worth recording: `:shared:compileKotlinMetadata` reported SUCCESS while `:core:data` was failing, because the metadata compile read `:core:data` from the previous build. The
+new step is therefore a check of the screen's own module only — useful, but it does not replace the data module's compile, and the run's overall status is what decides.
