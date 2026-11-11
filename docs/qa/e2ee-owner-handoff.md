@@ -5741,3 +5741,160 @@ No function in the file contains a `DELETE`, none names `storage.objects` in a s
 **Owner actions required, in order.** (1) **Deploy** (runbook §2h.2), migrations before functions: `supabase db push --linked` from a checkout at this commit — send the `--dry-run` output first and expect **exactly one** file, `20270118121800_attachment_deletion_worker.sql`, ledger **91 → 92**. (2) **Type-check and test the function, then deploy it**: `deno check`, `deno test` (**14 passed**), `openssl rand -hex 32 > /tmp/adw-secret.txt`, `supabase secrets set ATTACHMENT_DELETION_WORKER_SECRET=…`, `supabase functions deploy delete-queued-attachments`. **Keep the secret out of this conversation** — send back only the `deno` results, the deploy line and whether the secret was set. The Vault pair for `dispatch_attachment_deletion_worker()` is **optional**; probe N invokes the function directly. (3) **Approve probe N step by step**: N0/N1 read-only; N2 a write-capable call in its closed state; then N3.3 (two fixture rows), N3.5 (open the worker knob only), N3.6 (**the erasure**), N3.7 (close it again), N4/§7j read-only. (4) The agent then files the closure audit and recomputes the census **only** against observed production output.
 
 **Box OPEN — census UNCHANGED at P06 64 / 13 / 51 and total 798 / 116 / 680.** A parse, a commit, 172 rehearsal checks and 14 function tests are de-risking, not acceptance: they cannot observe the real Storage API statuses, the production ACL string, the deployed function's environment, or whether the journal trigger fires on a Storage-initiated delete. **Nothing is enabled by this artifact**: the worker knob ships `'false'`, the marking knob stays `'false'`, no `pg_cron` job exists, `retention_run()` is untouched, and the P00 safety guard flags stay `'false'` (P06-030). **No byte has been erased yet**, so INC-002 and SR-21 remain unmet and ADR 0070 stays **Proposed**. What remains future work, cross-referenced and deliberately not implemented here: bounded retry/backoff, lease expiry and a dead-letter state (**P06-027** — so a crash after claiming leaves rows stuck in `deletion_queued`, safe but stuck, and stated plainly rather than left implicit); bulk partial results (**P06-025**); idempotency reconciliation (**P06-028**); removing direct `storage.objects` deletion from the retention definition (**P06-029**, blocked on this box); the P00 guard (**P06-030**); `physical_state` reconciliation and filling `object_generation` (**P06-034**); the 19 unregistered catalog rows / 13 chat-media orphans (**P06-035**); the 24-row journal, out of scope by owner decision; and the fact that **the worker writes no `retention_run_log` row**, so there is no durable audit trail of erasure yet. Evidence: ADR 0070 `:100-114`, AUDIT-105, runbook §2h/§6j/§7j/§8/§9, and the BASE-N measurements recorded in the migration header.
+
+## 2026-11-11 — AUDIT-107: probe N ran live and PASSED — P06-024 CLOSED on observed behaviour, and the audit erased a byte for the first time
+
+**This entry records an execution, not a plan.** AUDIT-106 committed the artifact and left the box open because
+four things could not be observed from the sandbox: the real Storage API statuses, the production ACL, the
+deployed function's environment, and whether the journal trigger fires on a Storage-initiated delete. **All four
+are now observed**, and the box closes on them rather than on the earlier de-risking.
+
+**The owner deployed first, and the deploy was verified independently rather than on testimony.**
+`supabase db push --linked` moved the migration ledger **91 → 92** with head `20270118121800`; `deno test` on the
+function reported **14 passed / 0 failed**; `functions deploy delete-queued-attachments` succeeded; and
+`ATTACHMENT_DELETION_WORKER_SECRET` was set. The Management API then confirmed the deployed reality:
+`list_edge_functions` returns the function **ACTIVE**, **`version` 2**, **`verify_jwt: false`** — matching
+`supabase/config.toml`, so the deployed flag is not merely asserted in the repo — with entrypoint
+`supabase/functions/delete-queued-attachments/index.ts` and bundle digest
+`ezbr_sha256 1a01a838b1f03aef33f77c2b67db6ab0c3d93147e00327ddf48e2f4b8eef608e`. `list_secrets` shows the secret
+present with `updated_at 2026-11-11T05:10:48.742Z`, about **1.2 s before** the function record was created
+(`05:10:49.959Z`), which is the order §2h.2 asks for: the secret exists before anything that reads it. The
+management API returns **digests, not values** — proved rather than assumed, because `SUPABASE_URL`'s own value is
+also a 64-hex digest and no URL is 64 hex — so no credential material was transcribed, printed or stored anywhere.
+(`ezbr_sha256` is a public bundle digest and is recorded deliberately.)
+
+**Every step matched its pre-registered expectation, and every write had its own approval.** N0 established
+BASE-N; N1 read the three functions across 15 fields each with **zero deviation**; N2 called the write-capable
+claim function with the knob **closed**; N3.1–N3.4 prepared and gated the fixtures; **N3.5 opened the knob**;
+N3.6 was the single erasure; **N3.7 closed the knob**; N3.8 read back per object; N4 re-ran BASE-N2; §7j swept
+for residue. The owner gave `go` separately for N3.5+N3.6+N3.7; no write was batched into a read.
+
+**What N1 proved instead of assuming.** The production ACL is exactly
+`{postgres=X/postgres,service_role=X/postgres}` with EXECUTE **false** for `anon` and `authenticated` and **true**
+only for `service_role` — the acceptance's "authorized" half, observed on the live catalogue. All three functions
+are `SECURITY DEFINER`, `plpgsql`, with `search_path` pinned to `""`, and the ADR 0070 step-4 properties
+`reads_catalog`, `writes_catalog` and `deletes_registry` are **false** on every one of them. `retention_run_log`
+has exactly 15 columns; `retention_config_key_check` admits exactly **5** keys; Vault holds only
+`notification_push_secret` / `notification_push_url`, so the worker secret is **not** in Vault — it is an env var
+read per request.
+
+**N2 proved the do-nothing path is durable, not just that it returns.** With
+`retention_attachment_marking_enabled='false'` the claim function returned **13 keys**, all zero or false:
+`claims []`, `reason "knob_closed"`, `claimed 0`, `storage_api_called false` — and **no `generation_verified` key
+exists at all**, which is how the response's own shape proves the early exit rather than a late return. A
+separate-statement re-read was identical to BASE-N on every count, so a closed knob leaves nothing behind.
+(The connector returns no command tag and under READ COMMITTED hides its own writes from the same call, so every
+write in this probe was evidenced by a distinct confirm statement.)
+
+**N3.4's containment gate held twice — and held again with the knob open.** `claimable` 2,
+`claimable_fixtures` 2, **`claimable_real` 0**, `claimable_referenced` 0, both before the window and inside it. A
+new read-only pre-flight (§6j.3.5) proved the enabled window is inert: `cron.job` holds three jobs
+(`metochat-reconcile-user-presence`, `purge_revoked_device_sessions`, `retention-daily` →
+`SELECT public.retention_run();`) and **none** names the worker; **0** functions call
+`dispatch_attachment_deletion_worker`; **0** call `claim_queued_attachment_deletions`; and `retention_run()` does
+not read the worker knob. So the only way the worker runs is an explicit HTTP call — which is why N3.5 → N3.6 →
+N3.7 could not erase anything the owner did not choose.
+
+**THE DELIVERABLE — the two statuses nobody had ever observed.**
+Fixture A `06024000-0000-4000-8000-000000000001` (`p06-probe-n/throwaway-a.bin`, 49 bytes, uploaded) →
+`http_status` **200**, `outcome` **`confirmed`**.
+Fixture B `06024000-0000-4000-8000-000000000002` (`p06-probe-n/never-uploaded-b.bin`, registered but never
+uploaded) → `http_status` **400**, `outcome` **`missing`**.
+**B did not return a 2xx**, so the pre-registered FINDING condition — "a 2xx for B keeps the box open, because it
+would mean success does not imply erasure" — **did not trigger**. The `/object not found|object does not exist/i`
+branch of `classifyDeletionOutcome` fired in production for the first time, and it did **not** promote B to
+`deleted_confirmed`: the conservative direction the classifier was written for is now observed rather than
+argued. The **404 branch was never produced**: what the live API returns for a missing object is **400**, and any
+future expectation of a 404 here is wrong.
+
+**The full response body is recorded verbatim in runbook §6j.3.6, in a ```json fence, so the two numbers can be
+checked rather than trusted.** Its shape: `worker_enabled` true, `batch_limit` 5, `examined` 2, `claimed` **2** =
+`processed` **2**, `confirmed` 1 + `missing` 1 + `failed` 0 = **2**, `outcomes_not_recorded` **0**, both objects
+`recorded: true`, `storage_api_called` true, `storage_objects_written` **0**, `registry_rows_deleted` **0**,
+`generation_verified` **false**, `outcome_semantics_observed` **false**. **No object path, service key or secret
+appears in it** — only `object_id` and `bucket_id`.
+
+**N3.8 — the physical truth, read back per object.** Exactly two registered rows, grouped:
+`deleted_confirmed` / `confirmed` / `true` / `true` / 1 and `deletion_queued` / `missing` / `false` / `true` / 1 —
+so A's lifecycle completed while B's physical reality was recorded without touching its lifecycle, which is
+precisely ADR 0070's still-open permanent-failure decision made visible. `fixture_in_catalog` **0**: the object
+**and** its `storage.objects` row are both gone, and that is the whole difference between this worker and a SQL
+`DELETE` — the catalogue no longer has to be swept afterwards. `fixture_in_journal` **1**, `journal_state`
+**`unknown`**. And `deleted_by_role` came back **`supabase_storage_admin`**, against all 24 pre-existing rows
+saying `postgres` from manual SQL deletes: this is the first Storage-API-initiated firing of
+`journal_objects_delete`, and the journal can now distinguish an API erasure from a hand-run `DELETE` **by role
+alone** — something no column in that table could express before.
+
+**N4 restored BASE-N2 exactly, all 21 fields, no other difference:** `ledger 92 · head 20270118121800 ·
+worker_fns 3 · registry 25 · eligible 0 · queued 1 · confirmed 1 · generation_set 0 · physical_known 2 · refs 23 ·
+predicate 0 · runlog 20 · retention_cfg five keys both closed · catalog 37 · catalog_versioned 37 ·
+bucket_versioning DISABLED · journal 25 · journal_unknown 25 · messages 370 · tombstones 0 · probe_paths 2`.
+**`runlog 20` is live proof of the audit-trail gap.** A byte was erased and the retention run log does not know:
+`attachments_physically_deleted` is still **0**, because those counters belong to `retention_run()` while this
+erasure went through the Edge Function. **No counter anywhere in the database records that a byte was erased** —
+the only evidence is one registry row and one journal row. That is P06-025/P06-027's problem, and it is now
+demonstrated rather than predicted.
+
+**§7j — the residue sweep, all ten values exact.** Worker knob false, marking knob false, eligible 0, probe_paths
+2, probe_confirmed 1, probe_refs 0, registry 25, runlog 20, catalog 37, journal 25. §7j.2's contingency UPDATE
+matched nothing (`and value='true'` cannot fire when the knob is already false) and that was **proven positively,
+not inferred**: `updated_at` was still N3.7's `05:51:29.340935Z` against `db_now 05:53:32.672161Z`, so
+`update_is_stale true`, with `updated_by` null as every knob write in this repository is. §7j.3 removed
+`/tmp/adw-secret.txt` and `/tmp/throwaway-a.bin` (owner-confirmed). §7j.4 held: **no registry row and no journal
+row was deleted** — they are the only record that a byte was ever erased.
+
+**Both halves of the acceptance are now observed.** *Service credentials remain server-only*: EXECUTE revoked from
+`anon`/`authenticated` and granted only to `service_role` (N1, live); the worker secret is an env var read per
+request, not stored in Vault, not in any body; the `service_role` key appears only in request headers; and neither
+the response body nor the single log line contains a path, key or secret. *Every result is checked*: `claimed` =
+`processed`; the three outcome counters sum to `processed`; `outcomes_not_recorded` 0; each object
+`recorded: true`; and the SQL side independently confirms both rows written with `physical_state` advanced and
+`physical_checked_at` set.
+
+**What closing this box does NOT establish — and none of it is relaxed.**
+* **One throwaway 49-byte fixture in one bucket, one invocation.** Retention still erases nothing in production;
+  **no real object has ever been erased by this worker**, and the marking → claim → delete chain has never run end
+  to end, because the fixtures were placed by hand.
+* **The unauthorized branch has no live evidence.** A 401/403 cannot be produced without deliberately breaking the
+  key; neither do the 404, 5xx or network-failure branches. **Only 200 and 400 were observed.**
+* **No concurrency, retry, backoff, lease expiry or dead-letter** (P06-027). The schema has nowhere to put a lease:
+  `attachment_objects` has 19 columns and **no queue timestamp** — a query assuming `deletion_queued_at` was
+  answered **`42703`** — so P06-027 needs a **new column**, not merely logic, and `reservation_expires_at` cannot
+  be borrowed because a CHECK ties it to `reserved`.
+* **`generation_verified` false is an honest absence, not a pass.** `object_generation` is NULL on every registry
+  row; filling it is P06-034.
+* **`missing`'s lifecycle implication is undecided** — the open ADR 0070 permanent-failure question. Fixture B sits
+  permanently in `deletion_queued`/`missing` by design.
+* **Marking stays DISABLED**, the worker knob was closed again immediately, and no `pg_cron` job calls the worker,
+  so **nothing is enabled in production**.
+* The 24 pre-existing journal rows stay `unknown` under the owner's `registry_only` scope; the 19 unregistered
+  `chat-media` catalogue rows stay invisible (P06-035).
+* **INC-002 and SR-21 remain unmet and ADR 0070 stays Proposed** until marking opens and the whole chain runs on
+  real objects.
+
+**Two defects recorded rather than glossed.**
+1. **Honesty defect in emitted text — boxed as P06-059, deliberately not fixed here.** The response's
+   `outcome_semantics_note` still says the live statuses have "not been observed yet", which this very call made
+   false. The classifier's *behaviour* is correct and now empirically validated, so nothing functional is wrong —
+   but production tells its caller something untrue. Fixing it means editing `index.ts`, adding a test and
+   redeploying, which would make the deployed bundle differ from the code this probe just verified. It was left as
+   separate reviewed work instead of being smuggled into the closure commit. Any fix must record precisely that
+   only **200** and **400** were seen, so no flip of the flag implies the whole table is validated.
+2. **A preparation defect caught before it could mislead.** §6j.3.1's fixture expectation said **48 bytes** where
+   the `printf` that produces the fixture and `wc -c` both give **49**. It was unreachable by the rehearsal, whose
+   stub catalogue row also said 48 — self-consistent about a number nothing measured. Had it shipped, the registry
+   would have said 48 against a journal row saying 49 and it would have looked exactly like a **worker defect in
+   the middle of the only byte-erasing step of the audit**. The expectation was corrected to the measurement.
+
+**Also corrected in this pass:** AUDIT-106's own text said the dashboard log line and §7j.3 were outstanding; the
+owner then supplied the expected single line (`claimed 2, confirmed 1, missing 1, failed 0` — no path, key or
+secret) and confirmed both temporary files were removed. Those sentences were superseded within minutes of being
+committed, so §6j.3.6, the §8 N3.6 row and the §8 7j row were rewritten to say what is now true. **The log line is
+recorded as owner testimony, not agent verification** — neither the connector nor the sandbox has any route to
+Edge Function logs — and is labelled that way wherever it appears.
+
+**Box CLOSED — census recomputed from the task lines, not by arithmetic:** P06 **65 / 14 / 51** and total
+**799 / 117 / 680** (the total rises because P06-059 was added in the same pass; the "remaining" figure is
+unchanged because closing a box and adding one cancel out, net of the two owner-approved N/A items P00-055 and
+P00-107). Evidence: ADR 0070 `:100-114`, AUDIT-105, AUDIT-106, AUDIT-107, runbook §2h/§6j/§7j/§8/§9, migration
+`20270118121800`, `supabase/functions/delete-queued-attachments/`.
