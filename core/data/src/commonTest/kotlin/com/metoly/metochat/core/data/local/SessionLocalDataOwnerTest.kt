@@ -20,6 +20,11 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
@@ -280,6 +285,46 @@ class SessionLocalDataOwnerTest {
 
             check(owner.userId.value == null) { "a failed vault erase handed the device over: ${owner.userId.value}" }
             check(owner.state.value == LocalOwnerState.EraseFailed(OTHER)) { "the vault failure did not reach the erase outcome: ${owner.state.value}" }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun ownerScopedWorkThatWillNotStopBlocksTheHandover() = runTest {
+        // P01-028: cancellation is cooperative. A job still running may still write, so the erase is failed rather than run underneath it.
+        val session = FakeSessionRepository(userId = OWNER)
+        val metadata = FakeMetadataDao()
+        metadata.rows.value = mapOf(MetadataEntity.OWNER_USER_ID to STORED_OWNER)
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val work = OwnerWorkRegistry()
+        try {
+            val owner = SessionLocalDataOwner(
+                sessionRepository = session,
+                metadata = metadata,
+                eraser = object : LocalDataEraser {
+                    override suspend fun eraseAll() = Unit
+                },
+                vault = VaultEraser { VaultEraseOutcome.Complete },
+                files = FakeLocalFileStore(),
+                applicationScope = scope,
+                ownerWork = work,
+            )
+            check(owner.userId.value == OWNER) { "the stored owner was not published: ${owner.userId.value}" }
+            work.track(
+                scope.launch {
+                    try {
+                        while (true) delay(1.seconds)
+                    } finally {
+                        withContext(NonCancellable) { delay(30.seconds) }
+                    }
+                },
+            )
+
+            session.authState.value = AuthState.SignedOut
+            advanceUntilIdle()
+
+            check(owner.state.value == LocalOwnerState.EraseFailed(null)) { "stuck work did not block the erase: ${owner.state.value}" }
         } finally {
             scope.cancel()
         }

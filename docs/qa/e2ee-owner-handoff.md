@@ -10082,3 +10082,18 @@ passes through, deletion is verified by reading each name back, and an unverifie
 
 **Remaining P01 overall: 23 boxes**, of which the code-shaped ones are P01-028, P01-037's DI wiring + shared screen, P01-004/P01-023's iOS halves, and P01-003's device
 half; the rest (042-055, 057-060) are owner/device or desktop work.
+
+### AUDIT-252: cancellation that is waited for, and the wiring that is not there yet
+
+`OwnerWorkRegistry` cancels the jobs an owner registered and **waits** for them under a two-second deadline; missing the deadline answers `false` and the erase is
+treated as failed, because a job that is still running may still write into the tables about to be cleared. `LocalDataOwner.work` exposes the registry, and `erase`
+consults it before it touches anything — before the vault, before the tables, before the files.
+
+The three cases are the ones the shape invites: cancellable work is awaited to completion, work that swallows cancellation is reported rather than assumed stopped, and
+an empty registry does not wait. The fourth case goes through `SessionLocalDataOwner`: stuck work leaves `EraseFailed(null)` and publishes no owner.
+
+**The box stays open, and for the same reason P01-030 did one step earlier:** nothing in production registers. `LocalDataOwner.work` defaults to `OwnerWork.None`, so on a
+real device the erase finds nothing to cancel and completes — the mechanism is proved and inert. Wiring it needs the half the design note predicted: a cancelled observer
+must **restart** for the next owner, or a single account switch silently kills the widget publisher. That restart is the next change, not a footnote.
+
+**Prediction: 302** — 298 + 3 (`OwnerWorkRegistryTest`) + 1 (`SessionLocalDataOwnerTest` 9 → 10).

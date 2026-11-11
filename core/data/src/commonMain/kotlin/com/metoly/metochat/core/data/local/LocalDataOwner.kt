@@ -59,6 +59,15 @@ internal interface LocalDataOwner {
      */
     val generation: StateFlow<Long>
         get() = NO_OWNER_GENERATION
+
+    /**
+     * Where owner-scoped work registers so an erase can cancel it and wait for it to stop (P01-028).
+     *
+     * The default tracks nothing, which is the honest description of a repository that has not been wired yet: the erase then cancels nothing and says so by
+     * completing, rather than pretending to have stopped work it never knew about.
+     */
+    val work: OwnerWork
+        get() = OwnerWork.None
 }
 
 /** What the device's local data is doing, as one value (P01-026). */
@@ -97,6 +106,7 @@ internal class SessionLocalDataOwner(
     private val vault: VaultEraser,
     private val files: LocalFileStore,
     applicationScope: CoroutineScope,
+    private val ownerWork: OwnerWorkRegistry = OwnerWorkRegistry(),
 ) : LocalDataOwner {
 
     private val log = Logger.withTag("LocalDataOwner")
@@ -109,6 +119,8 @@ internal class SessionLocalDataOwner(
     override val state: StateFlow<LocalOwnerState> = ownerState.asStateFlow()
 
     override val generation: StateFlow<Long> = ownerGeneration.asStateFlow()
+
+    override val work: OwnerWork = ownerWork
 
     init {
         applicationScope.launch {
@@ -164,6 +176,13 @@ internal class SessionLocalDataOwner(
         ownerState.value = LocalOwnerState.Erasing(to = newOwner)
         // P01-030 / ADR 0082: the departing account's protected secrets go first, because the manifest that makes the erase exhaustive lives in the table the next
         // step clears. A name that does not read back as absent blocks the handover exactly like a failed table or file erase.
+        // P01-028: work this owner started stops before anything of theirs is touched, and the wait is bounded — an erase that gives up waiting is a failed erase,
+        // because a job that is still running may still write.
+        if (!ownerWork.cancelAndAwait()) {
+            log.e { "Owner-scoped work did not stop; the erase is blocked" }
+            ownerState.value = LocalOwnerState.EraseFailed(to = newOwner)
+            return false
+        }
         val departing = storedOwner()
         val vaultOutcome = vault.erase(departing)
         if (vaultOutcome !is VaultEraseOutcome.Complete) {
