@@ -6863,3 +6863,38 @@ on live data. It stays `false`, and the orphan-cleanup knob with it.
 Evidence: `attachment_orphan_candidate_inventory()` at 2026-11-11T09:06:50Z; `message_attachments` statistics
 (56 ins / 45 del / 0 live); `pg_get_functiondef('send_message')` insert at offset 8343; per-object path decode;
 `docs/qa/p06-unregistered-object-disposition.md`.
+
+## 2026-11-11 — AUDIT-124: P06-067 artifact — a decoder, an acceptance query, and a dry-by-default backfill
+
+**What was written.** `supabase/migrations/20270118122500_conventional_media_reference_backfill.sql`, three functions:
+
+| function | posture | purpose |
+| --- | --- | --- |
+| `chat_media_path_decode(text)` | pure, `immutable`, no table access | decodes `conversation/sender/client/position[_thumb].ext`; **NULL** for every other shape |
+| `attachment_conventional_media_gaps(integer)` | read-only, `stable`, definer | classifies unregistered `chat-media` objects; **the acceptance query** |
+| `backfill_conventional_media_references(integer, boolean)` | writes, `p_dry_run` defaults **true** | registers + references gaps through the deployed primitives |
+
+**Why it goes through the primitives instead of writing rows.** `register_attachment_object` opens at `reserved` only, and
+`attach_object_reference` is the function that promotes it, refusing when `upload_completion_confirmed` is false. A backfill that
+inserted `attachment_objects` rows directly would bypass that refusal and create identities nothing verified — the same class of
+mistake as INC-002. Using both primitives means a backfilled object is indistinguishable from a captured one, including how
+reference removal treats it later.
+
+**What it deliberately does not do.** It does not fabricate `message_attachments` rows: position, width, height, duration and
+waveform are the client's semantics and inventing them would put guesses in the source-of-truth table. It adds **no config knob** —
+`attachment_lifecycle_config`'s key CHECK admits exactly one key, and widening a deployed constraint to carry a switch is worse than
+the default-dry signature plus `service_role`-only EXECUTE. It opens no gate, deletes nothing, and never writes `storage.objects`.
+
+**Gates.** 10 retention suites green, the new one at **51 checks** (23 of them behavioural decoder cases in PGlite, including
+uppercase hex, traversal, double extension and a bare file name — all NULL); `unittest` **97 OK**; erasure ratchet
+`OK (187 functions, 0 known-unsafe baselined)`; migration-schemas OK; product-claims OK; **99** migrations.
+
+**One test defended a boundary I had walked into.** The P06-035 inventory suite asserts that the inventory function is mentioned in
+exactly one migration; my header comment named it, so the suite went red. The comment was reworded. The gate was not touched —
+this is the second time this repository has caught an agent by counting mentions rather than trusting a clean parse.
+
+**Not acceptance.** Nothing here is deployed, so the box stays open. Order of work, each needing its own approval: `db push`
+(ledger 98 → 99), then `attachment_conventional_media_gaps()` to see the real gap count, then a dry run, then a write run, then the
+gap report again — **the box closes on 0, not on a successful call.**
+
+**Census unchanged:** P06 **67 / 24 / 43** (P06-067 stays open), total **801 / 127 / 674** open (2 owner N/A, 672 actionable).
