@@ -7577,3 +7577,43 @@ the marking path wants — and the P06-044 rerun finally becomes meaningful.
 ratchet OK (**197** functions).
 
 **Census:** P06 **69 / 33 / 36**, total **803 / 136 / 667** open — 2 owner N/A, **665** actionable.
+
+## 2026-11-11 — AUDIT-142: P06-044 CLOSED on a rerun the fix made possible; the registry decides, proven under the client's own role
+
+**Deploy verified.** Ledger **105**, head `20270118123100`. The live policy text shows both guards in one predicate:
+`not exists (… message_attachments …)` **and** `not catalog_object_is_registered(bucket_id, name)`; the helper function exists.
+
+**The policy was exercised as the client, not read.** As `authenticated` with the owner's JWT claims, with a row visible under the SELECT
+policy, deleting the **registered** group photo returned **0 rows**, and deleting an **unregistered** control object returned **1**
+(`visible = 2`, `registered_deleted = 0`, `unregistered_deleted = 1`). The registry decides, and an abandoned upload stays cleanable.
+
+**A first attempt at that control was wrong and was thrown away rather than explained.** Both deletes returned 0, which would have read as
+"the policy blocks everything". The control path was `p06-069/…`, not inside a conversation folder, so the SELECT policy hid the row and
+PostgreSQL applied that filter to the delete scan. `visible_as_client = 0` is what exposed it. The control was rebuilt inside a real
+conversation folder and the result separated cleanly.
+
+**The P06-044 rerun, through the client's own surface.** `set_group_photo(uuid, text)` called as `authenticated` with the owner's claims,
+two simulated upload rows, and the client's `media.delete` attempted on both photos — one transaction, ending in an exception, so nothing
+persisted. Measured:
+
+| check | value |
+| --- | --- |
+| `conversation_group_photo` references | **1** (the new photo) |
+| replaced photo lifecycle | `uploaded` |
+| replaced photo in catalog | **1** (still there) |
+| delete replaced photo (as client) | **0 rows** |
+| delete current photo (as client) | **0 rows** |
+| journal delta | **0** |
+
+The journal delta is the decisive number: the old behaviour produced exactly one journal row per replacement (row 40), and this run
+produced none. The procedure's own table defines the old object's expected state as "registry row still present, `uploaded`, 0 references —
+i.e. it is now a deletion candidate", which is precisely what was observed.
+
+**State after the rolled-back run:** 0 groups with a photo, 0 group-photo references, registry **46**, journal **32**, `chat-media` catalog
+**14**, `rows_claiming_absent_bytes` **0**.
+
+**Two boundaries kept.** P06-044 closes on its own acceptance and not on P06-039's word: the old object is a *candidate*, not
+`deletion_eligible`, and that transition belongs to the marking knob which stays `false` by standing rule. The UI removal gap belongs to
+**P06-069**, which stays open for the Kotlin change, the removal action, and the `avatars`/`sticker-library` follow-ups.
+
+**Census:** P06 **69 / 34 / 35**, total **803 / 137 / 666** open — 2 owner N/A, **664** actionable.
