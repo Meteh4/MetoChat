@@ -31,9 +31,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.io.Buffer
-import kotlinx.io.buffered
 import kotlinx.io.RawSink
-import kotlinx.io.readByteArray
 
 /**
  * [MediaFileRepository] on the device's file system with the `media_files` table as its index.
@@ -158,20 +156,7 @@ internal class PersistentMediaFileRepository(
                 if (verified != null) {
                     // Step 8 before step 9: the bytes on disk are the ones the sender committed to, checked without decrypting
                     // any of them. A substituted object is refused here rather than after it has been partly opened.
-                    val digest = crypto.newSha256Digest()
-                    try {
-                        val buffer = Buffer()
-                        files.open(sealedCopy).buffered().use { source ->
-                            while (true) {
-                                val read = source.readAtMostTo(buffer, HASH_BUFFER_BYTES)
-                                if (read <= 0L) break
-                                digest.update(buffer.readByteArray())
-                            }
-                        }
-                    } finally {
-                        digest.close()
-                    }
-                    if (digest.hex() != verified.cipherSha256) {
+                    if (ciphertextSha256(crypto, files, sealedCopy) != verified.cipherSha256) {
                         throw AttachmentManifestException(
                             AttachmentManifestProblem.ContentMismatch,
                             "the downloaded ciphertext is not the object the manifest describes",
@@ -258,7 +243,6 @@ internal class PersistentMediaFileRepository(
 
     private companion object {
         /** Read size for the ciphertext digest: large enough to keep syscalls cheap, small enough not to hold a file. */
-        const val HASH_BUFFER_BYTES = 64L * 1024
 
         const val PARTIAL_SUFFIX = ".part"
         const val SEALED_SUFFIX = ".sealed"

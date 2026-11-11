@@ -8432,3 +8432,30 @@ that is well-formed hex and wrong, which is what it was always meant to mean.
 `decode`/`decodeOrNull` side by side, and I reached for the one that was there. The missing half is what the bug was.
 
 **Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.
+
+## 2026-11-12 — AUDIT-173: the digest was closed before it was read
+
+**The second device error, one step further along.** Tag verification passed — the hex fix worked — and the failure moved to
+`Sha256Digest.hex()` at `SupabaseMediaRepository:203`: `IllegalStateException: Already closed`. The code opened the digest, hashed the
+downloaded ciphertext in a `try`, closed it in `finally`, and then called `hex()` on the next line. Closing a JDK hasher is final;
+`hex()` finalises, so it has to run *inside* the block that closes it.
+
+**Same root as the last one: a duplicated block.** The identical eight lines existed in `PersistentMediaFileRepository` and
+`SupabaseMediaRepository`, written one after the other, wrong in the same way in both. They are now one function —
+`ciphertextSha256(crypto, files, path)` in `CiphertextDigest.kt` — so there is one place to be wrong and one place to read. This is the
+third defect this session produced by writing the same code twice; the answer is to stop writing it twice.
+
+**The class is closed too, not just the instance.** `Sha256Digest` now survives being read before or after `close()`, returns the same
+value when asked twice, and treats a second `close()` as harmless — while `update()` after the result has been taken still throws, because
+that one can silently produce a digest of the wrong bytes. The failure that cost this round was pure ordering and could never have been a
+security issue; the one that can be is the one that stays loud.
+
+**Tests:** `Sha256DigestTest`, 8 cases — the digest of `"abc"` and of the empty input against their published values, the same bytes fed
+whole and in pieces, asking twice, reading after `close()`, closing before reading, feeding after the result, feeding after `close()`, and
+closing twice.
+
+**Prediction for the next run, written before it:** the same download completes, decrypts, and no `AttachmentManifestException` appears. If
+instead it now says `ContentMismatch`, then the sender's stored digest disagrees with the receiver's and the fault is in `seal()`'s
+digest rather than in the download path — that is a different failure and I would want the exact message.
+
+**Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.

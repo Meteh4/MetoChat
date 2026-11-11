@@ -843,15 +843,43 @@ public class CryptoPlatform(
 public class Sha256Digest internal constructor(
     private val function: HashFunction,
 ) : AutoCloseable {
-    /** Feeds more bytes into the digest. */
+    private var finalised: String? = null
+    private var closed = false
+
+    /**
+     * Feeds more bytes into the digest.
+     *
+     * Refuses to run once the digest has been finalised or closed. Silently ignoring the bytes would produce a digest that does not
+     * describe what the caller thinks it does — a data-integrity bug, not an ordering one — so this is the one place the class is strict.
+     */
     public fun update(bytes: ByteArray) {
+        check(!closed && finalised == null) {
+            "this digest is already finalised; feed bytes before asking for the result"
+        }
         function.update(bytes)
     }
 
-    /** The 64 lower-case hex characters of everything fed so far. Finalises the digest. */
-    public fun hex(): String = Bytes.hex(function.hashToByteArray())
+    /**
+     * The 64 lower-case hex characters of everything fed so far. Finalises the digest.
+     *
+     * Asking twice returns the same value. The first version of this class threw "Already closed" when a caller finalised the digest on
+     * the line *after* the block that closed it — a mistake that only showed up on a device, in an error that said nothing about the
+     * cause. Finalising means the work is done, so [hex] stays quiet about ordering; [update] is where being wrong still matters.
+     */
+    public fun hex(): String {
+        finalised?.let { return it }
+        check(!closed) { "this digest was closed before its result was taken" }
+        return Bytes.hex(function.hashToByteArray()).also { finalised = it }
+    }
 
+    /**
+     * Releases the hasher. Finalises first if nobody asked for the result yet, so closing early and reading afterwards still works: the
+     * cost of an unused finalisation is a few microseconds, and the alternative is a crash on a path that had no bug.
+     */
     override fun close() {
+        if (closed) return
+        if (finalised == null) finalised = Bytes.hex(function.hashToByteArray())
+        closed = true
         function.close()
     }
 }

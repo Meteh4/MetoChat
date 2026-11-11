@@ -25,9 +25,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.io.Buffer
-import kotlinx.io.buffered
-import kotlinx.io.readByteArray
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -187,20 +184,7 @@ internal class SupabaseMediaRepository(
                         remote.download(path, files.create(sealedCopy))
                         if (verified != null) {
                             // Step 8: the bytes on disk are the ones the sender committed to, before any of them is decrypted.
-                            val digest = crypto.newSha256Digest()
-                            try {
-                                val buffer = Buffer()
-                                files.open(sealedCopy).buffered().use { stream ->
-                                    while (true) {
-                                        val read = stream.readAtMostTo(buffer, HASH_BUFFER_BYTES)
-                                        if (read <= 0L) break
-                                        digest.update(buffer.readByteArray())
-                                    }
-                                }
-                            } finally {
-                                digest.close()
-                            }
-                            if (digest.hex() != verified.cipherSha256) {
+                            if (ciphertextSha256(crypto, files, sealedCopy) != verified.cipherSha256) {
                                 throw AttachmentManifestException(
                                     AttachmentManifestProblem.ContentMismatch,
                                     "the downloaded ciphertext is not the object the manifest describes",
@@ -254,7 +238,6 @@ internal class SupabaseMediaRepository(
         val MIN_REMAINING_VALIDITY: Duration = 30.minutes
 
         /** Read size for the ciphertext digest: bounded so a 50 MiB object is never held in memory. */
-        private const val HASH_BUFFER_BYTES = 64L * 1024
         private const val PARTIAL_SUFFIX = ".part"
         private const val SEALED_SUFFIX = ".sealed"
         private const val MAX_STICKER_RENDER_BYTES = 5 * 1024 * 1024
