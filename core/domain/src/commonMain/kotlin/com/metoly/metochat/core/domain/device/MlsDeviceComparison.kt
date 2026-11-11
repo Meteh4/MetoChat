@@ -16,11 +16,26 @@ public data class MlsDeviceComparison(
     public val peerFingerprint: String,
     /** Identical on both devices when they compare this same credential pair. */
     public val safetyNumber: String,
+    /** Stable key from the shared MLS assurance presenter; the UI resolves it through localized resources. */
+    public val assuranceLabelKey: String,
+    /** True only after a person explicitly marked this exact local/peer MLS credential pair as compared. */
+    public val isVerified: Boolean,
+    /** First-contact or unchanged, unverified pairs may be explicitly marked compared. */
+    public val canMarkCompared: Boolean,
 )
 
-/** Reads only active peer credentials that the server's conversation-participant RLS policy permits this account to see. */
+/** Reads active peer credentials that the server's conversation-participant RLS policy permits this account to see. */
 public interface MlsDeviceComparisonRepository {
     public suspend fun compareWith(peerAccountId: String): AppResult<List<MlsDeviceComparison>, String>
+
+    /** Attests to a comparison only if the exact active MLS pair and number still match what the UI showed. */
+    public suspend fun markCompared(
+        peerAccountId: String,
+        peerDeviceId: String,
+        peerKeyVersion: Int,
+        peerFingerprint: String,
+        safetyNumber: String,
+    ): AppResult<Boolean, String>
 }
 
 /** Domain entry point for the chat's MLS comparison section. */
@@ -29,4 +44,23 @@ public class GetMlsDeviceComparisonsUseCase(
 ) {
     public suspend operator fun invoke(peerAccountId: String): AppResult<List<MlsDeviceComparison>, String> =
         repository.compareWith(peerAccountId)
+}
+
+/** Records the person's explicit comparison of one exact, freshly re-read MLS credential pair. */
+public class MarkMlsDeviceComparedUseCase(
+    private val repository: MlsDeviceComparisonRepository,
+) {
+    public suspend operator fun invoke(
+        peerAccountId: String,
+        peerDeviceId: String,
+        peerKeyVersion: Int,
+        peerFingerprint: String,
+        safetyNumber: String,
+    ): AppResult<Boolean, String> = repository.markCompared(
+        peerAccountId = peerAccountId,
+        peerDeviceId = peerDeviceId,
+        peerKeyVersion = peerKeyVersion,
+        peerFingerprint = peerFingerprint,
+        safetyNumber = safetyNumber,
+    )
 }

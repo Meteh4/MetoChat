@@ -19,6 +19,7 @@ internal class SupabaseMlsDeviceComparisonRepository(
     private val ownerAccountId: () -> String?,
     private val currentDeviceId: suspend () -> String?,
     private val crypto: CryptoPlatform,
+    private val keyHistory: KeyHistoryRepository,
 ) : MlsDeviceComparisonRepository {
 
     override suspend fun compareWith(peerAccountId: String): AppResult<List<MlsDeviceComparison>, String> {
@@ -47,6 +48,33 @@ internal class SupabaseMlsDeviceComparisonRepository(
             .sortedBy { it.binding.deviceId }
             .map { peer ->
                 val peerCredential = peer.toCredential(peerAccountId)
+                val safetyNumber = SafetyNumber.compute(crypto, localCredential, peerCredential)
+                val peerRecord = DeviceKeyRecord(
+                    accountId = peerAccountId,
+                    deviceId = peer.binding.deviceId,
+                    keyVersion = peer.version,
+                    signingKeyFingerprint = peer.binding.signingKeyFingerprint,
+                )
+                val peerDecision = keyHistory.observe(peerRecord)
+                val unresolvedChange = when (val classification = peerDecision.classification) {
+                    is KeyChangeClass.Unexplained, is KeyChangeClass.Rollback -> classification
+                    KeyChangeClass.FirstSeen, KeyChangeClass.Unchanged, KeyChangeClass.Approved -> null
+                }
+                // Verification is scoped to the exact local/peer credential pair, not just the peer leaf.
+                // A local reinstall or key rotation therefore creates a fresh pair that cannot inherit a prior "verified" label.
+                val pairRecord = safetyNumber.toPairRecord(
+                    accountId = peerAccountId,
+                    localDeviceId = local.binding.deviceId,
+                    peerDeviceId = peer.binding.deviceId,
+                )
+                val pairDecision = keyHistory.observe(pairRecord)
+                val verified = keyHistory.isVerified(peerAccountId, pairRecord.deviceId)
+                val banner = when {
+                    unresolvedChange != null -> ChatSecurityPresenter.banner(verified = false, change = unresolvedChange)
+                    verified -> ChatSecurityPresenter.banner(verified = true, change = null)
+                    pairDecision.classification == KeyChangeClass.FirstSeen -> ChatSecurityPresenter.firstContactBanner()
+                    else -> ChatSecurityPresenter.banner(verified = false, change = null)
+                }
                 MlsDeviceComparison(
                     localDeviceId = local.binding.deviceId,
                     localKeyVersion = local.version,
@@ -54,12 +82,59 @@ internal class SupabaseMlsDeviceComparisonRepository(
                     peerDeviceId = peer.binding.deviceId,
                     peerKeyVersion = peer.version,
                     peerFingerprint = peer.binding.signingKeyFingerprint,
-                    safetyNumber = SafetyNumber.compute(crypto, localCredential, peerCredential),
+                    safetyNumber = safetyNumber,
+                    assuranceLabelKey = banner.labelKey,
+                    isVerified = verified && unresolvedChange == null,
+                    canMarkCompared = !verified && unresolvedChange == null,
                 )
             }
             .toList()
         return AppResult.Success(comparisons)
     }
+
+    override suspend fun markCompared(
+        peerAccountId: String,
+        peerDeviceId: String,
+        peerKeyVersion: Int,
+        peerFingerprint: String,
+        safetyNumber: String,
+    ): AppResult<Boolean, String> {
+        val current = when (val result = compareWith(peerAccountId)) {
+            is AppResult.Success -> result.data.firstOrNull { it.peerDeviceId == peerDeviceId }
+            is AppResult.Failure -> return result
+        } ?: return AppResult.Success(false)
+
+        if (
+            !current.canMarkCompared ||
+            current.peerKeyVersion != peerKeyVersion ||
+            current.peerFingerprint != peerFingerprint ||
+            current.safetyNumber != safetyNumber
+        ) {
+            return AppResult.Success(false)
+        }
+        val pairRecord = current.safetyNumber.toPairRecord(
+            accountId = peerAccountId,
+            localDeviceId = current.localDeviceId,
+            peerDeviceId = current.peerDeviceId,
+        )
+        if (keyHistory.checkpointFor(peerAccountId, pairRecord.deviceId) == null) return AppResult.Success(false)
+
+        keyHistory.approve(
+            accountId = peerAccountId,
+            deviceId = pairRecord.deviceId,
+            keyVersion = pairRecord.keyVersion,
+            signingKeyFingerprint = pairRecord.signingKeyFingerprint,
+        )
+        return AppResult.Success(true)
+    }
+
+    private fun String.toPairRecord(accountId: String, localDeviceId: String, peerDeviceId: String) = DeviceKeyRecord(
+        accountId = accountId,
+        // The stable synthetic id makes the local leaf part of the verification scope too.
+        deviceId = "mls-pair:$localDeviceId:$peerDeviceId:$this",
+        keyVersion = 1,
+        signingKeyFingerprint = "MLS-SAFETY:$this",
+    )
 
     private fun DeviceDirectoryEntry.toCredential(accountId: String) = DeviceBindingPayload(
         accountId = accountId,

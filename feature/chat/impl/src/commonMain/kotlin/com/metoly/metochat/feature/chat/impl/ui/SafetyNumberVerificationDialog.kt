@@ -31,6 +31,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_hint
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_hint_rejected
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_hint_unidentified
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_hint_verified
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_comparison_open
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_mark_compared
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_mismatch
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_number_caption
@@ -61,6 +62,7 @@ internal fun SafetyNumberVerificationDialog(
     onMismatch: () -> Unit,
     canScan: Boolean = false,
     onScan: () -> Unit = {},
+    onOpenMlsComparisons: () -> Unit = {},
 ) {
     val peerNumber = if (isMismatch && isPeerIdentified) rememberPeerNumber(safetyNumber) else null
     val confirmPeerNumber = {
@@ -99,6 +101,10 @@ internal fun SafetyNumberVerificationDialog(
             onClick = onDismiss,
         ),
         alternatives = listOfNotNull(
+            MetoDialogAction(
+                text = stringResource(Res.string.chat_mls_comparison_open),
+                onClick = onOpenMlsComparisons,
+            ),
             if (canScan && isPeerIdentified) MetoDialogAction(
                 text = stringResource(Res.string.chat_e2ee_verify_scan),
                 onClick = onScan,

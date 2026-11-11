@@ -48,6 +48,10 @@ import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
 import com.metoly.metochat.core.domain.message.usecase.UnfurlLinkUseCase
 import com.metoly.metochat.core.domain.message.usecase.VerifySafetyNumberUseCase
+import com.metoly.metochat.core.domain.device.MlsDeviceComparison
+import com.metoly.metochat.core.domain.device.MlsDeviceComparisonRepository
+import com.metoly.metochat.core.domain.device.GetMlsDeviceComparisonsUseCase
+import com.metoly.metochat.core.domain.device.MarkMlsDeviceComparedUseCase
 import com.metoly.metochat.core.domain.message.usecase.VoteOnPollUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SetActiveConversationUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SetConversationMutedUseCase
@@ -294,6 +298,7 @@ class ChatViewModelTest {
         encrypted: Boolean = false,
         deviceKeys: FakeChatDeviceKeys = FakeChatDeviceKeys(),
         qrCodeScanner: QrCodeScanner = NoQrCodeScanner,
+        mlsComparisonRepository: MlsDeviceComparisonRepository? = null,
     ): Pair<ChatViewModel, List<ChatEffect>> {
         val security = if (encrypted) {
             ConversationSecurityUseCase(deviceKeys, DeviceTrustUseCase(cryptoPlatform))
@@ -367,6 +372,8 @@ class ChatViewModelTest {
                 observeRecentReactions = ObserveRecentReactionsUseCase(messages),
                 security = security,
                 verifySafetyNumber = if (encrypted) VerifySafetyNumberUseCase(cryptoPlatform) else null,
+                getMlsDeviceComparisons = mlsComparisonRepository?.let(::GetMlsDeviceComparisonsUseCase),
+                markMlsDeviceCompared = mlsComparisonRepository?.let(::MarkMlsDeviceComparedUseCase),
             ),
             clock = object : Clock {
                 override fun now(): Instant = now
@@ -606,6 +613,77 @@ class ChatViewModelTest {
         assertTrue(viewModel.securityState.value.security?.isDialogVisible == true)
         assertTrue(securityEmissions.size > 1)
         assertEquals(emissionsBeforeOpening, stateEmissions.size)
+    }
+
+    @Test
+    fun chatLoadsAndMarksMlsComparisonWithoutReusingLegacyTrustState() = runTest(dispatcher) {
+        var verified = false
+        var compareCalls = 0
+        val repository = object : MlsDeviceComparisonRepository {
+            private fun comparison() = MlsDeviceComparison(
+                localDeviceId = "local-device",
+                localKeyVersion = 1,
+                localFingerprint = "SHA256:LOCAL",
+                peerDeviceId = "peer-device",
+                peerKeyVersion = 2,
+                peerFingerprint = "SHA256:PEER",
+                safetyNumber = "12345 23456 34567 45678 56789 67890 78901 89012 90123 01234 12345 23456",
+                assuranceLabelKey = if (verified) "security.banner.verified" else "security.banner.first_contact",
+                isVerified = verified,
+                canMarkCompared = !verified,
+            )
+
+            override suspend fun compareWith(peerAccountId: String): AppResult<List<MlsDeviceComparison>, String> {
+                compareCalls++
+                assertEquals("jane", peerAccountId)
+                return AppResult.Success(listOf(comparison()))
+            }
+
+            override suspend fun markCompared(
+                peerAccountId: String,
+                peerDeviceId: String,
+                peerKeyVersion: Int,
+                peerFingerprint: String,
+                safetyNumber: String,
+            ): AppResult<Boolean, String> {
+                assertEquals("jane", peerAccountId)
+                assertEquals("peer-device", peerDeviceId)
+                assertEquals(2, peerKeyVersion)
+                assertEquals("SHA256:PEER", peerFingerprint)
+                assertEquals(comparison().safetyNumber, safetyNumber)
+                verified = true
+                return AppResult.Success(true)
+            }
+        }
+        conversations.conversation.value = AppResult.Success(preview())
+        val (viewModel, _) = createViewModel(mlsComparisonRepository = repository)
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.OpenMlsComparisonDialog)
+        advanceUntilIdle()
+
+        val firstContact = viewModel.securityState.value
+        assertTrue(firstContact.isMlsComparisonDialogVisible)
+        assertEquals("security.banner.first_contact", firstContact.mlsComparisons.single().assuranceLabelKey)
+        assertFalse(firstContact.mlsComparisons.single().isVerified)
+        assertNull(firstContact.security, "MLS assurance must not be inferred from the legacy chat trust state")
+
+        val shown = firstContact.mlsComparisons.single()
+        viewModel.onAction(
+            ChatAction.MarkMlsDeviceCompared(
+                peerDeviceId = shown.peerDeviceId,
+                peerKeyVersion = shown.peerKeyVersion,
+                peerFingerprint = shown.peerFingerprint,
+                safetyNumber = shown.safetyNumber,
+            ),
+        )
+        advanceUntilIdle()
+
+        val compared = viewModel.securityState.value.mlsComparisons.single()
+        assertEquals("security.banner.verified", compared.assuranceLabelKey)
+        assertTrue(compared.isVerified)
+        assertFalse(compared.canMarkCompared)
+        assertEquals(2, compareCalls)
     }
 
     @Test
