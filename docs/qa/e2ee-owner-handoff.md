@@ -7781,3 +7781,30 @@ that they do was pattern-matched and has not been verified.
 functions).
 
 **Census:** P06 **69 / 36 / 33**, total **803 / 139 / 664** open — 2 owner N/A, **662** actionable.
+
+## 2026-11-11 — AUDIT-148: P06-019 was already true, and measuring it found three things worth writing down
+
+**The box asked** whether an unauthorized account can fetch protected ciphertext through a broad Storage policy. The honest way to answer
+is to look at the running policies and then try it, so both happened.
+
+**`chat-media` is a private bucket (14 objects) and its only SELECT policy is participant-scoped.** The predicate rests on two helpers, and
+both were property-checked rather than assumed: `chat_media_conversation_id` requires the uuid-prefix shape and returns **null** when a name
+does not parse; `is_conversation_participant` is `security definer` with an empty `search_path`, and its `exists(...)` cannot become true for
+a null argument. A malformed path closes the door instead of opening it.
+
+**The probe:** one real conversation with six registered objects. Participant saw **6**, an authenticated non-participant saw **0**, and
+`anon` saw **0** across the whole bucket. Rolled back.
+
+**The finding that is not the box's:** two buckets are public — `avatars` and `link-previews` — and that is correct, because public buckets
+bypass RLS entirely. It only matters that no protected media is in them, and none is. Written down as P06-018's obligation instead of being
+filed under "authorization, fine".
+
+**Two things the measurement turned up and did not fix.** `avatars` has **no SELECT policy at all**; reads work because the bucket is public,
+so anyone who later flips it private breaks every avatar, and the tempting repair is the exact failure this box exists to prevent. And
+`sticker-library`'s SELECT policy is owner-folder-scoped, so a recipient cannot fetch another user's sticker object — whether that matters
+depends on whether shared stickers are re-read from the bucket, which is **not verified** and belongs to P06-062.
+
+**Deliverable:** `docs/qa/p06-019-storage-authorization-measured.md` — bucket table, policy text, helper properties, probe results, and the
+boundaries with the box each belongs to.
+
+**Census:** P06 **69 / 37 / 32**, total **803 / 140 / 663** open — 2 owner N/A, **661** actionable.
