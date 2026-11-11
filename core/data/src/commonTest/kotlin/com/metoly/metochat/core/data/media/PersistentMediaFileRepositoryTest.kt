@@ -11,6 +11,7 @@ import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaFileKind
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -293,8 +294,11 @@ class PersistentMediaFileRepositoryTest {
         val sealedBytes = sealForStorage(key, plaintext)
         val manifest = crypto.buildAttachmentManifest(key, VOICE, plaintext.size.toLong(), crypto.sha256Hex(sealedBytes))
 
-        // Same length, different bytes: a valid sealed object that simply is not the one the manifest describes.
-        remote.objects[VOICE] = sealForStorage(key, "the fake file".encodeToByteArray())
+        // Same length, different bytes, and sealed under another key — which is what a substituted object
+        // really is: somebody else's attachment swapped into this path. It is not sealed under `key` a
+        // second time, because a file key seals one object; see the retry test below.
+        val otherKey = crypto.newFileKey(chunkSizeBytes = sealedChunkSize)
+        remote.objects[VOICE] = sealForStorage(otherKey, "the fake file".encodeToByteArray())
 
         val result = store.ensureDownloaded(VOICE, "voice.m4a", MediaFileKind.Audio, key = key, manifest = manifest)
 
@@ -302,6 +306,30 @@ class PersistentMediaFileRepositoryTest {
         assertEquals(1, remote.downloadAttempts, "the bytes had to be fetched to notice: the digest is over the ciphertext")
         assertNull(store.localFileFor(VOICE))
         assertTrue(files.files.keys.none { it.endsWith(".sealed") || it.endsWith(".part") })
+    }
+
+    @Test
+    fun sealingTheSameFileTwiceWithTheSameKeyIsWhatRetryDependsOn() = runTest {
+        // The upload loop skips paths that are already uploaded, not paths that are merely unfinished, so a
+        // retried attachment is sealed **again** with the key remembered from the first attempt. The sender
+        // relies on that being harmless: the chunk nonces are derived from the key and the index, so the
+        // second pass writes the same object and the manifest still describes it.
+        //
+        // That assumption went untested until this test, and the substituted-object test above stumbled into it
+        // by sealing two different plaintexts under one key — same nonce, different bytes. If the provider
+        // refuses to encrypt twice with one nonce, this test says so with the consequence attached, because the
+        // answer is not "fix the test": it would mean every retried encrypted attachment fails.
+        val key = crypto.newFileKey(chunkSizeBytes = sealedChunkSize)
+        val plaintext = "retried file".encodeToByteArray()
+        val first = sealForStorage(key, plaintext)
+
+        val second = runCatching { sealForStorage(key, plaintext) }
+        assertTrue(
+            second.isSuccess,
+            "sealing the same file twice with the same key threw ${second.exceptionOrNull()} — the retry path in " +
+                "the upload loop depends on this being allowed",
+        )
+        assertContentEquals(first, second.getOrThrow(), "a retry must send the object the manifest describes")
     }
 
     @Test

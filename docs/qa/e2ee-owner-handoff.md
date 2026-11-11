@@ -8511,3 +8511,28 @@ green. If it fails to compile, expect either one of the three recorded pre-exist
 backtick commas — all owner-`leave_recorded` and not mine) or a further error in the code I added this session, which I would want verbatim.
 
 **Census:** P06 **69 / 42 / 27**, total **792 / 144 / 648** — 2 owner N/A, **646** actionable.
+
+## 2026-11-12 — AUDIT-176: the tests ran, and one of my own scenarios was impossible
+
+**Compilation fixed, 16 tests executed, 1 failed — mine.** `aSubstitutedObjectIsRefusedByTheDigestAndLeavesNoPlainCopy` died in its setup,
+inside `sealForStorage`, with `CryptoException: EncryptionFailed`. The two refusal tests that P06-021 was waiting for **passed in that same
+run**: `ChunkCountOutOfRange` and `ObjectMismatch`, each with `downloadAttempts == 0`. The refusals are now measured, not just written.
+
+**What the failure was.** I sealed two *different* plaintexts under **one** file key. A file key seals one object: the chunk nonce is
+derived from the key's prefix and the chunk index, so the second seal reused chunk 0's nonce with different bytes. The provider refused, and
+the refusal is the right behaviour — my test had invented a scenario no production path creates. A substituted object is somebody else's
+attachment at this path, so it is sealed under another key. The test now builds it that way.
+
+**Why that mattered more than a broken test.** The comment in the upload loop says sealing on every attempt is free of surprises because
+"the chunk nonces are derived from the key". The upload loop skips paths that are **already uploaded**, not paths that are merely unfinished
+— so a retried attachment **is** sealed a second time with the remembered key. If the provider refuses to encrypt twice under one nonce,
+every retried encrypted attachment fails, and the message can never be sent. That path had never been exercised, by this test or any other.
+
+**So the question is now a test rather than a worry:** `sealingTheSameFileTwiceWithTheSameKeyIsWhatRetryDependsOn` seals, seals again, and
+asserts both the same bytes and no exception, with the production consequence in the failure message. If it fails, the fix is to reuse the
+sealed scratch file when it survives a failed upload (it is deleted only after a successful one) instead of sealing again — and that fix
+would be written against a measurement rather than a guess.
+
+**Prediction for the next run:** the class runs **17** tests and the retry test reports which way the provider goes. Everything else green.
+
+**Census:** P06 **69 / 42 / 27**, total **792 / 144 / 648** — 2 owner N/A, **646** actionable.
