@@ -9446,3 +9446,24 @@ chat client, and a mangled `--tests` filter matches nothing.
 - exits non-zero on any failure or error, so a partial red cannot pass for a pass.
 
 `scripts/e2ee-tests.sh` remains as a one-line forwarder for the earlier instruction. `docs/qa` keeps the record; the filter itself now lives in one place.
+
+### AUDIT-206: the batch run — 108/108, and two boxes closed
+
+```
+== e2ee results ==
+TOTAL                            108 tests  0 failed  0 errors  0 skipped  (13 classes)
+```
+
+`selftest` did its job: the first run in three that produced a countable result, after two `BUILD SUCCESSFUL` pastes with no test task at all. The prediction from AUDIT-205
+was 108 (99 from `484a069` plus 9 new), and it held exactly.
+
+**P01-011 closed** — every ordering the acceptance names is now observed: the clean move; a write that does not read back (no marker, legacy record intact); a refused seal
+under `Locked`; interruption after the seal; interruption after the delete and its resume; a completed class that must not re-seal when a legacy row reappears; an installation
+that never had the secret; and a locked vault during resume that must not claim completion.
+
+**P01-024 closed** — no failure path in the run leaves a marker, and `Pending` stays distinguishable from `Complete` across an interruption.
+
+**What the run does not prove, stated rather than implied:** the vault and the journal in it are fakes. Durability across a real process restart, and the marker's own storage,
+arrive with the Room-backed store — that is P01-019, and P01-025 reads this marker to decide what may be deleted.
+
+**Census:** P01 **60 / 11 / 49**, task lines **793 / 157 / 636**, snapshot **804 / 158 / 646**, **634 actionable**.
