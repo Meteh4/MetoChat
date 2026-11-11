@@ -7617,3 +7617,37 @@ i.e. it is now a deletion candidate", which is precisely what was observed.
 **P06-069**, which stays open for the Kotlin change, the removal action, and the `avatars`/`sticker-library` follow-ups.
 
 **Census:** P06 **69 / 34 / 35**, total **803 / 137 / 666** open — 2 owner N/A, **664** actionable.
+
+## 2026-11-11 — AUDIT-143: P06-039 CLOSED; the knob was opened, measured, and closed inside one turn
+
+**Owner approval was explicit** ("Aç → ölç → kapat"), and it was used for exactly that: no erasure, no worker, no second purpose.
+
+**The order of operations mattered, so it was fixed before anything was touched.** Measure the candidate list, open marking only, run
+marking, measure, close marking. The worker knob was never opened, so at no instant did an erasure path exist — opening the marking knob
+alone can only write lifecycle state.
+
+**Before.** `attachment_deletion_candidates()` returned **exactly 2** rows: the two unreferenced `group_photo` objects. Nothing else was a
+candidate — the 12 restored message attachments are referenced, and the dead letter is `quarantined`.
+
+**Open.** `retention_attachment_marking_enabled = 'true'`; worker still `'false'`.
+
+**Mark.** `mark_attachment_deletion_candidates(200)` → `marked 2, examined 2, eligible_now 2, rows_deleted 0, skipped_referenced 0,
+queued_for_worker 0, storage_api_called false, storage_objects_written 0`. Two rows changed state; nothing else moved.
+
+**After.** Both `group_photo` rows `deletion_eligible`. The 12 referenced `message_attachment` objects untouched. Journal **32**, catalog
+**14**, registry **46**, dangling **0** — all unchanged.
+
+**Close.** Marking `'false'`, worker `'false'`, `retention_storage_reference_model_verified` `'false'`. The standing rule held: nothing was
+baselined, nothing was relaxed, and the model-verified flag was never touched.
+
+**Why this is the acceptance and not a proxy for it.** P06-039 asks that the old object be *queued only after* the conversation no longer
+references it. The chain was observed end to end: the capture trigger dropped the reference during P06-044's run → the object survived the
+client's delete attempt because the new policy refused it → and only then did marking move it to `deletion_eligible`. The objects that are
+still referenced were not queued, and `skipped_referenced` is **0** because they were never offered as candidates in the first place — a
+stronger statement than "they were skipped".
+
+**The consequence, stated:** two rows now sit at `deletion_eligible` with no un-queue path. If the worker knob is ever opened, they will be
+erased — one has no bytes (the client deleted them at 10:35:04), the other still does. That is the lifecycle working as designed, and the
+decision to open the worker stays where it belongs: with the owner.
+
+**Census:** P06 **69 / 35 / 34**, total **803 / 138 / 665** open — 2 owner N/A, **663** actionable.
