@@ -55,3 +55,33 @@ internal class VaultForTest(private val store: RecordTestVault.MapBackedCipherte
 
     private fun transform(bytes: ByteArray): ByteArray = ByteArray(bytes.size) { (bytes[it].toInt() xor 0x5A).toByte() }
 }
+
+/**
+ * A vault that transforms on the way in and back on the way out, so a round trip is exercised rather than short-circuited, and that can be locked.
+ *
+ * Shared by every record test on purpose: the P01-006 finding was a double that transformed one way while a claim assumed the other.
+ */
+internal class InMemorySecretVault(var locked: Boolean = false) : ProtectedSecretVault {
+
+    private val sealed = mutableMapOf<String, ByteArray>()
+
+    fun stored(name: String): ByteArray? = sealed[name]
+
+    override suspend fun read(name: String): ProtectedSecretRead {
+        if (locked) return ProtectedSecretRead.Failed(VaultState.Locked)
+        val bytes = sealed[name] ?: return ProtectedSecretRead.Absent
+        return ProtectedSecretRead.Available(SecretMaterial(transform(bytes)))
+    }
+
+    override suspend fun write(name: String, material: SecretMaterial): ProtectedSecretWrite {
+        if (locked) return ProtectedSecretWrite.Refused(VaultState.Locked)
+        sealed[name] = transform(material.bytes())
+        return ProtectedSecretWrite.Stored
+    }
+
+    override suspend fun delete(name: String) {
+        sealed.remove(name)
+    }
+
+    private fun transform(bytes: ByteArray): ByteArray = ByteArray(bytes.size) { (bytes[it].toInt() xor 0x5A).toByte() }
+}

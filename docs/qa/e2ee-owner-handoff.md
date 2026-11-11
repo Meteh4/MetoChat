@@ -9767,3 +9767,19 @@ behind, not against a shape invented for the test.
 **AUDIT-226 (read, not run):** `sealedPrefixes.any(name::startsWith)` was written first and corrected before the run — a callable reference to
 `startsWith(prefix, ignoreCase = false)` carries the optional second parameter, so it does not fit `(String) -> Boolean`; defaults are not applied to references.
 Now `any { name.startsWith(it) }`. Recorded because this is the third compile-only mistake of the same kind: a line that *reads* correctly and is not.
+
+### AUDIT-228: P01-013 measured, then written — the account is what opens a metadata secret
+
+**Prediction: 232 tests** — 229 from AUDIT-227 plus **3** in `MetadataSecretOwnerBindingTest`.
+
+The measurement came first. Every name that reaches the key store is sealed: `e2ee_identity`, `e2ee_trusted_devices`, `group-sender-key:…`, `group-member-key:…`. That
+means `MetadataCryptoKeyStore` — the `crypto:` rows in the `metadata` table — is reachable only as a **migration source**, which is the same judgement P01-010 recorded
+and now holds for four classes rather than two.
+
+The acceptance is therefore not about the row but about the key that opens it: the vault sits behind `OwnerBoundVault`, whose namespace is the signed-in account plus
+the installation. A secret from another account does not decrypt, and a signed-out device gets `OwnerMismatch` rather than `Absent` — the difference between "refuse"
+and "create one for nobody".
+
+**Named boundary, not a claim:** `E2eeKeyManager` still writes the owner row and the per-conversation peer keys, account ids and change markers into `metadata` in the
+clear. They are public keys and identifiers, not encryption keys, so this box does not cover them — but "who does this device talk to" is metadata worth hiding, and
+this file does not pretend it is hidden.

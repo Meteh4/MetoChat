@@ -20,7 +20,7 @@ import kotlinx.coroutines.test.runTest
  */
 class GroupSecretVaultBindingTest {
 
-    private val vault = VaultFake()
+    private val vault = InMemorySecretVault()
     private val plain = InMemoryCryptoKeyStore()
     private val store = VaultCryptoKeyStore(
         vault = vault,
@@ -121,32 +121,6 @@ class GroupSecretVaultBindingTest {
         override suspend fun mark(name: String, marker: MigrationMarker) {
             markers[name] = marker
         }
-    }
-
-    private class VaultFake : ProtectedSecretVault {
-
-        var locked = false
-        private val sealed = mutableMapOf<String, ByteArray>()
-
-        fun stored(name: String): ByteArray? = sealed[name]
-
-        override suspend fun read(name: String): ProtectedSecretRead {
-            if (locked) return ProtectedSecretRead.Failed(VaultState.Locked)
-            val bytes = sealed[name] ?: return ProtectedSecretRead.Absent
-            return ProtectedSecretRead.Available(SecretMaterial(transform(bytes)))
-        }
-
-        override suspend fun write(name: String, material: SecretMaterial): ProtectedSecretWrite {
-            if (locked) return ProtectedSecretWrite.Refused(VaultState.Locked)
-            sealed[name] = transform(material.bytes())
-            return ProtectedSecretWrite.Stored
-        }
-
-        override suspend fun delete(name: String) {
-            sealed.remove(name)
-        }
-
-        private fun transform(bytes: ByteArray): ByteArray = ByteArray(bytes.size) { (bytes[it].toInt() xor 0x5A).toByte() }
     }
 
     private companion object {
