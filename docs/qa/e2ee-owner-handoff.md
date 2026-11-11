@@ -9684,3 +9684,24 @@ new one" — a sealed-set entry alone would turn a lock screen into a silent re-
 mechanism. That is recorded in `docs/security/identity-migration-note.md` §Which class goes where.
 
 **Census:** P01 **60 / 18 / 42**, task lines **793 / 165 / 628**, snapshot **804 / 165 / 637**, **625 actionable**.
+
+### AUDIT-218: drafts sealed under owner and conversation
+
+**Prediction: 213 tests** — 205 from AUDIT-217 plus **7** in `ComposerDraftProtectorTest` and **1** new in `OfflineFirstComposerDraftRepositoryTest` (5 there now, the
+class added to the filter).
+
+The acceptance is taken literally: the same sealed row is opened with a swapped **owner** and with a swapped **conversation**, and both must fail. That works because the
+record's associated data is the whole context — owner, label, conversation, schema generation — and none of it is stored beside the ciphertext.
+
+Three decisions worth naming:
+
+- **The quote moved inside the payload.** `reply_json` used to sit in a neighbouring column; a quoted message's text is message content, so it is authenticated with the
+  draft or not sealed at all.
+- **A refusing vault saves nothing.** The repository logs the state and writes no row. A lost draft is the nuisance this repository already accepts; a plaintext draft is
+  what the box exists to stop.
+- **Rows are marked `sealed1:`.** A draft written before this change is still readable and is rewritten sealed on its next save, so nobody's unsent sentence disappears
+  because of a migration.
+
+**One existing test was replaced, not deleted:** `aQuoteThisVersionCannotReadKeepsTheText` assumed a corrupted quote column beside an intact text. With the quote inside
+the sealed payload that shape cannot exist; the case became `aDraftThatDoesNotOpenShowsNothingRatherThanAFragment`, and "shows nothing" is the honest behaviour for a
+payload that fails to authenticate.

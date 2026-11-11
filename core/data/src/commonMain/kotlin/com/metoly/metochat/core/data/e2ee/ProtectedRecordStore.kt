@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.data.e2ee
 
 import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.crypto.randomKeyMaterial
 
 /** Name of the owner record master key inside the vault (L2 in ADR 0066 §2). One per account and installation — P01-005 binds it. */
 internal const val RECORD_MASTER_KEY_NAME: String = "record-master-key"
@@ -69,6 +70,22 @@ internal class ProtectedRecordStore(
         }
         val key = crypto.deriveRecordKey(master, context.keyDerivationInfo())
         return ProtectedRecordSeal.Stored(sealProtectedRecord(crypto, key, context, plaintext).toBytes())
+    }
+
+    /**
+     * Creates the record master key if this device has none, and reports why not otherwise (P01-015).
+     *
+     * `null` means "there is one now". The key is written through the vault, so it is sealed exactly like the identity and needs no separate storage story; a vault
+     * that is locked or unavailable returns its state and **creates nothing**, because generating a master key while another one may exist is how every record sealed
+     * under the old one becomes permanently unreadable.
+     */
+    suspend fun ensureMasterKey(): VaultState? = when (val existing = vault.read(RECORD_MASTER_KEY_NAME)) {
+        is ProtectedSecretRead.Available -> null
+        is ProtectedSecretRead.Failed -> existing.state
+        ProtectedSecretRead.Absent -> when (val wrote = vault.write(RECORD_MASTER_KEY_NAME, SecretMaterial(randomKeyMaterial(MASTER_KEY_BYTES)))) {
+            ProtectedSecretWrite.Stored -> null
+            is ProtectedSecretWrite.Refused -> wrote.state
+        }
     }
 
     /** Opens the record [context] names, from [stored] bytes. */

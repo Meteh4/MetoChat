@@ -16,6 +16,7 @@ status=0
 ./gradlew :core:data:cleanTestAndroidHostTest :core:data:testAndroidHostTest \
     --tests "com.metoly.metochat.core.data.e2ee.*" \
     --tests "com.metoly.metochat.core.data.media.*" \
+    --tests "*OfflineFirstComposerDraftRepositoryTest" \
     --tests "*OfflineFirstMessageRepositoryTest.aFailedMediaSendKeepsItsWorkDirectoryForTheRetry" \
     --tests "*OfflineFirstMessageRepositoryTest.theRetryRemovesTheWorkDirectoryOnceTheSendSucceeds" \
     --tests "*OfflineFirstMessageRepositoryTest.discardingAFailedMediaSendRemovesItsWorkDirectory" \

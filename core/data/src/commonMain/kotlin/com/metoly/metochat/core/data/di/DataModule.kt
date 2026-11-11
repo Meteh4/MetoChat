@@ -21,6 +21,8 @@ import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
 import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
 import com.metoly.metochat.core.data.e2ee.GroupSenderKeyDistributor
 import com.metoly.metochat.core.data.e2ee.MetadataCryptoKeyStore
+import com.metoly.metochat.core.data.e2ee.ProtectedRecordStore
+import com.metoly.metochat.core.data.e2ee.ComposerDraftProtector
 import com.metoly.metochat.core.data.e2ee.MetadataMigrationJournal
 import com.metoly.metochat.core.data.e2ee.MetadataSecretCiphertextStore
 import com.metoly.metochat.core.data.e2ee.MigrationJournal
@@ -180,6 +182,8 @@ public val dataModule: Module = module {
     single<SecretCiphertextStore> { MetadataSecretCiphertextStore(metadata = get()) }
     single<ProtectedSecretVault> { WrappingKeyVault(provider = get(), store = get()) }
     single<MigrationJournal> { MetadataMigrationJournal(metadata = get()) }
+    single { ProtectedRecordStore(vault = get(), crypto = get()) }
+    single { ComposerDraftProtector(records = get()) }
     single<CryptoKeyStore> {
         VaultCryptoKeyStore(
             vault = get(),
@@ -429,7 +433,7 @@ public val dataModule: Module = module {
     // The composer's unsent text (ADR 0034): device-local, written when typing pauses.
     single<RetentionJobRepository> { RetentionJobRepositoryImpl(supabase = get()) }
     single<ComposerDraftRepository> {
-        OfflineFirstComposerDraftRepository(drafts = get(), owner = get(), clock = get())
+        OfflineFirstComposerDraftRepository(drafts = get(), owner = get(), clock = get(), protector = get())
     }
     single<TypingRepository> { SupabaseTypingRepository(remote = get(), sessionRepository = get()) }
 
