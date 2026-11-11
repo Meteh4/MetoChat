@@ -23,6 +23,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_mls_assurance_verifi
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_comparison_body
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_comparison_close
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_comparison_device
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_comparison_dialog_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_comparison_empty
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_comparison_error
 import com.metoly.metochat.feature.chat.impl.resources.chat_mls_comparison_loading

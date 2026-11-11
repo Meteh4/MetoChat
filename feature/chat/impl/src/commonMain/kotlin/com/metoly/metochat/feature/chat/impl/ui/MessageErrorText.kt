@@ -6,6 +6,7 @@ import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_action_not_allowed
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_attachment_not_ready
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_blank
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_conversation_not_found
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_confirmation_unknown

@@ -172,6 +172,10 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_unsu
 import com.metoly.metochat.feature.chat.impl.resources.chat_menu_security
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expired
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_comparison_scan_match
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_comparison_scan_mismatch
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_safety_number_scan_subtitle
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_safety_number_scan_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_muted
 import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_unmuted
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_original_not_loaded
