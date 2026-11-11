@@ -7140,3 +7140,41 @@ re-requested, or whether the loss is accepted, is a decision that now has a repo
 not be distinguished from the original.
 
 **Census:** P06 **67 / 27 / 40**, total **801 / 130 / 671** open — 2 owner N/A, **669** actionable.
+
+## 2026-11-11 — AUDIT-131: P06-039 rehearsed on the deployed trigger; the live half needs one upload
+
+**Read first, then run.** The writer chain has no bypass to close: `set_group_photo` and `remove_group_photo` move
+`conversations.group_photo_path` and nothing else — no `storage.objects` write, no `attachment_objects` write, no
+reference write — and the deployed trigger `capture_group_photo_reference` does the registry work.
+
+**The one ordering that matters.** Old and new photo share a subject (`conversation_group_photo` = conversation id), so
+the trigger must drop before it attaches. An attach-then-drop implementation would delete the reference it just wrote
+and leave a live photo looking unreferenced — the exact input a sweep deletes. The deployed body does drop first, and
+the rehearsal proves the outcome rather than the line order.
+
+**Rehearsal:** `tools/retention-tests/group-photo-reference-transition.test.mjs`, **28 checks, 0 failures**, driving the
+**deployed** trigger function through real transitions against stubbed primitives — direct chat inert; set registers a
+`group_photo` row `uploaded` with the uploader (second segment) as owner and one reference; the current photo is never a
+candidate; replacement leaves the new object referenced and the old object unreferenced **but still registered**;
+unchanged value inert; clear removes the reference and keeps both rows; an object on a deletion path refused with
+`deletable_state`; closed gate captures nothing.
+
+**Two honest notes recorded during the rehearsal.** The first draft put the bucket name inside the path; `group_photo_path`
+is an object name, and `storage.foldername` does not include the bucket, so the owner segment would have been read from
+the wrong element. The second draft's stub table used an auto-generated unique-constraint name while the deployed trigger
+targets `attachment_objects_bucket_path_key` by name. Both were test defects, both are the kind that hide a real bug if
+left unexamined — the first would have made the owner assertion vacuous.
+
+**Why the box stays open.** Live, zero group conversations carry a photo and the registry holds **no `group_photo` row at
+all**. A local rehearsal is not an observation, and this audit cannot create the photo: no upload path, and pointing a
+photo at existing live media would disturb user data. So the live half is the owner's **P06-044**, whose procedure is now
+written: `docs/qa/p06-044-group-photo-procedure.md` — set → replace → remove, with the expected reference count, registry
+row, ownership and `storage.objects` total after each step, plus the two follow-up checks and four explicit falsifiers.
+
+**Why it is safe to run on live.** Marking is disabled and the worker claims only what marking produced, so the run
+produces evidence and cannot erase. That is the difference between a procedure and a promise.
+
+**Gates.** 13 retention suites green (the new one at 28 checks), `unittest` OK, ratchet `OK (191 functions, 0 known-unsafe
+baselined)`, migration-schemas OK, product-claims OK, **101** migrations.
+
+**Census unchanged:** P06 **67 / 27 / 40**, total **801 / 130 / 671** open (2 owner N/A, 669 actionable).
