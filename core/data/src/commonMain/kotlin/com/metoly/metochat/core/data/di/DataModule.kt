@@ -47,6 +47,7 @@ import com.metoly.metochat.core.data.friend.BlockedUsersRepositoryImpl
 import com.metoly.metochat.core.data.friend.OfflineFirstFriendRepository
 import com.metoly.metochat.core.data.group.OfflineFirstGroupRepository
 import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.local.LocalBlockedState
 import com.metoly.metochat.core.data.local.SessionLocalDataOwner
 import com.metoly.metochat.core.data.location.OsmLocationRepository
 import com.metoly.metochat.core.data.media.FileKitDeviceMediaSaver
@@ -201,6 +202,14 @@ public val dataModule: Module = module {
     single(createdAtStart = true) {
         LocalDatabaseAvailability(
             probe = RoomSchemaProbe(get()),
+            scope = get(named(APPLICATION_SCOPE)),
+        )
+    }
+    // The one question the screen asks: may the app be used right now, and if not, why (P01-037).
+    single(createdAtStart = true) {
+        LocalBlockedState(
+            availability = get(),
+            owner = get(),
             scope = get(named(APPLICATION_SCOPE)),
         )
     }

@@ -10183,3 +10183,17 @@ The screen's shape is now decided rather than deferred:
 
 **No test-count change:** the wiring is compile-checked, not behaviour-tested, so the expected total stays **307**. P01-037 stays open until the screen exists — the
 acceptance is that a person sees the state, and no person sees anything yet.
+
+### AUDIT-259: the gate, and the one thing still missing
+
+`LocalBlockedState` is the whole of P01-037's logic: `reason` is `null` while the app may be used and a `BlockedReason` when it may not, with one variant per way of
+not being usable — `SchemaIncompatible(stored, supported)`, `StorageUnreadable(detail)`, `EraseUnfinished(target)` — and `retry()` delegating to the owner's retry.
+It is wired eagerly in `DataModule` beside the availability it reads.
+
+Six cases, two of which are the shape's own traps: a **healthy** start must produce no block (a gate that fires on a good start is worse than none), and an unmeasured
+database is `null` rather than assumed fine.
+
+**Prediction: 313** — 307 + 6 (`LocalBlockedStateTest`).
+
+**What is left of P01-037:** one composable and its copy in `values` and `values-tr`. Nothing else. The gate, the retry, the probe and the DI are done, and the box stays
+open until a person can see the screen.
