@@ -2,6 +2,10 @@
 
 package com.metoly.metochat.core.crypto
 
+import com.metoly.metochat.core.model.media.AttachmentManifest
+import com.metoly.metochat.core.model.media.AttachmentManifestException
+import com.metoly.metochat.core.model.media.AttachmentManifestLimits
+import com.metoly.metochat.core.model.media.AttachmentManifestProblem
 import com.metoly.metochat.core.model.media.FileKey
 import kotlin.concurrent.Volatile
 import kotlin.time.Clock
@@ -588,6 +592,111 @@ public class CryptoPlatform(
         return if (plainSizeBytes <= 0L) 1 else ((plainSizeBytes + chunk - 1L) / chunk).toInt()
     }
 
+    /**
+     * SHA-256 of [bytes] as 64 lower-case hex characters.
+     *
+     * This is the digest a manifest carries over the **ciphertext as stored**, so a receiver can refuse substituted bytes before
+     * decrypting any of them. It is not a substitute for the per-chunk GCM tags: those authenticate each chunk on its own, this
+     * pins the whole object to one value the sender committed to inside the sealed message.
+     */
+    public fun sha256Hex(bytes: ByteArray): String = Bytes.hex(CryptoPrimitives.sha256(bytes))
+
+    /**
+     * Builds the manifest for a file that has just been sealed, before it is uploaded (P06-012).
+     *
+     * [cipherSha256] is the digest of the stored ciphertext — the caller computes it while writing the file, so a 50 MiB video is
+     * never read back into memory to be hashed here. [plainSizeBytes] and [fileKey.chunkSizeBytes] decide the chunk count and the
+     * ciphertext size: the caller states neither.
+     *
+     * The result is refused (throws [AttachmentManifestException]) if the file it describes could never be admissible, so the
+     * silliest possible bug — a sender producing a manifest its own receiver will reject — fails here instead of at the peer.
+     */
+    public fun buildAttachmentManifest(
+        fileKey: FileKey,
+        objectPath: String,
+        plainSizeBytes: Long,
+        cipherSha256: String,
+    ): AttachmentManifest {
+        val chunkSize = fileKey.chunkSizeBytes
+        val draft = AttachmentManifest(
+            version = AttachmentManifestLimits.VERSION,
+            objectPath = objectPath,
+            plainSizeBytes = plainSizeBytes,
+            chunkSizeBytes = chunkSize,
+            chunkCount = AttachmentManifestLimits.chunkCountFor(plainSizeBytes, chunkSize),
+            cipherSizeBytes = AttachmentManifestLimits.cipherSizeFor(plainSizeBytes, chunkSize),
+            cipherSha256 = cipherSha256,
+            finalTag = "",
+        )
+        // The draft has no tag yet; that field is the only thing this shape check may not judge.
+        AttachmentManifestLimits.problem(draft.copy(finalTag = ZERO_TAG))?.let { throw AttachmentManifestException(it) }
+        return draft.copy(finalTag = Bytes.hex(manifestTag(fileKey, draft)))
+    }
+
+    /**
+     * Verifies a manifest from a received message, in the order the specification fixes (steps 1–7), and returns it unchanged.
+     *
+     * Steps 1–5 are pure arithmetic ([AttachmentManifestLimits.problem]) and run **before any byte is fetched**: a manifest claiming
+     * 10^9 chunks is refused without allocating or decrypting anything (P06-021). Step 6 binds the manifest to [expectedObjectPath];
+     * step 7 is the keyed tag, which is what makes a truncated object detectable rather than merely inconsistent — without it a
+     * server could lower [AttachmentManifest.chunkCount] and the smaller file would be a perfectly valid shorter one.
+     */
+    public fun verifyAttachmentManifest(
+        fileKey: FileKey,
+        manifest: AttachmentManifest,
+        expectedObjectPath: String? = null,
+    ): AttachmentManifest {
+        AttachmentManifestLimits.problem(manifest)?.let { throw AttachmentManifestException(it) }
+        if (expectedObjectPath != null && manifest.objectPath != expectedObjectPath) {
+            throw AttachmentManifestException(AttachmentManifestProblem.ObjectMismatch)
+        }
+        val key = Bytes.decodeOrNull(fileKey.key)
+            ?: throw AttachmentManifestException(AttachmentManifestProblem.BadFinalTag, "file key is not decodable")
+        val tag = Bytes.decodeOrNull(manifest.finalTag)
+            ?: throw AttachmentManifestException(AttachmentManifestProblem.BadFinalTag)
+        if (!CryptoPrimitives.hmacSha256Verifies(key, canonicalManifestBytes(manifest), tag)) {
+            throw AttachmentManifestException(AttachmentManifestProblem.BadFinalTag)
+        }
+        return manifest
+    }
+
+    /**
+     * Step 8: the bytes on hand are exactly the ones the manifest describes — size and digest.
+     *
+     * A caller that streams to disk computes the digest over the stream instead of holding it in memory; this overload exists for
+     * the paths that already have the bytes, and for tests that must be able to state the property.
+     */
+    public fun verifyManifestContent(manifest: AttachmentManifest, ciphertext: ByteArray) {
+        if (ciphertext.size.toLong() != manifest.cipherSizeBytes) {
+            throw AttachmentManifestException(AttachmentManifestProblem.ContentMismatch, "size differs from the manifest")
+        }
+        if (sha256Hex(ciphertext) != manifest.cipherSha256) {
+            throw AttachmentManifestException(AttachmentManifestProblem.ContentMismatch, "digest differs from the manifest")
+        }
+    }
+
+    /**
+     * The HMAC-SHA256 tag over the canonical encoding, under the file key.
+     *
+     * Every field is length-prefixed, so `("ab","c")` and `("a","bc")` cannot collide; numbers are encoded as their ASCII decimal
+     * plus a length prefix, so no field is ever reinterpreted as a different type. The tag field itself is excluded — it is the
+     * output. The domain string is what stops this value from being usable as any other tag in the protocol.
+     */
+    private fun manifestTag(fileKey: FileKey, manifest: AttachmentManifest): ByteArray {
+        val key = Bytes.decodeOrNull(fileKey.key) ?: throw CryptoException(CryptoError.EncryptionFailed)
+        return CryptoPrimitives.hmacSha256(key, canonicalManifestBytes(manifest))
+    }
+
+    private fun canonicalManifestBytes(manifest: AttachmentManifest): ByteArray = Bytes.concat(
+        Bytes.lengthPrefixed(MANIFEST_DOMAIN.encodeToByteArray()),
+        Bytes.lengthPrefixed(manifest.objectPath.encodeToByteArray()),
+        Bytes.lengthPrefixed(manifest.plainSizeBytes.toString().encodeToByteArray()),
+        Bytes.lengthPrefixed(manifest.chunkSizeBytes.toString().encodeToByteArray()),
+        Bytes.lengthPrefixed(manifest.chunkCount.toString().encodeToByteArray()),
+        Bytes.lengthPrefixed(manifest.cipherSizeBytes.toString().encodeToByteArray()),
+        Bytes.lengthPrefixed(manifest.cipherSha256.encodeToByteArray()),
+    )
+
     /** The 12-byte nonce of chunk [index]: an 8-byte random prefix and a 4-byte counter. */
     private fun fileNonce(fileKey: FileKey, index: Int): ByteArray? {
         val prefix = Bytes.decodeOrNull(fileKey.noncePrefix) ?: return null
@@ -694,6 +803,13 @@ public class CryptoPlatform(
         const val SAFETY_NUMBER_LENGTH = 32
 
         const val FILE_INFO = "MetoChat E2EE v1 file"
+        /** Domain separation for the manifest tag, so it cannot be replayed as any other tag in the protocol. */
+        private const val MANIFEST_DOMAIN = "mc-manifest-v1"
+
+        /** 32 zero bytes as hex: the draft tag's placeholder, present only so the shape check sees a well-formed field. */
+        private const val ZERO_TAG =
+            "0000000000000000000000000000000000000000000000000000000000000000"
+
         const val FILE_CHUNK_SIZE = 4 * 1024 * 1024
         const val MIN_FILE_CHUNK = 64 * 1024
         const val MAX_FILE_CHUNK = 16 * 1024 * 1024

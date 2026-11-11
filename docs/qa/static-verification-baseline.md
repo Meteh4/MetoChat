@@ -30,7 +30,7 @@ Exit codes measured directly, not through a pipe (see §5 on that measurement tr
 | `python3 tools/design-system-reuse-check.py` | 0 | No new Material widgets; 25 files of known debt |
 | `python3 tools/verify-storage-erasure.py` | 0 | Ratchet holds: 3 known-unsafe baselined, no new offender |
 | `python3 tools/verify-product-claims.py` | 0 | **21 rules** (P06-018 added four), 12 locales + README, §6a disclosure present |
-| `python3 tools/verify-manifest-limits.py` | 0 | **P06-012/P06-021**: spec limit table recomputed from the Kotlin constants; `MAX_CHUNK_COUNT` = 800 |
+| `python3 tools/verify-manifest-limits.py` | 0 | **P06-012/P06-021**: spec limit table recomputed from the Kotlin constants; `MAX_CHUNK_COUNT` = 800 **in the spec and in `AttachmentManifestLimits`**, and the manifest must *enforce* the bound it declares |
 | `python3 tools/verify-migration-schemas.py` | 0 | **P00-109**: 13 migrations / 29 columns agree; 5 skipped, 2 blocked (§4a) |
 | `bash scripts/verify-chat-encryption-ui.sh` | 0 | **Repaired under P00-105** (§3) |
 | `bash scripts/verify-rich-push.sh` | 0 | ADR 0050 wiring/trust-boundary structure |

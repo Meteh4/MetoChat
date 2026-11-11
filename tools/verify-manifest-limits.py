@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CRYPTO = ROOT / "core/crypto/src/commonMain/kotlin/com/metoly/metochat/core/crypto/CryptoPlatform.kt"
 LIMITS = ROOT / "core/domain/src/commonMain/kotlin/com/metoly/metochat/core/domain/validation/MessageLimits.kt"
 SPEC = ROOT / "docs/security/attachment-manifest-v1.md"
+MODEL = ROOT / "core/model/src/commonMain/kotlin/com/metoly/metochat/core/model/media/AttachmentManifest.kt"
 
 TAG_SIZE = 16
 
@@ -58,6 +59,20 @@ def constants() -> dict[str, int]:
         "plain_ceiling": _int(limits, "MAX_FILE_BYTES"),
         "sealed_ceiling": _int(limits, "MAX_SEALED_FILE_BYTES"),
     }
+
+
+def model_constants(source: str | None = None) -> dict[str, int]:
+    """The manifest's own copy of the limits, declared as `public const val NAME: Int = 65_536`."""
+    source = MODEL.read_text(encoding="utf-8") if source is None else source
+    names = ("VERSION", "CHUNK_SIZE_MIN", "CHUNK_SIZE_MAX", "TAG_SIZE",
+             "MAX_SEALED_BYTES", "MAX_PLAIN_BYTES", "MAX_CHUNK_COUNT")
+    found: dict[str, int] = {}
+    for name in names:
+        match = re.search(rf"\b{name}\s*:\s*(?:Int|Long)\s*=\s*([0-9_]+)", source)
+        if match is None:
+            raise SystemExit(f"cannot find the manifest constant {name} in {MODEL.name}")
+        found[name] = int(match.group(1).replace("_", ""))
+    return found
 
 
 def chunk_count(plain: int, chunk: int) -> int:
@@ -97,7 +112,8 @@ def spec_table(text: str) -> dict[str, list[int]]:
     return rows
 
 
-def check(text: str, c: dict[str, int]) -> list[str]:
+def check(text: str, c: dict[str, int], model: dict[str, int] | None = None,
+          model_source: str | None = None) -> list[str]:
     findings: list[str] = []
 
     found = spec_table(text)
@@ -132,9 +148,27 @@ def check(text: str, c: dict[str, int]) -> list[str]:
         if str(fits) not in text.replace(",", "").replace(" ", ""):
             findings.append(f"spec does not state the largest file that fits at {name} ({fits})")
 
-    # MAX_CHUNK_COUNT must be a spec constant, not something claimed to exist in code.
-    if re.search(r"\bval\s+MAX_CHUNK_COUNT\b", CRYPTO.read_text(encoding="utf-8") + LIMITS.read_text(encoding="utf-8")):
-        findings.append("MAX_CHUNK_COUNT now exists in Kotlin — update the spec's §5 'still missing' list")
+    # The manifest now carries its own copy of the numbers, because core/model cannot depend on core/crypto or core/domain. This is
+    # where that duplication is held honest: every manifest constant must equal the value derived from the sources it copies.
+    model = model_constants() if model is None else model
+    derived = {
+        "VERSION": 1,
+        "CHUNK_SIZE_MIN": c["min_chunk"],
+        "CHUNK_SIZE_MAX": c["max_chunk"],
+        "TAG_SIZE": c["tag"],
+        "MAX_SEALED_BYTES": c["sealed_ceiling"],
+        "MAX_PLAIN_BYTES": c["plain_ceiling"],
+        "MAX_CHUNK_COUNT": c["plain_ceiling"] // c["min_chunk"],
+    }
+    for name, want in derived.items():
+        if model[name] != want:
+            findings.append(f"AttachmentManifest.{name} is {model[name]}, the sources derive {want}")
+
+    # A limit that is stated but not enforced is a comment. The refusal must be in the same object that declares the bound.
+    source = MODEL.read_text(encoding="utf-8") if model_source is None else model_source
+    for required in ("ChunkCountOutOfRange", "chunkCount > MAX_CHUNK_COUNT", "chunkSizeBytes !in CHUNK_SIZE_MIN..CHUNK_SIZE_MAX"):
+        if required not in source:
+            findings.append(f"the manifest does not enforce {required!r}")
 
     return findings
 

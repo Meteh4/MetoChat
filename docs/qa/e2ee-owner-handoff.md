@@ -8322,3 +8322,34 @@ that cannot match is not a measurement. Re-run with the correct class name: stil
 always correct.
 
 **Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.
+
+## 2026-11-11 — AUDIT-169: the manifest's crypto half exists; the wiring is what is left
+
+**What was written.** `AttachmentManifest` + `AttachmentManifestLimits` in `core/model/…/media/AttachmentManifest.kt` (the format from
+`docs/security/attachment-manifest-v1.md`, every field required and none defaulted), and in `core/crypto`: `sha256Hex`,
+`buildAttachmentManifest`, `verifyAttachmentManifest`, `verifyManifestContent`, plus the HMAC-SHA256 primitive the final tag needs —
+which did not exist in this codebase at all.
+
+**The limit is now enforced, not described.** `AttachmentManifestLimits.problem` answers steps 1–5 of the spec by pure arithmetic, in the
+specified order (bounds before shape), so an absurd chunk count is refused with no key, no allocation and no decryption. `MAX_CHUNK_COUNT`
+= **800**, stated once in the model and cross-checked against `CryptoPlatform`/`MessageLimits` by `tools/verify-manifest-limits.py`.
+
+**The gate got stronger, and was proven able to fail.** The old tripwire only complained if `MAX_CHUNK_COUNT` appeared in Kotlin at all.
+It now recomputes all seven manifest constants from the sources they copy and requires the manifest to *enforce* the bound it declares;
+`tools/test_verify_manifest_limits.py` grew three cases (a drifted constant, a stated-but-unenforced bound, and the agreement itself) and
+runs 9/9. A gate that is argued about is worth nothing unless someone has seen it fail.
+
+**Deliberate honesty about the compiler.** There is no JDK in this sandbox, so **none of this Kotlin has been compiled**. The numbers are
+machine-checked and the properties are asserted in `AttachmentManifestTest`, but only a compiler settles whether it is valid Kotlin. The
+spec's status line says exactly that instead of implying the box is done.
+
+**What is still missing, and it is the whole acceptance:** the manifest does not travel in `MessageContent`, and the download path does
+not verify before fetching. Until that wiring exists, truncation is detectable *in principle* and not *in the product*, so P06-012 and
+P06-021 stay open.
+
+**A defect the tests caught before the compiler did:** the first version of the "edited chunk count" case built a manifest whose arithmetic
+was internally inconsistent, so it would have been refused by the *shape* check and the test would have "passed" without exercising the
+keyed tag — the very thing the case exists to prove. The fixture was corrected to be arithmetically consistent, so only the tag can refuse
+it. A test that passes for the wrong reason is worse than a failing one.
+
+**Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.

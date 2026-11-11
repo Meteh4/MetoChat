@@ -3,9 +3,15 @@
 - **Roadmap:** P06-012 (versioned manifest with object digest, size, chunk count, finalization tag) and P06-021 (upload/download
   size and chunk-count limits). Acceptance for P06-012: *truncation/reordering/missing chunks are detectable.* Acceptance for
   P06-021: *malformed manifests cannot cause unbounded storage, memory, or decryption work.*
-- **Status:** **specification + machine-checked limits.** No Kotlin is written for this box, because this environment cannot compile
-  it and unverifiable code that looks right is how this project has collected most of its defects. The numbers below are checked
-  against the Kotlin constants by `tools/verify-manifest-limits.py`, so the spec cannot drift from the code silently.
+- **Status (2026-11-11, second revision):** **format, limits, and the crypto half implemented; the wiring is not.**
+  `AttachmentManifest` + `AttachmentManifestLimits` (model, `core/model/…/media/AttachmentManifest.kt`) and
+  `CryptoPlatform.buildAttachmentManifest` / `verifyAttachmentManifest` / `verifyManifestContent` / `sha256Hex` (crypto) exist, with a
+  test class (`AttachmentManifestTest`) that states each property in §3 as an assertion.
+  **What is not done, and why the box stays open:** nothing calls them yet. The manifest does not yet travel inside `MessageContent`,
+  and the download path does not yet verify before it fetches — so the acceptance criteria are *implemented* and *not yet met*.
+  **No build has compiled this code:** the sandbox has no JDK, so the first compiler to see it is the owner's Android Studio build.
+  That is stated here rather than discovered later, because unverified-looking code is how this project has collected most of its
+  defects.
 - **Date:** 2026-11-11.
 
 ## 1. What already exists, so the manifest does not duplicate it
@@ -70,6 +76,14 @@ Rules that make it canonical:
 | 9 | every chunk `0..chunk_count-1` opens, in order | reorder / drop / duplicate at the chunk level |
 | 10 | assembled plaintext size equals `plain_size` | final shape mismatch |
 
+| where each step lives (2026-11-11) | |
+| --- | --- |
+| 1–5 | `AttachmentManifestLimits.problem` — pure arithmetic, no key, no allocation |
+| 6 | `CryptoPlatform.verifyAttachmentManifest(expectedObjectPath = …)` |
+| 7 | `CryptoPlatform.verifyAttachmentManifest` (HMAC-SHA256, constant-time verify) |
+| 8 | `CryptoPlatform.verifyManifestContent` |
+| 9–10 | the existing chunk loop, gated by the manifest's `chunkCount` — **not yet wired** |
+
 **Only step 9 produces plaintext, and only after steps 1–8 have passed.** A downloader that decrypts first and checks afterwards has
 already done unbounded work on an unauthenticated number.
 
@@ -108,8 +122,12 @@ files Storage rejects after they have crossed the network.
 
 ## 5. What is still missing, and it is not this document
 
-- **The Kotlin implementation**, which will be written where it can be compiled and where `:core:data:jvmTest` can run: manifest
-  construction in `CryptoPlatform`, verification in the download path, and the step-3 refusal placed before the first fetch.
+- **The wiring**, which is all that is left and is the only part that makes the acceptance true: put the manifest inside
+  `MessageContent` beside the file key (additive, nullable — a message that predates it carries none and keeps today's behaviour),
+  call `buildAttachmentManifest` after sealing and before upload, and call `verifyAttachmentManifest` in `PersistentMediaFileRepository`
+  / `SupabaseMediaRepository` **before** the first byte is read, then `verifyManifestContent` before decrypting.
+- **A build.** Nothing in this entry has been compiled; the numbers are checked by `tools/verify-manifest-limits.py`, the behaviour by
+  the test class, but only a compiler settles whether the code is valid Kotlin.
 - **P06-014's binding**: `fileChunkAd` currently covers a fixed label plus the chunk index, **not** the object or message identity.
   That is why the manifest carries `object` and why `final_tag` includes it — but the chunk-level AAD should carry it too, and that is
   the separate box, not a silent extension here.

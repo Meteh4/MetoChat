@@ -45,6 +45,32 @@ class ManifestLimitsTest(unittest.TestCase):
         self.assertEqual(limits.sealed_size(c["plain_ceiling"], c["max_chunk"]) - c["sealed_ceiling"], 64)
         self.assertEqual(c["sealed_ceiling"] - 800 * 16, 52_416_000)
 
+    def test_a_manifest_constant_that_drifts_is_caught(self):
+        # core/model cannot depend on core/crypto or core/domain, so it carries its own copy of these numbers.
+        # This is the gate that makes the copy safe: if the manifest's 800 stops matching the sources, it fails.
+        model = dict(limits.model_constants())
+        self.assertEqual(model["MAX_CHUNK_COUNT"], 800)
+        model["MAX_CHUNK_COUNT"] = 801
+        findings = limits.check(self.spec, self.constants, model=model)
+        self.assertTrue(any("MAX_CHUNK_COUNT" in f for f in findings), findings)
+
+    def test_the_manifest_and_the_sources_agree_today(self):
+        model = limits.model_constants()
+        self.assertEqual(model["CHUNK_SIZE_MIN"], self.constants["min_chunk"])
+        self.assertEqual(model["CHUNK_SIZE_MAX"], self.constants["max_chunk"])
+        self.assertEqual(model["TAG_SIZE"], self.constants["tag"])
+        self.assertEqual(model["MAX_SEALED_BYTES"], self.constants["sealed_ceiling"])
+        self.assertEqual(model["MAX_PLAIN_BYTES"], self.constants["plain_ceiling"])
+        self.assertEqual(model["MAX_CHUNK_COUNT"], self.constants["plain_ceiling"] // self.constants["min_chunk"])
+
+    def test_a_stated_but_unenforced_bound_is_caught(self):
+        # A limit declared and not enforced is a comment. The refusal has to live in the same object.
+        source = limits.MODEL.read_text(encoding="utf-8")
+        doctored = source.replace("chunkCount > MAX_CHUNK_COUNT", "chunkCount > 1_000_000_000")
+        self.assertNotEqual(doctored, source)
+        findings = limits.check(self.spec, self.constants, model_source=doctored)
+        self.assertTrue(any("does not enforce" in f for f in findings), findings)
+
     def test_an_empty_file_is_one_chunk(self):
         self.assertEqual(limits.chunk_count(0, self.constants["chunk"]), 1)
 
