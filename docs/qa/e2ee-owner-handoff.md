@@ -10224,3 +10224,20 @@ same module, and `:shared` only reads `reason` and calls `retry()`. Same predict
 
 Worth recording: `:shared:compileKotlinMetadata` reported SUCCESS while `:core:data` was failing, because the metadata compile read `:core:data` from the previous build. The
 new step is therefore a check of the screen's own module only — useful, but it does not replace the data module's compile, and the run's overall status is what decides.
+
+### AUDIT-261: 313/313 — P01-037 closes, and the app can finally say no
+
+**313/313, 43 classes**, prediction exact. `LocalBlockedScreen` renders above the root graph, is impossible to dismiss, offers retry only where retrying can help, and has no
+delete button. The gate's constructor stayed `internal` while the gate itself became public: `:shared` can read `reason` and call `retry()`, and cannot construct one.
+
+The acceptance is now observed rather than described: the app does not silently erase history or regenerate keys to reach a usable state, because **it does not reach a usable
+state at all** until the store is known to be openable. That is the first thing in this series a person can see.
+
+**The snapshot had drifted, and that is worth the paragraph.** The table still read `P01 18 closed` while the task lines said **37**; it had not been rebuilt for several
+closures. It is now generated from `grep` over the task lines — P01 **60 / 38 / 22**, snapshot **804 / 185 / 619**, **617 applicable** — and the duplicate `P10` row (a
+display glitch that never affected the total, which is `793 + 11 gates = 804`) is gone. A census nobody recomputes is a census that lies, which is the same failure as an
+unmeasured state (AUDIT-259) one level up.
+
+What P01-037 does not buy: the screen has no test of its own — it is one `when` over a sealed type — and no device has rendered it.
+
+**P01 is now 38 of 60.** Remaining in P01: 003 (device half), 004 (iOS), 023 (iOS half), 031, and the owner/device items 042–055.
