@@ -69,6 +69,7 @@ import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.crypto.EncryptedMessage
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
+import com.metoly.metochat.core.data.media.ciphertextSha256
 import com.metoly.metochat.core.data.media.EncryptedFiles
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
 import com.metoly.metochat.core.network.message.MessageRemoteDataSource
@@ -1366,7 +1367,7 @@ internal class OfflineFirstMessageRepository(
     ) {
         val delivery = store.deliveries.value[clientId] ?: return
         if (sealed) rememberFileKeys(store, clientId, plan)
-        val keys = store.deliveries.value[clientId]?.mediaKeys.orEmpty()
+        val keys = store.deliveries.value[clientId]?.mediaKeys.orEmpty().toMutableMap()
         val uploaded = delivery.uploadedPaths
         val pending = plan.uploads.filterNot { it.remotePath in uploaded }
 
@@ -1395,21 +1396,42 @@ internal class OfflineFirstMessageRepository(
         uploadPermits.withPermit {
             for (file in pending) {
                 if (!files.exists(file.localUri)) throw MessagePreparationException(MessageError.FileUnreadable)
-                val fileKey = keys[file.remotePath].takeIf { sealed }
+                var fileKey = keys[file.remotePath].takeIf { sealed }
                 // Sealing adds a tag per chunk: a file that fits the limit can still be too large
                 // for the bucket once sealed. Refused here, before the file is sealed and uploaded,
                 // rather than by Storage after the whole object has crossed the network.
                 if (fileKey != null && crypto.sealedFileSize(file.sizeBytes, fileKey) > MessageLimits.MAX_SEALED_FILE_BYTES) {
                     throw MessagePreparationException(MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES))
                 }
-                // Sealing on every attempt is free of surprises: the chunk nonces are derived from
-                // the key, so the same key always produces the same object.
+                // **A file key seals exactly one pass.** The chunk nonce is the key's prefix plus the chunk index, and the
+                // provider refuses to encrypt twice under a nonce it has already used — measured, not assumed: sealing the same
+                // file twice with one key throws `EncryptionFailed` (`aFileKeySealsOnePassAndASecondEncryptionIsRefused`).
+                //
+                // The old comment here said sealing on every attempt was "free of surprises because the nonces are derived from
+                // the key". That is exactly backwards: it is *because* they are derived that the second pass is refused. So a
+                // retry reuses the scratch a completed pass left behind — sealing writes a `.sealing` file and moves it into
+                // place only when the last chunk is out, so a scratch that exists is a complete object — and when the previous
+                // pass was interrupted, the key it used is spent and a fresh one is written to the delivery before it seals.
+                val scratch = sealedScratchPath(clientId, file)
+                val existingScratch = if (fileKey == null) null else scratch.takeIf { files.exists(it) }
+                if (fileKey != null && existingScratch == null && files.exists("$scratch$SEALING_SUFFIX")) {
+                    val fresh = crypto.newFileKey()
+                    fileKey = fresh
+                    keys[file.remotePath] = fresh
+                    store.updateDelivery(clientId) { it.copy(mediaKeys = it.mediaKeys + (file.remotePath to fresh)) }
+                    if (!persistDurably(store, clientId)) throw MessagePreparationException(MessageError.Unknown)
+                }
+                val effectiveKey = fileKey
                 // Sealing also yields the digest of the ciphertext it wrote, which is the manifest's `cipher_sha256` (P06-012).
-                val sealedFile = if (fileKey == null) null else sealFile(clientId, file, fileKey)
+                val sealedFile = when {
+                    effectiveKey == null -> null
+                    existingScratch != null -> SealedScratch(existingScratch, ciphertextSha256(crypto, files, existingScratch))
+                    else -> sealFile(clientId, file, effectiveKey)
+                }
                 val source = sealedFile?.path
                 val localPath = source ?: file.localUri
-                val sizeBytes = if (fileKey == null) file.sizeBytes else crypto.sealedFileSize(file.sizeBytes, fileKey)
-                val contentType = if (fileKey == null) file.contentType else SEALED_CONTENT_TYPE
+                val sizeBytes = if (effectiveKey == null) file.sizeBytes else crypto.sealedFileSize(file.sizeBytes, effectiveKey)
+                val contentType = if (effectiveKey == null) file.contentType else SEALED_CONTENT_TYPE
                 val before = done
                 withNetworkRetry {
                     // Reopened on every attempt: an interrupted upload starts the file again.
@@ -1421,11 +1443,11 @@ internal class OfflineFirstMessageRepository(
                 // The manifest is computed from the key and the plaintext size, both known before the upload, plus the digest taken
                 // while sealing. It is persisted in the same write as the uploaded path: a manifest that lags its object would let a
                 // retry commit a message whose recipient cannot verify it.
-                val manifest = if (sealedFile == null || fileKey == null) {
+                val manifest = if (sealedFile == null || effectiveKey == null) {
                     null
                 } else {
                     crypto.buildAttachmentManifest(
-                        fileKey = fileKey,
+                        fileKey = effectiveKey,
                         objectPath = file.remotePath,
                         plainSizeBytes = file.sizeBytes,
                         cipherSha256 = sealedFile.cipherSha256,
@@ -1467,19 +1489,30 @@ internal class OfflineFirstMessageRepository(
     /** A sealed scratch file and the SHA-256 of its bytes: what the upload sends and what the manifest commits to. */
     private class SealedScratch(val path: String, val cipherSha256: String)
 
-    /** Seals [file] into the message's work directory and returns the scratch path and the ciphertext digest. */
+    /** Where the sealed copy of [file] lives inside the message's work directory. */
+    private fun sealedScratchPath(clientId: ClientMessageId, file: PendingUpload): String = files.child(
+        files.outboxDirectory(clientId.value),
+        "${file.remotePath.substringAfterLast('/')}$SEALED_SUFFIX",
+    )
+
+    /**
+     * Seals [file] into the message's work directory and returns the scratch path and the ciphertext digest.
+     *
+     * The bytes are sealed under a temporary name and moved into place only once the last chunk is written, so a scratch file that
+     * exists is a **complete** object. That is what lets a retry upload the previous pass's bytes instead of sealing again — which it
+     * must, because a key seals one pass and the second encryption is refused.
+     */
     private suspend fun sealFile(
         clientId: ClientMessageId,
         file: PendingUpload,
         fileKey: FileKey,
     ): SealedScratch {
-        val scratch = files.child(
-            files.outboxDirectory(clientId.value),
-            "${file.remotePath.substringAfterLast('/')}$SEALED_SUFFIX",
-        )
+        val scratch = sealedScratchPath(clientId, file)
+        val sealing = "$scratch$SEALING_SUFFIX"
         val result = files.open(file.localUri).buffered().use { source ->
-            files.create(scratch).use { sink -> EncryptedFiles.seal(crypto, fileKey, source, sink) }
+            files.create(sealing).use { sink -> EncryptedFiles.seal(crypto, fileKey, source, sink) }
         }
+        files.move(sealing, scratch)
         return SealedScratch(path = scratch, cipherSha256 = result.cipherSha256)
     }
 
@@ -1894,6 +1927,9 @@ internal class OfflineFirstMessageRepository(
 
         /** Suffix of the ciphertext copy of a file while it is being uploaded. */
         private const val SEALED_SUFFIX: String = ".sealed"
+
+        /** Suffix of the scratch while it is being written; its presence means a sealing pass was interrupted. */
+        private const val SEALING_SUFFIX: String = ".sealing"
 
         /** `delete_messages_for_me` takes at most this many ids per call. */
         private const val MAX_IDS_PER_DELETE = 100

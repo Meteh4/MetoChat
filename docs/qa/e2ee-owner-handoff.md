@@ -8536,3 +8536,36 @@ would be written against a measurement rather than a guess.
 **Prediction for the next run:** the class runs **17** tests and the retry test reports which way the provider goes. Everything else green.
 
 **Census:** P06 **69 / 42 / 27**, total **792 / 144 / 648** — 2 owner N/A, **646** actionable.
+
+## 2026-11-12 — AUDIT-177: a retried encrypted attachment could never be sent
+
+**The measurement:** sealing the same file twice with the same key throws `CryptoException: EncryptionFailed` (17 tests ran, that one
+failed). The provider refuses a second encryption under a nonce it has already used, and the nonce **is** the key's prefix plus the chunk
+index.
+
+**Why that is a production defect and not a test problem.** The upload loop skips paths that are **already uploaded**, not paths that are
+merely unfinished. A retry after a failed upload — the ordinary case of a dropped connection — therefore sealed the file a **second** time
+with the key remembered from the first attempt. That throws, and because the exception escapes the send, the message could never be sent:
+it would retry, seal, throw, forever. The comment in that loop said the opposite, in words I had read and believed: *"sealing on every
+attempt is free of surprises: the chunk nonces are derived from the key, so the same key always produces the same object."* The derivation
+is exactly why the second pass is refused. **The comment was the bug**, and it predates this session.
+
+**The fix, built on the constraint rather than around it:**
+
+- Sealing writes `name.sealed.sealing` and **moves** it into place only when the last chunk is out. A `.sealed` file that exists is
+  therefore a complete object, not a truncated one — that is what makes reuse safe.
+- On a retry, an existing `.sealed` file is **reused** and its digest recomputed (one pass over a file that is already on disk, instead of
+  an encryption that is now impossible).
+- If the previous pass was interrupted — its `.sealing` file is still there — the key it used is spent, so a **fresh key** is generated and
+  written to the delivery with `persistDurably` **before** a byte is sealed, the same rule that already guards key generation.
+- The manifest is built from the key that actually sealed, so a rotated key and its manifest cannot disagree.
+
+**The test pins the constraint, not the old wish.** `aFileKeySealsOnePassAndASecondEncryptionIsRefused` asserts the refusal, and its
+comment says what depends on it. If a future provider stops refusing, the reuse becomes merely wasteful rather than necessary — and nobody
+should simplify it away without knowing that.
+
+**What is still unproven:** the code is not compiled here and the retry path has not been exercised end to end. The suite going green proves
+the constraint and the unchanged download paths; it does not prove that a retried upload now succeeds. Forcing that needs a failed upload,
+which is a device scenario worth doing once with the network off mid-send.
+
+**Census:** P06 **69 / 42 / 27**, total **792 / 144 / 648** — 2 owner N/A, **646** actionable.

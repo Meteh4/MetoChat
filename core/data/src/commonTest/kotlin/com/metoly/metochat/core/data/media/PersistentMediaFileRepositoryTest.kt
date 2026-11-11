@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.data.media
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.crypto.CryptoException
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.data.fake.FakeMediaFileDao
 import com.metoly.metochat.core.data.message.FakeLocalFileStore
@@ -309,27 +310,25 @@ class PersistentMediaFileRepositoryTest {
     }
 
     @Test
-    fun sealingTheSameFileTwiceWithTheSameKeyIsWhatRetryDependsOn() = runTest {
-        // The upload loop skips paths that are already uploaded, not paths that are merely unfinished, so a
-        // retried attachment is sealed **again** with the key remembered from the first attempt. The sender
-        // relies on that being harmless: the chunk nonces are derived from the key and the index, so the
-        // second pass writes the same object and the manifest still describes it.
+    fun aFileKeySealsOnePassAndASecondEncryptionIsRefused() = runTest {
+        // Measured, because the sender's upload loop once claimed the opposite in a comment: "sealing on every attempt is free of
+        // surprises: the chunk nonces are derived from the key". The derivation is exactly why the second pass is refused — the nonce
+        // for chunk 0 is the key's prefix plus the index, so a second pass reuses it.
         //
-        // That assumption went untested until this test, and the substituted-object test above stumbled into it
-        // by sealing two different plaintexts under one key — same nonce, different bytes. If the provider
-        // refuses to encrypt twice with one nonce, this test says so with the consequence attached, because the
-        // answer is not "fix the test": it would mean every retried encrypted attachment fails.
+        // This is what the upload path is built around: a retry reuses the scratch a completed pass left behind, and if a pass was
+        // interrupted the key it used is spent, so a fresh one is written to the delivery before sealing. If this ever stops throwing,
+        // the reuse is merely wasteful rather than necessary — but nobody should simplify it away without knowing that.
         val key = crypto.newFileKey(chunkSizeBytes = sealedChunkSize)
-        val plaintext = "retried file".encodeToByteArray()
+        val plaintext = "one file, one pass".encodeToByteArray()
         val first = sealForStorage(key, plaintext)
+        assertTrue(first.isNotEmpty())
 
         val second = runCatching { sealForStorage(key, plaintext) }
+        val failure = second.exceptionOrNull()
         assertTrue(
-            second.isSuccess,
-            "sealing the same file twice with the same key threw ${second.exceptionOrNull()} — the retry path in " +
-                "the upload loop depends on this being allowed",
+            failure is CryptoException,
+            "a second seal under one key was expected to be refused; it returned ${second.getOrNull()?.size} bytes instead",
         )
-        assertContentEquals(first, second.getOrThrow(), "a retry must send the object the manifest describes")
     }
 
     @Test
