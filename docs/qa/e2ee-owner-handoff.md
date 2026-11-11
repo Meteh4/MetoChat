@@ -9864,3 +9864,18 @@ original file intact), and the honest description of today's behaviour is "the a
 P01-037 therefore stays open with a **design**, not code: `LocalDatabaseState` (`Ready`, `Incompatible(stored, supported)`, `Corrupt`) produced by an eager probe,
 because Room validates on first use and DI has nowhere to report a failure. Two obstacles named for the next session: the probe is suspend and Koin's `single` is
 not; and the screen it needs is the same one P01-029/030 need for "erase failed" — so those should land together.
+
+### AUDIT-238: the migration chain was proved in a module the owner's command never ran
+
+**Prediction: 247 tests** — 240 from AUDIT-237 plus **7** in `MetoDatabaseMigrationTest`.
+
+P01-036 closes on the 240 that came back unchanged, as predicted: removing the destructive fallback broke nothing.
+
+P01-039 was measured before it was written, and the measurement is the finding: **no P01 change in this branch changed an entity or a column.** Every cut so far changed
+what a column *holds* — sealed bytes instead of plaintext — so "add a forward migration for each P01 entity change" has nothing to add. What the acceptance actually
+needs is evidence that the chain keeps rows and outbox records, and that evidence existed the whole time in `MetoDatabaseMigrationTest` — in `:core:database`, which
+`scripts/selftest` never ran. Seven cases, one of them literally
+`upgradingFromVersion17PreservesStoredMessagesAndOutboxRowsAndAddsNullableLinkPreviewColumn`.
+
+So the script now runs both modules and prints two sections, and a section that produced no XML says so instead of silently reading as green. That is the second time
+this week that a test outside the command was mistaken for coverage; the first was the draft repository.

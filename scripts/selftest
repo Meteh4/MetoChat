@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the P01 vault/secrets tests of :core:data (JVM-hosted Android target) and prints the counts itself.
+# Runs the P01 vault/secrets tests of :core:data (JVM-hosted Android target) plus :core:database's migration-chain tests, and prints the counts itself.
 #
 # Two things this script does that a typed gradle command cannot be trusted to do:
 #   * `--no-build-cache` + `cleanTest…` forces the test task to actually execute, so "BUILD SUCCESSFUL" with everything up-to-date cannot be
@@ -11,6 +11,8 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 RESULTS="core/data/build/test-results/testAndroidHostTest"
+# The migration chain is proved in its own module (P01-039), against a real in-memory SQLite through Room's own Migration objects.
+DB_RESULTS="core/database/build/test-results/testAndroidHostTest"
 
 status=0
 ./gradlew :core:data:cleanTestAndroidHostTest :core:data:testAndroidHostTest \
@@ -26,31 +28,40 @@ status=0
     --no-build-cache \
     "$@" || status=$?
 
-python3 - "$RESULTS" "$status" <<'PY'
+./gradlew :core:database:cleanTestAndroidHostTest :core:database:testAndroidHostTest \
+    --tests "*MetoDatabaseMigrationTest" \
+    --no-build-cache \
+    "$@" || status=$?
+
+python3 - "$RESULTS" "$DB_RESULTS" "$status" <<'PY'
 import glob, os, sys
 import xml.etree.ElementTree as ET
 
-results, status = sys.argv[1], int(sys.argv[2])
-files = sorted(glob.glob(os.path.join(results, "TEST-*.xml")))
-if not files:
-    print("\n== NO TEST RESULTS ==")
-    print(f"Nothing was written to {results}.")
-    print("The build did not execute the test task, so it says nothing about any box. Gradle exit status: %d" % status)
-    sys.exit(2 if status == 0 else status)
+results, db_results, status = sys.argv[1], sys.argv[2], int(sys.argv[3])
 
+def suites(directory):
+    rows = []
+    for path in sorted(glob.glob(os.path.join(directory, "TEST-*.xml"))):
+        suite = ET.parse(path).getroot()
+        t, f, e, s = (int(suite.get(k, 0)) for k in ("tests", "failures", "errors", "skipped"))
+        rows.append((suite.get("name", os.path.basename(path)).rsplit(".", 1)[-1], t, f, e, s))
+    return rows
+
+groups = [("e2ee + media results", suites(results)), ("database migration results", suites(db_results))]
 total = failures = errors = skipped = counted = 0
-rows = []
-for path in files:
-    suite = ET.parse(path).getroot()
-    t, f, e, s = (int(suite.get(k, 0)) for k in ("tests", "failures", "errors", "skipped"))
-    total += t; failures += f; errors += e; skipped += s; counted += 1
-    name = suite.get("name", os.path.basename(path))
-    rows.append((name.rsplit(".", 1)[-1], t, f, e, s))
-
-print("\n== e2ee + media results ==")
-for name, t, f, e, s in rows:
-    flag = "" if f == e == 0 else "  <-- FAILED"
-    print(f"{name:<32} {t:>3} tests  {f} failed  {e} errors  {s} skipped{flag}")
+for title, rows in groups:
+    print("\n== %s ==" % title)
+    if not rows:
+        print("  NOTHING WRITTEN — this section says nothing about any box.")
+    for name, t, f, e, s in rows:
+        flag = "" if f == e == 0 else "  <-- FAILED"
+        print(f"{name:<32} {t:>3} tests  {f} failed  {e} errors  {s} skipped{flag}")
+        total += t; failures += f; errors += e; skipped += s; counted += 1
+if counted == 0:
+    print("\n== NO TEST RESULTS ==")
+    print("Nothing was written to %s or %s." % (results, db_results))
+    print("The build did not execute the test tasks, so it says nothing about any box. Gradle exit status: %d" % status)
+    sys.exit(2 if status == 0 else status)
 print(f"{'TOTAL':<32} {total:>3} tests  {failures} failed  {errors} errors  {skipped} skipped  ({counted} classes)")
 sys.exit(0 if (failures == 0 and errors == 0 and status == 0) else 1)
 PY
