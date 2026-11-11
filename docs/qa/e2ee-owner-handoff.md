@@ -9431,3 +9431,18 @@ therefore stays a prediction.
 `scripts/e2ee-tests.sh` now holds the filter, so it is never typed again: `./scripts/e2ee-tests.sh`. Extra arguments pass through (`--rerun-tasks`, `--info`).
 
 What a countable run must contain: the line `> Task :core:data:testAndroidHostTest`, and a terminal count of **108** tests.
+
+### AUDIT-205b: `scripts/selftest`, because a green build kept arriving with no tests in it
+
+Two consecutive pastes showed `BUILD SUCCESSFUL` with no test task line — the second even reported `1 from cache`, which means a task result was restored rather
+than produced. Both were unreadable as evidence, and neither was the user's mistake: the package name is being turned into a markdown link on its way through the
+chat client, and a mangled `--tests` filter matches nothing.
+
+`scripts/selftest` (dot-less name on purpose) now:
+
+- forces execution with `cleanTestAndroidHostTest` **and** `--no-build-cache`, so an up-to-date or cache-restored run cannot look green;
+- **counts from the JUnit XML**, not from Gradle's log, printing per class and a total;
+- prints `== NO TEST RESULTS ==` and exits non-zero when the results directory is empty — the exact case that produced two useless green runs;
+- exits non-zero on any failure or error, so a partial red cannot pass for a pass.
+
+`scripts/e2ee-tests.sh` remains as a one-line forwarder for the earlier instruction. `docs/qa` keeps the record; the filter itself now lives in one place.

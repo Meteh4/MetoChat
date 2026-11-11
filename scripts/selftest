@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Runs the P01 vault/secrets tests of :core:data (JVM-hosted Android target) and prints the counts itself.
+#
+# Two things this script does that a typed gradle command cannot be trusted to do:
+#   * `--no-build-cache` + `cleanTest…` forces the test task to actually execute, so "BUILD SUCCESSFUL" with everything up-to-date cannot be
+#     mistaken for a green run;
+#   * the totals are read from the JUnit XML, not from Gradle's log, so a run that produced no results says so in as many words.
+#
+# Deliberately no dot in the file name: a path like `scripts/e2ee-tests.sh` is turned into a markdown link by some clients before it reaches a
+# shell, and a mangled filter matches nothing.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+RESULTS="core/data/build/test-results/testAndroidHostTest"
+
+status=0
+./gradlew :core:data:cleanTestAndroidHostTest :core:data:testAndroidHostTest \
+    --tests "com.metoly.metochat.core.data.e2ee.*" \
+    --no-build-cache \
+    "$@" || status=$?
+
+python3 - "$RESULTS" "$status" <<'PY'
+import glob, os, sys
+import xml.etree.ElementTree as ET
+
+results, status = sys.argv[1], int(sys.argv[2])
+files = sorted(glob.glob(os.path.join(results, "TEST-*.xml")))
+if not files:
+    print("\n== NO TEST RESULTS ==")
+    print(f"Nothing was written to {results}.")
+    print("The build did not execute the test task, so it says nothing about any box. Gradle exit status: %d" % status)
+    sys.exit(2 if status == 0 else status)
+
+total = failures = errors = skipped = counted = 0
+rows = []
+for path in files:
+    suite = ET.parse(path).getroot()
+    t, f, e, s = (int(suite.get(k, 0)) for k in ("tests", "failures", "errors", "skipped"))
+    total += t; failures += f; errors += e; skipped += s; counted += 1
+    name = suite.get("name", os.path.basename(path))
+    rows.append((name.rsplit(".", 1)[-1], t, f, e, s))
+
+print("\n== e2ee results ==")
+for name, t, f, e, s in rows:
+    flag = "" if f == e == 0 else "  <-- FAILED"
+    print(f"{name:<32} {t:>3} tests  {f} failed  {e} errors  {s} skipped{flag}")
+print(f"{'TOTAL':<32} {total:>3} tests  {failures} failed  {errors} errors  {skipped} skipped  ({counted} classes)")
+sys.exit(0 if (failures == 0 and errors == 0 and status == 0) else 1)
+PY
