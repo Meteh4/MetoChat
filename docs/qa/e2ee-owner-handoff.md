@@ -10491,3 +10491,32 @@ leaving the rows behind.
 
 **P02 is now 12 of 63.** Next in the phase is the KeyPackage surface (P02-014 onwards), which is again a design-then-artifact job — and the OpenMLS leaf key (P02-003) is
 still the wall behind it.
+
+### AUDIT-274: four classes of key change, and a gate that cannot be walked past
+
+The heart of P02 is one sentence: **a key that changes must not change the person's conversation silently.** Everything written here exists to make that sentence
+implementable rather than aspirational.
+
+**The checkpoint (P02-016)** has two rules, and the second is the one that is easy to get wrong:
+
+1. it never moves backwards — an answer older than the accepted version is a `Rollback`, and the stored version is left exactly where it was;
+2. an unreviewed change never advances it. If an unexplained fingerprint were stored, the *next* identical answer would classify as "unchanged" and the review would
+   disappear without anybody dismissing it. That is a silent switch with extra steps, and the test `repeatingTheSameUnreviewedChangeDoesNotTurnItIntoUnchanged` exists
+   to prevent it.
+
+What the directory last **said** is tracked separately from what was **accepted**, because those are different facts. `isVerified` answers about the device as it is
+currently presented: an outstanding review reads as *unverified*, which is the only honest answer while nobody has compared the new key.
+
+**The classes (P02-017)** are four, not two: first contact, unchanged, approved, and the two forms of "nobody approved this" — a changed version and history moving
+backwards. A same-version **substitution** is `Unexplained` rather than a rotation, because a rotation is what a device does and a substitution is what an attacker does,
+and the difference is visible in the version number. The five outcomes are distinct so that no two of them are handled by the same code path by accident; a test asserts
+that they stay distinct, and it will fail the day somebody collapses the vocabulary. None of the words describes the relationship between accounts — a classification is a
+fact about key material.
+
+**The gate (P02-018)** stops new sensitive sends on `RequireReview` and `Alarm` and leaves reading alone. Blocking a conversation would punish the person for somebody
+else's key event; what must not happen is that new content goes out under a key nobody accepted. First contact may send, and is explicitly **not** verification — the
+outcome exists so the UI can say "unverified" instead of authenticating a key nobody compared.
+
+**What is not done, said plainly:** the checkpoint lives in memory. Persistence across launches is the next step, and until it lands P02-016 is a rule, not a guarantee.
+
+**Prediction: 370 tests, 51 classes** — 353 + 17, two new classes.
