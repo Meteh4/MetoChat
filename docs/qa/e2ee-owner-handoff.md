@@ -9683,7 +9683,7 @@ it was migrated out of. The box was held open across the change that fixes it, w
 new one" — a sealed-set entry alone would turn a lock screen into a silent re-key and a forgotten pin. They need a state-aware consumer like the identity got, or the record
 mechanism. That is recorded in `docs/security/identity-migration-note.md` §Which class goes where.
 
-**Census:** P01 **60 / 36 / 24**, task lines **793 / 178 / 615**, snapshot **804 / 180 / 624**, **616 actionable**.
+**Census:** P01 **60 / 37 / 23**, task lines **793 / 179 / 614**, snapshot **804 / 181 / 623**, **615 actionable**.
 
 ### AUDIT-218: drafts sealed under owner and conversation
 
@@ -10071,3 +10071,14 @@ recorded once) + 1 (`SessionLocalDataOwnerTest` 8 → 9: an incomplete vault era
 class as 243a: an exact-text patch that reported success while matching a subset. The rule that catches it is counting constructions against arguments afterwards — six
 and six now — not reading the diff. The `E2eeKeyManager` "expression is unused" warning the same run printed was also cleared (`map { Unit }` → `map { }`). Same prediction:
 **297**.
+
+### AUDIT-251: 298/298 — P01-030 closes, and P01-C with it
+
+Observed 298 tests, 41 classes, 0 failed. The vault erase is now exhaustive for everything this build creates: names are recorded at the one place every sealed write
+passes through, deletion is verified by reading each name back, and an unverified name blocks the handover through the state P01-029 already publishes.
+
+**Block P01-C is 5 of 6.** Left: **P01-028** (awaited cancellation of owner-scoped observers before the erase begins) — designed on its roadmap line, needs an
+`OwnerWork` registry, a bounded await and a fake job that ignores cancellation.
+
+**Remaining P01 overall: 23 boxes**, of which the code-shaped ones are P01-028, P01-037's DI wiring + shared screen, P01-004/P01-023's iOS halves, and P01-003's device
+half; the rest (042-055, 057-060) are owner/device or desktop work.
