@@ -6,6 +6,11 @@
 --
 -- Result of the 2026-11-11 run is in docs/qa/registry-invariant-sweep-2026-11-11.md: everything zero except
 -- `uploaded_but_absent = 5` (4 permanent sticker tombstones + 1 expired export that led to P06-038's backlog pass).
+--
+-- REVISED 2026-11-11: `deletable_but_referenced` asked `message_attachments` only, so it could not see a group photo, avatar or sticker
+-- in a deletion state — the three classes whose references are held elsewhere. It now asks the reference table, and the message-level
+-- question survives below as its own check because it catches a different fault (a missing reference row). The hole, the fix and the
+-- live re-run are in docs/qa/registry-sweep-2026-11-11-deletable-fix.md.
 
 select 'total_objects' as check, count(*)::text as value from public.attachment_objects
 union all
@@ -29,10 +34,24 @@ select 'confirmed_but_present', count(*)::text from public.attachment_objects o
    and exists (select 1 from storage.objects s where s.bucket_id = o.bucket_id and s.name = o.object_path)
 union all
 -- A deletable object that something still points at: the retention predicate is supposed to make this impossible.
+--
+-- This asks the REFERENCE TABLE, not `message_attachments`. Until 2026-11-11 it only joined the latter, which meant the check was
+-- blind to every other holder: a live group photo (`conversation_group_photo`), an avatar (`profile_avatar`) or a sticker
+-- (`sticker_pack_item`) marked for deletion would have passed it silently, because those classes never appear in
+-- `message_attachments`. Since the registry became the authority for every retained class
+-- (`20270118120500` … `20270118121300`), the reference table is the only place that answers the question for all of them.
 select 'deletable_but_referenced', count(*)::text from public.attachment_objects o
  where o.lifecycle_state in ('deletion_eligible', 'deletion_queued', 'deletion_failed', 'deleted_confirmed', 'quarantined')
+   and exists (select 1 from public.attachment_object_references r where r.object_id = o.id)
+union all
+-- The old check, kept rather than replaced: it is narrower but it also fires when the reference row itself is MISSING, which the
+-- check above cannot see. A message that names a deletable object with no reference row is a capture failure, not a reference one,
+-- and losing that distinction would have made the rewrite look like strictly more coverage when it is different coverage.
+select 'deletable_but_linked_by_message', count(*)::text from public.attachment_objects o
+ where o.lifecycle_state in ('deletion_eligible', 'deletion_queued', 'deletion_failed', 'deleted_confirmed', 'quarantined')
    and exists (select 1 from public.message_attachments a
-                where a.storage_path = o.object_path or a.thumbnail_path = o.object_path)
+                where (a.storage_path = o.object_path or a.thumbnail_path = o.object_path)
+                  and not exists (select 1 from public.attachment_object_references r where r.object_id = o.id))
 union all
 select 'expired_reservations', count(*)::text from public.attachment_objects
  where lifecycle_state = 'reserved' and reservation_expires_at < now()

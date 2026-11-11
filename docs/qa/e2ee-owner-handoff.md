@@ -8298,3 +8298,27 @@ chasing; here the chase ends in a timestamp.
 replacement (reference moved, bytes kept, AUDIT-165), and the policy (refusal now structural, AUDIT-167).
 
 **Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.
+
+## 2026-11-11 — AUDIT-168: the sweep's blind spot, closed and demonstrated
+
+**The hole:** `deletable_but_referenced` — the check that would catch "the lifecycle thinks this can go while something still points at
+it" — asked `message_attachments` only. A group photo, an avatar or a sticker in `deletion_eligible` with a live holder row would have
+passed at zero. It would have reported "fine" for precisely the classes whose references were newest.
+
+**The fix:** the check now asks the reference table (the authority for all retained classes). The old message-level question stays as its
+own line, `deletable_but_linked_by_message`, scoped to objects with **no** reference row — because it catches a *capture* failure the
+general check cannot see. Swapping one for the other would have looked like more coverage while losing a different question.
+
+**Demonstrated, not described:** `registry-invariant-sweep.test.mjs` lifts both checks out of the sweep file and runs them on rows built to
+fire. The **old formulation, verbatim from `05c99c7`, counts 1 where the truth is 3**; that number is asserted, so the hole is in the
+test. 14/14 pass, including both checks returning to zero once the references are removed.
+
+**Live re-run:** 49 objects; `uploaded_but_absent` **5** (4 sticker tombstones erased by the old client + 1 `dsar_export`); every other
+check **0**, including both deletable checks. The five are the honest backlog waiting on the worker under closed gates, not a regression.
+
+**A trap recorded rather than hidden:** the first live run carried a typo (`'d sar_export_job'`) and returned 0. A zero from a predicate
+that cannot match is not a measurement. Re-run with the correct class name: still 0, and a second query showed there are **no**
+`dsar_export_job` reference rows at all — so the zero is real and now has a reason. Only the ad-hoc query was affected; the repo file was
+always correct.
+
+**Census:** P06 **69 / 41 / 28**, total **803 / 145 / 658** open — 2 owner N/A, **656** actionable.
