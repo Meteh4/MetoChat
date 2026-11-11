@@ -1707,8 +1707,30 @@ internal fun ChatScreen(
                 onMismatch = { onAction(ChatAction.ReportSafetyNumberMismatch) },
                 canScan = security.canScanSafetyNumber,
                 onScan = { onScanSafetyNumber(null) },
+                onOpenMlsComparisons = { onAction(ChatAction.OpenMlsComparisonDialog) },
             )
         }
+    if (securityUi.isMlsComparisonDialogVisible) {
+        MlsDeviceComparisonDialog(
+            comparisons = securityUi.mlsComparisons,
+            isLoading = securityUi.isMlsComparisonsLoading,
+            isLoaded = securityUi.isMlsComparisonsLoaded,
+            hasError = securityUi.isMlsComparisonsError,
+            markingPeerDeviceId = securityUi.markingMlsPeerDeviceId,
+            onRetry = { onAction(ChatAction.OpenMlsComparisonDialog) },
+            onMarkCompared = { comparison ->
+                onAction(
+                    ChatAction.MarkMlsDeviceCompared(
+                        peerDeviceId = comparison.peerDeviceId,
+                        peerKeyVersion = comparison.peerKeyVersion,
+                        peerFingerprint = comparison.peerFingerprint,
+                        safetyNumber = comparison.safetyNumber,
+                    ),
+                )
+            },
+            onDismiss = { onAction(ChatAction.DismissMlsComparisonDialog) },
+        )
+    }
     // A reinstall, restore or directory substitution: a different key stays pending until the
     // number on the peer's screen is entered/scanned, not merely accepted with a tap.
     securityUi.security?.takeIf { security -> security.isKeyChangeDialogVisible }?.let { security ->
@@ -1721,6 +1743,7 @@ internal fun ChatScreen(
                 onMismatch = { onAction(ChatAction.ReportSafetyNumberMismatch) },
                 canScan = security.canScanSafetyNumber,
                 onScan = { onScanSafetyNumber(changedSafetyNumber) },
+                onOpenMlsComparisons = { onAction(ChatAction.OpenMlsComparisonDialog) },
             )
         }
     }

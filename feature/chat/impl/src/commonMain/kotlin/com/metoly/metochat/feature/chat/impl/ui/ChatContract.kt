@@ -170,12 +170,33 @@ internal data class ChatUiState(
     }
 }
 
+/** One MLS pairwise credential comparison; kept separate from the legacy chat identity/key state. */
+@Immutable
+@Serializable
+internal data class MlsDeviceComparisonUi(
+    val localDeviceId: String,
+    val localKeyVersion: Int,
+    val peerDeviceId: String,
+    val peerKeyVersion: Int,
+    val peerFingerprint: String,
+    val safetyNumber: String,
+    val assuranceLabelKey: String,
+    val isVerified: Boolean,
+    val canMarkCompared: Boolean,
+)
+
 /** Encryption and safety-number presentation; security changes do not rebuild the timeline state. */
 @Immutable
 @Serializable
 internal data class ChatSecurityStateUi(
     val security: ChatSecurityUi? = null,
     val isEncrypted: Boolean = false,
+    val mlsComparisons: ImmutableList<MlsDeviceComparisonUi> = persistentListOf(),
+    val isMlsComparisonDialogVisible: Boolean = false,
+    val isMlsComparisonsLoading: Boolean = false,
+    val isMlsComparisonsLoaded: Boolean = false,
+    val isMlsComparisonsError: Boolean = false,
+    val markingMlsPeerDeviceId: String? = null,
 )
 
 /** Initial-load and unavailable branches for the chat body. */
@@ -478,9 +499,25 @@ internal sealed interface ChatAction {
     @Serializable
     data object DismissMuteDialog : ChatAction
 
-    /** Shows this chat's safety number, for comparing it with the peer (ADR 0048 §2.2). */
+    /** Shows this chat's legacy safety-number details (ADR 0048 §2.2). */
     @Serializable
     data object OpenSecurityDialog : ChatAction
+
+    /** Opens the separate MLS credential comparison surface, using the peer directory reader. */
+    @Serializable
+    data object OpenMlsComparisonDialog : ChatAction
+
+    @Serializable
+    data object DismissMlsComparisonDialog : ChatAction
+
+    /** Attests to comparing this exact MLS credential pair shown in the dialog. */
+    @Serializable
+    data class MarkMlsDeviceCompared(
+        val peerDeviceId: String,
+        val peerKeyVersion: Int,
+        val peerFingerprint: String,
+        val safetyNumber: String,
+    ) : ChatAction
 
     @Serializable
     data object DismissSecurityDialog : ChatAction

@@ -220,6 +220,7 @@ public val dataModule: Module = module {
             ownerAccountId = { owner.userId.value },
             currentDeviceId = { withContext(ioDispatcher) { identity.deviceInfo().deviceId } },
             crypto = get(),
+            keyHistory = get(),
         )
     }
     single<KeyHistoryStorage> { PreferencesKeyHistoryStorage(preferences = get()) }
