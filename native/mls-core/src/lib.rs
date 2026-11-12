@@ -78,7 +78,6 @@ fn ffi_boundary<T>(
     }
 }
 
-#[cfg(test)]
 mod transport_aad;
 
 #[cfg(test)]

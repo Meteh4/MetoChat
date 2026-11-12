@@ -1,9 +1,9 @@
 //! Test-backed, canonical transport-context encoding for MLS AAD.
 //!
-//! This module is intentionally test-only until the real OpenMLS/UniFFI group operations and the
-//! vault-backed storage provider are implemented. The wire projection mirrors
-//! `MlsTransportContext.authenticatedData()` in `core:crypto`; it is not an MLS implementation by
-//! itself.
+//! The canonical encoder and plaintext-release gate are production Rust primitives for the future
+//! OpenMLS adapter. The module does not yet expose a group operation or connect the gate to UniFFI;
+//! its OpenMLS flow is exercised by tests only. The wire projection mirrors
+//! `MlsTransportContext.authenticatedData()` in `core:crypto`.
 
 const AAD_DOMAIN: &[u8] = b"MetoChat MLS transport AAD\0";
 const VERSION_AND_CIPHERSUITE: [u8; 3] = [1, 0, 1];
@@ -11,23 +11,23 @@ const MAX_IDENTIFIER_BYTES: usize = 128;
 const MAX_GROUP_ID_BYTES: usize = 255;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum AadContextError {
+pub(crate) enum AadContextError {
     EmptyField,
     FieldTooLarge,
     ContextMismatch,
 }
 
 #[derive(Clone, Copy)]
-struct TransportAadContext<'a> {
-    account_id: &'a str,
-    conversation_id: &'a str,
-    group_id: &'a [u8],
-    sender_device_id: &'a str,
-    client_message_id: &'a str,
+pub(crate) struct TransportAadContext<'a> {
+    pub(crate) account_id: &'a str,
+    pub(crate) conversation_id: &'a str,
+    pub(crate) group_id: &'a [u8],
+    pub(crate) sender_device_id: &'a str,
+    pub(crate) client_message_id: &'a str,
 }
 
 impl TransportAadContext<'_> {
-    fn authenticated_data(&self) -> Result<Vec<u8>, AadContextError> {
+    pub(crate) fn authenticated_data(&self) -> Result<Vec<u8>, AadContextError> {
         let fields = [
             self.account_id.as_bytes(),
             self.conversation_id.as_bytes(),
@@ -65,7 +65,7 @@ impl TransportAadContext<'_> {
 /// OpenMLS authenticates AAD but cannot know the receiver's expected application route. The
 /// adapter must compare the authenticated AAD returned by `process_message` before releasing any
 /// application plaintext.
-fn require_expected_aad(actual: &[u8], expected: &[u8]) -> Result<(), AadContextError> {
+pub(crate) fn require_expected_aad(actual: &[u8], expected: &[u8]) -> Result<(), AadContextError> {
     if actual == expected {
         Ok(())
     } else {
@@ -73,7 +73,7 @@ fn require_expected_aad(actual: &[u8], expected: &[u8]) -> Result<(), AadContext
     }
 }
 
-fn release_application_plaintext(
+pub(crate) fn release_application_plaintext(
     processed: openmls::prelude::ProcessedMessage,
     expected: &[u8],
 ) -> Result<Vec<u8>, AadContextError> {
