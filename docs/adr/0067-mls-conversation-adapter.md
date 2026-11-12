@@ -58,6 +58,12 @@ A per-group operation lock serializes mutation. A committed MLS state change is 
 
 The storage provider must implement all methods required by the pinned `StorageProvider<1>` interface, preserve lookup semantics under randomized authenticated encryption, hard-delete records requested by OpenMLS, and fail rather than reinterpret unknown rows. SQLite page/WAL erasure limitations and crypto-erasure through the owner RMK remain as stated in ADRs 0064 and 0066; this ADR does not claim physical erasure of freed pages.
 
+### Protected-row address and deletion boundary
+
+The six primitive calls carry `label`, `key`, and value as byte arrays. OpenMLS serialized keys are not text and must not be decoded as UTF-8. The Kotlin/Room boundary stores each address component as lower-case hexadecimal, preserving every byte without Unicode normalization, NUL truncation, or delimiter ambiguity. This address projection is protected-record schema generation 2; generation 1 rows from the pre-bridge text contract are refused rather than reinterpreted. `item_index` is the only list-order column; a singleton is index zero, and list deletion authenticates the candidate before deleting that exact row.
+
+Room is configured with one connection, explicit `WRITE_AHEAD_LOGGING`, and an `onOpen` callback that enables `PRAGMA secure_delete = ON` and sets the auto-checkpoint threshold. A protected-row delete or replacement then runs `PRAGMA wal_checkpoint(TRUNCATE)` on the writer after its transaction commits. The checkpoint is a containment measure: active readers, filesystem snapshots, backups, and platform storage copies can still retain historical bytes. The owner record master key remains the cryptographic erasure boundary; account erase must delete and verify that key through the vault manifest before reporting completion. None of these controls is a claim that recipient copies or old SQLite pages have been physically erased.
+
 ## 4. Group lifetime and membership
 
 A group is born for a conversation and has no time-to-live independent of that conversation. Each member is a device credential, not an account. Adds, Removes, updates, and self-updates are MLS state transitions that take effect only when a valid commit is ordered and merged. A revoked directory row is therefore an input to the application’s removal workflow, not proof that the leaf has been removed from existing epoch secrets (P02-026/027).

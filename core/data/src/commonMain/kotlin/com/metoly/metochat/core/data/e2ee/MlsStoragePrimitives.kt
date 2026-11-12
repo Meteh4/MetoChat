@@ -12,7 +12,9 @@ import com.metoly.metochat.core.database.entity.MlsStorageRecordEntity
  * This is separate from OpenMLS's provider version. Changing the envelope/context shape requires a
  * new generation and an explicit migration; an old row is never decoded with the new context.
  */
-internal const val MLS_STORAGE_SCHEMA_GENERATION: Int = 1
+// Generation 2 makes the binary-safe canonical address change explicit; generation 1 rows used the
+// pre-bridge text contract and must not be opened under a different AAD projection.
+internal const val MLS_STORAGE_SCHEMA_GENERATION: Int = 2
 
 /** What an authenticated primitive read returned. */
 internal sealed interface MlsStorageRead {
@@ -81,10 +83,13 @@ internal sealed interface MlsStorageListRead {
  * `openmls_memory_storage` structural reference. The table receives only P01 protected envelopes;
  * this class never writes the caller's serialized OpenMLS bytes directly.
  *
- * The owner is resolved from the authenticated application session rather than accepted as a
- * method argument. A session transition therefore becomes `OwnerUnavailable` instead of allowing
- * a caller to select another account's namespace. Every mutation runs through [transactions], and
- * append's position allocation happens inside the same write transaction as its row insert.
+ * Labels and keys are serialized OpenMLS bytes at this boundary. They are converted to canonical
+ * lower-case hexadecimal only for the Room TEXT columns and for the authenticated record context;
+ * the bytes are never decoded as text. The owner is resolved from the authenticated application
+ * session rather than accepted as a method argument. A session transition therefore becomes
+ * `OwnerUnavailable` instead of allowing a caller to select another account's namespace. Every
+ * mutation runs through [transactions], and append's position allocation happens inside the same
+ * write transaction as its row insert.
  */
 internal class MlsStoragePrimitives(
     private val records: ProtectedRecordStore,
@@ -95,24 +100,28 @@ internal class MlsStoragePrimitives(
 ) {
 
     /** Reads and authenticates one singleton value. */
-    suspend fun read(label: String, key: String): MlsStorageRead {
+    suspend fun read(label: ByteArray, key: ByteArray): MlsStorageRead {
         val owner = currentOwner() ?: return MlsStorageRead.Refused(MlsStorageRefusal.OwnerUnavailable)
-        val row = dao.read(owner, label, key) ?: return MlsStorageRead.Missing
-        return when (val opened = openRow(owner, label, key, row)) {
+        val canonicalLabel = canonicalMlsStorageComponent(label)
+        val canonicalKey = canonicalMlsStorageComponent(key)
+        val row = dao.read(owner, canonicalLabel, canonicalKey) ?: return MlsStorageRead.Missing
+        return when (val opened = openRow(owner, canonicalLabel, canonicalKey, row)) {
             is Opened.Value -> MlsStorageRead.Value(opened.bytes)
             is Opened.Refused -> MlsStorageRead.Refused(opened.reason)
         }
     }
 
     /** Reads and authenticates every row in an append-list; one bad row refuses the whole list. */
-    suspend fun readList(label: String, key: String): MlsStorageListRead {
+    suspend fun readList(label: ByteArray, key: ByteArray): MlsStorageListRead {
         val owner = currentOwner() ?: return MlsStorageListRead.Refused(MlsStorageRefusal.OwnerUnavailable)
-        val rows = dao.readList(owner, label, key)
+        val canonicalLabel = canonicalMlsStorageComponent(label)
+        val canonicalKey = canonicalMlsStorageComponent(key)
+        val rows = dao.readList(owner, canonicalLabel, canonicalKey)
         if (rows.isEmpty()) return MlsStorageListRead.Empty
 
         val values = ArrayList<ByteArray>(rows.size)
         for (row in rows) {
-            when (val opened = openRow(owner, label, key, row)) {
+            when (val opened = openRow(owner, canonicalLabel, canonicalKey, row)) {
                 is Opened.Value -> values += opened.bytes
                 is Opened.Refused -> {
                     values.forEach { it.fill(0) }
@@ -124,9 +133,11 @@ internal class MlsStoragePrimitives(
     }
 
     /** Seals and replaces the singleton value at `(label, key)` atomically. */
-    suspend fun write(label: String, key: String, plaintext: ByteArray): MlsStorageMutation {
+    suspend fun write(label: ByteArray, key: ByteArray, plaintext: ByteArray): MlsStorageMutation {
         val owner = currentOwner() ?: return MlsStorageMutation.Refused(MlsStorageRefusal.OwnerUnavailable)
-        val envelope = when (val sealed = records.write(context(owner, label, key), plaintext)) {
+        val canonicalLabel = canonicalMlsStorageComponent(label)
+        val canonicalKey = canonicalMlsStorageComponent(key)
+        val envelope = when (val sealed = records.write(context(owner, canonicalLabel, canonicalKey), plaintext)) {
             is ProtectedRecordSeal.Stored -> sealed.bytes
             ProtectedRecordSeal.NoMasterKey -> return MlsStorageMutation.Refused(MlsStorageRefusal.NoMasterKey)
             is ProtectedRecordSeal.Refused -> return MlsStorageMutation.Refused(MlsStorageRefusal.Vault(sealed.state))
@@ -134,32 +145,38 @@ internal class MlsStoragePrimitives(
 
         transactions.write {
             // `write` replaces a logical key, including any append rows left by a previous list use.
-            dao.delete(owner, label, key)
-            dao.write(row(owner, label, key, itemIndex = 0, envelope = envelope))
+            dao.delete(owner, canonicalLabel, canonicalKey)
+            dao.write(row(owner, canonicalLabel, canonicalKey, itemIndex = 0, envelope = envelope))
         }
+        transactions.checkpointAfterProtectedDelete()
         return MlsStorageMutation.Applied
     }
 
     /** Seals and appends one item, allocating its index inside the same Room transaction. */
-    suspend fun append(label: String, key: String, plaintext: ByteArray): MlsStorageMutation {
+    suspend fun append(label: ByteArray, key: ByteArray, plaintext: ByteArray): MlsStorageMutation {
         val owner = currentOwner() ?: return MlsStorageMutation.Refused(MlsStorageRefusal.OwnerUnavailable)
-        val envelope = when (val sealed = records.write(context(owner, label, key), plaintext)) {
+        val canonicalLabel = canonicalMlsStorageComponent(label)
+        val canonicalKey = canonicalMlsStorageComponent(key)
+        val envelope = when (val sealed = records.write(context(owner, canonicalLabel, canonicalKey), plaintext)) {
             is ProtectedRecordSeal.Stored -> sealed.bytes
             ProtectedRecordSeal.NoMasterKey -> return MlsStorageMutation.Refused(MlsStorageRefusal.NoMasterKey)
             is ProtectedRecordSeal.Refused -> return MlsStorageMutation.Refused(MlsStorageRefusal.Vault(sealed.state))
         }
 
         transactions.write {
-            val itemIndex = dao.nextItemIndex(owner, label, key)
-            dao.write(row(owner, label, key, itemIndex, envelope))
+            val itemIndex = dao.nextItemIndex(owner, canonicalLabel, canonicalKey)
+            dao.write(row(owner, canonicalLabel, canonicalKey, itemIndex, envelope))
         }
         return MlsStorageMutation.Applied
     }
 
     /** Hard-deletes the singleton or complete logical key. Missing keys are an idempotent success. */
-    suspend fun delete(label: String, key: String): MlsStorageMutation {
+    suspend fun delete(label: ByteArray, key: ByteArray): MlsStorageMutation {
         val owner = currentOwner() ?: return MlsStorageMutation.Refused(MlsStorageRefusal.OwnerUnavailable)
-        transactions.write { dao.delete(owner, label, key) }
+        val canonicalLabel = canonicalMlsStorageComponent(label)
+        val canonicalKey = canonicalMlsStorageComponent(key)
+        transactions.write { dao.delete(owner, canonicalLabel, canonicalKey) }
+        transactions.checkpointAfterProtectedDelete()
         return MlsStorageMutation.Applied
     }
 
@@ -171,14 +188,16 @@ internal class MlsStoragePrimitives(
      * partial success. An item that is not present is an idempotent success, as in the reference
      * memory provider.
      */
-    suspend fun deleteList(label: String, key: String, plaintext: ByteArray): MlsStorageMutation {
+    suspend fun deleteList(label: ByteArray, key: ByteArray, plaintext: ByteArray): MlsStorageMutation {
         val owner = currentOwner() ?: return MlsStorageMutation.Refused(MlsStorageRefusal.OwnerUnavailable)
-        return transactions.write {
-            val rows = dao.readList(owner, label, key)
+        val canonicalLabel = canonicalMlsStorageComponent(label)
+        val canonicalKey = canonicalMlsStorageComponent(key)
+        val result = transactions.write {
+            val rows = dao.readList(owner, canonicalLabel, canonicalKey)
             var refusal: MlsStorageMutation.Refused? = null
             var matchingIndex: Long? = null
             for (row in rows) {
-                when (val opened = openRow(owner, label, key, row)) {
+                when (val opened = openRow(owner, canonicalLabel, canonicalKey, row)) {
                     is Opened.Refused -> {
                         refusal = MlsStorageMutation.Refused(opened.reason)
                         break
@@ -197,10 +216,14 @@ internal class MlsStoragePrimitives(
             if (refusalResult != null) {
                 refusalResult
             } else {
-                matchingIndex?.let { dao.deleteListItem(owner, label, key, it) }
+                matchingIndex?.let { dao.deleteListItem(owner, canonicalLabel, canonicalKey, it) }
                 MlsStorageMutation.Applied
             }
         }
+        if (result is MlsStorageMutation.Applied) {
+            transactions.checkpointAfterProtectedDelete()
+        }
+        return result
     }
 
     private fun currentOwner(): String? = ownerId()?.takeIf { it.isNotBlank() }

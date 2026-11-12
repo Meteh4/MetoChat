@@ -16,6 +16,9 @@ kotlin {
             // DAOs and entities are part of this module's API (used by core:data).
             api(libs.androidx.room3.runtime)
             implementation(libs.androidx.sqlite.bundled)
+            // Room's Callback exposes the common SQLiteConnection; the async extension is the
+            // portable way to execute per-connection PRAGMA statements on every KMP target.
+            implementation(libs.androidx.sqlite.async)
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.koin.core)

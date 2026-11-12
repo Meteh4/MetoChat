@@ -8,6 +8,7 @@ import com.metoly.metochat.core.database.entity.MlsStorageRecordEntity
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
 
@@ -18,6 +19,16 @@ import kotlinx.coroutines.test.runTest
 class MlsStoragePrimitivesTest {
 
     @Test
+    fun storageAddressEncodingIsBinarySafeAndCanonical() {
+        assertEquals("00ff106162", canonicalMlsStorageComponent(byteArrayOf(0, -1, 16, 0x61, 0x62)))
+        assertNotEquals(
+            canonicalMlsStorageComponent("a".encodeToByteArray()),
+            canonicalMlsStorageComponent("a".encodeToByteArray() + byteArrayOf(0)),
+            "different serialized key bytes must not share a Room address",
+        )
+    }
+
+    @Test
     fun writeAndReadRoundTripOnlyStoresAProtectedEnvelope() = runTest {
         val dao = FakeMlsStorageRecordDao()
         val transactions = RecordingTransactions()
@@ -26,7 +37,11 @@ class MlsStoragePrimitivesTest {
 
         assertEquals(MlsStorageMutation.Applied, primitive.write(LABEL, KEY, plaintext))
         assertEquals(1, transactions.writes)
+        assertEquals(1, transactions.checkpoints)
         assertEquals(1, dao.rows.size)
+        assertEquals(canonicalMlsStorageComponent(LABEL), dao.rows.single().label)
+        assertEquals(canonicalMlsStorageComponent(KEY), dao.rows.single().recordKey)
+        assertEquals(MLS_STORAGE_SCHEMA_GENERATION, dao.rows.single().schemaGeneration)
         assertTrue(
             dao.rows.single().ciphertext.toList().windowed(plaintext.size).none { it == plaintext.toList() },
             "the Room row contains the OpenMLS plaintext instead of a protected envelope",
@@ -126,6 +141,19 @@ class MlsStoragePrimitivesTest {
     }
 
     @Test
+    fun preCanonicalAddressGenerationIsRefused() = runTest {
+        val dao = FakeMlsStorageRecordDao()
+        val primitive = primitive(dao)
+        primitive.write(LABEL, KEY, "secret".encodeToByteArray())
+        dao.rows[0] = dao.rows[0].copy(schemaGeneration = MLS_STORAGE_SCHEMA_GENERATION - 1)
+
+        assertEquals(
+            MlsStorageRead.Refused(MlsStorageRefusal.UnknownSchemaGeneration(MLS_STORAGE_SCHEMA_GENERATION - 1)),
+            primitive.read(LABEL, KEY),
+        )
+    }
+
+    @Test
     fun tamperingRefusesTheWholeListAndDoesNotDeleteAnItem() = runTest {
         val dao = FakeMlsStorageRecordDao()
         val primitive = primitive(dao)
@@ -166,18 +194,23 @@ class MlsStoragePrimitivesTest {
 
     private companion object {
         const val OWNER = "owner-a"
-        const val LABEL = "GroupState"
-        const val KEY = "group-1"
+        val LABEL = "GroupState".encodeToByteArray()
+        val KEY = "group-1".encodeToByteArray()
     }
 }
 
 private class RecordingTransactions : LocalTransactions {
 
     var writes: Int = 0
+    var checkpoints: Int = 0
 
     override suspend fun <R> write(block: suspend () -> R): R {
         writes++
         return block()
+    }
+
+    override suspend fun checkpointAfterProtectedDelete() {
+        checkpoints++
     }
 }
 

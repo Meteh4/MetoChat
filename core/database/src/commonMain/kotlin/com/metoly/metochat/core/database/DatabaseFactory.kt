@@ -32,6 +32,11 @@ internal expect fun metoDatabaseBuilder(path: String): RoomDatabase.Builder<Meto
 internal fun createMetoDatabase(): MetoDatabase =
     metoDatabaseBuilder((FileKit.databasesDir / MetoDatabase.FILE_NAME).path)
         .setDriver(BundledSQLiteDriver())
+        .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
+        // Room callbacks configure the opened connection. Keep one connection until a dedicated
+        // per-connection driver hook exists, so secure_delete cannot silently be absent on a writer.
+        .setSingleConnectionPool()
         .setQueryCoroutineContext(Dispatchers.IO)
         .addMigrations(*MetoDatabaseMigrations.ALL)
+        .addCallback(MlsStorageSqliteSecurityCallback)
         .build()

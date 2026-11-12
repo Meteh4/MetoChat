@@ -22,7 +22,7 @@ public data class MlsStorageRecordEntity(
     val ownerId: String,
     @ColumnInfo(name = "label")
     val label: String,
-    /** Canonical opaque encoding of the OpenMLS provider key; never used as ciphertext. */
+    /** Lower-case hexadecimal encoding of the opaque OpenMLS provider key; never used as ciphertext. */
     @ColumnInfo(name = "record_key")
     val recordKey: String,
     /** Zero for a singleton write; append rows use increasing indices within the same logical key. */
