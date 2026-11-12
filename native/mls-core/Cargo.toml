@@ -27,6 +27,11 @@ name = "uniffi-bindgen"
 path = "src/uniffi-bindgen.rs"
 required-features = ["bindgen"]
 
+[[bin]]
+name = "uniffi-bindgen-swift"
+path = "src/uniffi-bindgen-swift.rs"
+required-features = ["bindgen"]
+
 [profile.dev]
 panic = "unwind"
 

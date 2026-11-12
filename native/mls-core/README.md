@@ -116,3 +116,24 @@ Studio SDK discovery does not find it. Then, with an ABI-supported Android devic
 
 The instrumentation test calls `AndroidMlsCoreRuntime.initialize()` and requires ABI 1. Keep its
 result and the ABI/page-size evidence in the owner's approved evidence workflow.
+
+## Owner-run iOS static libraries and UniFFI bindings
+
+On the owner's macOS/Xcode environment, build the same Rust core for iOS devices and both supported
+simulator architectures, generate the UniFFI Swift source plus XCFramework-compatible C header/module
+map, and package the native static libraries:
+
+```bash
+./native/mls-core/build-ios.sh
+```
+
+The script pins Cargo to Rust 1.91.0, builds `aarch64-apple-ios`, `aarch64-apple-ios-sim`, and
+`x86_64-apple-ios`, combines the simulator slices with `lipo`, and uses the pinned UniFFI 0.32.2
+`uniffi-bindgen-swift` entry point. It creates timestamped artifacts below the ignored
+`native/mls-core/target/` directory. Save the command output and build evidence through the owner's
+approved evidence workflow.
+
+This is a native build/binding-generation step only: it does not add the XCFramework or generated
+Swift files to `iosApp`, and does not prove Swift runtime initialization or byte-array/error mapping.
+Those remain P03-005 acceptance gates; do not mark iOS FFI complete from a successful static-library
+build alone.
