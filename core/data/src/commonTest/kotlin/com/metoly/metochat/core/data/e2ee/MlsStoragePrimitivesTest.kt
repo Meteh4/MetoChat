@@ -173,6 +173,67 @@ class MlsStoragePrimitivesTest {
         assertEquals(2, dao.rows.size, "a failed authentication must not turn into a delete")
     }
 
+    @Test
+    fun groupStateIsBoundToAuthenticatedOwnerDeviceAndOpaqueGroupId() = runTest {
+        val dao = FakeMlsStorageRecordDao()
+        val ownerPrimitive = primitive(dao, owner = "owner-a")
+        val ownerStorage = MlsGroupStateStorage(ownerPrimitive)
+        val groupId = byteArrayOf(0, -1, 0x2a)
+        val serializedState = byteArrayOf(9, 8, 7, 0)
+
+        assertEquals(
+            MlsStorageMutation.Applied,
+            ownerStorage.write("device-a", groupId, serializedState),
+        )
+        assertTrue(
+            assertIs<MlsStorageRead.Value>(ownerStorage.read("device-a", groupId)).bytes.contentEquals(serializedState),
+        )
+        assertEquals(
+            MlsStorageRead.Missing,
+            ownerStorage.read("device-b", groupId),
+            "a second local device must not open the first device's group state",
+        )
+        assertEquals(
+            MlsStorageRead.Missing,
+            MlsGroupStateStorage(primitive(dao, owner = "owner-b")).read("device-a", groupId),
+            "a second account must not open the first account's group state",
+        )
+        assertEquals(
+            MlsStorageRead.Missing,
+            ownerStorage.read("device-a", byteArrayOf(0, -1, 0x2b)),
+            "a different opaque GroupId must address a different record",
+        )
+
+        assertEquals(MlsStorageMutation.Applied, ownerStorage.delete("device-a", groupId))
+        assertTrue(dao.rows.isEmpty(), "group-state deletion must remove the protected row")
+    }
+
+    @Test
+    fun groupStateAddressIsLengthFramedAndRejectsUnboundedInput() {
+        val left = MlsGroupStateAddress.key("ab", byteArrayOf('c'.code.toByte()))
+        val right = MlsGroupStateAddress.key("a", "bc".encodeToByteArray())
+        assertNotEquals(left?.toList(), right?.toList())
+        assertEquals(null, MlsGroupStateAddress.key("", byteArrayOf(1)))
+        assertEquals(null, MlsGroupStateAddress.key("device", byteArrayOf()))
+        assertEquals(null, MlsGroupStateAddress.key("device", ByteArray(256)))
+    }
+
+    @Test
+    fun invalidGroupStateAddressFailsBeforeStorageMutation() = runTest {
+        val dao = FakeMlsStorageRecordDao()
+        val storage = MlsGroupStateStorage(primitive(dao))
+
+        assertEquals(
+            MlsStorageMutation.Refused(MlsStorageRefusal.InvalidAddress),
+            storage.write("", byteArrayOf(1), byteArrayOf(2)),
+        )
+        assertEquals(
+            MlsStorageRead.Refused(MlsStorageRefusal.InvalidAddress),
+            storage.read("device", byteArrayOf()),
+        )
+        assertTrue(dao.rows.isEmpty())
+    }
+
     private suspend fun primitive(
         dao: FakeMlsStorageRecordDao,
         transactions: RecordingTransactions = RecordingTransactions(),

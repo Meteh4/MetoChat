@@ -59,6 +59,9 @@ internal sealed interface MlsStorageRefusal {
 
     /** A row was written for another protected-record schema generation. */
     data class UnknownSchemaGeneration(val actual: Int) : MlsStorageRefusal
+
+    /** The device or opaque GroupId cannot form a bounded group-state address. */
+    data object InvalidAddress : MlsStorageRefusal
 }
 
 /** An authenticated append-list read. */
