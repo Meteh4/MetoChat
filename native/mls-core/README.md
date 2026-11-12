@@ -19,13 +19,32 @@ proxy that honors the local pin; stop if `cargo --version` is not `1.91.0` or co
 ```bash
 set -eu
 cd native/mls-core
-test "$(cargo --version | awk '{print $2}')" = "1.91.0"
-test "$(rustc --version | awk '{print $2}')" = "1.91.0"
-rustup show active-toolchain | grep -q '^1.91.0-'
-! cargo --version | grep -q '(Homebrew)'
+cargo_version="$(cargo --version)"
+rustc_version="$(rustc --version)"
+active_toolchain="$(rustup show active-toolchain)"
+printf 'cargo: %s\nrustc: %s\nactive toolchain: %s\n' "$cargo_version" "$rustc_version" "$active_toolchain"
+case "$cargo_version" in
+  "cargo 1.91.0 "*) ;;
+  *) echo "STOP: expected cargo 1.91.0"; exit 1 ;;
+esac
+case "$rustc_version" in
+  "rustc 1.91.0 "*) ;;
+  *) echo "STOP: expected rustc 1.91.0"; exit 1 ;;
+esac
+case "$cargo_version $active_toolchain" in
+  *Homebrew*) echo "STOP: Homebrew rust binaries do not honor the toolchain pin"; exit 1 ;;
+esac
+case "$active_toolchain" in
+  1.91.0-*) echo "PASS: pinned rustup toolchain is active" ;;
+  *) echo "STOP: rustup does not report the pinned 1.91.0 toolchain"; exit 1 ;;
+esac
+echo "Resolving exact dependencies and creating Cargo.lock..."
 cargo generate-lockfile
+echo "Building the scaffold with the generated lockfile..."
 cargo build --locked
+echo "Capturing resolved Cargo features..."
 cargo tree --locked -e features --prefix none | sort -u > /tmp/metochat-mls-features.txt
+echo "Feature graph written to /tmp/metochat-mls-features.txt"
 if grep -nE 'feature "(crypto-debug|content-debug|unchecked-conversions|test-utils|all-ciphersuites|generate-kats|backtrace|draft-ietf-mls-pq-ciphersuites|extensions-draft|extensions-draft-test-dependencies|virtual-clients-draft|virtual-clients-draft-test-dependencies|targeted-messages-draft|targeted-messages-draft-test-dependencies|sqlite-provider|libcrux-provider|0-8-1-storage-format|migration-import|js|js-test|clonable)"' /tmp/metochat-mls-features.txt; then
   echo "FAIL: forbidden feature present in resolved graph"
   exit 1
