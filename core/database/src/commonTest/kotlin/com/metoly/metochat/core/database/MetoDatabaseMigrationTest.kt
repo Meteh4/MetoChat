@@ -153,7 +153,7 @@ class MetoDatabaseMigrationTest {
             MetoDatabaseMigrations.MIGRATION_20_21.migrate(connection)
 
             assertEquals(20, MetoDatabaseMigrations.MIGRATION_20_21.startVersion)
-            assertEquals(MetoDatabase.VERSION, MetoDatabaseMigrations.MIGRATION_20_21.endVersion)
+            assertEquals(21, MetoDatabaseMigrations.MIGRATION_20_21.endVersion)
             // Nothing is dropped, and a row cached before this step simply has no group preview.
             assertEquals(
                 expected = "see you at eight",
