@@ -88,7 +88,25 @@ script. The `minimal` Rustup profile omits `rustfmt`; install it once with
 `rustup component add rustfmt --toolchain 1.91.0-aarch64-apple-darwin` if the script reports it missing.
 
 The Rust tests must show that a synthetic panic maps to a typed error and an ABI mismatch remains a
-typed initialization error. The generated Kotlin bindings are a separate artifact from Rust tests;
-review their package and JNA dependency before adding them to an Android source set. Do not add a
-handwritten JNI/JNA substitute, and do not treat the ABI bootstrap as an initialized MLS/storage
-provider.
+typed initialization error. Do not add a handwritten JNI/JNA substitute, and do not treat the ABI
+bootstrap as an initialized MLS/storage provider.
+
+## Owner-run Android native libraries
+
+The owner-approved Android ABI set is `arm64-v8a` and `x86_64` (arm64 devices plus x86_64 emulators).
+From the repository root, install the pinned cargo-ndk tool if needed, then build and stage the Android
+libraries with the script:
+
+```bash
+rustup run 1.91.0 cargo install cargo-ndk --version 4.1.2 --locked
+./native/mls-core/build-android.sh
+./gradlew :core:crypto:compileAndroidMain --console=plain
+```
+
+The script installs the matching Rust targets, builds for Android API 24, requests 16 KiB ELF LOAD
+alignment, audits the produced segments with the NDK's `llvm-readelf`, and stages the two `.so` files
+under `core/crypto/src/androidMain/jniLibs/`. The staged binaries are local build artifacts and are
+intentionally ignored by Git. `ANDROID_NDK_HOME` may be set to the NDK directory if automatic Android
+Studio SDK discovery does not find it. The compile check verifies packaging configuration only; it is
+not a device runtime-load test. Keep device/runtime validation and the ABI/page-size evidence in the
+owner's approved evidence workflow.

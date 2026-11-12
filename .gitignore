@@ -24,6 +24,7 @@ node_modules/
 
 # Rust build artifacts for the MLS core.
 /native/mls-core/target/
+/core/crypto/src/androidMain/jniLibs/
 
 # Local Python tool and test bytecode.
 .venv/
