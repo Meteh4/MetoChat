@@ -68,7 +68,9 @@ cargo run --locked --features bindgen --bin uniffi-bindgen-swift -- \
   "$device_library" "$staging/bindings/swift" --swift-sources
 cargo run --locked --features bindgen --bin uniffi-bindgen-swift -- \
   "$device_library" "$staging/bindings/headers" \
-  --headers --modulemap --xcframework --modulemap-filename module.modulemap
+  --headers --modulemap --xcframework \
+  --module-name metochat_mls_coreFFI \
+  --modulemap-filename module.modulemap
 
 find "$staging/bindings/swift" -maxdepth 1 -name '*.swift' -print -quit | grep -q . || \
   fail "UniFFI Swift source generation produced no .swift file"
@@ -76,6 +78,8 @@ find "$staging/bindings/headers" -maxdepth 1 -name '*.h' -print -quit | grep -q 
   fail "UniFFI FFI header generation produced no .h file"
 [[ -s "$staging/bindings/headers/module.modulemap" ]] || \
   fail "UniFFI XCFramework-compatible module.modulemap was not generated"
+grep -q '^framework module metochat_mls_coreFFI {' "$staging/bindings/headers/module.modulemap" || \
+  fail "module.modulemap must declare metochat_mls_coreFFI to match the generated Swift import"
 
 printf '\n== Package device and universal simulator slices ==\n'
 xcodebuild -create-xcframework \

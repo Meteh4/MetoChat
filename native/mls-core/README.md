@@ -129,7 +129,9 @@ map, and package the native static libraries:
 
 The script pins Cargo to Rust 1.91.0, builds `aarch64-apple-ios`, `aarch64-apple-ios-sim`, and
 `x86_64-apple-ios`, combines the simulator slices with `lipo`, and uses the pinned UniFFI 0.32.2
-`uniffi-bindgen-swift` entry point. It creates timestamped evidence artifacts below the ignored
+`uniffi-bindgen-swift` entry point. The XCFramework module map is explicitly named
+`metochat_mls_coreFFI`, matching the module imported by generated Swift, and Xcode receives the
+platform-specific generated-header paths. It creates timestamped evidence artifacts below the ignored
 `native/mls-core/target/` directory, then installs the framework and generated Swift source into the
 ignored stable paths `iosApp/Frameworks/MetoChatMlsCore.xcframework` and
 `iosApp/iosApp/Generated/MlsCore/`. The Xcode project links the XCFramework and compiles the generated

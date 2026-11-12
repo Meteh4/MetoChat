@@ -343,6 +343,20 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Frameworks",
+				);
+				"SWIFT_INCLUDE_PATHS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"$(SRCROOT)/Frameworks/MetoChatMlsCore.xcframework/ios-arm64_x86_64-simulator/Headers",
+				);
+				"SWIFT_INCLUDE_PATHS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"$(SRCROOT)/Frameworks/MetoChatMlsCore.xcframework/ios-arm64/Headers",
+				);
+				"OTHER_SWIFT_FLAGS[sdk=iphonesimulator*]" = "$(inherited) -Xcc -fmodule-map-file=$(SRCROOT)/Frameworks/MetoChatMlsCore.xcframework/ios-arm64_x86_64-simulator/Headers/module.modulemap";
+				"OTHER_SWIFT_FLAGS[sdk=iphoneos*]" = "$(inherited) -Xcc -fmodule-map-file=$(SRCROOT)/Frameworks/MetoChatMlsCore.xcframework/ios-arm64/Headers/module.modulemap";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -372,6 +386,20 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/Frameworks",
+				);
+				"SWIFT_INCLUDE_PATHS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"$(SRCROOT)/Frameworks/MetoChatMlsCore.xcframework/ios-arm64_x86_64-simulator/Headers",
+				);
+				"SWIFT_INCLUDE_PATHS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"$(SRCROOT)/Frameworks/MetoChatMlsCore.xcframework/ios-arm64/Headers",
+				);
+				"OTHER_SWIFT_FLAGS[sdk=iphonesimulator*]" = "$(inherited) -Xcc -fmodule-map-file=$(SRCROOT)/Frameworks/MetoChatMlsCore.xcframework/ios-arm64_x86_64-simulator/Headers/module.modulemap";
+				"OTHER_SWIFT_FLAGS[sdk=iphoneos*]" = "$(inherited) -Xcc -fmodule-map-file=$(SRCROOT)/Frameworks/MetoChatMlsCore.xcframework/ios-arm64/Headers/module.modulemap";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
