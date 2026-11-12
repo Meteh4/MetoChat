@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.crypto
 
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.user.UserId
 
 /** Typed parse/encode refusal; callers must not retry these bytes through the legacy decoder. */
 public enum class MlsTransportEnvelopeFailure {
@@ -17,6 +18,9 @@ public enum class MlsTransportEnvelopeFailure {
 
     /** The total envelope or a bounded field exceeds the local resource policy. */
     Oversized,
+
+    /** The envelope's conversation does not match the receiver's requested conversation. */
+    WrongConversation,
 }
 
 /** Stable, payload-free failure thrown by [MlsTransportEnvelope.parse] and [MlsTransportEnvelope.encode]. */
@@ -27,9 +31,12 @@ public class MlsTransportEnvelopeException(
 /**
  * MLS transport routing context. Every field is serialized into the authenticated-data projection;
  * callers must use that exact projection when encrypting and decrypting the enclosed MLS message.
- * Server-row values are not a substitute for the authenticated values in this envelope.
+ * [accountId] comes from the authenticated local session and is deliberately not carried in the
+ * transport envelope. The receiver must also supply its expected [conversationId] while parsing;
+ * server-row values are not a substitute for the authenticated values in this context.
  */
 public class MlsTransportContext(
+    public val accountId: UserId,
     public val conversationId: ConversationId,
     groupId: ByteArray,
     public val senderDeviceId: String,
@@ -47,6 +54,7 @@ public class MlsTransportContext(
             domain = AAD_DOMAIN,
             prefix = VERSION_AND_CIPHERSUITE,
             fields = listOf(
+                accountId.value.encodeToByteArray(),
                 conversationId.value.encodeToByteArray(),
                 groupIdBytes,
                 senderDeviceId.encodeToByteArray(),
@@ -58,13 +66,15 @@ public class MlsTransportContext(
     /** Structural equality compares the identifier bytes by content. */
     override fun equals(other: Any?): Boolean =
         other is MlsTransportContext &&
+            accountId == other.accountId &&
             conversationId == other.conversationId &&
             groupIdBytes.contentEquals(other.groupIdBytes) &&
             senderDeviceId == other.senderDeviceId &&
             clientMessageId == other.clientMessageId
 
     override fun hashCode(): Int {
-        var result = conversationId.hashCode()
+        var result = accountId.hashCode()
+        result = 31 * result + conversationId.hashCode()
         result = 31 * result + groupIdBytes.contentHashCode()
         result = 31 * result + senderDeviceId.hashCode()
         result = 31 * result + clientMessageId.hashCode()
@@ -120,7 +130,11 @@ public class MlsTransportEnvelope(
          * Parses only the supported MLS envelope format. Failures are typed and must never trigger
          * legacy decoding or any OpenMLS state mutation.
          */
-        public fun parse(encoded: ByteArray): MlsTransportEnvelope {
+        public fun parse(
+            encoded: ByteArray,
+            authenticatedAccountId: UserId,
+            expectedConversationId: ConversationId,
+        ): MlsTransportEnvelope {
             if (encoded.size > MAX_ENVELOPE_BYTES) oversized()
             if (encoded.size < HEADER_SIZE + FIELD_LENGTH_BYTES * MIN_FIELD_COUNT + 1) malformed()
             for (index in ENVELOPE_MAGIC.indices) {
@@ -139,6 +153,9 @@ public class MlsTransportEnvelope(
 
             val reader = EnvelopeReader(encoded, HEADER_SIZE)
             val conversationId = readTextField(reader, MAX_IDENTIFIER_BYTES)
+            if (ConversationId(conversationId) != expectedConversationId) {
+                throw MlsTransportEnvelopeException(MlsTransportEnvelopeFailure.WrongConversation)
+            }
             val groupId = readField(reader, MAX_GROUP_ID_BYTES).also {
                 if (it.isEmpty()) malformed()
             }
@@ -150,11 +167,13 @@ public class MlsTransportEnvelope(
             if (!reader.exhausted()) malformed()
 
             val context = MlsTransportContext(
+                accountId = authenticatedAccountId,
                 conversationId = ConversationId(conversationId),
                 groupId = groupId,
                 senderDeviceId = senderDeviceId,
                 clientMessageId = clientMessageId,
             )
+            validateContext(context)
             return MlsTransportEnvelope(context, MlsProtocolBytes(message))
         }
     }
@@ -177,12 +196,14 @@ private val VERSION_AND_CIPHERSUITE: ByteArray = byteArrayOf(
 )
 
 private fun validateContext(context: MlsTransportContext) {
+    val accountId = context.accountId.value.encodeToByteArray()
     val conversationId = context.conversationId.value.encodeToByteArray()
     val senderDeviceId = context.senderDeviceId.encodeToByteArray()
     val clientMessageId = context.clientMessageId.encodeToByteArray()
     val groupId = context.copyGroupId()
-    if (conversationId.isEmpty() || senderDeviceId.isEmpty() || clientMessageId.isEmpty()) malformed()
-    if (conversationId.size > MAX_IDENTIFIER_BYTES ||
+    if (accountId.isEmpty() || conversationId.isEmpty() || senderDeviceId.isEmpty() || clientMessageId.isEmpty()) malformed()
+    if (accountId.size > MAX_IDENTIFIER_BYTES ||
+        conversationId.size > MAX_IDENTIFIER_BYTES ||
         senderDeviceId.size > MAX_IDENTIFIER_BYTES ||
         clientMessageId.size > MAX_IDENTIFIER_BYTES ||
         groupId.size > MAX_GROUP_ID_BYTES

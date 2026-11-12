@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.crypto
 
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.user.UserId
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -11,6 +12,7 @@ import kotlin.test.assertNotEquals
 
 public class MlsTransportEnvelopeTest {
     private val context = MlsTransportContext(
+        accountId = UserId("account-A"),
         conversationId = ConversationId("conv-A"),
         groupId = byteArrayOf(0x00, 0x7f, 0xff.toByte()),
         senderDeviceId = "device-7",
@@ -39,11 +41,27 @@ public class MlsTransportEnvelopeTest {
     @Test
     public fun parserRoundTripsEnvelopeWithoutChangingProtocolBytesOrAad() {
         val original = MlsTransportEnvelope(context, MlsProtocolBytes(byteArrayOf(0, 1, 0xff.toByte())))
-        val parsed = MlsTransportEnvelope.parse(original.encode())
+        val parsed = parse(original.encode())
 
         assertEquals(context, parsed.context)
         assertContentEquals(original.copyMessage().copyBytes(), parsed.copyMessage().copyBytes())
         assertContentEquals(original.authenticatedData(), parsed.authenticatedData())
+    }
+
+    @Test
+    public fun receiverAccountIsSuppliedLocallyAndWrongConversationIsRefused() {
+        val original = MlsTransportEnvelope(context, MlsProtocolBytes(byteArrayOf(1, 2, 3)))
+        val encoded = original.encode()
+        val otherAccount = MlsTransportEnvelope.parse(
+            encoded,
+            UserId("account-B"),
+            context.conversationId,
+        )
+
+        assertNotEquals(original.authenticatedData().toList(), otherAccount.authenticatedData().toList())
+        assertFailure(MlsTransportEnvelopeFailure.WrongConversation) {
+            MlsTransportEnvelope.parse(encoded, context.accountId, ConversationId("conv-B"))
+        }
     }
 
     @Test
@@ -52,11 +70,11 @@ public class MlsTransportEnvelopeTest {
 
         for (size in 0 until encoded.size) {
             assertFailure(MlsTransportEnvelopeFailure.Malformed) {
-                MlsTransportEnvelope.parse(encoded.copyOf(size))
+                parse(encoded.copyOf(size))
             }
         }
         assertFailure(MlsTransportEnvelopeFailure.Malformed) {
-            MlsTransportEnvelope.parse(encoded + byteArrayOf(0))
+            parse(encoded + byteArrayOf(0))
         }
     }
 
@@ -68,13 +86,13 @@ public class MlsTransportEnvelopeTest {
         val invalidUtf8 = encoded.copyOf().also { it[11] = 0xff.toByte() }
 
         assertFailure(MlsTransportEnvelopeFailure.UnsupportedVersion) {
-            MlsTransportEnvelope.parse(unknownVersion)
+            parse(unknownVersion)
         }
         assertFailure(MlsTransportEnvelopeFailure.UnsupportedCiphersuite) {
-            MlsTransportEnvelope.parse(unknownSuite)
+            parse(unknownSuite)
         }
         assertFailure(MlsTransportEnvelopeFailure.Malformed) {
-            MlsTransportEnvelope.parse(invalidUtf8)
+            parse(invalidUtf8)
         }
     }
 
@@ -87,10 +105,10 @@ public class MlsTransportEnvelopeTest {
         }
 
         assertFailure(MlsTransportEnvelopeFailure.Oversized) {
-            MlsTransportEnvelope.parse(tooLarge)
+            parse(tooLarge)
         }
         assertFailure(MlsTransportEnvelopeFailure.Oversized) {
-            MlsTransportEnvelope.parse(impossibleFieldLength)
+            parse(impossibleFieldLength)
         }
     }
 
@@ -98,10 +116,11 @@ public class MlsTransportEnvelopeTest {
     public fun authenticatedDataChangesForEveryRoutingIdentity() {
         val original = context.authenticatedData()
         val changed = listOf(
-            MlsTransportContext(ConversationId("conv-B"), context.copyGroupId(), "device-7", "client-9"),
-            MlsTransportContext(ConversationId("conv-A"), byteArrayOf(0x01), "device-7", "client-9"),
-            MlsTransportContext(ConversationId("conv-A"), context.copyGroupId(), "device-8", "client-9"),
-            MlsTransportContext(ConversationId("conv-A"), context.copyGroupId(), "device-7", "client-10"),
+            MlsTransportContext(UserId("account-B"), ConversationId("conv-A"), context.copyGroupId(), "device-7", "client-9"),
+            MlsTransportContext(UserId("account-A"), ConversationId("conv-B"), context.copyGroupId(), "device-7", "client-9"),
+            MlsTransportContext(UserId("account-A"), ConversationId("conv-A"), byteArrayOf(0x01), "device-7", "client-9"),
+            MlsTransportContext(UserId("account-A"), ConversationId("conv-A"), context.copyGroupId(), "device-8", "client-9"),
+            MlsTransportContext(UserId("account-A"), ConversationId("conv-A"), context.copyGroupId(), "device-7", "client-10"),
         )
 
         changed.forEach { assertNotEquals(original.toList(), it.authenticatedData().toList()) }
@@ -112,6 +131,7 @@ public class MlsTransportEnvelopeTest {
         val sourceGroup = byteArrayOf(1, 2, 3)
         val sourceMessage = byteArrayOf(4, 5, 6)
         val ownedContext = MlsTransportContext(
+            UserId("account"),
             ConversationId("conv"),
             sourceGroup,
             "device",
@@ -127,6 +147,9 @@ public class MlsTransportEnvelopeTest {
         copiedGroup[0] = 0
         assertContentEquals(before, envelope.encode())
     }
+
+    private fun parse(encoded: ByteArray): MlsTransportEnvelope =
+        MlsTransportEnvelope.parse(encoded, context.accountId, context.conversationId)
 
     private fun assertFailure(
         expected: MlsTransportEnvelopeFailure,
