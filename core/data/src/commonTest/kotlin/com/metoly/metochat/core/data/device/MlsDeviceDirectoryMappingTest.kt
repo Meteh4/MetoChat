@@ -93,6 +93,18 @@ class MlsDeviceDirectoryMappingTest {
     }
 
     @Test
+    fun aRevocationHistoryEntryExposesTheRevokedDeviceGeneration() {
+        val entry = toHistoryEntry(
+            historyRow(changeKind = "revoked", lifecycle = "revoked", fingerprint = "SHA256:REVOKED"),
+        )
+
+        assertEquals(2, entry?.keyVersion)
+        assertEquals("SHA256:REVOKED", entry?.fingerprint)
+        assertEquals(DeviceLifecycle.Revoked, entry?.lifecycle)
+        assertEquals(KeyChangeKind.Revoked, entry?.kind)
+    }
+
+    @Test
     fun everyChangeKindParses() {
         val kinds = listOf("registered", "approved", "revoked", "rotated", "updated").map { toHistoryEntry(historyRow(changeKind = it))?.kind }
 

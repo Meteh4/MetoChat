@@ -5,7 +5,7 @@ Runs `supabase/migrations/20270118123800_mls_device_directory.sql` and `20270118
 one open row per signing key, the identifier and ciphersuite checks, the state/timestamp agreement, read-only grants for clients, that the legacy
 `public.device_keys` directory is untouched, and — for the RPC migration — that a challenge is single-use and account-scoped, that a registration without a proof
 is refused, that a duplicate identity is a typed conflict, that a signed-in client cannot write the table directly, that the active-only view hides pending rows,
-and that revocation retires the row once.
+and that revocation is refused across accounts, retires the owner's row, removes it from the active fan-out view, and appends an observable revoked-generation history entry.
 
 ```
 npm install

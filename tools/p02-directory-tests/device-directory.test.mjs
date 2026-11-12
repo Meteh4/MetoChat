@@ -311,12 +311,27 @@ assert.equal(activeForBob.rows.length, 1);
 assert.equal(activeForBob.rows[0].device_id, deviceA, "a pending device is not a recipient");
 assert.ok(!activeForBob.rows.some((row) => row.device_id === deviceB));
 
-// 18. Revocation is the RPC's job: it retires the row, and a second call is a typed refusal.
+// 18. Revocation is account-scoped, retires the row, and removes it from the active fan-out view.
+// Bob cannot revoke Alice's active device, and the refusal leaves Alice's device usable.
+await rejectCode(
+  { sql: "select public.revoke_mls_device($1, $2)", params: [deviceA, 1] },
+  "EE022 device_not_found",
+  "a peer cannot revoke another account's device",
+);
+const activeAfterForeignAttempt = await db.query("select device_id from public.mls_active_devices");
+assert.ok(activeAfterForeignAttempt.rows.some((row) => row.device_id === deviceA));
+
 await db.query("select set_config('request.jwt.claim.sub', $1, false)", [alice]);
 await db.query("select public.revoke_mls_device($1, $2)", [deviceA, 1]);
-const revoked = await db.query("select lifecycle, retired_at from public.mls_devices where device_id=$1 and key_version=1", [deviceA]);
+const revoked = await db.query(
+  "select lifecycle, retired_at from public.mls_devices where device_id=$1 and key_version=1",
+  [deviceA],
+);
 assert.equal(revoked.rows[0].lifecycle, "revoked");
 assert.ok(revoked.rows[0].retired_at, "revocation stamps retired_at");
+await db.query("select set_config('request.jwt.claim.sub', $1, false)", [bob]);
+const activeAfterRevocation = await db.query("select device_id from public.mls_active_devices");
+assert.ok(!activeAfterRevocation.rows.some((row) => row.device_id === deviceA), "revoked device is no longer a fan-out target");
 await rejectCode(
   { sql: "select public.revoke_mls_device($1, $2)", params: [deviceA, 1] },
   "EE022 device_not_found",
@@ -370,10 +385,17 @@ await db.exec("set role authenticated");
 await db.query("select public.revoke_mls_device($1, $2)", [deviceB, 1]);
 await db.exec("reset role");
 const historyAfterRevoke = await db.query(
-  "select change_kind from public.mls_device_key_history where device_id=$1 order by id",
+  "select id, change_kind, key_version, lifecycle, recorded_at from public.mls_device_key_history where device_id=$1 order by id",
   [deviceB],
 );
 assert.deepEqual(historyAfterRevoke.rows.map((row) => row.change_kind), ["registered", "approved", "revoked"]);
+assert.ok(
+  BigInt(historyAfterRevoke.rows[2].id) > BigInt(historyAfterRevoke.rows[1].id),
+  "revocation has a later append-only generation",
+);
+assert.equal(historyAfterRevoke.rows[2].key_version, 1, "the history identifies the revoked key generation");
+assert.equal(historyAfterRevoke.rows[2].lifecycle, "revoked");
+assert.ok(historyAfterRevoke.rows[2].recorded_at, "the revocation is timestamped");
 
 // 23. The table is append-only against the client path: no insert grant, and even the RPC role
 // cannot reach it directly.
@@ -407,4 +429,5 @@ const strangerHistory = await db.query("select count(*)::int as n from public.ml
 assert.equal(strangerHistory.rows[0].n, 0, "an account with no shared conversation reads nothing");
 await db.exec("reset role");
 
+await db.close();
 console.log("device directory: 25 groups of assertions passed");
