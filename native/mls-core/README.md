@@ -129,11 +129,21 @@ map, and package the native static libraries:
 
 The script pins Cargo to Rust 1.91.0, builds `aarch64-apple-ios`, `aarch64-apple-ios-sim`, and
 `x86_64-apple-ios`, combines the simulator slices with `lipo`, and uses the pinned UniFFI 0.32.2
-`uniffi-bindgen-swift` entry point. It creates timestamped artifacts below the ignored
-`native/mls-core/target/` directory. Save the command output and build evidence through the owner's
-approved evidence workflow.
+`uniffi-bindgen-swift` entry point. It creates timestamped evidence artifacts below the ignored
+`native/mls-core/target/` directory, then installs the framework and generated Swift source into the
+ignored stable paths `iosApp/Frameworks/MetoChatMlsCore.xcframework` and
+`iosApp/iosApp/Generated/MlsCore/`. The Xcode project links the XCFramework and compiles the generated
+Swift source. Save the command output and build evidence through the owner's approved evidence workflow.
 
-This is a native build/binding-generation step only: it does not add the XCFramework or generated
-Swift files to `iosApp`, and does not prove Swift runtime initialization or byte-array/error mapping.
-Those remain P03-005 acceptance gates; do not mark iOS FFI complete from a successful static-library
-build alone.
+To compile the Xcode app against the generated bindings, run:
+
+```bash
+xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp \
+  -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+```
+
+`iOSApp.init()` calls `IosMlsCoreBootstrapRuntime.initialize()`, retains the opaque handle, and
+preserves any UniFFI error as an `Error` rather than text. A successful Xcode build does not prove the
+runtime call succeeded on a simulator/device, nor exercise byte-array mapping (the bootstrap API has
+no byte-array operation). Those remain P03-005 acceptance gates; do not mark iOS FFI complete from
+static-library creation alone.

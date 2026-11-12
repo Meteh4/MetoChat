@@ -88,12 +88,19 @@ xcodebuild -create-xcframework \
 mkdir -p "$(dirname "$output")"
 mv "$staging/MetoChatMlsCore.xcframework" "$output"
 
-# Preserve generated Swift bindings alongside the XCFramework for explicit Xcode integration.
-mkdir -p "$output/../swift-bindings-$stamp"
-cp -R "$staging/bindings/swift/." "$output/../swift-bindings-$stamp/"
+# Install only the generated iOS artifacts into stable, ignored paths consumed by the Xcode project.
+app_framework="$REPO_ROOT/iosApp/Frameworks/MetoChatMlsCore.xcframework"
+app_swift="$REPO_ROOT/iosApp/iosApp/Generated/MlsCore"
+rm -rf "$app_framework" "$app_swift"
+mkdir -p "$(dirname "$app_framework")" "$app_swift"
+cp -R "$output" "$app_framework"
+find "$staging/bindings/swift" -maxdepth 1 -name '*.swift' -exec cp {} "$app_swift/" \;
+find "$app_swift" -maxdepth 1 -name '*.swift' -print -quit | grep -q . || \
+  fail "no generated Swift source was installed under $app_swift"
 
-printf '\nPASS: iOS Rust/UniFFI artifacts built.\n'
-printf 'XCFramework: %s\n' "$output"
-printf 'Generated Swift bindings: %s\n' "$output/../swift-bindings-$stamp"
-printf 'The artifacts are local Cargo target outputs (ignored), not committed.\n'
-printf 'This build does not by itself link the XCFramework into iosApp or prove runtime initialization.\n'
+printf '\nPASS: iOS Rust/UniFFI artifacts built and installed locally.\n'
+printf 'XCFramework: %s\n' "$app_framework"
+printf 'Generated Swift bindings: %s\n' "$app_swift"
+printf 'Timestamped build artifact: %s\n' "$output"
+printf 'The XCFramework and generated Swift source are ignored local build artifacts, not committed.\n'
+printf 'This build does not by itself prove iOS runtime initialization.\n'
