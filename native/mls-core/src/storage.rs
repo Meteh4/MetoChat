@@ -67,7 +67,10 @@ impl<E> fmt::Debug for MlsStorageError<E> {
             Self::Serialization => "serialization",
             Self::MissingRequiredValue => "missing_required_value",
         };
-        formatter.debug_struct("MlsStorageError").field("kind", &kind).finish()
+        formatter
+            .debug_struct("MlsStorageError")
+            .field("kind", &kind)
+            .finish()
     }
 }
 
@@ -145,10 +148,14 @@ impl<B: MlsStorageBackend> MlsStorageProvider<B> {
         key: &[u8],
     ) -> Result<Option<T>, MlsStorageError<B::Error>> {
         self.backend
-            .read(label, &Self::versioned_key::<MLS_STORAGE_PROVIDER_VERSION>(key))
+            .read(
+                label,
+                &Self::versioned_key::<MLS_STORAGE_PROVIDER_VERSION>(key),
+            )
             .map_err(MlsStorageError::Backend)?
             .map(|bytes| {
-                serde_json::from_slice(&bytes).map_err(|_| MlsStorageError::<B::Error>::Serialization)
+                serde_json::from_slice(&bytes)
+                    .map_err(|_| MlsStorageError::<B::Error>::Serialization)
             })
             .transpose()
     }
@@ -159,11 +166,15 @@ impl<B: MlsStorageBackend> MlsStorageProvider<B> {
         key: &[u8],
     ) -> Result<Vec<T>, MlsStorageError<B::Error>> {
         self.backend
-            .read_list(label, &Self::versioned_key::<MLS_STORAGE_PROVIDER_VERSION>(key))
+            .read_list(
+                label,
+                &Self::versioned_key::<MLS_STORAGE_PROVIDER_VERSION>(key),
+            )
             .map_err(MlsStorageError::Backend)?
             .into_iter()
             .map(|bytes| {
-                serde_json::from_slice(&bytes).map_err(|_| MlsStorageError::<B::Error>::Serialization)
+                serde_json::from_slice(&bytes)
+                    .map_err(|_| MlsStorageError::<B::Error>::Serialization)
             })
             .collect()
     }
@@ -382,7 +393,10 @@ impl<B: MlsStorageBackend> StorageProvider<CURRENT_VERSION> for MlsStorageProvid
         &self,
         group_id: &GroupId,
     ) -> Result<Option<InterimTranscriptHash>, Self::Error> {
-        self.read(INTERIM_TRANSCRIPT_HASH_LABEL, &serde_json::to_vec(group_id)?)
+        self.read(
+            INTERIM_TRANSCRIPT_HASH_LABEL,
+            &serde_json::to_vec(group_id)?,
+        )
     }
 
     fn confirmation_tag<
@@ -475,10 +489,7 @@ impl<B: MlsStorageBackend> StorageProvider<CURRENT_VERSION> for MlsStorageProvid
         &self,
         public_key: &EncryptionKey,
     ) -> Result<Option<HpkeKeyPair>, Self::Error> {
-        self.read(
-            ENCRYPTION_KEY_PAIR_LABEL,
-            &serde_json::to_vec(public_key)?,
-        )
+        self.read(ENCRYPTION_KEY_PAIR_LABEL, &serde_json::to_vec(public_key)?)
     }
 
     fn delete_signature_key_pair<
@@ -487,20 +498,14 @@ impl<B: MlsStorageBackend> StorageProvider<CURRENT_VERSION> for MlsStorageProvid
         &self,
         public_key: &SignaturePublicKeuy,
     ) -> Result<(), Self::Error> {
-        self.delete::<CURRENT_VERSION>(
-            SIGNATURE_KEY_PAIR_LABEL,
-            &serde_json::to_vec(public_key)?,
-        )
+        self.delete::<CURRENT_VERSION>(SIGNATURE_KEY_PAIR_LABEL, &serde_json::to_vec(public_key)?)
     }
 
     fn delete_encryption_key_pair<EncryptionKey: traits::EncryptionKey<CURRENT_VERSION>>(
         &self,
         public_key: &EncryptionKey,
     ) -> Result<(), Self::Error> {
-        self.delete::<CURRENT_VERSION>(
-            ENCRYPTION_KEY_PAIR_LABEL,
-            &serde_json::to_vec(&public_key)?,
-        )
+        self.delete::<CURRENT_VERSION>(ENCRYPTION_KEY_PAIR_LABEL, &serde_json::to_vec(&public_key)?)
     }
 
     fn delete_key_package<KeyPackageRef: traits::HashReference<CURRENT_VERSION>>(
@@ -735,10 +740,7 @@ impl<B: MlsStorageBackend> StorageProvider<CURRENT_VERSION> for MlsStorageProvid
             let key = serde_json::to_vec(&(group_id, proposal_ref))?;
             self.delete::<CURRENT_VERSION>(QUEUED_PROPOSAL_LABEL, &key)?;
         }
-        self.delete::<CURRENT_VERSION>(
-            PROPOSAL_QUEUE_REFS_LABEL,
-            &serde_json::to_vec(group_id)?,
-        )
+        self.delete::<CURRENT_VERSION>(PROPOSAL_QUEUE_REFS_LABEL, &serde_json::to_vec(group_id)?)
     }
 
     fn mls_group_join_config<
@@ -813,10 +815,7 @@ impl<B: MlsStorageBackend> StorageProvider<CURRENT_VERSION> for MlsStorageProvid
         &self,
         group_id: &GroupId,
     ) -> Result<(), Self::Error> {
-        self.delete::<CURRENT_VERSION>(
-            CONFIRMATION_TAG_LABEL,
-            &serde_json::to_vec(group_id)?,
-        )
+        self.delete::<CURRENT_VERSION>(CONFIRMATION_TAG_LABEL, &serde_json::to_vec(group_id)?)
     }
 
     fn delete_context<GroupId: traits::GroupId<CURRENT_VERSION>>(
@@ -846,11 +845,7 @@ impl<B: MlsStorageBackend> StorageProvider<CURRENT_VERSION> for MlsStorageProvid
     ) -> Result<(), Self::Error> {
         let queue_key = serde_json::to_vec(group_id)?;
         let queue_value = serde_json::to_vec(proposal_ref)?;
-        self.delete_list::<CURRENT_VERSION>(
-            PROPOSAL_QUEUE_REFS_LABEL,
-            &queue_key,
-            &queue_value,
-        )?;
+        self.delete_list::<CURRENT_VERSION>(PROPOSAL_QUEUE_REFS_LABEL, &queue_key, &queue_value)?;
         let proposal_key = serde_json::to_vec(&(group_id, proposal_ref))?;
         self.delete::<CURRENT_VERSION>(QUEUED_PROPOSAL_LABEL, &proposal_key)
     }
@@ -917,12 +912,7 @@ mod tests {
                 .unwrap_or_default())
         }
 
-        fn write(
-            &self,
-            label: &[u8],
-            key: &[u8],
-            value: Vec<u8>,
-        ) -> Result<(), Self::Error> {
+        fn write(&self, label: &[u8], key: &[u8], value: Vec<u8>) -> Result<(), Self::Error> {
             self.record(Call::Write);
             self.rows
                 .lock()
@@ -931,12 +921,7 @@ mod tests {
             Ok(())
         }
 
-        fn append(
-            &self,
-            label: &[u8],
-            key: &[u8],
-            value: Vec<u8>,
-        ) -> Result<(), Self::Error> {
+        fn append(&self, label: &[u8], key: &[u8], value: Vec<u8>) -> Result<(), Self::Error> {
             self.record(Call::Append);
             self.rows
                 .lock()
@@ -956,12 +941,7 @@ mod tests {
             Ok(())
         }
 
-        fn delete_list(
-            &self,
-            label: &[u8],
-            key: &[u8],
-            value: &[u8],
-        ) -> Result<(), Self::Error> {
+        fn delete_list(&self, label: &[u8], key: &[u8], value: &[u8]) -> Result<(), Self::Error> {
             self.record(Call::DeleteList);
             let mut rows = self.rows.lock().unwrap();
             let row_key = (label.to_vec(), key.to_vec());
@@ -1090,10 +1070,7 @@ mod tests {
             .unwrap()
             .is_empty()
         );
-        assert!(provider
-            .backend()
-            .calls()
-            .contains(&Call::DeleteList));
+        assert!(provider.backend().calls().contains(&Call::DeleteList));
         assert!(provider.backend().calls().contains(&Call::Delete));
     }
 
