@@ -15,12 +15,24 @@ command -v rustup >/dev/null 2>&1 || fail "rustup not found; install Rustup and 
 [[ -f Cargo.toml && -f Cargo.lock ]] || fail "run this script from a complete native/mls-core checkout"
 
 RUST_TOOLCHAIN=1.91.0
+# cargo-ndk spawns cargo/rustc child processes by name, so pin PATH as well as the outer command.
+toolchain_cargo="$(rustup which --toolchain "$RUST_TOOLCHAIN" cargo 2>/dev/null)" || \
+  fail "Rustup toolchain $RUST_TOOLCHAIN is not installed"
+toolchain_bin="$(dirname "$toolchain_cargo")"
+export RUSTUP_TOOLCHAIN="$RUST_TOOLCHAIN"
+export PATH="$toolchain_bin:$PATH"
 cargo() { rustup run "$RUST_TOOLCHAIN" cargo "$@"; }
+rustc() { rustup run "$RUST_TOOLCHAIN" rustc "$@"; }
 
 cargo_version="$(cargo --version 2>/dev/null)" || fail "Rustup toolchain $RUST_TOOLCHAIN is not installed"
+rustc_version="$(rustc --version 2>/dev/null)" || fail "Rustc is unavailable from Rustup toolchain $RUST_TOOLCHAIN"
 case "$cargo_version" in
   "cargo 1.91.0 "*) ;;
   *) fail "expected Cargo 1.91.0; got $cargo_version" ;;
+esac
+case "$rustc_version" in
+  "rustc 1.91.0 "*) ;;
+  *) fail "expected rustc 1.91.0; got $rustc_version" ;;
 esac
 
 ndk_version="$(cargo ndk --version 2>/dev/null)" || fail "cargo-ndk not found; install with: rustup run 1.91.0 cargo install cargo-ndk --version 4.1.2 --locked"
@@ -40,8 +52,8 @@ staging="$SCRIPT_DIR/target/android-jniLibs.staging-$$"
 mkdir -p "$staging"
 trap 'rm -rf "$staging"' EXIT
 
-printf 'Toolchain: %s\nCargo: %s\ncargo-ndk: %s\nABIs: arm64-v8a, x86_64\nAndroid API: %s\n' \
-  "$RUST_TOOLCHAIN" "$cargo_version" "$ndk_version" "$CARGO_NDK_PLATFORM"
+printf 'Toolchain: %s\nCargo: %s\nRustc: %s\ncargo-ndk: %s\nABIs: arm64-v8a, x86_64\nAndroid API: %s\n' \
+  "$RUST_TOOLCHAIN" "$cargo_version" "$rustc_version" "$ndk_version" "$CARGO_NDK_PLATFORM"
 printf 'Building Rust MLS core for Android...\n'
 cargo ndk -t arm64-v8a -t x86_64 -o "$staging" build --release --locked
 

@@ -103,8 +103,9 @@ rustup run 1.91.0 cargo install cargo-ndk --version 4.1.2 --locked
 ./gradlew :core:crypto:compileAndroidMain --console=plain
 ```
 
-The script installs the matching Rust targets, builds for Android API 24, requests 16 KiB ELF LOAD
-alignment, audits the produced segments with the NDK's `llvm-readelf`, and stages the two `.so` files
+The script pins both its own and cargo-ndk's child Cargo/Rustc processes to Rust 1.91.0, installs the
+matching Rust targets, builds for Android API 24, requests 16 KiB ELF LOAD alignment, audits the
+produced segments with the NDK's `llvm-readelf`, and stages the two `.so` files
 under `core/crypto/src/androidMain/jniLibs/`. The staged binaries are local build artifacts and are
 intentionally ignored by Git. `ANDROID_NDK_HOME` may be set to the NDK directory if automatic Android
 Studio SDK discovery does not find it. The compile check verifies packaging configuration only; it is
