@@ -79,6 +79,9 @@ fn ffi_boundary<T>(
 }
 
 #[cfg(test)]
+mod transport_aad;
+
+#[cfg(test)]
 mod tests {
     use super::{ffi_boundary, MlsCoreInitializationError};
 
