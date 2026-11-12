@@ -27,5 +27,6 @@ public val databaseModule: org.koin.core.module.Module = module {
     single { get<MetoDatabase>().metadataDao() }
     single { get<MetoDatabase>().stickerLibraryDao() }
     single { get<MetoDatabase>().mediaFileDao() }
+    single { get<MetoDatabase>().mlsStorageRecordDao() }
     single { get<MetoDatabase>().composerDraftDao() }
 }

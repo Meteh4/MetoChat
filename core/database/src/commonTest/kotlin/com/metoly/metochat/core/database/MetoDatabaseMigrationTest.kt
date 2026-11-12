@@ -15,9 +15,9 @@ import kotlinx.coroutines.test.runTest
  *
  * The helper compares migrated databases with compiler-exported historical schemas, which this
  * repository has not committed yet (see `core/database/schemas/README.md`). A build of the current
- * version 21 exports only `21.json`; earlier versions need their original exports. These tests
+ * version 22 exports only `22.json`; earlier versions need their original exports. These tests
  * guard the version chain and key data-preserving SQL, but cannot validate the full Room schema.
- * Add helper-based migration validation after the real 1–21 exports are committed.
+ * Add helper-based migration validation after the real 1–22 exports are committed.
  */
 class MetoDatabaseMigrationTest {
 
@@ -253,6 +253,44 @@ class MetoDatabaseMigrationTest {
             assertEquals(
                 expected = "{\"text\":\"https://kotlinlang.org\"}",
                 actual = connection.textValue("SELECT `draft_json` FROM `outbox` WHERE `client_id` = 'client-1'"),
+            )
+        } finally {
+            connection.close()
+        }
+    }
+
+    @Test
+    fun upgradingToVersion22CreatesAnEmptyCiphertextOnlyMlsRecordTable() = runTest {
+        val driver = BundledSQLiteDriver()
+        val connection = driver.open(":memory:")
+        try {
+            MetoDatabaseMigrations.MIGRATION_21_22.migrate(connection)
+
+            assertEquals(21, MetoDatabaseMigrations.MIGRATION_21_22.startVersion)
+            assertEquals(22, MetoDatabaseMigrations.MIGRATION_21_22.endVersion)
+            assertEquals(
+                expected = 0,
+                actual = connection.intValue("SELECT COUNT(*) FROM `mls_storage_records`"),
+                "upgrading a legacy database must not invent MLS state",
+            )
+            connection.execSQL(
+                "INSERT INTO `mls_storage_records` " +
+                    "(`owner_id`, `label`, `record_key`, `item_index`, `schema_generation`, `ciphertext`) " +
+                    "VALUES ('owner-a', 'group-state', 'key-a', 0, 1, X'010203')",
+            )
+            assertEquals(
+                expected = "010203",
+                actual = connection.textValue(
+                    "SELECT hex(`ciphertext`) FROM `mls_storage_records` " +
+                        "WHERE `owner_id` = 'owner-a' AND `record_key` = 'key-a'",
+                ),
+                "the table stores binary protected-envelope bytes, not a text serialization",
+            )
+            assertEquals(
+                expected = 1,
+                actual = connection.intValue(
+                    "SELECT `schema_generation` FROM `mls_storage_records` WHERE `record_key` = 'key-a'",
+                ),
             )
         } finally {
             connection.close()

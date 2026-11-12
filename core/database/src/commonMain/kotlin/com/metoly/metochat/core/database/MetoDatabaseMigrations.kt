@@ -330,6 +330,22 @@ internal object MetoDatabaseMigrations {
         )
     }
 
+    /**
+     * 21 → 22, encrypted OpenMLS provider rows. Values are envelope bytes only; old databases have
+     * no MLS state to migrate, so the new table starts empty and does not rewrite existing rows.
+     */
+    val MIGRATION_21_22: Migration = Migration(21, 22) { connection ->
+        connection.execAll(
+            "CREATE TABLE IF NOT EXISTS `mls_storage_records` (" +
+                "`owner_id` TEXT NOT NULL, `label` TEXT NOT NULL, `record_key` TEXT NOT NULL, " +
+                "`item_index` INTEGER NOT NULL, `schema_generation` INTEGER NOT NULL, " +
+                "`ciphertext` BLOB NOT NULL, " +
+                "PRIMARY KEY(`owner_id`, `label`, `record_key`, `item_index`))",
+            "CREATE INDEX IF NOT EXISTS `index_mls_storage_records_owner_id_label_record_key` " +
+                "ON `mls_storage_records` (`owner_id`, `label`, `record_key`)",
+        )
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -351,6 +367,7 @@ internal object MetoDatabaseMigrations {
         MIGRATION_18_19,
         MIGRATION_19_20,
         MIGRATION_20_21,
+        MIGRATION_21_22,
     )
 
     private fun SQLiteConnection.execAll(vararg statements: String) {
