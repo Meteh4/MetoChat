@@ -10904,4 +10904,4 @@ Owner command handoff from the repository root on macOS:
   --rerun-tasks
 ```
 
-Expected result: `BUILD SUCCESSFUL`; the class should now include the three P03-024 cases in addition to the existing primitive cases. This is the required owner compile/test gate. No Supabase command, migration, deployment, device run, or native Rust validation is needed for this task. Report any Kotlin compiler/test failure before starting another task.
+Owner result: **BUILD SUCCESSFUL in 4m 21s**; 30 actionable tasks, 30 executed, with configuration cache stored. This satisfies the targeted owner compile/test gate for P03-024. No Supabase command, migration, deployment, device run, or native Rust validation was needed for this task. The result does not claim complete OpenMLS group operations, a host FFI bridge, physical SQLite erasure, or M03 approval.
