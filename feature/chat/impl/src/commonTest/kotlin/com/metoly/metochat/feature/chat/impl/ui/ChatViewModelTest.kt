@@ -49,6 +49,7 @@ import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
 import com.metoly.metochat.core.domain.message.usecase.UnfurlLinkUseCase
 import com.metoly.metochat.core.domain.message.usecase.VerifySafetyNumberUseCase
 import com.metoly.metochat.core.domain.device.MlsDeviceComparison
+import com.metoly.metochat.core.domain.device.MlsDeviceComparisonFailure
 import com.metoly.metochat.core.domain.device.MlsDeviceComparisonRepository
 import com.metoly.metochat.core.domain.device.GetMlsDeviceComparisonsUseCase
 import com.metoly.metochat.core.domain.device.MarkMlsDeviceComparedUseCase
@@ -663,7 +664,7 @@ class ChatViewModelTest {
                 canMarkCompared = !verified,
             )
 
-            override suspend fun compareWith(peerAccountId: String): AppResult<List<MlsDeviceComparison>, String> {
+            override suspend fun compareWith(peerAccountId: String): AppResult<List<MlsDeviceComparison>, MlsDeviceComparisonFailure> {
                 compareCalls++
                 assertEquals("jane", peerAccountId)
                 return AppResult.Success(listOf(comparison()))
@@ -675,7 +676,7 @@ class ChatViewModelTest {
                 peerKeyVersion: Int,
                 peerFingerprint: String,
                 safetyNumber: String,
-            ): AppResult<Boolean, String> {
+            ): AppResult<Boolean, MlsDeviceComparisonFailure> {
                 assertEquals("jane", peerAccountId)
                 assertEquals("peer-device", peerDeviceId)
                 assertEquals(2, peerKeyVersion)
@@ -717,11 +718,41 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun mlsDirectoryFailureRemainsTypedAndDoesNotBecomeAnEmptyDeviceList() = runTest(dispatcher) {
+        val repository = object : MlsDeviceComparisonRepository {
+            override suspend fun compareWith(
+                peerAccountId: String,
+            ): AppResult<List<MlsDeviceComparison>, MlsDeviceComparisonFailure> =
+                AppResult.Failure(MlsDeviceComparisonFailure.PeerDirectoryUnavailable)
+
+            override suspend fun markCompared(
+                peerAccountId: String,
+                peerDeviceId: String,
+                peerKeyVersion: Int,
+                peerFingerprint: String,
+                safetyNumber: String,
+            ): AppResult<Boolean, MlsDeviceComparisonFailure> =
+                AppResult.Failure(MlsDeviceComparisonFailure.Unexpected)
+        }
+        conversations.conversation.value = AppResult.Success(preview())
+        val (viewModel, _) = createViewModel(mlsComparisonRepository = repository)
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.OpenMlsComparisonDialog)
+        advanceUntilIdle()
+
+        val state = viewModel.securityState.value
+        assertTrue(state.isMlsComparisonsLoaded)
+        assertTrue(state.mlsComparisons.isEmpty())
+        assertEquals(MlsDeviceComparisonFailure.PeerDirectoryUnavailable, state.mlsComparisonFailure)
+    }
+
+    @Test
     fun scanningMlsNumberReportsMatchButNeverMarksThePairVerified() = runTest(dispatcher) {
         val number = "12345 23456 34567 45678 56789 67890 78901 89012 90123 01234 12345 23456"
         var markedCalls = 0
         val repository = object : MlsDeviceComparisonRepository {
-            override suspend fun compareWith(peerAccountId: String): AppResult<List<MlsDeviceComparison>, String> =
+            override suspend fun compareWith(peerAccountId: String): AppResult<List<MlsDeviceComparison>, MlsDeviceComparisonFailure> =
                 AppResult.Success(
                     listOf(
                         MlsDeviceComparison(
@@ -745,7 +776,7 @@ class ChatViewModelTest {
                 peerKeyVersion: Int,
                 peerFingerprint: String,
                 safetyNumber: String,
-            ): AppResult<Boolean, String> {
+            ): AppResult<Boolean, MlsDeviceComparisonFailure> {
                 markedCalls++
                 return AppResult.Success(true)
             }

@@ -5,6 +5,19 @@ package com.metoly.metochat.core.domain.device
 import com.metoly.metochat.core.common.AppResult
 import kotlinx.serialization.Serializable
 
+/** Safe, actionable reasons why the MLS comparison data could not be loaded or recorded. */
+@Serializable
+public enum class MlsDeviceComparisonFailure {
+    NotSignedIn,
+    InvalidPeer,
+    CurrentDeviceUnavailable,
+    LocalDirectoryUnavailable,
+    LocalCredentialUnavailable,
+    PeerDirectoryUnavailable,
+    ComparisonChanged,
+    Unexpected,
+}
+
 /** One pairwise comparison between this installation's MLS credential and a peer device's credential. */
 @Serializable
 public data class MlsDeviceComparison(
@@ -26,7 +39,7 @@ public data class MlsDeviceComparison(
 
 /** Reads active peer credentials that the server's conversation-participant RLS policy permits this account to see. */
 public interface MlsDeviceComparisonRepository {
-    public suspend fun compareWith(peerAccountId: String): AppResult<List<MlsDeviceComparison>, String>
+    public suspend fun compareWith(peerAccountId: String): AppResult<List<MlsDeviceComparison>, MlsDeviceComparisonFailure>
 
     /** Attests to a comparison only if the exact active MLS pair and number still match what the UI showed. */
     public suspend fun markCompared(
@@ -35,14 +48,14 @@ public interface MlsDeviceComparisonRepository {
         peerKeyVersion: Int,
         peerFingerprint: String,
         safetyNumber: String,
-    ): AppResult<Boolean, String>
+    ): AppResult<Boolean, MlsDeviceComparisonFailure>
 }
 
 /** Domain entry point for the chat's MLS comparison section. */
 public class GetMlsDeviceComparisonsUseCase(
     private val repository: MlsDeviceComparisonRepository,
 ) {
-    public suspend operator fun invoke(peerAccountId: String): AppResult<List<MlsDeviceComparison>, String> =
+    public suspend operator fun invoke(peerAccountId: String): AppResult<List<MlsDeviceComparison>, MlsDeviceComparisonFailure> =
         repository.compareWith(peerAccountId)
 }
 
@@ -56,7 +69,7 @@ public class MarkMlsDeviceComparedUseCase(
         peerKeyVersion: Int,
         peerFingerprint: String,
         safetyNumber: String,
-    ): AppResult<Boolean, String> = repository.markCompared(
+    ): AppResult<Boolean, MlsDeviceComparisonFailure> = repository.markCompared(
         peerAccountId = peerAccountId,
         peerDeviceId = peerDeviceId,
         peerKeyVersion = peerKeyVersion,

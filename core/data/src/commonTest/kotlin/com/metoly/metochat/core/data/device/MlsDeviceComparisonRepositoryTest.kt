@@ -4,6 +4,7 @@ package com.metoly.metochat.core.data.device
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.domain.device.MlsDeviceComparisonFailure
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -258,7 +259,7 @@ class MlsDeviceComparisonRepositoryTest {
         val result = repository(source).compareWith(peerAccount)
 
         assertTrue(result is AppResult.Failure)
-        assertEquals("Current device has no active MLS credential", (result as AppResult.Failure).error)
+        assertEquals(MlsDeviceComparisonFailure.LocalCredentialUnavailable, (result as AppResult.Failure).error)
         assertEquals(listOf(localAccount), source.requestedAccounts)
     }
 
@@ -272,7 +273,7 @@ class MlsDeviceComparisonRepositoryTest {
         val result = repository(source).compareWith(peerAccount)
 
         assertTrue(result is AppResult.Failure)
-        assertEquals("peer read denied", (result as AppResult.Failure).error)
+        assertEquals(MlsDeviceComparisonFailure.PeerDirectoryUnavailable, (result as AppResult.Failure).error)
     }
 
     @Test

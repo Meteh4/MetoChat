@@ -13,6 +13,7 @@ import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.crypto.TrustDecision
 import com.metoly.metochat.core.domain.device.MlsDeviceComparison
+import com.metoly.metochat.core.domain.device.MlsDeviceComparisonFailure
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.MessageMentions
@@ -195,7 +196,7 @@ private data class LocalState(
     val isMlsComparisonDialogVisible: Boolean = false,
     val isMlsComparisonsLoading: Boolean = false,
     val isMlsComparisonsLoaded: Boolean = false,
-    val isMlsComparisonsError: Boolean = false,
+    val mlsComparisonFailure: MlsDeviceComparisonFailure? = null,
     val markingMlsPeerDeviceId: String? = null,
     /** The chat is end-to-end encrypted, peer key or not: what the screen must not do in it. */
     val isEncrypted: Boolean = false,
@@ -226,7 +227,7 @@ private data class ChatSecurityInputs(
     val isMlsComparisonDialogVisible: Boolean,
     val isMlsComparisonsLoading: Boolean,
     val isMlsComparisonsLoaded: Boolean,
-    val isMlsComparisonsError: Boolean,
+    val mlsComparisonFailure: MlsDeviceComparisonFailure?,
     val markingMlsPeerDeviceId: String?,
     val isDialogVisible: Boolean,
     val isSafetyNumberMismatch: Boolean,
@@ -241,7 +242,7 @@ private fun chatSecurityInputsOf(local: LocalState): ChatSecurityInputs = ChatSe
     isMlsComparisonDialogVisible = local.isMlsComparisonDialogVisible,
     isMlsComparisonsLoading = local.isMlsComparisonsLoading,
     isMlsComparisonsLoaded = local.isMlsComparisonsLoaded,
-    isMlsComparisonsError = local.isMlsComparisonsError,
+    mlsComparisonFailure = local.mlsComparisonFailure,
     markingMlsPeerDeviceId = local.markingMlsPeerDeviceId,
     isDialogVisible = local.isSecurityDialogVisible,
     isSafetyNumberMismatch = local.isSafetyNumberMismatch,
@@ -255,7 +256,7 @@ private fun chatSecurityStateOf(inputs: ChatSecurityInputs): ChatSecurityStateUi
     isMlsComparisonDialogVisible = inputs.isMlsComparisonDialogVisible,
     isMlsComparisonsLoading = inputs.isMlsComparisonsLoading,
     isMlsComparisonsLoaded = inputs.isMlsComparisonsLoaded,
-    isMlsComparisonsError = inputs.isMlsComparisonsError,
+    mlsComparisonFailure = inputs.mlsComparisonFailure,
     markingMlsPeerDeviceId = inputs.markingMlsPeerDeviceId,
     security = inputs.security?.let { security ->
         security.copy(
@@ -1381,7 +1382,7 @@ internal class ChatViewModel(
                     mlsComparisons = persistentListOf(),
                     isMlsComparisonsLoading = false,
                     isMlsComparisonsLoaded = true,
-                    isMlsComparisonsError = true,
+                    mlsComparisonFailure = MlsDeviceComparisonFailure.InvalidPeer,
                     markingMlsPeerDeviceId = null,
                 )
             }
@@ -1398,7 +1399,7 @@ internal class ChatViewModel(
                     mlsComparisons = persistentListOf(),
                     isMlsComparisonsLoading = false,
                     isMlsComparisonsLoaded = true,
-                    isMlsComparisonsError = true,
+                    mlsComparisonFailure = MlsDeviceComparisonFailure.Unexpected,
                     markingMlsPeerDeviceId = null,
                 )
             }
@@ -1409,15 +1410,15 @@ internal class ChatViewModel(
                 mlsComparisons = persistentListOf(),
                 isMlsComparisonsLoading = true,
                 isMlsComparisonsLoaded = false,
-                isMlsComparisonsError = false,
+                mlsComparisonFailure = null,
                 markingMlsPeerDeviceId = null,
             )
         }
         viewModelScope.launch {
-            val result: AppResult<List<MlsDeviceComparison>, String> = suspendRunCatching { useCase(peerId.value) }
-                .getOrElse { error ->
+            val result: AppResult<List<MlsDeviceComparison>, MlsDeviceComparisonFailure> =
+                suspendRunCatching { useCase(peerId.value) }.getOrElse { error ->
                     log.w(error) { "Loading MLS peer comparisons failed" }
-                    AppResult.Failure(error.message ?: "MLS comparison unavailable")
+                    AppResult.Failure(MlsDeviceComparisonFailure.Unexpected)
                 }
             val activePeerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
             if (activePeerId != peerId) return@launch
@@ -1439,7 +1440,11 @@ internal class ChatViewModel(
                         }.toImmutableList(),
                         isMlsComparisonsLoading = false,
                         isMlsComparisonsLoaded = true,
-                        isMlsComparisonsError = showStaleError,
+                        mlsComparisonFailure = if (showStaleError) {
+                            MlsDeviceComparisonFailure.ComparisonChanged
+                        } else {
+                            null
+                        },
                         markingMlsPeerDeviceId = null,
                     )
                 }
@@ -1448,7 +1453,7 @@ internal class ChatViewModel(
                         mlsComparisons = persistentListOf(),
                         isMlsComparisonsLoading = false,
                         isMlsComparisonsLoaded = true,
-                        isMlsComparisonsError = true,
+                        mlsComparisonFailure = result.error,
                         markingMlsPeerDeviceId = null,
                     )
                 }
@@ -1466,9 +1471,11 @@ internal class ChatViewModel(
         ) return
         val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id ?: return
         val useCase = useCases.markMlsDeviceCompared ?: return
-        localState.update { it.copy(markingMlsPeerDeviceId = action.peerDeviceId, isMlsComparisonsError = false) }
+        localState.update {
+            it.copy(markingMlsPeerDeviceId = action.peerDeviceId, mlsComparisonFailure = null)
+        }
         viewModelScope.launch {
-            val result: AppResult<Boolean, String> = suspendRunCatching {
+            val result: AppResult<Boolean, MlsDeviceComparisonFailure> = suspendRunCatching {
                 useCase(
                     peerAccountId = peerId.value,
                     peerDeviceId = action.peerDeviceId,
@@ -1478,14 +1485,14 @@ internal class ChatViewModel(
                 )
             }.getOrElse { error ->
                 log.w(error) { "Recording MLS peer comparison failed" }
-                AppResult.Failure(error.message ?: "MLS comparison could not be recorded")
+                AppResult.Failure(MlsDeviceComparisonFailure.Unexpected)
             }
             when (result) {
                 is AppResult.Success -> loadMlsComparisons(peerId, showStaleError = !result.data)
                 is AppResult.Failure -> localState.update {
                     it.copy(
                         markingMlsPeerDeviceId = null,
-                        isMlsComparisonsError = true,
+                        mlsComparisonFailure = result.error,
                     )
                 }
             }

@@ -1743,7 +1743,7 @@ internal fun ChatScreen(
             comparisons = securityUi.mlsComparisons,
             isLoading = securityUi.isMlsComparisonsLoading,
             isLoaded = securityUi.isMlsComparisonsLoaded,
-            hasError = securityUi.isMlsComparisonsError,
+            hasError = securityUi.mlsComparisonFailure != null,
             markingPeerDeviceId = securityUi.markingMlsPeerDeviceId,
             canScan = securityUi.security?.canScanSafetyNumber == true,
             onRetry = { onAction(ChatAction.OpenMlsComparisonDialog) },

@@ -5,6 +5,7 @@ package com.metoly.metochat.core.data.device
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.domain.device.MlsDeviceComparison
+import com.metoly.metochat.core.domain.device.MlsDeviceComparisonFailure
 import com.metoly.metochat.core.domain.device.MlsDeviceComparisonRepository
 
 /**
@@ -22,23 +23,23 @@ internal class SupabaseMlsDeviceComparisonRepository(
     private val keyHistory: KeyHistoryRepository,
 ) : MlsDeviceComparisonRepository {
 
-    override suspend fun compareWith(peerAccountId: String): AppResult<List<MlsDeviceComparison>, String> {
-        val owner = ownerAccountId() ?: return AppResult.Failure("No signed-in account")
+    override suspend fun compareWith(peerAccountId: String): AppResult<List<MlsDeviceComparison>, MlsDeviceComparisonFailure> {
+        val owner = ownerAccountId() ?: return AppResult.Failure(MlsDeviceComparisonFailure.NotSignedIn)
         if (peerAccountId.isBlank() || peerAccountId == owner) {
-            return AppResult.Failure("A different conversation participant is required")
+            return AppResult.Failure(MlsDeviceComparisonFailure.InvalidPeer)
         }
-        val currentDevice = currentDeviceId() ?: return AppResult.Failure("Current device identity is unavailable")
+        val currentDevice = currentDeviceId() ?: return AppResult.Failure(MlsDeviceComparisonFailure.CurrentDeviceUnavailable)
         val localEntries = when (val result = source.loadDirectory(owner)) {
             is AppResult.Success -> result.data
-            is AppResult.Failure -> return result
+            is AppResult.Failure -> return AppResult.Failure(MlsDeviceComparisonFailure.LocalDirectoryUnavailable)
         }
         val local = localEntries.firstOrNull {
             it.binding.deviceId == currentDevice && it.lifecycle == DeviceLifecycle.Active
-        } ?: return AppResult.Failure("Current device has no active MLS credential")
+        } ?: return AppResult.Failure(MlsDeviceComparisonFailure.LocalCredentialUnavailable)
 
         val peerEntries = when (val result = source.loadDirectory(peerAccountId)) {
             is AppResult.Success -> result.data
-            is AppResult.Failure -> return result
+            is AppResult.Failure -> return AppResult.Failure(MlsDeviceComparisonFailure.PeerDirectoryUnavailable)
         }
 
         val localCredential = local.toCredential(owner)
@@ -98,7 +99,7 @@ internal class SupabaseMlsDeviceComparisonRepository(
         peerKeyVersion: Int,
         peerFingerprint: String,
         safetyNumber: String,
-    ): AppResult<Boolean, String> {
+    ): AppResult<Boolean, MlsDeviceComparisonFailure> {
         val current = when (val result = compareWith(peerAccountId)) {
             is AppResult.Success -> result.data.firstOrNull { it.peerDeviceId == peerDeviceId }
             is AppResult.Failure -> return result

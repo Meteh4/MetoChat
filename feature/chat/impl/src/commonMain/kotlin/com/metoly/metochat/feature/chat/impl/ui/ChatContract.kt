@@ -5,6 +5,7 @@ package com.metoly.metochat.feature.chat.impl.ui
 
 import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
+import com.metoly.metochat.core.domain.device.MlsDeviceComparisonFailure
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaError
@@ -195,7 +196,7 @@ internal data class ChatSecurityStateUi(
     val isMlsComparisonDialogVisible: Boolean = false,
     val isMlsComparisonsLoading: Boolean = false,
     val isMlsComparisonsLoaded: Boolean = false,
-    val isMlsComparisonsError: Boolean = false,
+    val mlsComparisonFailure: MlsDeviceComparisonFailure? = null,
     val markingMlsPeerDeviceId: String? = null,
 )
 
