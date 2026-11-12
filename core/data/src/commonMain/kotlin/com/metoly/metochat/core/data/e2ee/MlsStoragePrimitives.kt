@@ -1,0 +1,248 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.e2ee
+
+import com.metoly.metochat.core.database.LocalTransactions
+import com.metoly.metochat.core.database.dao.MlsStorageRecordDao
+import com.metoly.metochat.core.database.entity.MlsStorageRecordEntity
+
+/**
+ * The protected-record schema generation used by the OpenMLS primitive layer.
+ *
+ * This is separate from OpenMLS's provider version. Changing the envelope/context shape requires a
+ * new generation and an explicit migration; an old row is never decoded with the new context.
+ */
+internal const val MLS_STORAGE_SCHEMA_GENERATION: Int = 1
+
+/** What an authenticated primitive read returned. */
+internal sealed interface MlsStorageRead {
+
+    /** One authenticated singleton value. The bytes are released only after the vault check passes. */
+    class Value(val bytes: ByteArray) : MlsStorageRead
+
+    /** No row exists for the current owner and logical key. */
+    data object Missing : MlsStorageRead
+
+    /** The row exists or the owner boundary cannot be used; no bytes are released. */
+    data class Refused(val reason: MlsStorageRefusal) : MlsStorageRead
+}
+
+/** What a protected primitive mutation did. */
+internal sealed interface MlsStorageMutation {
+
+    /** The requested write, append, or delete completed in the Room transaction domain. */
+    data object Applied : MlsStorageMutation
+
+    /** The mutation was refused before plaintext or an unprotected row could be stored. */
+    data class Refused(val reason: MlsStorageRefusal) : MlsStorageMutation
+}
+
+/** What prevented a value from crossing the vault boundary. */
+internal sealed interface MlsStorageRefusal {
+
+    /** No authenticated account is currently published by [ownerId]. */
+    data object OwnerUnavailable : MlsStorageRefusal
+
+    /** The record master key is absent; the primitive layer never invents one while writing MLS state. */
+    data object NoMasterKey : MlsStorageRefusal
+
+    /** The platform vault refused access. */
+    data class Vault(val state: VaultState) : MlsStorageRefusal
+
+    /** A row is too short or carries an envelope this build cannot interpret. */
+    data object Unreadable : MlsStorageRefusal
+
+    /** The envelope tag did not authenticate under the current owner/context. */
+    data object NotAuthenticated : MlsStorageRefusal
+
+    /** A row was written for another protected-record schema generation. */
+    data class UnknownSchemaGeneration(val actual: Int) : MlsStorageRefusal
+}
+
+/** An authenticated append-list read. */
+internal sealed interface MlsStorageListRead {
+
+    /** Every returned item was authenticated before the list was released. */
+    class Values(val bytes: List<ByteArray>) : MlsStorageListRead
+
+    /** No append rows exist for the current owner and logical key. */
+    data object Empty : MlsStorageListRead
+
+    /** At least one row failed closed; no partial list is returned. */
+    data class Refused(val reason: MlsStorageRefusal) : MlsStorageListRead
+}
+
+/**
+ * The six shallow operations used by the future OpenMLS storage adapter.
+ *
+ * `read`/`write` address one singleton. `readList`/`append` address an ordered list at the same
+ * `(label, key)` pair. `delete` removes that complete logical key. `deleteList` removes one
+ * authenticated item from an append-list, matching the remove-item operation in the
+ * `openmls_memory_storage` structural reference. The table receives only P01 protected envelopes;
+ * this class never writes the caller's serialized OpenMLS bytes directly.
+ *
+ * The owner is resolved from the authenticated application session rather than accepted as a
+ * method argument. A session transition therefore becomes `OwnerUnavailable` instead of allowing
+ * a caller to select another account's namespace. Every mutation runs through [transactions], and
+ * append's position allocation happens inside the same write transaction as its row insert.
+ */
+internal class MlsStoragePrimitives(
+    private val records: ProtectedRecordStore,
+    private val dao: MlsStorageRecordDao,
+    private val transactions: LocalTransactions,
+    private val ownerId: () -> String?,
+    private val schemaGeneration: Int = MLS_STORAGE_SCHEMA_GENERATION,
+) {
+
+    /** Reads and authenticates one singleton value. */
+    suspend fun read(label: String, key: String): MlsStorageRead {
+        val owner = currentOwner() ?: return MlsStorageRead.Refused(MlsStorageRefusal.OwnerUnavailable)
+        val row = dao.read(owner, label, key) ?: return MlsStorageRead.Missing
+        return when (val opened = openRow(owner, label, key, row)) {
+            is Opened.Value -> MlsStorageRead.Value(opened.bytes)
+            is Opened.Refused -> MlsStorageRead.Refused(opened.reason)
+        }
+    }
+
+    /** Reads and authenticates every row in an append-list; one bad row refuses the whole list. */
+    suspend fun readList(label: String, key: String): MlsStorageListRead {
+        val owner = currentOwner() ?: return MlsStorageListRead.Refused(MlsStorageRefusal.OwnerUnavailable)
+        val rows = dao.readList(owner, label, key)
+        if (rows.isEmpty()) return MlsStorageListRead.Empty
+
+        val values = ArrayList<ByteArray>(rows.size)
+        for (row in rows) {
+            when (val opened = openRow(owner, label, key, row)) {
+                is Opened.Value -> values += opened.bytes
+                is Opened.Refused -> {
+                    values.forEach { it.fill(0) }
+                    return MlsStorageListRead.Refused(opened.reason)
+                }
+            }
+        }
+        return MlsStorageListRead.Values(values)
+    }
+
+    /** Seals and replaces the singleton value at `(label, key)` atomically. */
+    suspend fun write(label: String, key: String, plaintext: ByteArray): MlsStorageMutation {
+        val owner = currentOwner() ?: return MlsStorageMutation.Refused(MlsStorageRefusal.OwnerUnavailable)
+        val envelope = when (val sealed = records.write(context(owner, label, key), plaintext)) {
+            is ProtectedRecordSeal.Stored -> sealed.bytes
+            ProtectedRecordSeal.NoMasterKey -> return MlsStorageMutation.Refused(MlsStorageRefusal.NoMasterKey)
+            is ProtectedRecordSeal.Refused -> return MlsStorageMutation.Refused(MlsStorageRefusal.Vault(sealed.state))
+        }
+
+        transactions.write {
+            // `write` replaces a logical key, including any append rows left by a previous list use.
+            dao.delete(owner, label, key)
+            dao.write(row(owner, label, key, itemIndex = 0, envelope = envelope))
+        }
+        return MlsStorageMutation.Applied
+    }
+
+    /** Seals and appends one item, allocating its index inside the same Room transaction. */
+    suspend fun append(label: String, key: String, plaintext: ByteArray): MlsStorageMutation {
+        val owner = currentOwner() ?: return MlsStorageMutation.Refused(MlsStorageRefusal.OwnerUnavailable)
+        val envelope = when (val sealed = records.write(context(owner, label, key), plaintext)) {
+            is ProtectedRecordSeal.Stored -> sealed.bytes
+            ProtectedRecordSeal.NoMasterKey -> return MlsStorageMutation.Refused(MlsStorageRefusal.NoMasterKey)
+            is ProtectedRecordSeal.Refused -> return MlsStorageMutation.Refused(MlsStorageRefusal.Vault(sealed.state))
+        }
+
+        transactions.write {
+            val itemIndex = dao.nextItemIndex(owner, label, key)
+            dao.write(row(owner, label, key, itemIndex, envelope))
+        }
+        return MlsStorageMutation.Applied
+    }
+
+    /** Hard-deletes the singleton or complete logical key. Missing keys are an idempotent success. */
+    suspend fun delete(label: String, key: String): MlsStorageMutation {
+        val owner = currentOwner() ?: return MlsStorageMutation.Refused(MlsStorageRefusal.OwnerUnavailable)
+        transactions.write { dao.delete(owner, label, key) }
+        return MlsStorageMutation.Applied
+    }
+
+    /**
+     * Authenticates list items and hard-deletes the first item equal to [plaintext].
+     *
+     * The comparison is made only in memory after opening the protected envelope. If any row fails
+     * authentication, the transaction refuses without deleting a different row or returning a
+     * partial success. An item that is not present is an idempotent success, as in the reference
+     * memory provider.
+     */
+    suspend fun deleteList(label: String, key: String, plaintext: ByteArray): MlsStorageMutation {
+        val owner = currentOwner() ?: return MlsStorageMutation.Refused(MlsStorageRefusal.OwnerUnavailable)
+        return transactions.write {
+            val rows = dao.readList(owner, label, key)
+            var refusal: MlsStorageMutation.Refused? = null
+            var matchingIndex: Long? = null
+            for (row in rows) {
+                when (val opened = openRow(owner, label, key, row)) {
+                    is Opened.Refused -> {
+                        refusal = MlsStorageMutation.Refused(opened.reason)
+                        break
+                    }
+                    is Opened.Value -> {
+                        if (matchingIndex == null && opened.bytes.contentEquals(plaintext)) {
+                            matchingIndex = row.itemIndex
+                        }
+                        // The caller gets no value from this operation; release the temporary copy
+                        // immediately after the equality check.
+                        opened.bytes.fill(0)
+                    }
+                }
+            }
+            val refusalResult = refusal
+            if (refusalResult != null) {
+                refusalResult
+            } else {
+                matchingIndex?.let { dao.deleteListItem(owner, label, key, it) }
+                MlsStorageMutation.Applied
+            }
+        }
+    }
+
+    private fun currentOwner(): String? = ownerId()?.takeIf { it.isNotBlank() }
+
+    private fun context(owner: String, label: String, key: String): ProtectedRecordContext =
+        ProtectedRecordContext(
+            ownerId = owner,
+            label = label,
+            recordKey = key,
+            schemaGeneration = schemaGeneration,
+        )
+
+    private fun row(owner: String, label: String, key: String, itemIndex: Long, envelope: ByteArray) =
+        MlsStorageRecordEntity(
+            ownerId = owner,
+            label = label,
+            recordKey = key,
+            itemIndex = itemIndex,
+            schemaGeneration = schemaGeneration,
+            ciphertext = envelope,
+        )
+
+    private suspend fun openRow(
+        owner: String,
+        label: String,
+        key: String,
+        row: MlsStorageRecordEntity,
+    ): Opened {
+        if (row.schemaGeneration != schemaGeneration) {
+            return Opened.Refused(MlsStorageRefusal.UnknownSchemaGeneration(row.schemaGeneration))
+        }
+        return when (val opened = records.open(context(owner, label, key), row.ciphertext)) {
+            is ProtectedRecordUnseal.Plaintext -> Opened.Value(opened.bytes)
+            ProtectedRecordUnseal.NoMasterKey -> Opened.Refused(MlsStorageRefusal.NoMasterKey)
+            is ProtectedRecordUnseal.Refused -> Opened.Refused(MlsStorageRefusal.Vault(opened.state))
+            ProtectedRecordUnseal.NotAuthenticated -> Opened.Refused(MlsStorageRefusal.NotAuthenticated)
+            ProtectedRecordUnseal.Unreadable -> Opened.Refused(MlsStorageRefusal.Unreadable)
+        }
+    }
+
+    private sealed interface Opened {
+        class Value(val bytes: ByteArray) : Opened
+        class Refused(val reason: MlsStorageRefusal) : Opened
+    }
+}

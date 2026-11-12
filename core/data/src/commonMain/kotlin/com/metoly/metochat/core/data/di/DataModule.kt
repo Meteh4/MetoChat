@@ -32,6 +32,7 @@ import com.metoly.metochat.core.data.e2ee.MetadataCryptoKeyStore
 import com.metoly.metochat.core.data.e2ee.ProtectedRecordStore
 import com.metoly.metochat.core.data.e2ee.ComposerDraftProtector
 import com.metoly.metochat.core.data.e2ee.MessageMetadataProtector
+import com.metoly.metochat.core.data.e2ee.MlsStoragePrimitives
 import com.metoly.metochat.core.data.e2ee.OutboxPayloadProtector
 import com.metoly.metochat.core.data.e2ee.MetadataMigrationJournal
 import com.metoly.metochat.core.data.e2ee.MetadataSecretCiphertextStore
@@ -261,6 +262,15 @@ public val dataModule: Module = module {
         )
     }
     single { ProtectedRecordStore(vault = get(), crypto = get()) }
+    single {
+        val owner = get<LocalDataOwner>()
+        MlsStoragePrimitives(
+            records = get(),
+            dao = get(),
+            transactions = get(),
+            ownerId = { owner.userId.value },
+        )
+    }
     single { ComposerDraftProtector(records = get()) }
     single { OutboxPayloadProtector(records = get()) }
     single { MessageMetadataProtector(records = get()) }

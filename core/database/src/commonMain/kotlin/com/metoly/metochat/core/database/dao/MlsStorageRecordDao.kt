@@ -11,36 +11,43 @@ import com.metoly.metochat.core.database.entity.MlsStorageRecordEntity
 @Dao
 public interface MlsStorageRecordDao {
 
+    /** Reads the singleton value at index zero. List values are read with [readList]. */
+    @Query(
+        "SELECT * FROM mls_storage_records " +
+            "WHERE owner_id = :ownerId AND label = :label AND record_key = :recordKey AND item_index = 0",
+    )
+    public suspend fun read(ownerId: String, label: String, recordKey: String): MlsStorageRecordEntity?
+
+    /** Reads an append-only list in insertion order. An absent list is an empty list. */
     @Query(
         "SELECT * FROM mls_storage_records " +
             "WHERE owner_id = :ownerId AND label = :label AND record_key = :recordKey " +
             "ORDER BY item_index",
     )
-    public suspend fun read(ownerId: String, label: String, recordKey: String): List<MlsStorageRecordEntity>
+    public suspend fun readList(ownerId: String, label: String, recordKey: String): List<MlsStorageRecordEntity>
 
-    @Query(
-        "SELECT * FROM mls_storage_records " +
-            "WHERE owner_id = :ownerId AND label = :label " +
-            "ORDER BY record_key, item_index",
-    )
-    public suspend fun readList(ownerId: String, label: String): List<MlsStorageRecordEntity>
-
+    /** The next list position; callers invoke this and [write] inside one Room write transaction. */
     @Query(
         "SELECT COALESCE(MAX(item_index), -1) + 1 FROM mls_storage_records " +
             "WHERE owner_id = :ownerId AND label = :label AND record_key = :recordKey",
     )
     public suspend fun nextItemIndex(ownerId: String, label: String, recordKey: String): Long
 
-    /** Index zero is the singleton value; callers use [nextItemIndex] for append rows in one transaction. */
+    /** Writes one protected envelope at [MlsStorageRecordEntity.itemIndex]. */
     @Upsert
     public suspend fun write(record: MlsStorageRecordEntity)
 
+    /** Deletes the singleton or complete list for one logical key. */
     @Query(
         "DELETE FROM mls_storage_records " +
             "WHERE owner_id = :ownerId AND label = :label AND record_key = :recordKey",
     )
     public suspend fun delete(ownerId: String, label: String, recordKey: String)
 
-    @Query("DELETE FROM mls_storage_records WHERE owner_id = :ownerId AND label = :label")
-    public suspend fun deleteList(ownerId: String, label: String)
+    /** Removes exactly one list position; the primitive layer authenticates the item first. */
+    @Query(
+        "DELETE FROM mls_storage_records " +
+            "WHERE owner_id = :ownerId AND label = :label AND record_key = :recordKey AND item_index = :itemIndex",
+    )
+    public suspend fun deleteListItem(ownerId: String, label: String, recordKey: String, itemIndex: Long)
 }

@@ -1,0 +1,207 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.e2ee
+
+import com.metoly.metochat.core.database.LocalTransactions
+import com.metoly.metochat.core.database.dao.MlsStorageRecordDao
+import com.metoly.metochat.core.database.entity.MlsStorageRecordEntity
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlinx.coroutines.test.runTest
+
+/**
+ * P03-025a: the OpenMLS-shaped six primitives are opaque at the Room boundary and authenticated
+ * before serialized values are released to a future adapter.
+ */
+class MlsStoragePrimitivesTest {
+
+    @Test
+    fun writeAndReadRoundTripOnlyStoresAProtectedEnvelope() = runTest {
+        val dao = FakeMlsStorageRecordDao()
+        val transactions = RecordingTransactions()
+        val primitive = primitive(dao, transactions)
+        val plaintext = "serialized group state".encodeToByteArray()
+
+        assertEquals(MlsStorageMutation.Applied, primitive.write(LABEL, KEY, plaintext))
+        assertEquals(1, transactions.writes)
+        assertEquals(1, dao.rows.size)
+        assertTrue(
+            dao.rows.single().ciphertext.toList().windowed(plaintext.size).none { it == plaintext.toList() },
+            "the Room row contains the OpenMLS plaintext instead of a protected envelope",
+        )
+
+        val opened = assertIs<MlsStorageRead.Value>(primitive.read(LABEL, KEY))
+        assertEquals(plaintext.toList(), opened.bytes.toList())
+    }
+
+    @Test
+    fun appendReadListAndDeleteListPreserveOrderAndRemoveOnlyTheMatchingItem() = runTest {
+        val dao = FakeMlsStorageRecordDao()
+        val primitive = primitive(dao)
+        val first = "first".encodeToByteArray()
+        val second = "second".encodeToByteArray()
+        val third = "third".encodeToByteArray()
+
+        assertEquals(MlsStorageMutation.Applied, primitive.append(LABEL, KEY, first))
+        assertEquals(MlsStorageMutation.Applied, primitive.append(LABEL, KEY, second))
+        assertEquals(MlsStorageMutation.Applied, primitive.append(LABEL, KEY, third))
+        assertEquals(
+            listOf(first.toList(), second.toList(), third.toList()),
+            assertIs<MlsStorageListRead.Values>(primitive.readList(LABEL, KEY)).bytes.map { it.toList() },
+        )
+
+        assertEquals(MlsStorageMutation.Applied, primitive.deleteList(LABEL, KEY, second))
+        assertEquals(
+            listOf(first.toList(), third.toList()),
+            assertIs<MlsStorageListRead.Values>(primitive.readList(LABEL, KEY)).bytes.map { it.toList() },
+        )
+        assertEquals(MlsStorageMutation.Applied, primitive.delete(LABEL, KEY))
+        assertEquals(MlsStorageListRead.Empty, primitive.readList(LABEL, KEY))
+    }
+
+    @Test
+    fun writeReplacesAnyPreviousAppendList() = runTest {
+        val dao = FakeMlsStorageRecordDao()
+        val primitive = primitive(dao)
+        primitive.append(LABEL, KEY, "old-1".encodeToByteArray())
+        primitive.append(LABEL, KEY, "old-2".encodeToByteArray())
+
+        assertEquals(MlsStorageMutation.Applied, primitive.write(LABEL, KEY, "new".encodeToByteArray()))
+
+        assertEquals(1, dao.rows.size)
+        assertEquals(
+            "new",
+            assertIs<MlsStorageRead.Value>(primitive.read(LABEL, KEY)).bytes.decodeToString(),
+        )
+    }
+
+    @Test
+    fun absentOrLockedVaultRefusesBeforeTheDaoCanChange() = runTest {
+        val absentVault = InMemorySecretVault()
+        val absentDao = FakeMlsStorageRecordDao()
+        val absentTransactions = RecordingTransactions()
+        val absentPrimitive = primitive(absentDao, absentTransactions, vault = absentVault)
+
+        assertEquals(
+            MlsStorageMutation.Refused(MlsStorageRefusal.NoMasterKey),
+            absentPrimitive.write(LABEL, KEY, byteArrayOf(1, 2, 3)),
+        )
+        assertTrue(absentDao.rows.isEmpty())
+        assertEquals(0, absentTransactions.writes)
+
+        val lockedVault = provisionedVault().also { it.locked = true }
+        val lockedDao = FakeMlsStorageRecordDao()
+        val lockedTransactions = RecordingTransactions()
+        val lockedPrimitive = primitive(lockedDao, lockedTransactions, vault = lockedVault)
+
+        assertEquals(
+            MlsStorageMutation.Refused(MlsStorageRefusal.Vault(VaultState.Locked)),
+            lockedPrimitive.append(LABEL, KEY, byteArrayOf(4, 5, 6)),
+        )
+        assertTrue(lockedDao.rows.isEmpty())
+        assertEquals(0, lockedTransactions.writes)
+    }
+
+    @Test
+    fun ownerNamespaceAndSchemaGenerationAreFailClosed() = runTest {
+        val dao = FakeMlsStorageRecordDao()
+        val primitive = primitive(dao, owner = "owner-a")
+        primitive.write(LABEL, KEY, "secret".encodeToByteArray())
+
+        assertEquals(MlsStorageRead.Missing, primitive(dao, owner = "owner-b").read(LABEL, KEY))
+
+        dao.rows[0] = dao.rows[0].copy(schemaGeneration = 99)
+        assertEquals(
+            MlsStorageRead.Refused(MlsStorageRefusal.UnknownSchemaGeneration(99)),
+            primitive.read(LABEL, KEY),
+        )
+    }
+
+    @Test
+    fun tamperingRefusesTheWholeListAndDoesNotDeleteAnItem() = runTest {
+        val dao = FakeMlsStorageRecordDao()
+        val primitive = primitive(dao)
+        primitive.append(LABEL, KEY, "safe".encodeToByteArray())
+        primitive.append(LABEL, KEY, "target".encodeToByteArray())
+        dao.rows[0].ciphertext[dao.rows[0].ciphertext.lastIndex] =
+            (dao.rows[0].ciphertext.last().toInt() xor 1).toByte()
+
+        assertEquals(
+            MlsStorageListRead.Refused(MlsStorageRefusal.NotAuthenticated),
+            primitive.readList(LABEL, KEY),
+        )
+        assertEquals(
+            MlsStorageMutation.Refused(MlsStorageRefusal.NotAuthenticated),
+            primitive.deleteList(LABEL, KEY, "target".encodeToByteArray()),
+        )
+        assertEquals(2, dao.rows.size, "a failed authentication must not turn into a delete")
+    }
+
+    private suspend fun primitive(
+        dao: FakeMlsStorageRecordDao,
+        transactions: RecordingTransactions = RecordingTransactions(),
+        owner: String = OWNER,
+        vault: InMemorySecretVault = provisionedVault(),
+    ): MlsStoragePrimitives = MlsStoragePrimitives(
+        records = ProtectedRecordStore(vault = vault, crypto = com.metoly.metochat.core.crypto.CryptoPlatform()),
+        dao = dao,
+        transactions = transactions,
+        ownerId = { owner },
+    )
+
+    private suspend fun provisionedVault(): InMemorySecretVault = InMemorySecretVault().also { vault ->
+        check(vault.write(RECORD_MASTER_KEY_NAME, SecretMaterial(ByteArray(32) { 7 })) == ProtectedSecretWrite.Stored)
+    }
+
+    private companion object {
+        const val OWNER = "owner-a"
+        const val LABEL = "GroupState"
+        const val KEY = "group-1"
+    }
+}
+
+private class RecordingTransactions : LocalTransactions {
+
+    var writes: Int = 0
+
+    override suspend fun <R> write(block: suspend () -> R): R {
+        writes++
+        return block()
+    }
+}
+
+private class FakeMlsStorageRecordDao : MlsStorageRecordDao {
+
+    val rows = mutableListOf<MlsStorageRecordEntity>()
+
+    override suspend fun read(ownerId: String, label: String, recordKey: String): MlsStorageRecordEntity? =
+        rows.firstOrNull { it.ownerId == ownerId && it.label == label && it.recordKey == recordKey && it.itemIndex == 0L }
+
+    override suspend fun readList(ownerId: String, label: String, recordKey: String): List<MlsStorageRecordEntity> =
+        rows.filter { it.ownerId == ownerId && it.label == label && it.recordKey == recordKey }
+            .sortedBy { it.itemIndex }
+
+    override suspend fun nextItemIndex(ownerId: String, label: String, recordKey: String): Long =
+        (rows.filter { it.ownerId == ownerId && it.label == label && it.recordKey == recordKey }
+            .maxOfOrNull { it.itemIndex } ?: -1L) + 1L
+
+    override suspend fun write(record: MlsStorageRecordEntity) {
+        rows.removeAll {
+            it.ownerId == record.ownerId && it.label == record.label &&
+                it.recordKey == record.recordKey && it.itemIndex == record.itemIndex
+        }
+        rows += record
+    }
+
+    override suspend fun delete(ownerId: String, label: String, recordKey: String) {
+        rows.removeAll { it.ownerId == ownerId && it.label == label && it.recordKey == recordKey }
+    }
+
+    override suspend fun deleteListItem(ownerId: String, label: String, recordKey: String, itemIndex: Long) {
+        rows.removeAll {
+            it.ownerId == ownerId && it.label == label && it.recordKey == recordKey && it.itemIndex == itemIndex
+        }
+    }
+}
