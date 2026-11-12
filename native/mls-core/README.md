@@ -108,6 +108,11 @@ matching Rust targets, builds for Android API 24, requests 16 KiB ELF LOAD align
 produced segments with the NDK's `llvm-readelf`, and stages the two `.so` files
 under `core/crypto/src/androidMain/jniLibs/`. The staged binaries are local build artifacts and are
 intentionally ignored by Git. `ANDROID_NDK_HOME` may be set to the NDK directory if automatic Android
-Studio SDK discovery does not find it. The compile check verifies packaging configuration only; it is
-not a device runtime-load test. Keep device/runtime validation and the ABI/page-size evidence in the
-owner's approved evidence workflow.
+Studio SDK discovery does not find it. Then, with an ABI-supported Android device/emulator attached, run the real JNA/UniFFI smoke test:
+
+```bash
+./gradlew :androidApp:connectedDebugAndroidTest --console=plain
+```
+
+The instrumentation test calls `AndroidMlsCoreRuntime.initialize()` and requires ABI 1. Keep its
+result and the ABI/page-size evidence in the owner's approved evidence workflow.
