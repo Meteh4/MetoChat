@@ -64,20 +64,16 @@ case "$(uname -s)-$(uname -m)" in
   *) fail "unsupported NDK host for page-alignment audit: $(uname -s)-$(uname -m)" ;;
 esac
 
-ndk_home="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
-if [[ -z "$ndk_home" ]]; then
-  case "$(uname -s)" in
-    Darwin) default_sdk_root="$HOME/Library/Android/sdk" ;;
-    Linux) default_sdk_root="$HOME/Android/Sdk" ;;
-    *) fail "unsupported NDK SDK discovery host: $(uname -s)" ;;
-  esac
-  sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$default_sdk_root}}"
-  for candidate in "$sdk_root"/ndk/*; do
-    [[ -d "$candidate" ]] && ndk_home="$candidate"
-  done
-fi
-[[ -n "$ndk_home" && -x "$ndk_home/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-readelf" ]] || \
-  fail "could not locate NDK llvm-readelf; set ANDROID_NDK_HOME to the NDK cargo-ndk used"
+# Ask cargo-ndk for its resolved sysroot so the audit uses the exact NDK it built against, including
+# installations discovered through ANDROID_NDK_PATH, NDK_HOME, ANDROID_SDK_HOME, or default SDK paths.
+ndk_env_json="$(cargo ndk-env --target arm64-v8a --json)" || fail "cargo-ndk could not resolve its NDK environment"
+sysroot_path="$(printf '%s\n' "$ndk_env_json" | sed -n 's/.*"CARGO_NDK_SYSROOT_PATH": "\(.*\)".*/\1/p' | head -n 1)"
+case "$sysroot_path" in
+  */toolchains/llvm/prebuilt/*/sysroot) ndk_home="${sysroot_path%%/toolchains/llvm/prebuilt/*/sysroot}" ;;
+  *) fail "could not derive NDK root from cargo-ndk sysroot: $sysroot_path" ;;
+esac
+[[ -x "$ndk_home/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-readelf" ]] || \
+  fail "llvm-readelf missing under cargo-ndk's resolved NDK: $ndk_home"
 readelf="$ndk_home/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-readelf"
 
 jni_libs="$REPO_ROOT/core/crypto/src/androidMain/jniLibs"
