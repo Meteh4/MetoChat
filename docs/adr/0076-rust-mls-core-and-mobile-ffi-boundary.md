@@ -55,7 +55,7 @@ Useful as feasibility examples only. These are not maintained protocol dependenc
 | --- | --- | --- | --- |
 | Rust toolchain | `1.91.0` (OpenMLS workspace `rust-version` at `v0.9.2`) | Per-component | Pinned via `rust-toolchain.toml`; MSRV is a floor, not a recommendation to float |
 | `mozilla/uniffi-rs` | tag `v0.32.2` | MPL-2.0 | Binding generator |
-| `java-native-access/jna` | pin at integration | `Apache-2.0 OR LGPL-2.1-or-later` | Kotlin/JVM native loading; **Apache-2.0 elected** |
+| `java-native-access/jna` | `5.19.1` (tag/release observed 2026-06-12) | `Apache-2.0 OR LGPL-2.1-or-later` | Kotlin/JVM native loading; Android consumes the AAR to package `jnidispatch`; **Apache-2.0 elected** |
 | `bbqsrc/cargo-ndk` | `v4.1.2` (2025-08-09) | Apache-2.0 | Owner-run Android cross-compilation |
 | Apple targets + Xcode | Owner's installed toolchain | Apple SDK terms | iOS device/simulator XCFramework |
 

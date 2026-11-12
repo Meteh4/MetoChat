@@ -28,6 +28,8 @@ mlkit-segmentation-selfie = "16.0.0-beta6"
 play-services-code-scanner = "16.1.0"
 haze = "2.1.0"
 kermit = "2.2.0"
+# UniFFI-generated Kotlin FFI loading on Android (ADR 0076; Apache-2.0 license elected).
+jna = "5.19.1"
 koin = "4.2.2"
 kotlin = "2.4.21"
 kotlinx-collections-immutable = "0.5.2"
@@ -59,7 +61,6 @@ kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotl
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "kotlinx-coroutines" }
 # noinspection UnusedVersionCatalogEntry
 turbine = { module = "app.cash.turbine:turbine", version.ref = "turbine" }
-
 # AndroidX (Android-only app shell)
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidx-core" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }

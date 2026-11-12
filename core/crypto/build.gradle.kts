@@ -21,6 +21,14 @@ kotlin {
             implementation(libs.cryptography.core)
             implementation(libs.cryptography.provider.optimal)
         }
+        androidMain {
+            // Compile the committed UniFFI output only for Android; it must remain out of common/iOS.
+            kotlin.srcDir(rootProject.file("native/mls-core/bindings/kotlin"))
+            dependencies {
+                // Force JNA's Android AAR so its Android jnidispatch binaries are packaged by AGP.
+                implementation("net.java.dev.jna:jna:${libs.versions.jna.get()}@aar")
+            }
+        }
         commonTest.dependencies {
             implementation(libs.kotlinx.coroutines.test)
         }
