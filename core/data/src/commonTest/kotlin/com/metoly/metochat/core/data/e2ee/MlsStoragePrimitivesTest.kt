@@ -7,10 +7,14 @@ import com.metoly.metochat.core.database.dao.MlsStorageRecordDao
 import com.metoly.metochat.core.database.entity.MlsStorageRecordEntity
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 
 /**
  * P03-025a: the OpenMLS-shaped six primitives are opaque at the Room boundary and authenticated
@@ -232,6 +236,47 @@ class MlsStoragePrimitivesTest {
             storage.read("device", byteArrayOf()),
         )
         assertTrue(dao.rows.isEmpty())
+    }
+
+    @Test
+    fun exclusiveGroupOperationSerializesConcurrentWorkerSnapshots() = runTest {
+        // Separate facade instances model separate app workers; the default serializer is process-shared.
+        val firstWorker = MlsGroupStateStorage(primitive(FakeMlsStorageRecordDao()))
+        val secondWorker = MlsGroupStateStorage(primitive(FakeMlsStorageRecordDao()))
+        val firstEntered = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
+        val secondEntered = CompletableDeferred<Unit>()
+        var active = 0
+        var maximumActive = 0
+
+        val first = async {
+            firstWorker.withExclusiveOperation("device-a", byteArrayOf(1, 2, 3)) {
+                active++
+                maximumActive = maxOf(maximumActive, active)
+                firstEntered.complete(Unit)
+                releaseFirst.await()
+                active--
+                MlsStorageMutation.Applied
+            }
+        }
+        firstEntered.await()
+        val second = async {
+            secondWorker.withExclusiveOperation("device-a", byteArrayOf(1, 2, 3)) {
+                secondEntered.complete(Unit)
+                active++
+                maximumActive = maxOf(maximumActive, active)
+                active--
+                MlsStorageMutation.Applied
+            }
+        }
+        yield()
+
+        assertFalse(secondEntered.isCompleted, "a second worker must wait for the same group snapshot")
+        assertEquals(1, maximumActive)
+        releaseFirst.complete(Unit)
+        assertIs<MlsGroupOperationResult.Completed<MlsStorageMutation>>(first.await())
+        assertIs<MlsGroupOperationResult.Completed<MlsStorageMutation>>(second.await())
+        assertTrue(secondEntered.isCompleted)
     }
 
     private suspend fun primitive(
