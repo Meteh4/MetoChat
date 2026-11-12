@@ -868,7 +868,7 @@ mod tests {
         calls: Mutex<Vec<Call>>,
     }
 
-    #[derive(Debug, PartialEq, Eq)]
+    #[derive(Clone, Debug, PartialEq, Eq)]
     enum Call {
         Read,
         ReadList,
@@ -1002,8 +1002,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            <Provider as StorageProvider<MLS_STORAGE_PROVIDER_VERSION>>::tree(&provider, &group_id)
-                .unwrap(),
+            <Provider as StorageProvider<MLS_STORAGE_PROVIDER_VERSION>>::tree::<TestGroupId, TestTree>(
+                &provider,
+                &group_id,
+            )
+            .unwrap(),
             Some(tree)
         );
 
@@ -1028,8 +1031,11 @@ mod tests {
         );
 
         assert_eq!(
-            <Provider as StorageProvider<MLS_STORAGE_PROVIDER_VERSION>>::tree(&provider, &group_id)
-                .unwrap(),
+            <Provider as StorageProvider<MLS_STORAGE_PROVIDER_VERSION>>::tree::<TestGroupId, TestTree>(
+                &provider,
+                &group_id,
+            )
+            .unwrap(),
             None,
             "a row from an unknown provider version must not be reinterpreted",
         );
@@ -1050,9 +1056,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            <Provider as StorageProvider<MLS_STORAGE_PROVIDER_VERSION>>::queued_proposals(
-                &provider, &group_id,
-            )
+            <Provider as StorageProvider<MLS_STORAGE_PROVIDER_VERSION>>::queued_proposals::<
+                TestGroupId,
+                TestProposalRef,
+                TestProposal,
+            >(&provider, &group_id)
             .unwrap(),
             vec![(proposal_ref.clone(), proposal)]
         );
@@ -1064,9 +1072,11 @@ mod tests {
         )
         .unwrap();
         assert!(
-            <Provider as StorageProvider<MLS_STORAGE_PROVIDER_VERSION>>::queued_proposals(
-                &provider, &group_id,
-            )
+            <Provider as StorageProvider<MLS_STORAGE_PROVIDER_VERSION>>::queued_proposals::<
+                TestGroupId,
+                TestProposalRef,
+                TestProposal,
+            >(&provider, &group_id)
             .unwrap()
             .is_empty()
         );
