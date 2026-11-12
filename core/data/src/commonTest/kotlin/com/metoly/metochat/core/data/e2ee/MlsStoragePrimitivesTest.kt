@@ -143,13 +143,16 @@ class MlsStoragePrimitivesTest {
         dao: FakeMlsStorageRecordDao,
         transactions: RecordingTransactions = RecordingTransactions(),
         owner: String = OWNER,
-        vault: InMemorySecretVault = provisionedVault(),
-    ): MlsStoragePrimitives = MlsStoragePrimitives(
-        records = ProtectedRecordStore(vault = vault, crypto = com.metoly.metochat.core.crypto.CryptoPlatform()),
-        dao = dao,
-        transactions = transactions,
-        ownerId = { owner },
-    )
+        vault: InMemorySecretVault? = null,
+    ): MlsStoragePrimitives {
+        val actualVault = vault ?: provisionedVault()
+        return MlsStoragePrimitives(
+            records = ProtectedRecordStore(vault = actualVault, crypto = com.metoly.metochat.core.crypto.CryptoPlatform()),
+            dao = dao,
+            transactions = transactions,
+            ownerId = { owner },
+        )
+    }
 
     private suspend fun provisionedVault(): InMemorySecretVault = InMemorySecretVault().also { vault ->
         check(vault.write(RECORD_MASTER_KEY_NAME, SecretMaterial(ByteArray(32) { 7 })) == ProtectedSecretWrite.Stored)
