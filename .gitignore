@@ -22,6 +22,9 @@ captures
 **/xcshareddata/WorkspaceSettings.xcsettings
 node_modules/
 
+# Rust build artifacts for the MLS core.
+/native/mls-core/target/
+
 # Local Python tool and test bytecode.
 .venv/
 __pycache__/
