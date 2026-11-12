@@ -10865,3 +10865,43 @@ The client now has a chat-facing domain contract (`MlsDeviceComparisonRepository
 Coverage adds seven repository cases and one unsupported-suite mapping case. **P02-022 remains OPEN:** `ChatViewModel` and `ChatScreen` still do not call/render this new use case, and this work does not yet make the chat consume the MLS assurance presenter/ledger. It is therefore reader groundwork, not acceptance and not a claim that the legacy safety-number UI is MLS-bound. No P02 box closes on this change.
 
 **Owner validation: 448 tests, 0 failures, 0 errors, 0 skipped; 61 classes** — prediction exact. Owner reports successful builds, including `:core:data:compileKotlinIosSimulatorArm64` and `:feature:chat:impl:compileAndroidMain`; the full selftest/build run completed successfully. Reported Kotlin warnings are unrelated existing sites, and Gradle emitted its deprecation notice. This validates the reader code checkpoint only: `ChatViewModel` and `ChatScreen` still do not consume/render MLS comparison or assurance state, so P02-022 remains open and no roadmap box closes.
+
+### P03-025a…e — vault-backed OpenMLS storage validation (2026-11-09)
+
+Implementation commits recorded for this task group:
+
+- `fab9dbc` — vault-backed Kotlin MLS storage primitives
+- `573802d` — Rust `StorageProvider<1>` adapter
+- `9173818` — explicit storage decode errors
+- `feeebe9` — hard-delete assertions
+- `5d601de` — unknown storage-version refusal test
+- `4f0fd47` — binary-safe canonical storage addresses and Room security/checkpoint boundary
+- `7cb7324` — Rust storage adapter test-harness compilation fixes
+
+All commits are on the fixed branch `arena/39eca1a8-metochat` and were pushed to `origin/arena/39eca1a8-metochat`.
+
+Owner commands and results from the macOS checkout:
+
+- `cd /Users/bordo/AndroidStudioProjects/MetoChat/native/mls-core && cargo fmt` — PASS.
+- `cd /Users/bordo/AndroidStudioProjects/MetoChat && ./native/mls-core/validate.sh` using Cargo/Rustc 1.91.0 — PASS: 8 Rust unit tests, default build, default/bindgen feature audits, clonable probe, and UniFFI Kotlin binding generation. `ktlint` was unavailable; generated-binding formatting is not claimed.
+- `./gradlew :core:data:jvmTest --tests 'com.metoly.metochat.core.data.e2ee.MlsStoragePrimitivesTest' --rerun-tasks` — `BUILD SUCCESSFUL`.
+- `./gradlew :core:database:jvmTest` — `BUILD SUCCESSFUL`.
+- `./gradlew :core:data:jvmTest` — RED: 777 tests, 10 failures, all in `OfflineFirst…` link-preview/message/rich-push tests. No MLS storage test failure was reported; causality is not assigned by this run.
+
+The Gradle environment used launcher JVM 26 and the configured Azul Java 21 daemon from `gradle/gradle-daemon-jvm.properties`; the shell's `JAVA_HOME` was empty. No further owner command is required for the roadmap documentation itself. Remaining owner work is the unresolved full `core:data` suite and future MLS host-bridge/protocol validation; these results do not establish a complete MLS integration or physical SQLite erasure.
+
+### P03-024 — encrypted group-state address (2026-11-09)
+
+Implementation commit: `c89b6c3 feat(mls): bind group state to device and group`, on `arena/39eca1a8-metochat`; pushed successfully to `origin/arena/39eca1a8-metochat`.
+
+The new `MlsGroupStateStorage` facade delegates to the existing protected primitive layer. The authenticated account remains owned by `MlsStoragePrimitives`; the logical key length-frames the local device id and opaque serialized GroupId, includes an address format byte, bounds both fields, and refuses invalid addresses before a DAO mutation. Tests cover same-device round-trip, cross-device refusal, cross-account refusal, different binary GroupIds, hard deletion, collision-resistant length framing, and invalid-input refusal.
+
+Owner command handoff from the repository root on macOS:
+
+```bash
+./gradlew :core:data:jvmTest \
+  --tests 'com.metoly.metochat.core.data.e2ee.MlsStoragePrimitivesTest' \
+  --rerun-tasks
+```
+
+Expected result: `BUILD SUCCESSFUL`; the class should now include the three P03-024 cases in addition to the existing primitive cases. This is the required owner compile/test gate. No Supabase command, migration, deployment, device run, or native Rust validation is needed for this task. Report any Kotlin compiler/test failure before starting another task.
