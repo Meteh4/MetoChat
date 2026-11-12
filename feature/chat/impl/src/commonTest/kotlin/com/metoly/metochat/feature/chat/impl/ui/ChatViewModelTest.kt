@@ -524,7 +524,9 @@ class ChatViewModelTest {
         assertEquals(
             "hello without a QR scan",
             (reopenedBody as? MessageBodyUi.Text)?.text,
-            "Expected late peer resolution to open the message; body=$reopenedBody, effects=$effects",
+            "Expected late peer resolution to open the message; body=$reopenedBody, effects=$effects, " +
+                "peerKeyReadCounts=${messages.peerKeyReadCounts}, " +
+                "participantAvailabilityReads=${messages.participantAvailabilityReads}",
         )
         assertEquals(1, effects.size)
     }
@@ -554,7 +556,9 @@ class ChatViewModelTest {
         assertEquals(
             "hello without a QR scan",
             (reopenedBody as? MessageBodyUi.Text)?.text,
-            "Expected an online first-contact retry to open the message; body=$reopenedBody, effects=$effects",
+            "Expected an online first-contact retry to open the message; body=$reopenedBody, effects=$effects, " +
+                "peerKeyReadCounts=${messages.peerKeyReadCounts}, " +
+                "participantAvailabilityReads=${messages.participantAvailabilityReads}",
         )
         assertEquals(listOf<ChatEffect>(ChatEffect.ShowDecryptionError(MessageError.KeyUnavailable)), effects)
     }
@@ -570,11 +574,27 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.VisibilityChanged(isVisible = true))
         advanceUntilIdle()
 
-        assertEquals(MessageBodyUi.Encrypted, viewModel.state.value.items.filterIsInstance<MessageItemUi>().single().body)
+        val initialRows = viewModel.state.value.items.filterIsInstance<MessageItemUi>()
+        assertEquals(
+            1,
+            initialRows.size,
+            "Expected the sealed row to remain visible; state=${viewModel.state.value}, " +
+                "peerKeyReadCounts=${messages.peerKeyReadCounts}, " +
+                "participantAvailabilityReads=${messages.participantAvailabilityReads}",
+        )
+        assertEquals(MessageBodyUi.Encrypted, initialRows.single().body)
         assertEquals(listOf<ChatEffect>(ChatEffect.ShowDecryptionError(MessageError.KeyUntrusted)), effects)
         advanceTimeBy(10.seconds)
         runCurrent()
-        assertEquals(MessageBodyUi.Encrypted, viewModel.state.value.items.filterIsInstance<MessageItemUi>().single().body)
+        val rowsAfterRetries = viewModel.state.value.items.filterIsInstance<MessageItemUi>()
+        assertEquals(
+            1,
+            rowsAfterRetries.size,
+            "Expected the sealed row to remain visible after retries; state=${viewModel.state.value}, " +
+                "peerKeyReadCounts=${messages.peerKeyReadCounts}, " +
+                "participantAvailabilityReads=${messages.participantAvailabilityReads}",
+        )
+        assertEquals(MessageBodyUi.Encrypted, rowsAfterRetries.single().body)
         assertEquals(1, effects.size)
     }
 
@@ -3136,17 +3156,30 @@ class ChatViewModelTest {
         val (viewModel, effects) = createViewModel(encrypted = true, deviceKeys = FakeChatDeviceKeys(pinnedKey = key))
         messages.timeline.emit(timeline(row))
         advanceUntilIdle()
+        val openedRows = viewModel.state.value.items.filterIsInstance<MessageItemUi>()
         assertEquals(
-            "hello without a QR scan",
-            (viewModel.state.value.items.filterIsInstance<MessageItemUi>().single().body as MessageBodyUi.Text).text,
+            1,
+            openedRows.size,
+            "Expected the decrypted row to render; state=${viewModel.state.value}, effects=$effects, " +
+                "peerKeyReadCounts=${messages.peerKeyReadCounts}, " +
+                "participantAvailabilityReads=${messages.participantAvailabilityReads}",
         )
+        assertEquals("hello without a QR scan", (openedRows.single().body as MessageBodyUi.Text).text)
 
         messages.peerKeys = emptyList()
         messages.peerKeyUntrusted = true
         viewModel.onAction(ChatAction.ReportSafetyNumberMismatch)
         advanceUntilIdle()
 
-        assertEquals(MessageBodyUi.Encrypted, viewModel.state.value.items.filterIsInstance<MessageItemUi>().single().body)
+        val rejectedRows = viewModel.state.value.items.filterIsInstance<MessageItemUi>()
+        assertEquals(
+            1,
+            rejectedRows.size,
+            "Expected the rejected row to remain sealed; state=${viewModel.state.value}, effects=$effects, " +
+                "peerKeyReadCounts=${messages.peerKeyReadCounts}, " +
+                "participantAvailabilityReads=${messages.participantAvailabilityReads}",
+        )
+        assertEquals(MessageBodyUi.Encrypted, rejectedRows.single().body)
         assertTrue(ChatEffect.ShowDecryptionError(MessageError.KeyUntrusted) in effects)
     }
 
