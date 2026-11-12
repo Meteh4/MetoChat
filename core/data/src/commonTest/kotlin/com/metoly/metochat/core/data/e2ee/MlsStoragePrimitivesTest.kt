@@ -53,11 +53,17 @@ class MlsStoragePrimitivesTest {
         )
 
         assertEquals(MlsStorageMutation.Applied, primitive.deleteList(LABEL, KEY, second))
+        assertEquals(2, dao.rows.size, "deleteList must remove the protected row, not only hide it from reads")
+        assertEquals(
+            listOf(0L, 2L),
+            dao.rows.map { it.itemIndex }.sorted(),
+        )
         assertEquals(
             listOf(first.toList(), third.toList()),
             assertIs<MlsStorageListRead.Values>(primitive.readList(LABEL, KEY)).bytes.map { it.toList() },
         )
         assertEquals(MlsStorageMutation.Applied, primitive.delete(LABEL, KEY))
+        assertTrue(dao.rows.isEmpty(), "delete must hard-delete every protected row for the logical key")
         assertEquals(MlsStorageListRead.Empty, primitive.readList(LABEL, KEY))
     }
 
