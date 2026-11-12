@@ -147,7 +147,9 @@ impl<B: MlsStorageBackend> MlsStorageProvider<B> {
         self.backend
             .read(label, &Self::versioned_key::<MLS_STORAGE_PROVIDER_VERSION>(key))
             .map_err(MlsStorageError::Backend)?
-            .map(|bytes| serde_json::from_slice(&bytes).map_err(|_| MlsStorageError::Serialization))
+            .map(|bytes| {
+                serde_json::from_slice(&bytes).map_err(|_| MlsStorageError::<B::Error>::Serialization)
+            })
             .transpose()
     }
 
@@ -160,7 +162,9 @@ impl<B: MlsStorageBackend> MlsStorageProvider<B> {
             .read_list(label, &Self::versioned_key::<MLS_STORAGE_PROVIDER_VERSION>(key))
             .map_err(MlsStorageError::Backend)?
             .into_iter()
-            .map(|bytes| serde_json::from_slice(&bytes).map_err(|_| MlsStorageError::Serialization))
+            .map(|bytes| {
+                serde_json::from_slice(&bytes).map_err(|_| MlsStorageError::<B::Error>::Serialization)
+            })
             .collect()
     }
 
