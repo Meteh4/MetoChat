@@ -1037,6 +1037,25 @@ mod tests {
     }
 
     #[test]
+    fn unknown_provider_version_is_not_reinterpreted_as_current_state() {
+        let provider = Provider::new(RecordingBackend::default());
+        let group_id = TestGroupId(11);
+        let mut unknown_key = serde_json::to_vec(&group_id).unwrap();
+        unknown_key.extend_from_slice(&2u16.to_be_bytes());
+        provider.backend().rows.lock().unwrap().insert(
+            (b"Tree".to_vec(), unknown_key),
+            vec![serde_json::to_vec(&TestTree(vec![9])).unwrap()],
+        );
+
+        assert_eq!(
+            <Provider as StorageProvider<MLS_STORAGE_PROVIDER_VERSION>>::tree(&provider, &group_id)
+                .unwrap(),
+            None,
+            "a row from an unknown provider version must not be reinterpreted",
+        );
+    }
+
+    #[test]
     fn proposal_queue_uses_authenticated_item_deletion_and_hard_deletes_proposal() {
         let provider = Provider::new(RecordingBackend::default());
         let group_id = TestGroupId(9);
