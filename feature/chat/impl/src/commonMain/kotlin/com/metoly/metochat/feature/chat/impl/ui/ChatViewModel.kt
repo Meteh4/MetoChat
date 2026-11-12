@@ -424,12 +424,6 @@ internal class ChatViewModel(
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, localState.value.openingDocumentKey)
 
-    /** The confirmation dialog is the only subscriber to a pending message deletion. */
-    val messageDeletion: StateFlow<MessageDeletionUi?> = localState
-        .map { it.messageDeletion }
-        .distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, localState.value.messageDeletion)
-
     /** Confirmed deletions are consumed only by the timeline's one-shot motion effects. */
     val messageDeletionAnimations: StateFlow<ImmutableList<MessageDeletionAnimationUi>> = localState
         .map { it.messageDeletionAnimations }
@@ -599,17 +593,6 @@ internal class ChatViewModel(
             .catch { emit(persistentListOf()) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), persistentListOf())
 
-    /** The selected-message actions sheet and its timeline highlight consume this state directly. */
-    val messageActions: StateFlow<MessageActionsUi?> = combine(
-        localState.map { it.messageActions }.distinctUntilChanged(),
-        recentReactions,
-    ) { actions, recents -> messageActionsOf(actions, recents) }
-        .stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            messageActionsOf(localState.value.messageActions, recentReactions.value),
-        )
-
     private val screen: Flow<ScreenState> = localState.map(::ScreenState)
 
     /**
@@ -651,6 +634,31 @@ internal class ChatViewModel(
         // skips that downstream work without a deep O(N) equality pass over message lists (F04).
         .distinctUntilChanged { previous, current -> previous === current }
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), replay = 1)
+
+    /** The confirmation dialog is the only subscriber to a pending message deletion. */
+    val messageDeletion: StateFlow<MessageDeletionUi?> = combine(
+        localState.map { it.messageDeletion }.distinctUntilChanged(),
+        timeline,
+        isOnline,
+    ) { deletion, _, _ -> messageDeletionOf(deletion) }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            messageDeletionOf(localState.value.messageDeletion),
+        )
+
+    /** The selected-message actions sheet is refreshed by live rows, recents and eligibility time. */
+    val messageActions: StateFlow<MessageActionsUi?> = combine(
+        localState.map { it.messageActions }.distinctUntilChanged(),
+        recentReactions,
+        timeline,
+        isOnline,
+    ) { actions, recents, _, _ -> messageActionsOf(actions, recents) }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            messageActionsOf(localState.value.messageActions, recentReactions.value),
+        )
 
     /** One atomic projection for every conversation-derived input consumed by the row mapper. */
     private val conversationRenderContext: StateFlow<ConversationRenderContext> = conversation

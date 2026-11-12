@@ -392,6 +392,7 @@ class ChatViewModelTest {
         backgroundScope.launch(collectorDispatcher) { viewModel.stickerAssets.collect {} }
         backgroundScope.launch(collectorDispatcher) { viewModel.votingPollIds.collect {} }
         backgroundScope.launch(collectorDispatcher) { viewModel.openingDocumentKey.collect {} }
+        backgroundScope.launch(collectorDispatcher) { viewModel.messageDeletion.collect {} }
         backgroundScope.launch(collectorDispatcher) { viewModel.messageDeletionAnimations.collect {} }
         backgroundScope.launch(collectorDispatcher) { viewModel.pendingJumpMessageId.collect {} }
         backgroundScope.launch(collectorDispatcher) { viewModel.mentionCandidates.collect {} }
@@ -598,7 +599,12 @@ class ChatViewModelTest {
 
     @Test
     fun securityDialogUpdatesOnlySecurityState() = runTest(dispatcher) {
-        val (viewModel, _) = createViewModel(encrypted = true)
+        cryptoPlatform.ensureIdentity()
+        val peerKey = CryptoPlatform().ensureIdentity().publicKey
+        val (viewModel, _) = createViewModel(
+            encrypted = true,
+            deviceKeys = FakeChatDeviceKeys(pinnedKey = peerKey),
+        )
         val stateEmissions = mutableListOf<ChatUiState>()
         val securityEmissions = mutableListOf<ChatSecurityStateUi>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
