@@ -4,6 +4,7 @@
 //! select a storage provider, or imply that protocol operations are ready. MLS operations are added
 //! only with their vault-backed storage and typed adapter implementations.
 
+use std::fmt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 
@@ -19,6 +20,20 @@ pub enum MlsCoreInitializationError {
     /// An unexpected Rust panic was contained at the FFI boundary.
     InternalFailure,
 }
+
+impl fmt::Display for MlsCoreInitializationError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::AbiVersionMismatch { expected, actual } => write!(
+                formatter,
+                "MLS core ABI version mismatch: expected {expected}, got {actual}"
+            ),
+            Self::InternalFailure => formatter.write_str("MLS core internal failure"),
+        }
+    }
+}
+
+impl std::error::Error for MlsCoreInitializationError {}
 
 /// Opaque proof that the matching native library loaded and its ABI version was checked.
 ///
@@ -41,7 +56,9 @@ impl MlsCoreBootstrap {
                     actual: MLS_CORE_ABI_VERSION,
                 });
             }
-            Ok(Arc::new(Self { abi_version: MLS_CORE_ABI_VERSION }))
+            Ok(Arc::new(Self {
+                abi_version: MLS_CORE_ABI_VERSION,
+            }))
         })
     }
 
@@ -52,7 +69,9 @@ impl MlsCoreBootstrap {
 }
 
 /// Must wrap every exported operation so Rust panics never unwind into JVM or Swift runtimes.
-fn ffi_boundary<T>(operation: impl FnOnce() -> Result<T, MlsCoreInitializationError>) -> Result<T, MlsCoreInitializationError> {
+fn ffi_boundary<T>(
+    operation: impl FnOnce() -> Result<T, MlsCoreInitializationError>,
+) -> Result<T, MlsCoreInitializationError> {
     match catch_unwind(AssertUnwindSafe(operation)) {
         Ok(result) => result,
         Err(_) => Err(MlsCoreInitializationError::InternalFailure),
@@ -65,13 +84,24 @@ mod tests {
 
     #[test]
     fn panic_is_mapped_to_a_typed_ffi_error() {
-        let result = ffi_boundary(|| -> Result<(), MlsCoreInitializationError> { panic!("synthetic FFI panic") });
-        assert!(matches!(result, Err(MlsCoreInitializationError::InternalFailure)));
+        let result = ffi_boundary(|| -> Result<(), MlsCoreInitializationError> {
+            panic!("synthetic FFI panic")
+        });
+        assert!(matches!(
+            result,
+            Err(MlsCoreInitializationError::InternalFailure)
+        ));
     }
 
     #[test]
     fn expected_abi_mismatch_is_typed_without_panicking() {
         let result = super::MlsCoreBootstrap::initialize(0);
-        assert!(matches!(result, Err(MlsCoreInitializationError::AbiVersionMismatch { expected: 0, actual: 1 })));
+        assert!(matches!(
+            result,
+            Err(MlsCoreInitializationError::AbiVersionMismatch {
+                expected: 0,
+                actual: 1
+            })
+        ));
     }
 }

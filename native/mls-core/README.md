@@ -70,21 +70,20 @@ not enable MLS operations.
 
 ## Owner-run Rust panic-boundary and Kotlin binding check
 
-After the manifest changes have been pulled, run these commands from this directory on the pinned
-Rust toolchain. The generator tool is optional and is excluded from normal builds unless `bindgen` is
-enabled explicitly. The `minimal` Rustup profile omits `rustfmt`; install it once with
-`rustup component add rustfmt --toolchain 1.91.0-aarch64-apple-darwin` if `cargo fmt` reports it missing.
+After pulling the scaffold, run the single validation script from the repository root (or use the
+script path from any working directory):
 
 ```bash
-cargo generate-lockfile
-cargo fmt -- --check
-cargo test --locked
-cargo build --locked
-cargo run --locked --features bindgen --bin uniffi-bindgen -- generate \
-  --library target/debug/libmetochat_mls_core.dylib \
-  --language kotlin \
-  --out-dir bindings/kotlin
+./native/mls-core/validate.sh
 ```
+
+It changes into this crate automatically, checks the pinned Rust 1.91.0 toolchain, then runs format,
+unit-test, and build checks; audits both default and `bindgen` feature graphs (including a scanner
+mutation probe); and generates Kotlin bindings into `native/mls-core/bindings/kotlin`. It requires
+an existing `Cargo.lock` and deliberately does not rewrite it. If the lockfile is missing, run
+`cd native/mls-core && cargo generate-lockfile` once, review the resulting lockfile, then rerun the
+script. The `minimal` Rustup profile omits `rustfmt`; install it once with
+`rustup component add rustfmt --toolchain 1.91.0-aarch64-apple-darwin` if the script reports it missing.
 
 The Rust tests must show that a synthetic panic maps to a typed error and an ABI mismatch remains a
 typed initialization error. The generated Kotlin bindings are a separate artifact from Rust tests;

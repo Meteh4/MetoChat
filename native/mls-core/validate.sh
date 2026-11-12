@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Run from any working directory; all Cargo commands execute against this crate's pinned toolchain.
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+
+fail() {
+  printf 'FAIL: %s\n' "$*" >&2
+  exit 1
+}
+
+command -v cargo >/dev/null 2>&1 || fail "cargo not found; install Rustup and Rust 1.91.0 first"
+command -v rustup >/dev/null 2>&1 || fail "rustup not found; the repository-pinned Rust toolchain is required"
+[[ -f Cargo.toml ]] || fail "Cargo.toml missing next to $0"
+[[ -f Cargo.lock ]] || fail "Cargo.lock missing; from this directory run: cargo generate-lockfile"
+
+cargo_version="$(cargo --version)"
+rustc_version="$(rustc --version)"
+active_toolchain="$(rustup show active-toolchain)"
+printf 'Crate: %s\nCargo: %s\nRustc: %s\nActive toolchain: %s\n' \
+  "$SCRIPT_DIR" "$cargo_version" "$rustc_version" "$active_toolchain"
+
+case "$cargo_version" in
+  "cargo 1.91.0 "*) ;;
+  *) fail "expected Cargo 1.91.0 from rust-toolchain.toml" ;;
+esac
+case "$rustc_version" in
+  "rustc 1.91.0 "*) ;;
+  *) fail "expected rustc 1.91.0 from rust-toolchain.toml" ;;
+esac
+case "$active_toolchain" in
+  1.91.0-*) ;;
+  *) fail "Rustup did not select the repository-pinned 1.91.0 toolchain" ;;
+esac
+case "$cargo_version $active_toolchain" in
+  *Homebrew*) fail "Homebrew Rust does not honor the repository toolchain pin" ;;
+esac
+
+printf '\n== Rust formatting ==\n'
+cargo fmt -- --check
+printf '\n== Rust unit tests ==\n'
+cargo test --locked
+printf '\n== Default-feature build ==\n'
+cargo build --locked
+
+# Audit both the normal dependency graph and the optional UniFFI generator graph.
+feature_dir="target/mls-feature-audit"
+mkdir -p "$feature_dir"
+for profile in default bindgen; do
+  printf '\n== %s feature graph ==\n' "$profile"
+  if [[ "$profile" == bindgen ]]; then
+    cargo tree --locked --features bindgen -e features --prefix none | sort -u > "$feature_dir/$profile.txt"
+  else
+    cargo tree --locked -e features --prefix none | sort -u > "$feature_dir/$profile.txt"
+  fi
+  printf 'Saved: %s/%s.txt\n' "$feature_dir" "$profile"
+done
+
+forbidden='feature "(crypto-debug|content-debug|unchecked-conversions|test-utils|all-ciphersuites|generate-kats|backtrace|draft-ietf-mls-pq-ciphersuites|extensions-draft(-test-dependencies)?|virtual-clients-draft(-test-dependencies)?|targeted-messages-draft(-test-dependencies)?|sqlite-provider|libcrux-provider|0-8-1-storage-format|migration-import|js(-test)?|clonable)"'
+for graph in "$feature_dir/default.txt" "$feature_dir/bindgen.txt"; do
+  if grep -nE "$forbidden" "$graph"; then
+    fail "forbidden feature found in $graph"
+  fi
+done
+# Guard against a broken audit expression that would otherwise silently miss clonable.
+printf '%s\n' 'openmls_basic_credential feature "clonable"' > "$feature_dir/probe.txt"
+grep -qE "$forbidden" "$feature_dir/probe.txt" || fail "feature audit probe did not detect clonable"
+printf 'PASS: forbidden-feature scan and clonable detection probe\n'
+
+case "$(uname -s)" in
+  Darwin) library="target/debug/libmetochat_mls_core.dylib" ;;
+  Linux) library="target/debug/libmetochat_mls_core.so" ;;
+  *) fail "binding generation supports macOS and Linux in this script; found $(uname -s)" ;;
+esac
+[[ -f "$library" ]] || fail "native library not found at $library after cargo build"
+
+printf '\n== UniFFI Kotlin binding generation ==\n'
+cargo run --locked --features bindgen --bin uniffi-bindgen -- generate \
+  --library "$library" \
+  --language kotlin \
+  --out-dir bindings/kotlin
+
+printf '\nPASS: Rust validation and Kotlin binding generation completed.\n'
+printf 'Review generated bindings in: %s/bindings/kotlin\n' "$SCRIPT_DIR"
+printf 'Feature graphs are in: %s/%s\n' "$SCRIPT_DIR" "$feature_dir"
