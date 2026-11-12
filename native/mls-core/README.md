@@ -1,15 +1,17 @@
 # MetoChat MLS core (scaffold)
 
 This is the repository-owned Rust crate scaffold for the OpenMLS integration (roadmap P03-086).
-It deliberately has no group, credential, storage, encryption, decryption, or FFI operation yet.
+It has a typed UniFFI ABI bootstrap only; it deliberately has no group, credential, storage,
+encryption, or decryption operation yet.
 The crate's direct OpenMLS versions, feature selection, Rust toolchain, and UniFFI version are pinned
 in `Cargo.toml` and `rust-toolchain.toml`. `uniffi` default features are disabled; binding CLI and
 platform integration are separate tasks. Do not add `openmls/test-utils`, a default feature set,
 `openmls_basic_credential/clonable`, or debug/draft features to make a build succeed.
 
-The first lockfile and resolved feature graph must be generated and reviewed by the owner on the
-pinned toolchain. The P03-086 roadmap item stays open until that owner-run check is recorded. After
-it succeeds, commit the generated `Cargo.lock` so later builds use the reviewed resolution.
+The baseline lockfile and feature graph were owner-generated on the pinned toolchain and committed
+for P03-086. This manifest now adds an optional UniFFI binding-generator feature, so the owner must
+regenerate `Cargo.lock` and re-check the resolved feature graph for this change before committing it.
+Keep normal builds on the default feature set; the CLI feature is only for explicit binding generation.
 
 ## Owner-run first resolution and verification
 
@@ -62,5 +64,30 @@ approved location. Record only the evidence identifier and result in the roadmap
 private or machine-specific data into this repository.
 
 The approved feature list and the reason for checking the resolved graph (not only this manifest)
-are documented in ADR 0064 and `docs/qa/openmls-host-spike-runbook.md` §4. UniFFI generation and
-platform linking are later tasks; this scaffold does not claim those paths work.
+are documented in ADR 0064 and `docs/qa/openmls-host-spike-runbook.md` §4. Android/JVM/Swift linking
+is not provided by this crate yet; the current UniFFI export is only a typed ABI bootstrap and does
+not enable MLS operations.
+
+## Owner-run Rust panic-boundary and Kotlin binding check
+
+After the manifest changes have been pulled, run these commands from this directory on the pinned
+Rust toolchain. The generator tool is optional and is excluded from normal builds unless `bindgen` is
+enabled explicitly. The `minimal` Rustup profile omits `rustfmt`; install it once with
+`rustup component add rustfmt --toolchain 1.91.0-aarch64-apple-darwin` if `cargo fmt` reports it missing.
+
+```bash
+cargo generate-lockfile
+cargo fmt -- --check
+cargo test --locked
+cargo build --locked
+cargo run --locked --features bindgen --bin uniffi-bindgen -- generate \
+  --library target/debug/libmetochat_mls_core.dylib \
+  --language kotlin \
+  --out-dir bindings/kotlin
+```
+
+The Rust tests must show that a synthetic panic maps to a typed error and an ABI mismatch remains a
+typed initialization error. The generated Kotlin bindings are a separate artifact from Rust tests;
+review their package and JNA dependency before adding them to an Android source set. Do not add a
+handwritten JNI/JNA substitute, and do not treat the ABI bootstrap as an initialized MLS/storage
+provider.

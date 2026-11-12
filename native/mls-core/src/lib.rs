@@ -1,7 +1,77 @@
-//! MetoChat's Rust MLS core crate scaffold.
+//! MetoChat's Rust MLS core.
 //!
-//! This crate intentionally contains no protocol operations yet. The exact dependency pins and
-//! UniFFI scaffolding establish the integration boundary; protocol APIs are introduced by later
-//! roadmap tasks after owner-run validation of the resolved feature graph.
+//! The exported bootstrap checks only the UniFFI ABI contract. It does not create an MLS group,
+//! select a storage provider, or imply that protocol operations are ready. MLS operations are added
+//! only with their vault-backed storage and typed adapter implementations.
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::Arc;
 
 uniffi::setup_scaffolding!();
+
+const MLS_CORE_ABI_VERSION: u32 = 1;
+
+/// Errors crossing the managed/native boundary; no panic payload or implementation detail escapes.
+#[derive(Debug, uniffi::Error)]
+pub enum MlsCoreInitializationError {
+    /// Generated bindings and the loaded native library were built for different ABI contracts.
+    AbiVersionMismatch { expected: u32, actual: u32 },
+    /// An unexpected Rust panic was contained at the FFI boundary.
+    InternalFailure,
+}
+
+/// Opaque proof that the matching native library loaded and its ABI version was checked.
+///
+/// This is not an MLS session, does not hold an OpenMLS provider, and exposes no group state or
+/// secret. Do not use it to select a legacy cipher when initialization fails.
+#[derive(uniffi::Object)]
+pub struct MlsCoreBootstrap {
+    abi_version: u32,
+}
+
+#[uniffi::export]
+impl MlsCoreBootstrap {
+    /// Checks the expected ABI version and creates an opaque bootstrap handle.
+    #[uniffi::constructor]
+    pub fn initialize(expected_abi_version: u32) -> Result<Arc<Self>, MlsCoreInitializationError> {
+        ffi_boundary(|| {
+            if expected_abi_version != MLS_CORE_ABI_VERSION {
+                return Err(MlsCoreInitializationError::AbiVersionMismatch {
+                    expected: expected_abi_version,
+                    actual: MLS_CORE_ABI_VERSION,
+                });
+            }
+            Ok(Arc::new(Self { abi_version: MLS_CORE_ABI_VERSION }))
+        })
+    }
+
+    /// Returns the already-checked ABI version through the same panic-contained boundary.
+    pub fn abi_version(&self) -> Result<u32, MlsCoreInitializationError> {
+        ffi_boundary(|| Ok(self.abi_version))
+    }
+}
+
+/// Must wrap every exported operation so Rust panics never unwind into JVM or Swift runtimes.
+fn ffi_boundary<T>(operation: impl FnOnce() -> Result<T, MlsCoreInitializationError>) -> Result<T, MlsCoreInitializationError> {
+    match catch_unwind(AssertUnwindSafe(operation)) {
+        Ok(result) => result,
+        Err(_) => Err(MlsCoreInitializationError::InternalFailure),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ffi_boundary, MlsCoreInitializationError};
+
+    #[test]
+    fn panic_is_mapped_to_a_typed_ffi_error() {
+        let result = ffi_boundary(|| -> Result<(), MlsCoreInitializationError> { panic!("synthetic FFI panic") });
+        assert!(matches!(result, Err(MlsCoreInitializationError::InternalFailure)));
+    }
+
+    #[test]
+    fn expected_abi_mismatch_is_typed_without_panicking() {
+        let result = super::MlsCoreBootstrap::initialize(0);
+        assert!(matches!(result, Err(MlsCoreInitializationError::AbiVersionMismatch { expected: 0, actual: 1 })));
+    }
+}
