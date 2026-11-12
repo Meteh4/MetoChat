@@ -132,7 +132,8 @@ public class MlsTransportEnvelopeTest {
         expected: MlsTransportEnvelopeFailure,
         block: () -> Unit,
     ) {
-        assertEquals(expected, assertFailsWith<MlsTransportEnvelopeException>(block).failure)
+        val exception = assertFailsWith<MlsTransportEnvelopeException> { block() }
+        assertEquals(expected, exception.failure)
     }
 
     private fun field(value: String): ByteArray = field(value.encodeToByteArray())
