@@ -78,6 +78,7 @@ fn ffi_boundary<T>(
     }
 }
 
+pub mod storage;
 mod transport_aad;
 
 #[cfg(test)]

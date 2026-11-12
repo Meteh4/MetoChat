@@ -1,8 +1,13 @@
-# MetoChat MLS core (scaffold)
+# MetoChat MLS core
 
-This is the repository-owned Rust crate scaffold for the OpenMLS integration (roadmap P03-086).
-It has a typed UniFFI ABI bootstrap only; it deliberately has no group, credential, storage,
-encryption, or decryption operation yet.
+This is the repository-owned Rust crate for the OpenMLS integration (roadmap P03-086 and
+P03-025b). It has a typed UniFFI ABI bootstrap and a pinned `StorageProvider<1>` adapter in
+`src/storage.rs`. The adapter delegates all 53 always-enabled OpenMLS storage methods through the
+six-operation `MlsStorageBackend` boundary; it has no database, memory, plaintext, or key-generation
+fallback. The mobile host still has to supply the authenticated bridge to Kotlin
+`MlsStoragePrimitives`, and this crate still has no production group, credential, encrypt, decrypt,
+or UniFFI storage operation.
+
 The crate's direct OpenMLS versions, feature selection, Rust toolchain, and UniFFI version are pinned
 in `Cargo.toml` and `rust-toolchain.toml`. `uniffi` default features are disabled; binding CLI and
 platform integration are separate tasks. Do not add `openmls/test-utils`, a default feature set,
