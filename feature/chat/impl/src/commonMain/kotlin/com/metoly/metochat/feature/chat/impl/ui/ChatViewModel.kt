@@ -635,31 +635,6 @@ internal class ChatViewModel(
         .distinctUntilChanged { previous, current -> previous === current }
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), replay = 1)
 
-    /** The confirmation dialog is the only subscriber to a pending message deletion. */
-    val messageDeletion: StateFlow<MessageDeletionUi?> = combine(
-        localState.map { it.messageDeletion }.distinctUntilChanged(),
-        timeline,
-        isOnline,
-    ) { deletion, _, _ -> messageDeletionOf(deletion) }
-        .stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            messageDeletionOf(localState.value.messageDeletion),
-        )
-
-    /** The selected-message actions sheet is refreshed by live rows, recents and eligibility time. */
-    val messageActions: StateFlow<MessageActionsUi?> = combine(
-        localState.map { it.messageActions }.distinctUntilChanged(),
-        recentReactions,
-        timeline,
-        isOnline,
-    ) { actions, recents, _, _ -> messageActionsOf(actions, recents) }
-        .stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            messageActionsOf(localState.value.messageActions, recentReactions.value),
-        )
-
     /** One atomic projection for every conversation-derived input consumed by the row mapper. */
     private val conversationRenderContext: StateFlow<ConversationRenderContext> = conversation
         .map { state ->
@@ -738,6 +713,31 @@ internal class ChatViewModel(
             viewModelScope,
             SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialMessages,
+        )
+
+    /** The confirmation dialog reconciles against each completed timeline projection. */
+    val messageDeletion: StateFlow<MessageDeletionUi?> = combine(
+        localState.map { it.messageDeletion }.distinctUntilChanged(),
+        messages,
+        isOnline,
+    ) { deletion, _, _ -> messageDeletionOf(deletion) }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            messageDeletionOf(localState.value.messageDeletion),
+        )
+
+    /** Open action sheets refresh after rows render, recents change, or eligibility time advances. */
+    val messageActions: StateFlow<MessageActionsUi?> = combine(
+        localState.map { it.messageActions }.distinctUntilChanged(),
+        recentReactions,
+        messages,
+        isOnline,
+    ) { actions, recents, _, _ -> messageActionsOf(actions, recents) }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            messageActionsOf(localState.value.messageActions, recentReactions.value),
         )
 
     /** Reply/edit mode is consumed only by the composer. */
