@@ -57,13 +57,6 @@ printf 'Toolchain: %s\nCargo: %s\nRustc: %s\ncargo-ndk: %s\nABIs: arm64-v8a, x86
 printf 'Building Rust MLS core for Android...\n'
 cargo ndk -t arm64-v8a -t x86_64 -o "$staging" build --release --locked
 
-case "$(uname -s)-$(uname -m)" in
-  Darwin-arm64) ndk_host=darwin-arm64 ;;
-  Darwin-x86_64) ndk_host=darwin-x86_64 ;;
-  Linux-x86_64) ndk_host=linux-x86_64 ;;
-  *) fail "unsupported NDK host for page-alignment audit: $(uname -s)-$(uname -m)" ;;
-esac
-
 # Ask cargo-ndk for its resolved sysroot so the audit uses the exact NDK it built against, including
 # installations discovered through ANDROID_NDK_PATH, NDK_HOME, ANDROID_SDK_HOME, or default SDK paths.
 ndk_env_json="$(cargo ndk-env --target arm64-v8a --json)" || fail "cargo-ndk could not resolve its NDK environment"
@@ -72,9 +65,9 @@ case "$sysroot_path" in
   */toolchains/llvm/prebuilt/*/sysroot) ndk_home="${sysroot_path%%/toolchains/llvm/prebuilt/*/sysroot}" ;;
   *) fail "could not derive NDK root from cargo-ndk sysroot: $sysroot_path" ;;
 esac
-[[ -x "$ndk_home/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-readelf" ]] || \
+readelf="$(find "$ndk_home/toolchains/llvm/prebuilt" -name llvm-readelf -print -quit 2>/dev/null)"
+[[ -n "$readelf" && -x "$readelf" ]] || \
   fail "llvm-readelf missing under cargo-ndk's resolved NDK: $ndk_home"
-readelf="$ndk_home/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-readelf"
 
 jni_libs="$REPO_ROOT/core/crypto/src/androidMain/jniLibs"
 for abi in arm64-v8a x86_64; do
