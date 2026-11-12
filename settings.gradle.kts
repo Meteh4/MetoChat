@@ -43,6 +43,7 @@ include(":shared")
 
 // Core
 include(":core:common")
+include(":core:crypto:mls-bindings")
 include(":core:crypto")
 include(":core:model")
 include(":core:domain")

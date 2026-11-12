@@ -79,7 +79,7 @@ These are the substance of the decision. UniFFI generates marshalling; it does n
 
 All builds are **owner-run**. No CI/CD, no hosted runner, no automated release gate is introduced.
 
-- Android: `cargo-ndk` produces per-ABI libraries; the ABI list and Android 16 KB page-size compatibility must be recorded by the owner rather than assumed.
+- Android: UniFFI-generated Kotlin/JNA code is isolated in `core:crypto:mls-bindings` so upstream helper declarations do not weaken `core:crypto`'s strict `explicitApi()` checks. `cargo-ndk` produces per-ABI libraries; the ABI list and Android 16 KB page-size compatibility must be recorded by the owner rather than assumed.
 - iOS: device and simulator slices combined into an XCFramework on the owner's Mac.
 - **Desktop: full MLS participation** (owner selection, 2026-11-08, P00-015). A desktop installation is a leaf like any mobile device and can read and write MLS messages. This requires a JVM-loadable native build of the same Rust core per host OS/architecture, packaged with the application and loaded through the JNA path. The owner builds these manually (P00-085); packaging/loading is P03-089.
 - The resolved Cargo lockfile and the enabled-feature graph are recorded at P00-083, because Cargo features are additive and a transitive crate could otherwise re-enable a debug or draft feature.

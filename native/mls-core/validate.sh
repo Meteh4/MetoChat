@@ -80,18 +80,6 @@ cargo run --locked --features bindgen --bin uniffi-bindgen -- generate \
   --language kotlin \
   --out-dir bindings/kotlin
 
-# UniFFI emits default-visible helper declarations. Suppress only explicit-API diagnostics on this
-# generated file; the handwritten core:crypto API remains under strict explicitApi() checks.
-generated_binding="bindings/kotlin/uniffi/metochat_mls_core/metochat_mls_core.kt"
-original_annotation='@file:Suppress("NAME_SHADOWING")'
-generated_annotation='@file:Suppress("NAME_SHADOWING", "NO_EXPLICIT_VISIBILITY_IN_API_MODE", "NO_EXPLICIT_RETURN_TYPE_IN_API_MODE")'
-if ! grep -Fq "$generated_annotation" "$generated_binding"; then
-  [[ "$(grep -Fc "$original_annotation" "$generated_binding")" -eq 1 ]] || \
-    fail "unexpected UniFFI generated header; cannot apply explicit-API suppression"
-  sed "s|$original_annotation|$generated_annotation|" "$generated_binding" > "$generated_binding.tmp"
-  mv "$generated_binding.tmp" "$generated_binding"
-fi
-
 printf '\nPASS: Rust validation and Kotlin binding generation completed.\n'
 printf 'Review generated bindings in: %s/bindings/kotlin\n' "$SCRIPT_DIR"
 printf 'Feature graphs are in: %s/%s\n' "$SCRIPT_DIR" "$feature_dir"
