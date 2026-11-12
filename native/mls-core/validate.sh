@@ -10,31 +10,30 @@ fail() {
   exit 1
 }
 
-command -v cargo >/dev/null 2>&1 || fail "cargo not found; install Rustup and Rust 1.91.0 first"
 command -v rustup >/dev/null 2>&1 || fail "rustup not found; the repository-pinned Rust toolchain is required"
 [[ -f Cargo.toml ]] || fail "Cargo.toml missing next to $0"
 [[ -f Cargo.lock ]] || fail "Cargo.lock missing; from this directory run: cargo generate-lockfile"
 
-cargo_version="$(cargo --version)"
+# Invoke the pinned Rustup toolchain explicitly. This avoids accidentally using Homebrew cargo/rustc
+# earlier on PATH even when rustup correctly reports the repository override.
+RUST_TOOLCHAIN=1.91.0
+cargo() { rustup run "$RUST_TOOLCHAIN" cargo "$@"; }
+rustc() { rustup run "$RUST_TOOLCHAIN" rustc "$@"; }
+
+if ! cargo_version="$(cargo --version 2>/dev/null)"; then
+  fail "Rustup toolchain $RUST_TOOLCHAIN is not installed; run: rustup toolchain install $RUST_TOOLCHAIN"
+fi
 rustc_version="$(rustc --version)"
-active_toolchain="$(rustup show active-toolchain)"
-printf 'Crate: %s\nCargo: %s\nRustc: %s\nActive toolchain: %s\n' \
-  "$SCRIPT_DIR" "$cargo_version" "$rustc_version" "$active_toolchain"
+printf 'Crate: %s\nCargo: %s\nRustc: %s\nPinned toolchain: %s\n' \
+  "$SCRIPT_DIR" "$cargo_version" "$rustc_version" "$RUST_TOOLCHAIN"
 
 case "$cargo_version" in
   "cargo 1.91.0 "*) ;;
-  *) fail "expected Cargo 1.91.0 from rust-toolchain.toml" ;;
+  *) fail "Rustup returned unexpected Cargo version (expected 1.91.0)" ;;
 esac
 case "$rustc_version" in
   "rustc 1.91.0 "*) ;;
-  *) fail "expected rustc 1.91.0 from rust-toolchain.toml" ;;
-esac
-case "$active_toolchain" in
-  1.91.0-*) ;;
-  *) fail "Rustup did not select the repository-pinned 1.91.0 toolchain" ;;
-esac
-case "$cargo_version $active_toolchain" in
-  *Homebrew*) fail "Homebrew Rust does not honor the repository toolchain pin" ;;
+  *) fail "Rustup returned unexpected rustc version (expected 1.91.0)" ;;
 esac
 
 printf '\n== Rust formatting ==\n'

@@ -77,9 +77,10 @@ script path from any working directory):
 ./native/mls-core/validate.sh
 ```
 
-It changes into this crate automatically, checks the pinned Rust 1.91.0 toolchain, then runs format,
-unit-test, and build checks; audits both default and `bindgen` feature graphs (including a scanner
-mutation probe); and generates Kotlin bindings into `native/mls-core/bindings/kotlin`. It requires
+It changes into this crate automatically and invokes Cargo/Rustc through `rustup run 1.91.0`, so a
+Homebrew Rust earlier on `PATH` cannot override the pin. It then runs format, unit-test, and build
+checks; audits both default and `bindgen` feature graphs (including a scanner mutation probe); and
+generates Kotlin bindings into `native/mls-core/bindings/kotlin`. It requires
 an existing `Cargo.lock` and deliberately does not rewrite it. If the lockfile is missing, run
 `cd native/mls-core && cargo generate-lockfile` once, review the resulting lockfile, then rerun the
 script. The `minimal` Rustup profile omits `rustfmt`; install it once with
