@@ -252,7 +252,14 @@ internal class MlsCrashRecoveryCoordinator(
                 }
             }
             MlsJournalMutation.AlreadyExists -> MlsJournaledReceiveResult.JournalAlreadyExists
-            val refusal -> MlsJournaledReceiveResult.JournalRefused(refusal)
+            MlsJournalMutation.Conflict ->
+                MlsJournaledReceiveResult.JournalRefused(MlsJournalMutation.Conflict)
+            MlsJournalMutation.InvalidInput ->
+                MlsJournaledReceiveResult.JournalRefused(MlsJournalMutation.InvalidInput)
+            MlsJournalMutation.Missing ->
+                MlsJournaledReceiveResult.JournalRefused(MlsJournalMutation.Missing)
+            MlsJournalMutation.Unavailable ->
+                MlsJournaledReceiveResult.JournalRefused(MlsJournalMutation.Unavailable)
         }
     }
 
