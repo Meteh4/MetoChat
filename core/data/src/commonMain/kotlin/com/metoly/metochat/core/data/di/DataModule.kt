@@ -36,10 +36,12 @@ import com.metoly.metochat.core.data.e2ee.MlsAtomicCommitCoordinator
 import com.metoly.metochat.core.data.e2ee.MlsAtomicCommitStore
 import com.metoly.metochat.core.data.e2ee.MlsCommitJournalStore
 import com.metoly.metochat.core.data.e2ee.MlsCrashRecoveryCoordinator
-import com.metoly.metochat.core.data.e2ee.MlsProviderStateReaderFactory
-import com.metoly.metochat.core.data.e2ee.UnavailableMlsProviderStateReaderFactory
 import com.metoly.metochat.core.data.e2ee.MlsReceiveRecoveryPort
 import com.metoly.metochat.core.data.e2ee.MlsReceiveRecoveryStartup
+import com.metoly.metochat.core.data.e2ee.MlsIncomingReceivePath
+import com.metoly.metochat.core.data.e2ee.MlsNativeApplicationReceiver
+import com.metoly.metochat.core.data.e2ee.MlsNativeReceiveAdapter
+import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmission
 import com.metoly.metochat.core.data.e2ee.MlsReceiveRecoverySupervisor
 import com.metoly.metochat.core.data.e2ee.MlsGroupStateStorage
 import com.metoly.metochat.core.data.e2ee.MlsStoragePrimitives
@@ -82,6 +84,8 @@ import com.metoly.metochat.core.data.media.PersistentMediaFileRepository
 import com.metoly.metochat.core.data.media.SupabaseMediaRepository
 import com.metoly.metochat.core.data.media.VideoTranscoder
 import com.metoly.metochat.core.data.message.MessagePreparer
+import com.metoly.metochat.core.data.message.MlsIncomingMessageProcessor
+import com.metoly.metochat.core.data.message.DefaultMlsIncomingMessageProcessor
 import com.metoly.metochat.core.data.message.OfflineFirstComposerDraftRepository
 import com.metoly.metochat.core.data.message.OfflineFirstMessageRepository
 import com.metoly.metochat.core.data.message.OutboxWriter
@@ -319,8 +323,24 @@ public val dataModule: Module = module {
         MlsReceiveRecoveryPort { provider -> coordinator.recover(provider) }
     }
     single { MlsReceiveRecoveryStartup(recovery = get()) }
-    // Until the native OpenMLS state-reader bridge exists, startup recovery stays explicitly fenced.
-    single<MlsProviderStateReaderFactory> { UnavailableMlsProviderStateReaderFactory }
+    // The platform module supplies the native state reader where the generated bridge exists; other
+    // targets bind an explicitly unavailable factory and therefore remain fail-closed.
+    single {
+        MlsIncomingReceivePath(
+            startup = get(),
+            atomicCommit = get(),
+            crashRecovery = get(),
+            nativeAdapter = get(),
+        )
+    } binds arrayOf(MlsReceiveAdmission::class, MlsNativeApplicationReceiver::class)
+    single<MlsIncomingMessageProcessor> {
+        DefaultMlsIncomingMessageProcessor(
+            receiver = get(),
+            owner = get(),
+            identity = get(),
+            identityDispatcher = get(named(IO_DISPATCHER)),
+        )
+    }
     single(createdAtStart = true) {
         MlsReceiveRecoverySupervisor(
             owner = get(),
@@ -396,7 +416,15 @@ public val dataModule: Module = module {
     single<DeviceLinkRepository> { SupabaseDeviceLinkRepository(remote = get()) }
     // The chat list shows what a sealed message says without the server reading it: the newest
     // message's ciphertext is opened here, in memory, with the same primitive the timeline uses.
-    single { SealedPreviewOpener(crypto = get(), e2ee = get(), owner = get(), groupSession = get()) }
+    single {
+        SealedPreviewOpener(
+            crypto = get(),
+            e2ee = get(),
+            owner = get(),
+            groupSession = get(),
+            mlsReceiveAdmission = get(),
+        )
+    }
 
     single<ConnectivityRepository> { NetworkConnectivityRepository(monitor = get()) }
     single<LiveUpdatesRepository>(createdAtStart = true) {
@@ -588,6 +616,8 @@ public val dataModule: Module = module {
             clock = get(),
             groupSession = get(),
             groupGate = get(),
+            mlsReceiveAdmission = get(),
+            mlsIncomingProcessor = get(),
         )
     }
     // The composer's unsent text (ADR 0034): device-local, written when typing pauses.

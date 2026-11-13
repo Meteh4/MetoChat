@@ -1,0 +1,830 @@
+//! Native OpenMLS receive processing over the authenticated mobile storage bridge.
+//!
+//! The operation is two-phase. `prepare_application_message` runs OpenMLS against an in-memory
+//! staging view of the authenticated provider and returns the candidate plaintext/post-state plus
+//! digests. Kotlin persists its durable receive journal before `commit_application_message` flushes
+//! staged provider writes. A process death before the flush therefore observes the pre-state; a
+//! death during/after a partial flush observes the explicit in-progress fence and remains blocked
+//! rather than guessing.
+
+use crate::storage::{
+    ForeignMlsStorageBackend, MlsStorageBackend, MlsStorageBackendBridge, MlsStorageProvider,
+};
+use openmls::prelude::{MlsGroup, MlsMessageIn, ProcessedMessageContent, ProtocolMessage};
+use openmls_rust_crypto::RustCrypto;
+use openmls_traits::OpenMlsProvider as TraitsOpenMlsProvider;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use tls_codec::Deserialize as _;
+
+const MAX_DEVICE_ID_BYTES: usize = 128;
+const MAX_GROUP_ID_BYTES: usize = 255;
+const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
+const PROVIDER_STORAGE_VERSION: [u8; 2] = [0, 1];
+
+/// The label/key used for the durable receive fence. The Kotlin recovery callback reads this exact
+/// protected record rather than treating an absent native provider as an empty journal.
+pub const RECEIVE_FENCE_LABEL: &[u8] = b"MetoChatReceiveFence";
+
+/// Builds the provider-versioned fence key for the opaque GroupId.
+pub fn receive_fence_key(group_id: &[u8]) -> Vec<u8> {
+    let mut key = Vec::with_capacity(group_id.len() + PROVIDER_STORAGE_VERSION.len());
+    key.extend_from_slice(group_id);
+    key.extend_from_slice(&PROVIDER_STORAGE_VERSION);
+    key
+}
+
+/// Payload-free errors returned by native receive processing. No OpenMLS/provider error text,
+/// ciphertext, plaintext, or key material is allowed to cross the mobile boundary.
+#[derive(Debug, uniffi::Error)]
+pub enum MlsNativeReceiveError {
+    InvalidInput,
+    ProviderUnavailable,
+    GroupUnavailable,
+    MessageInvalid,
+    UnsupportedContent,
+    OperationUnavailable,
+    InternalFailure,
+}
+
+impl fmt::Display for MlsNativeReceiveError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let code = match self {
+            Self::InvalidInput => "invalid_input",
+            Self::ProviderUnavailable => "provider_unavailable",
+            Self::GroupUnavailable => "group_unavailable",
+            Self::MessageInvalid => "message_invalid",
+            Self::UnsupportedContent => "unsupported_content",
+            Self::OperationUnavailable => "operation_unavailable",
+            Self::InternalFailure => "internal_failure",
+        };
+        formatter.write_str(code)
+    }
+}
+
+impl std::error::Error for MlsNativeReceiveError {}
+
+/// One staged, authenticated application message produced by OpenMLS.
+///
+/// `serialized_group_state` is the opaque application checkpoint for the provider fence, not a
+/// second OpenMLS snapshot. The complete provider mutation remains in the staged provider and is
+/// represented by the authenticated pre/post fence records; callers must not release [plaintext]
+/// until the Kotlin journal/coordinator has accepted the corresponding canonical event and dedupe
+/// marker.
+#[derive(uniffi::Record)]
+pub struct MlsNativeReceiveResult {
+    pub operation_id: String,
+    pub plaintext: Vec<u8>,
+    pub authenticated_data: Vec<u8>,
+    /// OpenMLS exposes an unsigned epoch; the FFI uses a Kotlin-compatible signed 64-bit value.
+    pub epoch: i64,
+    pub serialized_group_state: Vec<u8>,
+    pub pre_state_digest: Vec<u8>,
+    pub post_state_digest: Vec<u8>,
+    pub content_digest: Vec<u8>,
+}
+
+struct StagedReceive {
+    storage: StagedMlsStorageBackend,
+    group_id: Vec<u8>,
+    pre_marker: Vec<u8>,
+    post_marker: Vec<u8>,
+}
+
+/// Opaque OpenMLS receive processor bound to one authenticated installation device.
+#[derive(uniffi::Object)]
+pub struct MlsNativeReceiveProcessor {
+    backend: Arc<dyn MlsStorageBackendBridge>,
+    bound_device_id: String,
+    pending: Mutex<HashMap<String, StagedReceive>>,
+    active_groups: Mutex<BTreeSet<Vec<u8>>>,
+    next_operation: AtomicU64,
+}
+
+#[uniffi::export]
+impl MlsNativeReceiveProcessor {
+    /// Creates a processor over the caller's owner-bound protected storage callback.
+    #[uniffi::constructor]
+    pub fn new(
+        backend: Arc<dyn MlsStorageBackendBridge>,
+        bound_device_id: String,
+    ) -> Result<Arc<Self>, MlsNativeReceiveError> {
+        receive_boundary(|| {
+            let device_bytes = bound_device_id.as_bytes();
+            if device_bytes.is_empty() || device_bytes.len() > MAX_DEVICE_ID_BYTES {
+                return Err(MlsNativeReceiveError::InvalidInput);
+            }
+            Ok(Arc::new(Self {
+                backend,
+                bound_device_id,
+                pending: Mutex::new(HashMap::new()),
+                active_groups: Mutex::new(BTreeSet::new()),
+                next_operation: AtomicU64::new(1),
+            }))
+        })
+    }
+
+    /// Processes one serialized MLS application message against a staged provider view.
+    ///
+    /// No OpenMLS provider write reaches the host during this call. The caller must persist the
+    /// returned pre/post digests in the durable receive journal before calling
+    /// [Self::commit_application_message].
+    pub fn prepare_application_message(
+        &self,
+        local_device_id: String,
+        group_id: Vec<u8>,
+        serialized_message: Vec<u8>,
+    ) -> Result<MlsNativeReceiveResult, MlsNativeReceiveError> {
+        let mut claimed_group = false;
+        let result = receive_boundary(|| {
+            validate_receive_input(
+                &self.bound_device_id,
+                &local_device_id,
+                &group_id,
+                &serialized_message,
+            )?;
+            let reserved = self
+                .active_groups
+                .lock()
+                .map_err(|_| MlsNativeReceiveError::InternalFailure)?
+                .insert(group_id.clone());
+            if !reserved {
+                return Err(MlsNativeReceiveError::OperationUnavailable);
+            }
+            claimed_group = true;
+            self.prepare_inner(group_id.clone(), serialized_message)
+        });
+        if result.is_err() && claimed_group {
+            if let Ok(mut active) = self.active_groups.lock() {
+                active.remove(&group_id);
+            }
+        }
+        result
+    }
+
+    /// Flushes one staged provider operation after the Kotlin journal is durable.
+    ///
+    /// An in-progress fence is written before flushing. If a host process dies during the flush,
+    /// startup recovery sees neither the pre nor post digest and keeps the journal blocked instead
+    /// of reprocessing the ciphertext.
+    pub fn commit_application_message(
+        &self,
+        operation_id: String,
+    ) -> Result<(), MlsNativeReceiveError> {
+        // Keep the staged operation owned by this method until the entire host flush and final
+        // fence write succeed. Removing it before the first callback made a transient Room/vault
+        // refusal permanently strand the active group and made an in-process retry impossible.
+        let staged = self
+            .pending
+            .lock()
+            .map_err(|_| MlsNativeReceiveError::InternalFailure)?
+            .remove(&operation_id)
+            .ok_or(MlsNativeReceiveError::OperationUnavailable)?;
+        let group_id = staged.group_id.clone();
+        let result = receive_boundary(|| self.commit_staged(&staged));
+        if result.is_ok() {
+            if let Ok(mut active) = self.active_groups.lock() {
+                active.remove(&group_id);
+            }
+        } else {
+            // The in-progress fence remains durable when the first commit write succeeded. Keeping
+            // the operation lets the caller retry the exact staged mutation; a process death still
+            // leaves the journal/fence for startup recovery instead of reprocessing the ciphertext.
+            self.restore_pending(operation_id, staged);
+        }
+        result
+    }
+
+    /// Discards a prepared operation when journal preparation is refused. The protected MLS state
+    /// was never flushed, so restoring the pre fence is safe and idempotent. A failed restoration
+    /// keeps the staged operation available for a later retry.
+    pub fn discard_application_message(
+        &self,
+        operation_id: String,
+    ) -> Result<(), MlsNativeReceiveError> {
+        let staged = self
+            .pending
+            .lock()
+            .map_err(|_| MlsNativeReceiveError::InternalFailure)?
+            .remove(&operation_id)
+            .ok_or(MlsNativeReceiveError::OperationUnavailable)?;
+        let group_id = staged.group_id.clone();
+        let result = receive_boundary(|| self.discard_staged(&staged));
+        if result.is_ok() {
+            if let Ok(mut active) = self.active_groups.lock() {
+                active.remove(&group_id);
+            }
+        } else {
+            self.restore_pending(operation_id, staged);
+        }
+        result
+    }
+
+    fn commit_staged(&self, staged: &StagedReceive) -> Result<(), MlsNativeReceiveError> {
+        let host = staged.storage.host();
+        let fence_key = receive_fence_key(&staged.group_id);
+        host.write(
+            RECEIVE_FENCE_LABEL,
+            &fence_key,
+            fence_marker(1, &staged.storage.post_digest()),
+        )
+        .map_err(|_| MlsNativeReceiveError::ProviderUnavailable)?;
+        staged
+            .storage
+            .flush()
+            .map_err(|_| MlsNativeReceiveError::ProviderUnavailable)?;
+        host.write(RECEIVE_FENCE_LABEL, &fence_key, staged.post_marker.clone())
+            .map_err(|_| MlsNativeReceiveError::ProviderUnavailable)
+    }
+
+    fn discard_staged(&self, staged: &StagedReceive) -> Result<(), MlsNativeReceiveError> {
+        staged
+            .storage
+            .host()
+            .write(
+                RECEIVE_FENCE_LABEL,
+                &receive_fence_key(&staged.group_id),
+                staged.pre_marker.clone(),
+            )
+            .map_err(|_| MlsNativeReceiveError::ProviderUnavailable)
+    }
+
+    fn restore_pending(&self, operation_id: String, staged: StagedReceive) {
+        if let Ok(mut pending) = self.pending.lock() {
+            pending.insert(operation_id, staged);
+        }
+    }
+}
+
+impl MlsNativeReceiveProcessor {
+    fn prepare_inner(
+        &self,
+        group_id: Vec<u8>,
+        serialized_message: Vec<u8>,
+    ) -> Result<MlsNativeReceiveResult, MlsNativeReceiveError> {
+        let host = Arc::new(ForeignMlsStorageBackend::new(self.backend.clone()));
+        let fence_key = receive_fence_key(&group_id);
+        let existing_fence = validate_existing_fence(host.as_ref(), &fence_key)?;
+        let staged = StagedMlsStorageBackend::new(host.clone());
+        let provider = NativeOpenMlsProvider {
+            crypto: RustCrypto::default(),
+            storage: MlsStorageProvider::new(staged.clone()),
+        };
+        let openmls_group_id = openmls::prelude::GroupId::from_slice(&group_id);
+        let mut group = MlsGroup::load(provider.storage(), &openmls_group_id)
+            .map_err(|_| MlsNativeReceiveError::ProviderUnavailable)?
+            .ok_or(MlsNativeReceiveError::GroupUnavailable)?;
+        let pre_digest = staged.state_digest();
+        if let Some((_, expected_digest)) = existing_fence {
+            if expected_digest != pre_digest {
+                // A fence from an earlier receive must agree with the authenticated provider view
+                // before another ciphertext is admitted. Otherwise a stale/cross-process mutation
+                // could be mistaken for the current pre-state.
+                return Err(MlsNativeReceiveError::ProviderUnavailable);
+            }
+        }
+        let input = MlsMessageIn::tls_deserialize_exact(serialized_message.as_slice())
+            .map_err(|_| MlsNativeReceiveError::MessageInvalid)?;
+        let protocol: ProtocolMessage = input
+            .try_into_protocol_message()
+            .map_err(|_| MlsNativeReceiveError::MessageInvalid)?;
+        let processed = group
+            .process_message(&provider, protocol)
+            .map_err(|_| MlsNativeReceiveError::MessageInvalid)?;
+        let epoch = i64::try_from(processed.epoch().as_u64())
+            .map_err(|_| MlsNativeReceiveError::InvalidInput)?;
+        let authenticated_data = processed.aad().to_vec();
+        let plaintext = match processed.into_content() {
+            ProcessedMessageContent::ApplicationMessage(application) => application.into_bytes(),
+            _ => return Err(MlsNativeReceiveError::UnsupportedContent),
+        };
+        let post_digest = staged.state_digest();
+        let pre_marker = fence_marker(0, &pre_digest);
+        let post_marker = fence_marker(2, &post_digest);
+        host.write(
+            RECEIVE_FENCE_LABEL,
+            &receive_fence_key(&group_id),
+            pre_marker.clone(),
+        )
+        .map_err(|_| MlsNativeReceiveError::ProviderUnavailable)?;
+
+        let operation_id = format!(
+            "{}-{}",
+            self.bound_device_id,
+            self.next_operation.fetch_add(1, Ordering::Relaxed)
+        );
+        self.pending
+            .lock()
+            .map_err(|_| MlsNativeReceiveError::InternalFailure)?
+            .insert(
+                operation_id.clone(),
+                StagedReceive {
+                    storage: staged,
+                    group_id,
+                    pre_marker: pre_marker.clone(),
+                    post_marker: post_marker.clone(),
+                },
+            );
+
+        Ok(MlsNativeReceiveResult {
+            operation_id,
+            plaintext,
+            authenticated_data,
+            epoch,
+            // The app-side state row stores the same fence checkpoint that the recovery reader
+            // authenticates. It is deliberately not a substitute for the provider records.
+            serialized_group_state: post_marker.clone(),
+            // Journal/recovery digests are over the canonical provider-state projection. The fence
+            // marker embeds those digests so the restart reader can return the same contract after
+            // authenticating the protected marker; it must not hash the marker framing itself.
+            pre_state_digest: pre_digest,
+            post_state_digest: post_digest,
+            content_digest: Sha256::digest(&serialized_message).to_vec(),
+        })
+    }
+}
+
+/// Hybrid provider: OpenMLS's audited RustCrypto implementation supplies crypto/randomness while
+/// MetoChat's provider supplies every persistent value through the foreign protected-store bridge.
+struct NativeOpenMlsProvider {
+    crypto: RustCrypto,
+    storage: MlsStorageProvider<StagedMlsStorageBackend>,
+}
+
+impl TraitsOpenMlsProvider for NativeOpenMlsProvider {
+    type CryptoProvider = RustCrypto;
+    type RandProvider = RustCrypto;
+    type StorageProvider = MlsStorageProvider<StagedMlsStorageBackend>;
+
+    fn storage(&self) -> &Self::StorageProvider {
+        &self.storage
+    }
+
+    fn crypto(&self) -> &Self::CryptoProvider {
+        &self.crypto
+    }
+
+    fn rand(&self) -> &Self::RandProvider {
+        &self.crypto
+    }
+}
+
+/// In-memory transaction view for one OpenMLS receive. Reads are loaded lazily from the authenticated
+/// host; all writes are retained until [Self::flush] is called after journal preparation.
+#[derive(Clone)]
+struct StagedMlsStorageBackend {
+    host: Arc<ForeignMlsStorageBackend>,
+    state: Arc<Mutex<StagedStorageState>>,
+}
+
+#[derive(Default)]
+struct StagedStorageState {
+    // OpenMLS has distinct singleton and append-list operations. Keep their caches distinct even
+    // when a backend uses the same logical label/key pair; otherwise a singleton read could be
+    // mistaken for a one-item list (or vice versa) during a staged receive.
+    rows: BTreeMap<(u8, Vec<u8>, Vec<u8>), Vec<Vec<u8>>>,
+    // Dirty keys are logical host keys, so one flush deletes the old singleton/list representation
+    // before writing the staged replacement.
+    dirty: BTreeSet<(Vec<u8>, Vec<u8>)>,
+}
+
+impl StagedMlsStorageBackend {
+    fn new(host: Arc<ForeignMlsStorageBackend>) -> Self {
+        Self {
+            host,
+            state: Arc::new(Mutex::new(StagedStorageState::default())),
+        }
+    }
+
+    fn host(&self) -> &ForeignMlsStorageBackend {
+        &self.host
+    }
+
+    fn load_single(
+        &self,
+        label: &[u8],
+        key: &[u8],
+    ) -> Result<Option<Vec<u8>>, crate::storage::MlsStorageBridgeError> {
+        let map_key = (0, label.to_vec(), key.to_vec());
+        if let Some(rows) = self
+            .state
+            .lock()
+            .map_err(|_| crate::storage::MlsStorageBridgeError::Unavailable)?
+            .rows
+            .get(&map_key)
+            .cloned()
+        {
+            return Ok(rows.into_iter().next());
+        }
+        let value = self.host.read(label, key)?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| crate::storage::MlsStorageBridgeError::Unavailable)?;
+        state
+            .rows
+            .insert(map_key, value.clone().into_iter().collect());
+        Ok(value)
+    }
+
+    fn load_list(
+        &self,
+        label: &[u8],
+        key: &[u8],
+    ) -> Result<Vec<Vec<u8>>, crate::storage::MlsStorageBridgeError> {
+        let map_key = (1, label.to_vec(), key.to_vec());
+        if let Some(rows) = self
+            .state
+            .lock()
+            .map_err(|_| crate::storage::MlsStorageBridgeError::Unavailable)?
+            .rows
+            .get(&map_key)
+            .cloned()
+        {
+            return Ok(rows);
+        }
+        let rows = self.host.read_list(label, key)?;
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| crate::storage::MlsStorageBridgeError::Unavailable)?;
+        state.rows.insert(map_key, rows.clone());
+        Ok(rows)
+    }
+
+    fn state_digest(&self) -> Vec<u8> {
+        let state = self.state.lock().expect("staged storage mutex poisoned");
+        let mut canonical = Vec::new();
+        for ((kind, label, key), rows) in state.rows.iter() {
+            canonical.push(*kind);
+            append_length(&mut canonical, label.len());
+            canonical.extend_from_slice(label);
+            append_length(&mut canonical, key.len());
+            canonical.extend_from_slice(key);
+            append_length(&mut canonical, rows.len());
+            for value in rows {
+                append_length(&mut canonical, value.len());
+                canonical.extend_from_slice(value);
+            }
+        }
+        Sha256::digest(canonical).to_vec()
+    }
+
+    fn post_digest(&self) -> Vec<u8> {
+        self.state_digest()
+    }
+
+    fn flush(&self) -> Result<(), crate::storage::MlsStorageBridgeError> {
+        let dirty = {
+            let state = self
+                .state
+                .lock()
+                .map_err(|_| crate::storage::MlsStorageBridgeError::Unavailable)?;
+            state
+                .dirty
+                .iter()
+                .map(|key| {
+                    let singleton = state.rows.get(&(0, key.0.clone(), key.1.clone())).cloned();
+                    let list = state.rows.get(&(1, key.0.clone(), key.1.clone())).cloned();
+                    (key.clone(), singleton, list)
+                })
+                .collect::<Vec<_>>()
+        };
+        for ((label, key), singleton, list) in dirty {
+            self.host.delete(&label, &key)?;
+            if let Some(rows) = singleton {
+                if rows.len() == 1 {
+                    self.host.write(&label, &key, rows[0].clone())?;
+                }
+            }
+            if let Some(rows) = list {
+                for value in rows {
+                    self.host.append(&label, &key, value)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl MlsStorageBackend for StagedMlsStorageBackend {
+    type Error = crate::storage::MlsStorageBridgeError;
+
+    fn read(&self, label: &[u8], key: &[u8]) -> Result<Option<Vec<u8>>, Self::Error> {
+        self.load_single(label, key)
+    }
+
+    fn read_list(&self, label: &[u8], key: &[u8]) -> Result<Vec<Vec<u8>>, Self::Error> {
+        self.load_list(label, key)
+    }
+
+    fn write(&self, label: &[u8], key: &[u8], value: Vec<u8>) -> Result<(), Self::Error> {
+        let logical_key = (label.to_vec(), key.to_vec());
+        let singleton_key = (0, label.to_vec(), key.to_vec());
+        let list_key = (1, label.to_vec(), key.to_vec());
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| crate::storage::MlsStorageBridgeError::Unavailable)?;
+        // A singleton replacement removes any list representation for the same provider address.
+        state.rows.remove(&list_key);
+        state.rows.insert(singleton_key, vec![value]);
+        state.dirty.insert(logical_key);
+        Ok(())
+    }
+
+    fn append(&self, label: &[u8], key: &[u8], value: Vec<u8>) -> Result<(), Self::Error> {
+        let mut rows = self.load_list(label, key)?;
+        rows.push(value);
+        let logical_key = (label.to_vec(), key.to_vec());
+        let singleton_key = (0, label.to_vec(), key.to_vec());
+        let list_key = (1, label.to_vec(), key.to_vec());
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| crate::storage::MlsStorageBridgeError::Unavailable)?;
+        // The append-list view is authoritative after an append; discard a stale singleton cache.
+        state.rows.remove(&singleton_key);
+        state.rows.insert(list_key, rows);
+        state.dirty.insert(logical_key);
+        Ok(())
+    }
+
+    fn delete(&self, label: &[u8], key: &[u8]) -> Result<(), Self::Error> {
+        let logical_key = (label.to_vec(), key.to_vec());
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| crate::storage::MlsStorageBridgeError::Unavailable)?;
+        state.rows.remove(&(0, label.to_vec(), key.to_vec()));
+        state.rows.remove(&(1, label.to_vec(), key.to_vec()));
+        state.dirty.insert(logical_key);
+        Ok(())
+    }
+
+    fn delete_list(&self, label: &[u8], key: &[u8], value: &[u8]) -> Result<(), Self::Error> {
+        let mut rows = self.load_list(label, key)?;
+        if let Some(index) = rows.iter().position(|candidate| candidate == value) {
+            rows.remove(index);
+            let logical_key = (label.to_vec(), key.to_vec());
+            let singleton_key = (0, label.to_vec(), key.to_vec());
+            let list_key = (1, label.to_vec(), key.to_vec());
+            let mut state = self
+                .state
+                .lock()
+                .map_err(|_| crate::storage::MlsStorageBridgeError::Unavailable)?;
+            state.rows.remove(&singleton_key);
+            state.rows.insert(list_key, rows);
+            state.dirty.insert(logical_key);
+        }
+        Ok(())
+    }
+}
+
+fn append_length(output: &mut Vec<u8>, length: usize) {
+    output.extend_from_slice(&(length as u64).to_be_bytes());
+}
+
+fn fence_marker(status: u8, digest: &[u8]) -> Vec<u8> {
+    let mut marker = Vec::with_capacity(2 + digest.len());
+    marker.push(1);
+    marker.push(status);
+    marker.extend_from_slice(digest);
+    marker
+}
+
+fn validate_existing_fence(
+    host: &ForeignMlsStorageBackend,
+    fence_key: &[u8],
+) -> Result<Option<(u8, Vec<u8>)>, MlsNativeReceiveError> {
+    let Some(marker) = host
+        .read(RECEIVE_FENCE_LABEL, fence_key)
+        .map_err(|_| MlsNativeReceiveError::ProviderUnavailable)?
+    else {
+        // A group that has never entered the receive protocol has no fence yet. The first prepare
+        // creates the authenticated pre-state marker before it returns a candidate.
+        return Ok(None);
+    };
+    if marker.len() != 2 + 32 || marker[0] != 1 || !matches!(marker[1], 0 | 2) {
+        // In-progress, unknown, truncated, or otherwise unauthenticated fence records are not an
+        // empty journal. Refuse until startup recovery can inspect the durable journal/provider.
+        return Err(MlsNativeReceiveError::ProviderUnavailable);
+    }
+    Ok(Some((marker[1], marker[2..].to_vec())))
+}
+
+fn validate_receive_input(
+    bound_device_id: &str,
+    local_device_id: &str,
+    group_id: &[u8],
+    serialized_message: &[u8],
+) -> Result<(), MlsNativeReceiveError> {
+    if bound_device_id != local_device_id
+        || local_device_id.is_empty()
+        || local_device_id.as_bytes().len() > MAX_DEVICE_ID_BYTES
+        || group_id.is_empty()
+        || group_id.len() > MAX_GROUP_ID_BYTES
+        || serialized_message.is_empty()
+        || serialized_message.len() > MAX_MESSAGE_BYTES
+    {
+        return Err(MlsNativeReceiveError::InvalidInput);
+    }
+    Ok(())
+}
+
+fn receive_boundary<T>(
+    operation: impl FnOnce() -> Result<T, MlsNativeReceiveError>,
+) -> Result<T, MlsNativeReceiveError> {
+    match catch_unwind(AssertUnwindSafe(operation)) {
+        Ok(result) => result,
+        Err(_) => Err(MlsNativeReceiveError::InternalFailure),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[derive(Debug, Default)]
+    struct FenceBackend {
+        value: Mutex<Option<Vec<u8>>>,
+    }
+
+    impl MlsStorageBackendBridge for FenceBackend {
+        fn read(
+            &self,
+            _label: Vec<u8>,
+            _key: Vec<u8>,
+        ) -> Result<Option<Vec<u8>>, crate::storage::MlsStorageBridgeError> {
+            Ok(self.value.lock().unwrap().clone())
+        }
+
+        fn read_list(
+            &self,
+            _label: Vec<u8>,
+            _key: Vec<u8>,
+        ) -> Result<Vec<Vec<u8>>, crate::storage::MlsStorageBridgeError> {
+            Ok(self.value.lock().unwrap().clone().into_iter().collect())
+        }
+
+        fn write(
+            &self,
+            _label: Vec<u8>,
+            _key: Vec<u8>,
+            value: Vec<u8>,
+        ) -> Result<(), crate::storage::MlsStorageBridgeError> {
+            *self.value.lock().unwrap() = Some(value);
+            Ok(())
+        }
+
+        fn append(
+            &self,
+            _label: Vec<u8>,
+            _key: Vec<u8>,
+            value: Vec<u8>,
+        ) -> Result<(), crate::storage::MlsStorageBridgeError> {
+            *self.value.lock().unwrap() = Some(value);
+            Ok(())
+        }
+
+        fn delete(
+            &self,
+            _label: Vec<u8>,
+            _key: Vec<u8>,
+        ) -> Result<(), crate::storage::MlsStorageBridgeError> {
+            *self.value.lock().unwrap() = None;
+            Ok(())
+        }
+
+        fn delete_list(
+            &self,
+            _label: Vec<u8>,
+            _key: Vec<u8>,
+            _value: Vec<u8>,
+        ) -> Result<(), crate::storage::MlsStorageBridgeError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn restart_fence_rejects_in_progress_and_unknown_markers() {
+        let backend = Arc::new(FenceBackend::default());
+        let host = ForeignMlsStorageBackend::new(backend.clone());
+        let key = receive_fence_key(&[1, 2, 3]);
+
+        assert!(validate_existing_fence(&host, &key).is_ok());
+
+        *backend.value.lock().unwrap() = Some(fence_marker(1, &[7; 32]));
+        assert!(matches!(
+            validate_existing_fence(&host, &key),
+            Err(MlsNativeReceiveError::ProviderUnavailable)
+        ));
+
+        *backend.value.lock().unwrap() = Some(vec![0; 34]);
+        assert!(matches!(
+            validate_existing_fence(&host, &key),
+            Err(MlsNativeReceiveError::ProviderUnavailable)
+        ));
+
+        *backend.value.lock().unwrap() = Some(fence_marker(2, &[8; 32]));
+        assert!(validate_existing_fence(&host, &key).is_ok());
+    }
+
+    #[derive(Debug)]
+    struct RefusingBackend;
+
+    impl MlsStorageBackendBridge for RefusingBackend {
+        fn read(
+            &self,
+            _label: Vec<u8>,
+            _key: Vec<u8>,
+        ) -> Result<Option<Vec<u8>>, crate::storage::MlsStorageBridgeError> {
+            Ok(None)
+        }
+
+        fn read_list(
+            &self,
+            _label: Vec<u8>,
+            _key: Vec<u8>,
+        ) -> Result<Vec<Vec<u8>>, crate::storage::MlsStorageBridgeError> {
+            Ok(Vec::new())
+        }
+
+        fn write(
+            &self,
+            _label: Vec<u8>,
+            _key: Vec<u8>,
+            _value: Vec<u8>,
+        ) -> Result<(), crate::storage::MlsStorageBridgeError> {
+            Err(crate::storage::MlsStorageBridgeError::Unavailable)
+        }
+
+        fn append(
+            &self,
+            _label: Vec<u8>,
+            _key: Vec<u8>,
+            _value: Vec<u8>,
+        ) -> Result<(), crate::storage::MlsStorageBridgeError> {
+            Err(crate::storage::MlsStorageBridgeError::Unavailable)
+        }
+
+        fn delete(
+            &self,
+            _label: Vec<u8>,
+            _key: Vec<u8>,
+        ) -> Result<(), crate::storage::MlsStorageBridgeError> {
+            Err(crate::storage::MlsStorageBridgeError::Unavailable)
+        }
+
+        fn delete_list(
+            &self,
+            _label: Vec<u8>,
+            _key: Vec<u8>,
+            _value: Vec<u8>,
+        ) -> Result<(), crate::storage::MlsStorageBridgeError> {
+            Err(crate::storage::MlsStorageBridgeError::Unavailable)
+        }
+    }
+
+    #[test]
+    fn commit_failure_restores_pending_operation_and_group_reservation() {
+        let backend = Arc::new(RefusingBackend);
+        let processor = MlsNativeReceiveProcessor::new(backend.clone(), "device-a".to_owned())
+            .expect("valid processor");
+        let host = Arc::new(ForeignMlsStorageBackend::new(backend));
+        let group_id = vec![1, 2, 3];
+        let operation_id = "device-a-1".to_owned();
+        let staged = StagedReceive {
+            storage: StagedMlsStorageBackend::new(host),
+            group_id: group_id.clone(),
+            pre_marker: fence_marker(0, &[1; 32]),
+            post_marker: fence_marker(2, &[2; 32]),
+        };
+        processor
+            .pending
+            .lock()
+            .unwrap()
+            .insert(operation_id.clone(), staged);
+        processor
+            .active_groups
+            .lock()
+            .unwrap()
+            .insert(group_id.clone());
+
+        assert!(matches!(
+            processor.commit_application_message(operation_id.clone()),
+            Err(MlsNativeReceiveError::ProviderUnavailable)
+        ));
+        assert!(processor
+            .pending
+            .lock()
+            .unwrap()
+            .contains_key(&operation_id));
+        assert!(processor.active_groups.lock().unwrap().contains(&group_id));
+    }
+}

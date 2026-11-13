@@ -9,6 +9,7 @@
 use core::fmt;
 use openmls_traits::storage::{self, traits, StorageProvider, CURRENT_VERSION};
 use serde::de::DeserializeOwned;
+use std::sync::Arc;
 
 /// The OpenMLS storage-provider version this crate is compiled against.
 ///
@@ -48,6 +49,120 @@ pub trait MlsStorageBackend {
 
     /// Authenticates the list and hard-deletes the first item equal to `value`.
     fn delete_list(&self, label: &[u8], key: &[u8], value: &[u8]) -> Result<(), Self::Error>;
+}
+
+/// Payload-free errors returned by the mobile storage callback. The callback must not expose Room,
+/// vault, owner, or plaintext details to the native layer.
+#[derive(Debug, uniffi::Error)]
+pub enum MlsStorageBridgeError {
+    /// The authenticated owner, vault, or protected record was not available.
+    Unavailable,
+    /// The label/key/value exceeded the bridge's bounded input contract.
+    InvalidInput,
+    /// A protected record existed but could not be authenticated or decoded.
+    Corrupt,
+}
+
+// A foreign callback can fail outside its declared error type. Collapse that failure to the same
+// payload-free refusal used by an unavailable protected store; callback text and panic payloads
+// must never cross the native boundary.
+impl From<uniffi::UnexpectedUniFFICallbackError> for MlsStorageBridgeError {
+    fn from(_: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        Self::Unavailable
+    }
+}
+
+impl fmt::Display for MlsStorageBridgeError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let code = match self {
+            Self::Unavailable => "unavailable",
+            Self::InvalidInput => "invalid_input",
+            Self::Corrupt => "corrupt",
+        };
+        formatter.write_str(code)
+    }
+}
+
+impl std::error::Error for MlsStorageBridgeError {}
+
+/// Six synchronous callbacks used by the native OpenMLS `StorageProvider`.
+///
+/// This is a foreign-trait boundary rather than an in-Rust fallback provider. A platform
+/// implementation must bind the callback instance to the authenticated owner/device namespace and
+/// route each operation to its protected storage primitives.
+#[uniffi::export(rust, foreign)]
+pub trait MlsStorageBackendBridge: Send + Sync + fmt::Debug {
+    fn read(&self, label: Vec<u8>, key: Vec<u8>) -> Result<Option<Vec<u8>>, MlsStorageBridgeError>;
+
+    fn read_list(
+        &self,
+        label: Vec<u8>,
+        key: Vec<u8>,
+    ) -> Result<Vec<Vec<u8>>, MlsStorageBridgeError>;
+
+    fn write(
+        &self,
+        label: Vec<u8>,
+        key: Vec<u8>,
+        value: Vec<u8>,
+    ) -> Result<(), MlsStorageBridgeError>;
+
+    fn append(
+        &self,
+        label: Vec<u8>,
+        key: Vec<u8>,
+        value: Vec<u8>,
+    ) -> Result<(), MlsStorageBridgeError>;
+
+    fn delete(&self, label: Vec<u8>, key: Vec<u8>) -> Result<(), MlsStorageBridgeError>;
+
+    fn delete_list(
+        &self,
+        label: Vec<u8>,
+        key: Vec<u8>,
+        value: Vec<u8>,
+    ) -> Result<(), MlsStorageBridgeError>;
+}
+
+/// Adapts the UniFFI trait object to the generic OpenMLS provider backend.
+#[derive(Debug)]
+pub struct ForeignMlsStorageBackend {
+    bridge: Arc<dyn MlsStorageBackendBridge>,
+}
+
+impl ForeignMlsStorageBackend {
+    pub fn new(bridge: Arc<dyn MlsStorageBackendBridge>) -> Self {
+        Self { bridge }
+    }
+}
+
+impl MlsStorageBackend for ForeignMlsStorageBackend {
+    type Error = MlsStorageBridgeError;
+
+    fn read(&self, label: &[u8], key: &[u8]) -> Result<Option<Vec<u8>>, Self::Error> {
+        self.bridge.read(label.to_vec(), key.to_vec())
+    }
+
+    fn read_list(&self, label: &[u8], key: &[u8]) -> Result<Vec<Vec<u8>>, Self::Error> {
+        self.bridge.read_list(label.to_vec(), key.to_vec())
+    }
+
+    fn write(&self, label: &[u8], key: &[u8], value: Vec<u8>) -> Result<(), Self::Error> {
+        self.bridge.write(label.to_vec(), key.to_vec(), value)
+    }
+
+    fn append(&self, label: &[u8], key: &[u8], value: Vec<u8>) -> Result<(), Self::Error> {
+        self.bridge.append(label.to_vec(), key.to_vec(), value)
+    }
+
+    fn delete(&self, label: &[u8], key: &[u8]) -> Result<(), Self::Error> {
+        self.bridge.delete(label.to_vec(), key.to_vec())
+    }
+
+    fn delete_list(&self, label: &[u8], key: &[u8], value: &[u8]) -> Result<(), Self::Error> {
+        self.bridge
+            .delete_list(label.to_vec(), key.to_vec(), value.to_vec())
+    }
 }
 
 /// Errors from the adapter. Formatting and debugging are deliberately redacted.
@@ -1002,10 +1117,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            <Provider as StorageProvider<MLS_STORAGE_PROVIDER_VERSION>>::tree::<TestGroupId, TestTree>(
-                &provider,
-                &group_id,
-            )
+            <Provider as StorageProvider<MLS_STORAGE_PROVIDER_VERSION>>::tree::<
+                TestGroupId,
+                TestTree,
+            >(&provider, &group_id,)
             .unwrap(),
             Some(tree)
         );
@@ -1031,10 +1146,10 @@ mod tests {
         );
 
         assert_eq!(
-            <Provider as StorageProvider<MLS_STORAGE_PROVIDER_VERSION>>::tree::<TestGroupId, TestTree>(
-                &provider,
-                &group_id,
-            )
+            <Provider as StorageProvider<MLS_STORAGE_PROVIDER_VERSION>>::tree::<
+                TestGroupId,
+                TestTree,
+            >(&provider, &group_id,)
             .unwrap(),
             None,
             "a row from an unknown provider version must not be reinterpreted",

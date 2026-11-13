@@ -54,6 +54,9 @@ internal sealed interface MlsIncomingReceiveResult<out T> {
     data class Released<T>(val value: T) : MlsIncomingReceiveResult<T>
     data class Replayed(val canonicalMessage: MlsCanonicalMessageRecord) : MlsIncomingReceiveResult<Nothing>
     data class Refused(val reason: MlsAtomicCommitRefusal) : MlsIncomingReceiveResult<Nothing>
+
+    /** Recovery has not authorized this process; no provider or plaintext work may be released. */
+    data object RecoveryNotReady : MlsIncomingReceiveResult<Nothing>
 }
 
 /** Result of the P03-028 lookup performed before a second group-state mutation. */
@@ -63,7 +66,11 @@ internal sealed interface MlsIncomingDedupeLookup {
     data class Refused(val reason: MlsAtomicCommitWriteRefusal) : MlsIncomingDedupeLookup
 }
 
-/** Copy-owning serialized group state passed to the transaction writer. */
+/**
+ * Copy-owning provider payload. Legacy direct commits may contain a full serialized group state;
+ * provider-backed receive/recovery carries only the authenticated fence checkpoint and never sends it
+ * to the application group-state writer.
+ */
 internal class MlsSerializedGroupState(bytes: ByteArray) {
     private val content = bytes.copyOf()
 
@@ -161,8 +168,9 @@ internal interface MlsAtomicCommitStore {
  * This is the P03-027 boundary plus the P03-028 canonical replay gate, not a complete OpenMLS
  * adapter or a server commit. Network delivery must begin only after [MlsAtomicCommitResult.Applied]
  * is returned; a replay returns [MlsAtomicCommitResult.Replayed] without a state transaction.
- * The optional [journal] is used only by the P03-030 recovery path; ordinary receives keep the
- * original three-effect transaction until the native provider adapter supplies the prepare call.
+ * The optional [journal] is used by the P03-030 recovery path. Provider-backed recovery writes only
+ * the canonical event/dedupe pair and removes the journal because the native provider already owns
+ * the complete OpenMLS mutation; the legacy direct path retains its protected group-state write.
  * P03-039 still provides outbox integration.
  */
 internal class MlsAtomicCommitCoordinator(
@@ -177,9 +185,10 @@ internal class MlsAtomicCommitCoordinator(
      * the missing-marker commit share one process-scoped group admission, so a concurrent replay
      * cannot pass the lookup while the first receive is still committing.
      *
-     * [request.serializedGroupState] is the candidate post-receive state. It is not durable until
-     * this method returns [MlsAtomicCommitResult.Applied]. A process/replay refusal therefore cannot
-     * leave a second sender-ratchet or group-state mutation behind in the app database.
+     * [request.serializedGroupState] is the candidate post-receive state/checkpoint. It is not
+     * durable until this method returns [MlsAtomicCommitResult.Applied]. A process/replay refusal
+     * therefore cannot leave a second sender-ratchet or group-state mutation behind in the app
+     * database.
      */
     suspend fun commitAcceptedReceive(request: MlsAtomicCommitRequest): MlsAtomicCommitResult {
         request.invalidReason()?.let { return MlsAtomicCommitResult.Refused(it) }
@@ -208,11 +217,22 @@ internal class MlsAtomicCommitCoordinator(
     /**
      * Repairs application effects after the provider is already at the recorded post-state.
      *
-     * The journal row is deleted inside the same Room transaction as group state, event, and
-     * dedupe. If this transaction is interrupted, Room rolls all four effects back and the journal
-     * remains available for the next startup recovery pass.
+     * This compatibility name now uses the provider-backed path below. It never writes the
+     * checkpoint in [request.serializedGroupState] into the app's group-state row: that checkpoint
+     * is a fence marker, not a second OpenMLS snapshot.
      */
     suspend fun commitRecoveredReceive(
+        request: MlsAtomicCommitRequest,
+        journalKey: MlsCommitJournalKey,
+    ): MlsAtomicCommitResult = commitProviderBackedReceive(request, journalKey)
+
+    /**
+     * Repairs only the application effects after the native provider has already committed its
+     * complete OpenMLS mutation. The checkpoint in [request.serializedGroupState] is intentionally
+     * not passed to [MlsAtomicCommitStore.writeGroupState]: it is a fence marker, not a second
+     * OpenMLS snapshot. Group/provider state is owned by the native storage bridge.
+     */
+    suspend fun commitProviderBackedReceive(
         request: MlsAtomicCommitRequest,
         journalKey: MlsCommitJournalKey,
     ): MlsAtomicCommitResult {
@@ -227,7 +247,7 @@ internal class MlsAtomicCommitCoordinator(
         return when (
             val admitted = groupState.withExclusiveOperation(request.localDeviceId, request.copyGroupId()) {
                 when (val lookup = store.lookupDedupe(request)) {
-                    MlsIncomingDedupeLookup.Missing -> commitInsideAdmission(this, request, journalKey)
+                    MlsIncomingDedupeLookup.Missing -> commitProviderBackedInsideAdmission(request, journalStore, journalKey)
                     is MlsIncomingDedupeLookup.Existing -> try {
                         transactions.write {
                             deleteJournalOrAbort(journalStore, journalKey)
@@ -258,6 +278,27 @@ internal class MlsAtomicCommitCoordinator(
      */
     suspend fun commit(request: MlsAtomicCommitRequest): MlsAtomicCommitResult =
         commitAcceptedReceive(request)
+
+    private suspend fun commitProviderBackedInsideAdmission(
+        request: MlsAtomicCommitRequest,
+        journalStore: MlsCommitJournalStore,
+        journalKey: MlsCommitJournalKey,
+    ): MlsAtomicCommitResult = try {
+        transactions.write {
+            // The native provider has already persisted the complete mutation. Only the canonical
+            // event, dedupe marker, and journal deletion belong in this Room transaction.
+            writeOrAbort(MlsAtomicCommitPart.CanonicalMessage) {
+                store.writeCanonicalMessage(request.canonicalMessage)
+            }
+            writeOrAbort(MlsAtomicCommitPart.DedupeMarker) {
+                store.writeDedupeMarker(request.dedupeMarker)
+            }
+            deleteJournalOrAbort(journalStore, journalKey)
+            MlsAtomicCommitResult.Applied
+        }
+    } catch (aborted: AtomicCommitAbort) {
+        MlsAtomicCommitResult.Refused(aborted.reason)
+    }
 
     /**
      * Couples durable receive acceptance to application plaintext release.

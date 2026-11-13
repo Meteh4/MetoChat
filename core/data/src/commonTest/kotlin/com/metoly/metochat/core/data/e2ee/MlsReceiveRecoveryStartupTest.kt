@@ -76,6 +76,17 @@ class MlsReceiveRecoveryStartupTest {
     }
 
     @Test
+    fun anUnavailableProviderProbeStopsRecoveryBeforeTheJournalIsRead() = runTest {
+        val port = RecordingPort(MlsRecoveryRun.Completed(emptyList()))
+        val startup = MlsReceiveRecoveryStartup(port)
+        val unavailable = MlsProviderStateReader { _, _ -> MlsProviderStateRead.Missing }
+
+        assertIs<MlsStartupRecoveryState.ProviderUnavailable>(startup.runAtStartup(unavailable))
+        assertEquals(0, port.calls)
+        assertFalse(startup.canAcceptReceives())
+    }
+
+    @Test
     fun supervisorWaitsForAnOwnerAndResetsWhenTheOwnerLeaves() = runTest {
         val owner = FakeOwner()
         val opened = mutableListOf<Pair<String, String>>()
@@ -156,8 +167,13 @@ class MlsReceiveRecoveryStartupTest {
     private fun startup(result: MlsRecoveryRun): MlsReceiveRecoveryStartup =
         MlsReceiveRecoveryStartup(RecordingPort(result))
 
-    private fun provider(): MlsProviderStateReader =
-        MlsProviderStateReader { _, _ -> MlsProviderStateRead.Unavailable }
+    private fun provider(): MlsProviderStateReader = object : MlsProviderStateReader {
+        override suspend fun read(localDeviceId: String, groupId: ByteArray): MlsProviderStateRead =
+            MlsProviderStateRead.Unavailable
+
+        override suspend fun checkAvailability(): MlsProviderStateAvailability =
+            MlsProviderStateAvailability.Available
+    }
 
     private fun key() = MlsCommitJournalKey(
         localDeviceId = "device-a",

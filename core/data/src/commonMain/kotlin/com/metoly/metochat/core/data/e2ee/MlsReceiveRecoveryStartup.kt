@@ -61,7 +61,7 @@ internal fun interface MlsProviderStateReaderFactory {
     suspend fun open(ownerId: String, localDeviceId: String): MlsProviderStateReader?
 }
 
-/** Default until the native OpenMLS provider/state-reader bridge is installed. */
+/** Fail-closed factory for targets that do not yet ship a native provider/state-reader bridge. */
 internal object UnavailableMlsProviderStateReaderFactory : MlsProviderStateReaderFactory {
     override suspend fun open(ownerId: String, localDeviceId: String): MlsProviderStateReader? = null
 }
@@ -89,6 +89,13 @@ internal class MlsReceiveRecoveryStartup(
     suspend fun runAtStartup(provider: MlsProviderStateReader): MlsStartupRecoveryState = mutex.withLock {
         _state.value = MlsStartupRecoveryState.Running
         val run = try {
+            // A zero-row journal is not proof that the native provider is usable. Probe the
+            // owner-bound protected boundary first; only an explicit available result permits the
+            // recovery coordinator to interpret an empty journal as Ready.
+            if (provider.checkAvailability() != MlsProviderStateAvailability.Available) {
+                _state.value = MlsStartupRecoveryState.ProviderUnavailable
+                return@withLock MlsStartupRecoveryState.ProviderUnavailable
+            }
             recovery.recover(provider)
         } catch (cancelled: CancellationException) {
             _state.value = MlsStartupRecoveryState.NotStarted
@@ -117,6 +124,16 @@ internal class MlsReceiveRecoveryStartup(
         _state.value
     }
 
+    /**
+     * Admits one receive only while recovery has completed successfully. The same mutex protects
+     * the check and the whole admitted operation, so a restart/owner transition cannot change the
+     * namespace between authorization and the state mutation or plaintext release.
+     */
+    suspend fun <T> withReadyReceive(operation: suspend () -> T): T? = mutex.withLock {
+        if (_state.value !is MlsStartupRecoveryState.Ready) return@withLock null
+        operation()
+    }
+
     private fun MlsRecoveryRun.toStartupState(): MlsStartupRecoveryState = when (this) {
         MlsRecoveryRun.JournalUnavailable -> MlsStartupRecoveryState.JournalUnavailable
         is MlsRecoveryRun.Completed -> {
@@ -137,14 +154,278 @@ internal class MlsReceiveRecoveryStartup(
 }
 
 /**
+ * Admission contract shared by the native MLS operation and every incoming plaintext opener.
+ * Missing admission is not a legacy success path: targets/tests that do not install an explicit
+ * implementation receive [MlsReceiveAdmissionUnavailable] and remain fenced.
+ */
+internal fun interface MlsReceiveAdmission {
+    suspend fun <T> withReadyReceive(operation: suspend () -> T): T?
+}
+
+/** Copy-owning candidate returned by the staged native OpenMLS processor.
+ *
+ * [serializedGroupState] is the authenticated receive-fence checkpoint, not a second native
+ * provider snapshot; the provider records stay behind the storage bridge.
+ */
+internal class MlsNativeReceiveCandidate(
+    val operationId: String,
+    plaintext: ByteArray,
+    authenticatedData: ByteArray,
+    val epoch: Long,
+    serializedGroupState: ByteArray,
+    preStateDigest: ByteArray,
+    postStateDigest: ByteArray,
+    contentDigest: ByteArray,
+) {
+    // UniFFI record fields are mutable JVM arrays. A candidate outlives the generated result, so
+    // every byte field must detach before the adapter clears the FFI-owned buffers.
+    val plaintext: ByteArray = plaintext.copyOf()
+    val authenticatedData: ByteArray = authenticatedData.copyOf()
+    val serializedGroupState: ByteArray = serializedGroupState.copyOf()
+    val preStateDigest: ByteArray = preStateDigest.copyOf()
+    val postStateDigest: ByteArray = postStateDigest.copyOf()
+    val contentDigest: ByteArray = contentDigest.copyOf()
+}
+
+/** Platform adapter for the two-phase native OpenMLS receive operation. */
+internal interface MlsNativeReceiveAdapter {
+    suspend fun prepare(
+        localDeviceId: String,
+        groupId: ByteArray,
+        serializedMessage: ByteArray,
+    ): MlsNativeReceiveCandidate?
+
+    suspend fun commit(operationId: String): Boolean
+
+    suspend fun discard(operationId: String): Boolean
+}
+
+/** Targets without a native processor remain unable to prepare a receive. */
+internal object UnavailableMlsNativeReceiveAdapter : MlsNativeReceiveAdapter {
+    override suspend fun prepare(
+        localDeviceId: String,
+        groupId: ByteArray,
+        serializedMessage: ByteArray,
+    ): MlsNativeReceiveCandidate? = null
+
+    override suspend fun commit(operationId: String): Boolean = false
+
+    override suspend fun discard(operationId: String): Boolean = false
+}
+
+/** Fail-closed default used by manual/test constructions that do not install startup recovery. */
+internal object MlsReceiveAdmissionUnavailable : MlsReceiveAdmission {
+    override suspend fun <T> withReadyReceive(operation: suspend () -> T): T? = null
+}
+
+/**
+ * Production caller boundary for one serialized OpenMLS application message.
+ *
+ * The concrete receive path owns the startup mutex, journal ordering, native prepare/commit pair,
+ * and plaintext release gate. Keeping this interface separate lets the deployed message/preview
+ * openers use the same path without learning about the native adapter or journal stores.
+ */
+internal interface MlsNativeApplicationReceiver {
+    suspend fun <T> processNativeApplication(
+        localDeviceId: String,
+        groupId: ByteArray,
+        conversationId: String,
+        canonicalId: String,
+        eventKind: String,
+        serializedMessage: ByteArray,
+        /** AAD projected by the authenticated transport envelope, when the caller has one. */
+        expectedAuthenticatedData: ByteArray? = null,
+        release: suspend (ByteArray) -> T,
+    ): MlsIncomingReceiveResult<T>
+}
+
+/**
+ * The receive-path adapter shared by the native MLS operation and the existing message opener.
+ *
+ * The native adapter calls [commitAcceptedReceiveAndRelease] after it has processed one ciphertext
+ * and produced the candidate post-state. The message repository uses [withReadyReceive] for its
+ * currently deployed group-ciphertext opener, so no incoming encrypted content is released while
+ * startup recovery is running, unavailable, blocked, or failed.
+ */
+internal class MlsIncomingReceivePath(
+    private val startup: MlsReceiveRecoveryStartup,
+    private val atomicCommit: MlsAtomicCommitCoordinator,
+    private val crashRecovery: MlsCrashRecoveryCoordinator? = null,
+    private val nativeAdapter: MlsNativeReceiveAdapter = UnavailableMlsNativeReceiveAdapter,
+) : MlsReceiveAdmission, MlsNativeApplicationReceiver {
+
+    /** Runs the durable commit gate and releases plaintext only after it reports success. */
+    suspend fun <T> commitAcceptedReceiveAndRelease(
+        request: MlsAtomicCommitRequest,
+        plaintext: ByteArray,
+        release: suspend (ByteArray) -> T,
+    ): MlsIncomingReceiveResult<T> =
+        startup.withReadyReceive {
+            atomicCommit.commitAcceptedReceiveAndRelease(request, plaintext, release)
+        } ?: run {
+            plaintext.fill(0)
+            MlsIncomingReceiveResult.RecoveryNotReady
+        }
+
+    /**
+     * Runs the staged native receive in the only safe order: prepare in native memory, persist the
+     * durable journal, flush native provider writes, mark the post-state, repair the application
+     * transaction, and release plaintext last. The startup mutex remains held for the whole chain.
+     */
+    override suspend fun <T> processNativeApplication(
+        localDeviceId: String,
+        groupId: ByteArray,
+        conversationId: String,
+        canonicalId: String,
+        eventKind: String,
+        serializedMessage: ByteArray,
+        expectedAuthenticatedData: ByteArray? = null,
+        release: suspend (ByteArray) -> T,
+    ): MlsIncomingReceiveResult<T> = startup.withReadyReceive {
+        val recovery = crashRecovery
+            ?: return@withReadyReceive MlsIncomingReceiveResult.Refused(
+                MlsAtomicCommitRefusal.Write(
+                    MlsAtomicCommitPart.Journal,
+                    MlsAtomicCommitWriteRefusal.Unavailable,
+                ),
+            )
+        var candidate: MlsNativeReceiveCandidate? = null
+        var journalPrepared = false
+        try {
+            val preparedCandidate = nativeAdapter.prepare(localDeviceId, groupId.copyOf(), serializedMessage.copyOf())
+                ?: return@withReadyReceive MlsIncomingReceiveResult.Refused(
+                    MlsAtomicCommitRefusal.Write(
+                        MlsAtomicCommitPart.GroupState,
+                        MlsAtomicCommitWriteRefusal.Unavailable,
+                    ),
+                )
+            candidate = preparedCandidate
+            val expectedAad = expectedAuthenticatedData?.copyOf()
+            val authenticatedDataMatches = expectedAad == null ||
+                preparedCandidate.authenticatedData.contentEquals(expectedAad)
+            expectedAad?.fill(0)
+            if (!authenticatedDataMatches) {
+                preparedCandidate.plaintext.fill(0)
+                nativeAdapter.discard(preparedCandidate.operationId)
+                return@withReadyReceive MlsIncomingReceiveResult.Refused(
+                    MlsAtomicCommitRefusal.Write(
+                        MlsAtomicCommitPart.CanonicalMessage,
+                        MlsAtomicCommitWriteRefusal.ConstraintViolation,
+                    ),
+                )
+            }
+            val request = MlsAtomicCommitRequest(
+                localDeviceId = localDeviceId,
+                groupId = groupId.copyOf(),
+                serializedGroupState = MlsSerializedGroupState(preparedCandidate.serializedGroupState),
+                canonicalMessage = MlsCanonicalMessageRecord(
+                    conversationId = conversationId,
+                    canonicalId = canonicalId,
+                    eventKind = eventKind,
+                    epoch = preparedCandidate.epoch,
+                    groupId = groupId.copyOf(),
+                    ciphertext = serializedMessage.copyOf(),
+                    authenticatedData = preparedCandidate.authenticatedData.copyOf(),
+                ),
+                dedupeMarker = MlsDedupeMarker(
+                    canonicalId = canonicalId,
+                    groupId = groupId.copyOf(),
+                    digest = preparedCandidate.contentDigest.copyOf(),
+                ),
+            )
+            when (recovery.prepareReceive(request, preparedCandidate.preStateDigest, preparedCandidate.postStateDigest)) {
+                MlsJournalMutation.Applied -> journalPrepared = true
+                else -> {
+                    preparedCandidate.plaintext.fill(0)
+                    nativeAdapter.discard(preparedCandidate.operationId)
+                    return@withReadyReceive MlsIncomingReceiveResult.Refused(
+                        MlsAtomicCommitRefusal.Write(
+                            MlsAtomicCommitPart.Journal,
+                            MlsAtomicCommitWriteRefusal.Unavailable,
+                        ),
+                    )
+                }
+            }
+            if (!nativeAdapter.commit(preparedCandidate.operationId)) {
+                preparedCandidate.plaintext.fill(0)
+                return@withReadyReceive MlsIncomingReceiveResult.Refused(
+                    MlsAtomicCommitRefusal.Write(
+                        MlsAtomicCommitPart.GroupState,
+                        MlsAtomicCommitWriteRefusal.Unavailable,
+                    ),
+                )
+            }
+            val key = MlsCommitJournalKey(
+                localDeviceId = localDeviceId,
+                groupId = groupId.copyOf(),
+                canonicalId = canonicalId,
+            )
+            if (recovery.providerApplied(key, preparedCandidate.postStateDigest) != MlsJournalMutation.Applied) {
+                preparedCandidate.plaintext.fill(0)
+                return@withReadyReceive MlsIncomingReceiveResult.Refused(
+                    MlsAtomicCommitRefusal.Write(
+                        MlsAtomicCommitPart.Journal,
+                        MlsAtomicCommitWriteRefusal.Unavailable,
+                    ),
+                )
+            }
+            when (val committed = recovery.commitProviderAppliedReceive(request, key)) {
+                MlsAtomicCommitResult.Applied -> try {
+                    MlsIncomingReceiveResult.Released(release(preparedCandidate.plaintext))
+                } finally {
+                    preparedCandidate.plaintext.fill(0)
+                }
+                is MlsAtomicCommitResult.Replayed -> {
+                    preparedCandidate.plaintext.fill(0)
+                    MlsIncomingReceiveResult.Replayed(committed.canonicalMessage)
+                }
+                is MlsAtomicCommitResult.Refused -> {
+                    preparedCandidate.plaintext.fill(0)
+                    MlsIncomingReceiveResult.Refused(committed.reason)
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            if (!journalPrepared) discardPreparedCandidate(candidate)
+            candidate?.plaintext?.fill(0)
+            throw cancelled
+        } catch (_: Exception) {
+            if (!journalPrepared) discardPreparedCandidate(candidate)
+            candidate?.plaintext?.fill(0)
+            MlsIncomingReceiveResult.Refused(
+                MlsAtomicCommitRefusal.Write(
+                    MlsAtomicCommitPart.Journal,
+                    MlsAtomicCommitWriteRefusal.Unavailable,
+                ),
+            )
+        }
+    } ?: MlsIncomingReceiveResult.RecoveryNotReady
+
+    private suspend fun discardPreparedCandidate(candidate: MlsNativeReceiveCandidate?) {
+        candidate ?: return
+        try {
+            nativeAdapter.discard(candidate.operationId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // If cleanup is unavailable, the pre-fence and the durable recovery gate remain the
+            // authority; never retry the ciphertext merely because in-memory cleanup failed.
+        }
+    }
+
+    /** Fences the deployed incoming opener until native restart recovery is explicitly Ready. */
+    override suspend fun <T> withReadyReceive(operation: suspend () -> T): T? =
+        startup.withReadyReceive(operation)
+}
+
+/**
  * Process-start orchestration. It waits for the owner boundary before asking a native bridge for a
  * provider reader, then runs recovery before that owner can use the receive path. Owner changes
  * cancel the previous attempt, so a reader opened for another account cannot finish against this
  * account's journal.
  *
- * The default factory is intentionally unavailable until a real native OpenMLS adapter is wired.
- * That leaves the startup state fenced rather than pretending an empty journal or a legacy cipher
- * is safe.
+ * Targets without a generated native bridge intentionally bind the unavailable factory. That leaves
+ * their startup state fenced rather than pretending an empty journal or a legacy cipher is safe;
+ * Android binds the owner-scoped UniFFI reader in its platform module.
  */
 internal class MlsReceiveRecoverySupervisor(
     owner: LocalDataOwner,
@@ -161,6 +442,10 @@ internal class MlsReceiveRecoverySupervisor(
                     startup.reset()
                     return@collectLatest
                 }
+                // Reset before opening the new owner's reader. Without this transition, a Ready
+                // state from owner A could authorize one receive while owner B's provider is still
+                // being constructed.
+                startup.reset()
                 try {
                     val localDeviceId = withContext(ioDispatcher) { identity.deviceInfo().deviceId }
                     val provider = providerFactory.open(ownerId, localDeviceId)

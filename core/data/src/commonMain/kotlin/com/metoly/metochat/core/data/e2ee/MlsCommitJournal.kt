@@ -24,8 +24,8 @@ internal class MlsCommitJournalKey(
  *
  * The payload is intentionally enough to repair application rows, but not enough to decrypt a
  * message: it contains ciphertext/AAD and the authenticated event digest only. The provider's
- * current authenticated serialized state is supplied by [MlsProviderStateReader] during recovery;
- * this journal never creates a second MLS state snapshot.
+ * current authenticated receive-fence checkpoint is supplied by [MlsProviderStateReader] during
+ * recovery; this journal never creates or writes a second MLS state snapshot.
  */
 internal class MlsCommitJournalEntry(
     key: MlsCommitJournalKey,
@@ -98,17 +98,18 @@ internal sealed interface MlsJournalPending {
     data object Unavailable : MlsJournalPending
 }
 
-/** Authenticated state read from the external OpenMLS/provider store during recovery. */
+/** Authenticated provider checkpoint read from the external OpenMLS/provider store during recovery. */
 internal sealed interface MlsProviderStateRead {
-    /** The digest must be calculated over the authenticated serialized state returned here. */
-    class Available(serializedState: ByteArray, stateDigest: ByteArray) : MlsProviderStateRead {
-        val state: MlsSerializedGroupState = MlsSerializedGroupState(serializedState)
+    /** The digest must be calculated over the authenticated provider checkpoint returned here. */
+    class Available(checkpoint: ByteArray, stateDigest: ByteArray) : MlsProviderStateRead {
+        /** A fence checkpoint only; never pass this to the application group-state writer. */
+        val checkpoint: MlsSerializedGroupState = MlsSerializedGroupState(checkpoint)
         private val digest = stateDigest.copyOf()
 
         fun copyStateDigest(): ByteArray = digest.copyOf()
     }
 
-    /** The provider has no state for this address; recovery cannot safely guess what happened. */
+    /** The provider has no checkpoint for this address; recovery cannot safely guess what happened. */
     data object Missing : MlsProviderStateRead
 
     /** The provider could not authenticate/read the address; the journal must remain for retry. */
@@ -164,7 +165,8 @@ internal sealed interface MlsJournaledReceiveResult {
  * 1. [prepareReceive] and wait for [MlsJournalMutation.Applied].
  * 2. Ask the OpenMLS/provider adapter to apply the receive.
  * 3. [providerApplied] with the provider's authenticated post-state digest.
- * 4. Commit the application effects through [MlsAtomicCommitCoordinator].
+ * 4. Commit the canonical application effects through [MlsAtomicCommitCoordinator]. The native
+ * provider state is not rewritten from the fence checkpoint.
  *
  * A process death at any point leaves a prepared row. On the next startup [recover] compares the
  * provider's authenticated state with both recorded digests: a pre-state is safely rolled back,
@@ -267,7 +269,7 @@ internal class MlsCrashRecoveryCoordinator(
     suspend fun commitProviderAppliedReceive(
         request: MlsAtomicCommitRequest,
         key: MlsCommitJournalKey,
-    ): MlsAtomicCommitResult = atomicCommit.commitRecoveredReceive(request, key)
+    ): MlsAtomicCommitResult = atomicCommit.commitProviderBackedReceive(request, key)
 
     suspend fun providerApplied(
         key: MlsCommitJournalKey,
@@ -322,8 +324,8 @@ internal class MlsCrashRecoveryCoordinator(
             digest.contentEquals(entry.copyPreStateDigest()) ->
                 MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderRolledBackAfterApply)
             digest.contentEquals(entry.copyPostStateDigest()) -> {
-                val request = entry.toRequest(state.state)
-                when (atomicCommit.commitRecoveredReceive(request, key)) {
+                val request = entry.toRequest(state.checkpoint)
+                when (atomicCommit.commitProviderBackedReceive(request, key)) {
                     MlsAtomicCommitResult.Applied,
                     is MlsAtomicCommitResult.Replayed,
                     -> MlsRecoveryOutcome.Recovered(key)
@@ -337,6 +339,9 @@ internal class MlsCrashRecoveryCoordinator(
 
     private fun MlsCommitJournalEntry.toRequest(state: MlsSerializedGroupState): MlsAtomicCommitRequest {
         val groupId = key.copyGroupId()
+        // The provider reader returns the authenticated fence checkpoint. It is carried through the
+        // request for validation/diagnostics only; commitProviderBackedReceive never writes it as
+        // application group state.
         return MlsAtomicCommitRequest(
             localDeviceId = key.localDeviceId,
             groupId = groupId,
@@ -363,7 +368,19 @@ internal class MlsCrashRecoveryCoordinator(
     }
 }
 
-/** The provider adapter owns OpenMLS; this port only reads its authenticated current state. */
+/** The provider adapter owns OpenMLS; this port only reads its authenticated current checkpoint. */
 internal fun interface MlsProviderStateReader {
     suspend fun read(localDeviceId: String, groupId: ByteArray): MlsProviderStateRead
+
+    /**
+     * Proves that the owner-bound protected provider can be queried before an empty journal is
+     * interpreted as safe. Unknown readers fail closed rather than inheriting an empty success.
+     */
+    suspend fun checkAvailability(): MlsProviderStateAvailability =
+        MlsProviderStateAvailability.Unavailable
+}
+
+internal sealed interface MlsProviderStateAvailability {
+    data object Available : MlsProviderStateAvailability
+    data object Unavailable : MlsProviderStateAvailability
 }

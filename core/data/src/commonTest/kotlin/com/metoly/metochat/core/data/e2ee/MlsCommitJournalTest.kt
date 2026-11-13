@@ -35,7 +35,7 @@ class MlsCommitJournalTest {
         val completed = assertIs<MlsJournaledReceiveResult.Completed>(result)
         assertIs<MlsAtomicCommitResult.Applied>(completed.result)
         assertEquals(listOf("provider"), providerCalls)
-        assertEquals(listOf("state", "message", "dedupe"), atomic.writes)
+        assertEquals(listOf("message", "dedupe"), atomic.writes)
         assertTrue(journal.entry == null)
     }
 
@@ -58,6 +58,11 @@ class MlsCommitJournalTest {
         assertIs<MlsRecoveryOutcome.RolledBack>(result.outcomes.single())
         assertTrue(journal.entry == null)
         assertTrue(atomic.writes.isEmpty(), "a pre-state means the provider never consumed the receive")
+
+        // A second process start sees no fence and therefore cannot process the ciphertext either.
+        val secondStart = assertIs<MlsRecoveryRun.Completed>(recovery(journal, atomic).recover(provider))
+        assertTrue(secondStart.outcomes.isEmpty())
+        assertTrue(atomic.writes.isEmpty())
     }
 
     @Test
@@ -76,7 +81,14 @@ class MlsCommitJournalTest {
         val result = assertIs<MlsRecoveryRun.Completed>(recovery.recover(provider))
         assertIs<MlsRecoveryOutcome.Recovered>(result.outcomes.single())
         assertTrue(journal.entry == null, "journal removal is part of the repaired transaction")
-        assertEquals(listOf("state", "message", "dedupe"), atomic.writes)
+        assertEquals(listOf("message", "dedupe"), atomic.writes)
+        assertEquals(1, atomic.transactions.writes)
+
+        // Simulate another process start: the repaired fence is gone, so no second commit or
+        // sender-ratchet consumption is possible.
+        val secondStart = assertIs<MlsRecoveryRun.Completed>(recovery(journal, atomic).recover(provider))
+        assertTrue(secondStart.outcomes.isEmpty())
+        assertEquals(listOf("message", "dedupe"), atomic.writes)
         assertEquals(1, atomic.transactions.writes)
     }
 
@@ -97,7 +109,7 @@ class MlsCommitJournalTest {
         val result = assertIs<MlsRecoveryRun.Completed>(recovery.recover(provider))
         assertIs<MlsRecoveryOutcome.Recovered>(result.outcomes.single())
         assertTrue(journal.entry == null)
-        assertEquals(listOf("state", "message", "dedupe"), atomic.writes)
+        assertEquals(listOf("message", "dedupe"), atomic.writes)
     }
 
     @Test

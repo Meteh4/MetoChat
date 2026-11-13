@@ -14,6 +14,8 @@ import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
 import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
 import com.metoly.metochat.core.data.e2ee.GroupSenderKeyDistributor
+import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmission
+import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmissionUnavailable
 import com.metoly.metochat.core.data.e2ee.PersistentGroupKeySessionStore
 import com.metoly.metochat.core.data.e2ee.PersistentGroupMemberKeyPins
 import com.metoly.metochat.core.domain.group.GroupSenderKeyEnvelopeCodec
@@ -184,6 +186,8 @@ class OfflineFirstMessageRepositoryTest {
         videoInspector: VideoInspector = FakeVideoInspector(),
         groupGate: GroupEncryptionGate? = null,
         groupSession: GroupMessageCipherSession? = null,
+        mlsReceiveAdmission: MlsReceiveAdmission =
+            if (groupSession == null) MlsReceiveAdmissionUnavailable else MlsReceiveAdmission { operation -> operation() },
         clock: Clock = object : Clock {
             override fun now(): Instant = Instant.fromEpochSeconds(0)
         },
@@ -215,6 +219,7 @@ class OfflineFirstMessageRepositoryTest {
             clock = clock,
             groupGate = groupGate,
             groupSession = groupSession,
+            mlsReceiveAdmission = mlsReceiveAdmission,
             newClientId = { "client-${++nextClientId}" },
             cryptoDispatcher = StandardTestDispatcher(testScheduler),
         )

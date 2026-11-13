@@ -7,6 +7,8 @@ import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.crypto.EncryptedMessage
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
+import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmission
+import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmissionUnavailable
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.PerUser
 import com.metoly.metochat.core.data.message.previewText
@@ -46,6 +48,8 @@ internal class SealedPreviewOpener(
     private val owner: LocalDataOwner,
     /** Group sealing (ADR 0057); `null` keeps every group preview a label. */
     private val groupSession: GroupMessageCipherSession? = null,
+    /** Explicit Ready admission consumed before a group preview releases plaintext. */
+    private val mlsReceiveAdmission: MlsReceiveAdmission = MlsReceiveAdmissionUnavailable,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
 
@@ -156,6 +160,19 @@ internal class SealedPreviewOpener(
      * another message.
      */
     private suspend fun openGroup(
+        conversationId: ConversationId,
+        last: LastMessagePreview,
+        sealed: SealedPreview,
+        epoch: Long,
+    ): MessageContent? {
+        // A chat-list preview is also plaintext release. Keep it behind the same Ready gate as
+        // the timeline so a background preview cannot bypass startup recovery.
+        return mlsReceiveAdmission.withReadyReceive {
+            openGroupWithoutRecoveryGate(conversationId, last, sealed, epoch)
+        }
+    }
+
+    private suspend fun openGroupWithoutRecoveryGate(
         conversationId: ConversationId,
         last: LastMessagePreview,
         sealed: SealedPreview,

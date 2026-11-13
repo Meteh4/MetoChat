@@ -1,8 +1,8 @@
 //! MetoChat's Rust MLS core.
 //!
-//! The exported bootstrap checks only the UniFFI ABI contract. It does not create an MLS group,
-//! select a storage provider, or imply that protocol operations are ready. MLS operations are added
-//! only with their vault-backed storage and typed adapter implementations.
+//! The exported bootstrap checks the UniFFI ABI contract. It does not create an MLS group or imply
+//! that protocol operations are ready. The staged receive operation is available only when callers
+//! supply the owner-bound protected storage callbacks and pass the startup recovery gate.
 
 use std::fmt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -83,6 +83,7 @@ fn ffi_boundary<T>(
 }
 
 mod operational_policy;
+pub mod receive;
 pub mod recovery_state;
 pub mod storage;
 mod transport_aad;

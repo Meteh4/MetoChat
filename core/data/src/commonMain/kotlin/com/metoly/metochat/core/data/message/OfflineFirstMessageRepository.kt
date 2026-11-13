@@ -11,6 +11,8 @@ import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
 import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
+import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmission
+import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmissionUnavailable
 import com.metoly.metochat.core.data.e2ee.MessageMetadataProtector
 import com.metoly.metochat.core.data.e2ee.GroupSendMode
 import com.metoly.metochat.core.data.e2ee.GroupMessageSeal
@@ -81,6 +83,7 @@ import com.metoly.metochat.core.network.message.MessageRemoteDataSource
 import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendGroupEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.MessageChangesDto
+import com.metoly.metochat.core.network.message.dto.MessageDto
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -175,6 +178,10 @@ internal class OfflineFirstMessageRepository(
     private val groupSession: GroupMessageCipherSession? = null,
     /** Server rollout switch for groups (ADR 0057); `null` keeps every group on its legacy path. */
     private val groupGate: GroupEncryptionGate? = null,
+    /** Explicit Ready admission consumed before any incoming group plaintext is released. */
+    private val mlsReceiveAdmission: MlsReceiveAdmission = MlsReceiveAdmissionUnavailable,
+    /** Real message-page/change-sync caller for serialized OpenMLS application rows. */
+    private val mlsIncomingProcessor: MlsIncomingMessageProcessor = UnavailableMlsIncomingMessageProcessor,
     private val newClientId: () -> String = { Uuid.random().toString() },
     private val cryptoDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : MessageRepository {
@@ -216,7 +223,9 @@ internal class OfflineFirstMessageRepository(
             applicationScope = applicationScope,
             onRefreshed = { syncChanges(conversationId.value) },
         ) { before, limit ->
-            val fetched = remote.fetchMessages(conversationId.value, before?.toMessageCursor(), limit).map { it.toDomain() }
+            val fetched = processIncomingMessages(
+                remote.fetchMessages(conversationId.value, before?.toMessageCursor(), limit),
+            )
             val entities = mutableListOf<MessageEntity>()
             for (message in fetched) entities += sealRow(message.toEntity())
             entities
@@ -616,6 +625,14 @@ internal class OfflineFirstMessageRepository(
     override suspend fun openGroupContent(message: Message): MessageContent? = openGroupMessage(message)?.content
 
     override suspend fun openGroupMessage(message: Message): SealedContent.Opened.Content? {
+        // This is the deployed incoming ciphertext release path. A native provider reader may be
+        // unavailable or recovery may still be running; in either case the ciphertext stays sealed
+        // and the UI receives no plaintext. Manual construction without an admission is also
+        // fail-closed through MlsReceiveAdmissionUnavailable.
+        return mlsReceiveAdmission.withReadyReceive { openGroupMessageWithoutRecoveryGate(message) }
+    }
+
+    private suspend fun openGroupMessageWithoutRecoveryGate(message: Message): SealedContent.Opened.Content? {
         val session = groupSession ?: return null
         val content = message.content as? MessageContent.Encrypted ?: return null
         val epoch = content.groupEpoch ?: return null
@@ -1051,7 +1068,7 @@ internal class OfflineFirstMessageRepository(
         if (owner.userId.value == null) return AppResult.Failure(MessageError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
         return suspendRunCatching {
-            remote.fetchStarredMessages(before?.toString(), STARRED_PAGE_SIZE).map { it.toDomain() }
+            processIncomingMessages(remote.fetchStarredMessages(before?.toString(), STARRED_PAGE_SIZE))
         }.fold(
             onSuccess = { AppResult.Success(it) },
             onFailure = { error ->
@@ -1078,7 +1095,7 @@ internal class OfflineFirstMessageRepository(
             val rows = remote.searchMessages(conversationId.value, term, after?.toCursorDto(), SEARCH_PAGE_SIZE + 1)
             val page = rows.take(SEARCH_PAGE_SIZE)
             SearchPage(
-                items = page.map { it.toDomain() },
+                items = processIncomingMessages(page),
                 nextCursor = page.lastOrNull()?.let { MessageCursor(sentAt = it.createdAt, messageId = MessageId(it.id)) },
                 hasMore = rows.size > page.size,
             )
@@ -1155,6 +1172,27 @@ internal class OfflineFirstMessageRepository(
     )
 
     /**
+     * Routes every server-delivered row through the serialized-MLS caller before it is persisted.
+     * Realtime is a change signal rather than a message payload, so this is the common boundary for
+     * page refreshes and `get_message_changes` catch-up alike.
+     */
+    private suspend fun processIncomingMessages(rows: List<MessageDto>): List<Message> {
+        val processed = ArrayList<Message>(rows.size)
+        for (row in rows) {
+            // A page refresh can replay a row whose native receive was already committed. Supply
+            // the locally released copy so the replay/refusal path cannot overwrite it with the
+            // server's intentionally opaque MLS placeholder.
+            val existing = if (row.mlsTransport.isNullOrBlank()) {
+                null
+            } else {
+                messages.get(row.id)?.let { openRow(it).toDomain() }
+            }
+            processed += mlsIncomingProcessor.process(row, existing)
+        }
+        return processed
+    }
+
+    /**
      * Replaces the stored copy of [message]. A message that is not on the device is left alone:
      * storing it could create a gap in the stored timeline; it arrives with its page.
      */
@@ -1176,8 +1214,12 @@ internal class OfflineFirstMessageRepository(
         var since = (cursor ?: clock.now()) - CHANGES_OVERLAP
         repeat(MAX_CHANGE_PAGES_PER_SYNC) {
             val changes = remote.fetchChanges(conversationId, since, CHANGES_PAGE_SIZE)
+            // Native receive owns its own durable journal transaction. Process rows before opening
+            // the ordinary message-cache transaction below; nested Room transactions would obscure
+            // the required journal/provider/application ordering.
+            val incomingRows = processChangedMessages(changes.messages)
             transactions.write {
-                applyChanges(conversationId, changes)
+                applyChanges(conversationId, changes, incomingRows)
                 metadata.put(MetadataEntity(name = cursorKey, value = changes.nextSince.toString()))
             }
             if (!changes.hasMore) return
@@ -1186,12 +1228,28 @@ internal class OfflineFirstMessageRepository(
         }
     }
 
-    private suspend fun applyChanges(conversationId: String, changes: MessageChangesDto) {
+    private suspend fun processChangedMessages(changes: List<MessageDto>): List<MessageEntity> {
+        val rows = mutableListOf<MessageEntity>()
+        for (change in changes) {
+            val existing = if (change.mlsTransport.isNullOrBlank()) {
+                null
+            } else {
+                messages.get(change.id)?.let { openRow(it).toDomain() }
+            }
+            val processed = mlsIncomingProcessor.process(change, existing)
+            rows += sealRow(processed.toEntity())
+        }
+        return rows
+    }
+
+    private suspend fun applyChanges(
+        conversationId: String,
+        changes: MessageChangesDto,
+        rows: List<MessageEntity>,
+    ) {
         changes.clearedAt?.let { clearedAt -> messages.deleteSentUpTo(conversationId, clearedAt.toEpochMicros()) }
         for (chunk in changes.removedIds.chunked(MAX_IDS_PER_STATEMENT)) messages.delete(chunk)
-        if (changes.messages.isEmpty()) return
-        val rows = mutableListOf<MessageEntity>()
-        for (change in changes.messages) rows += sealRow(change.toDomain().toEntity())
+        if (rows.isEmpty()) return
         val stored = HashSet<String>()
         for (chunk in rows.chunked(MAX_IDS_PER_STATEMENT)) stored += messages.storedIds(chunk.map { it.id })
         // Messages not on the device are fetched whole when their page is loaded.

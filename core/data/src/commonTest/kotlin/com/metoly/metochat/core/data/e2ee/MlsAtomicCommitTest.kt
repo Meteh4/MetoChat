@@ -18,6 +18,36 @@ import kotlinx.coroutines.yield
 class MlsAtomicCommitTest {
 
     @Test
+    fun nativeCandidateDetachesEveryFfiByteBufferBeforeTheResultIsCleared() {
+        val plaintext = byteArrayOf(1, 2)
+        val authenticatedData = byteArrayOf(3, 4)
+        val serializedState = byteArrayOf(5, 6)
+        val preDigest = byteArrayOf(7, 8)
+        val postDigest = byteArrayOf(9, 10)
+        val contentDigest = byteArrayOf(11, 12)
+        val candidate = MlsNativeReceiveCandidate(
+            operationId = "operation-1",
+            plaintext = plaintext,
+            authenticatedData = authenticatedData,
+            epoch = 3,
+            serializedGroupState = serializedState,
+            preStateDigest = preDigest,
+            postStateDigest = postDigest,
+            contentDigest = contentDigest,
+        )
+
+        listOf(plaintext, authenticatedData, serializedState, preDigest, postDigest, contentDigest)
+            .forEach { it.fill(0) }
+
+        assertTrue(candidate.plaintext.contentEquals(byteArrayOf(1, 2)))
+        assertTrue(candidate.authenticatedData.contentEquals(byteArrayOf(3, 4)))
+        assertTrue(candidate.serializedGroupState.contentEquals(byteArrayOf(5, 6)))
+        assertTrue(candidate.preStateDigest.contentEquals(byteArrayOf(7, 8)))
+        assertTrue(candidate.postStateDigest.contentEquals(byteArrayOf(9, 10)))
+        assertTrue(candidate.contentDigest.contentEquals(byteArrayOf(11, 12)))
+    }
+
+    @Test
     fun stateMessageAndDedupeAreWrittenInOneTransactionAndInOrder() = runTest {
         val log = mutableListOf<String>()
         val transactions = RecordingTransactions(log)
@@ -121,6 +151,40 @@ class MlsAtomicCommitTest {
         assertIs<MlsIncomingReceiveResult.Replayed>(replayed)
         assertTrue(!replayedRelease)
         assertTrue(replayedPlaintext.all { it == 0.toByte() })
+    }
+
+    @Test
+    fun receivePathDoesNotProcessOrReleaseUntilRecoveryIsReady() = runTest {
+        val transactions = RecordingTransactions(mutableListOf())
+        val atomic = RecordingAtomicStore(mutableListOf())
+        val coordinator = coordinator(transactions, atomic)
+        val startup = MlsReceiveRecoveryStartup(
+            recovery = MlsReceiveRecoveryPort { MlsRecoveryRun.Completed(emptyList()) },
+        )
+        val path = MlsIncomingReceivePath(startup, coordinator)
+
+        val blockedPlaintext = byteArrayOf(8, 8)
+        val blocked = path.commitAcceptedReceiveAndRelease(request(), blockedPlaintext) { "must-not-run" }
+        assertEquals(MlsIncomingReceiveResult.RecoveryNotReady, blocked)
+        assertTrue(blockedPlaintext.all { it == 0.toByte() })
+        assertEquals(0, transactions.writes)
+        assertTrue(atomic.writes.isEmpty())
+
+        startup.runAtStartup(object : MlsProviderStateReader {
+            override suspend fun read(localDeviceId: String, groupId: ByteArray): MlsProviderStateRead =
+                MlsProviderStateRead.Unavailable
+
+            override suspend fun checkAvailability(): MlsProviderStateAvailability =
+                MlsProviderStateAvailability.Available
+        })
+        val readyPlaintext = byteArrayOf(9, 9)
+        val ready = path.commitAcceptedReceiveAndRelease(request(), readyPlaintext) { bytes ->
+            assertTrue(bytes.contentEquals(byteArrayOf(9, 9)))
+            "released"
+        }
+        assertEquals(MlsIncomingReceiveResult.Released("released"), ready)
+        assertTrue(readyPlaintext.all { it == 0.toByte() })
+        assertEquals(1, transactions.writes)
     }
 
     @Test

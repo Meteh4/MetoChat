@@ -44,12 +44,37 @@ import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.Module
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
+import com.metoly.metochat.core.data.e2ee.AndroidMlsNativeReceiveAdapter
+import com.metoly.metochat.core.data.e2ee.AndroidMlsProviderStateReaderFactory
+import com.metoly.metochat.core.data.e2ee.MlsNativeReceiveAdapter
+import com.metoly.metochat.core.data.e2ee.MlsProviderStateReaderFactory
 import com.metoly.metochat.core.data.e2ee.AndroidWrappingKeyProvider
 import com.metoly.metochat.core.data.e2ee.WrappingKeyProvider
 
 internal actual val platformDataModule: Module = module {
     // The vault's wrapping key (P01-003): AES-256-GCM in the Android Keystore, StrongBox where the device has it.
     single<WrappingKeyProvider> { AndroidWrappingKeyProvider() }
+    // The native reader is owner-bound to this protected Room facade. If the Rust library or its
+    // generated binding is unavailable, the factory returns null and startup remains fenced.
+    single<MlsProviderStateReaderFactory> {
+        val owner = get<com.metoly.metochat.core.data.local.LocalDataOwner>()
+        AndroidMlsProviderStateReaderFactory(
+            primitives = get(),
+            ownerId = { owner.userId.value },
+            ioDispatcher = get(named(IO_DISPATCHER)),
+        )
+    }
+    // The native receive adapter is wired into the shared receive path, but it still returns only
+    // provider/journal refusals until the generated binding and deployed OpenMLS message caller are
+    // validated on Android. It never supplies an empty-provider fallback.
+    single<MlsNativeReceiveAdapter> {
+        AndroidMlsNativeReceiveAdapter(
+            factory = get(),
+            owner = get(),
+            identity = get(),
+            ioDispatcher = get(named(IO_DISPATCHER)),
+        )
+    }
     // Eager: it must observe activities from the very first one to know the current UI host.
     single(createdAtStart = true) { ForegroundActivityTracker(androidApplication()) }
 

@@ -11069,9 +11069,9 @@ operator/provider retry. Recovery never reprocesses the ciphertext, so it cannot
 ratchet a second time.
 
 The implementation is intentionally a bridge contract, not a claim that the native OpenMLS provider
-state reader or complete receive adapter is wired. P03-031 restart orchestration, P03-039 outbox
-integration, complete OpenMLS operations, multi-process locking, physical SQLite erasure, and M03
-approval remain open.
+has been owner-validated or that a deployed caller supplies serialized OpenMLS messages. P03-031
+restart orchestration, P03-039 outbox integration, complete OpenMLS operations, multi-process
+locking, physical SQLite erasure, and M03 approval remain open.
 
 Focused tests added:
 
@@ -11111,11 +11111,11 @@ ran `python3 tools/verify-room-schemas.py --current-only` and
 and reports 8 rebuilds skipped and 2 historical-export blocks, while the full Room-history check
 still has the pre-existing missing `15.json` limitation. This evidence closes P03-030 only.
 
-The implementation remains a recovery contract rather than a claim that the native OpenMLS provider
-state reader or complete receive adapter is wired. P03-031 restart orchestration, P03-039 outbox
-integration, complete OpenMLS operations, multi-process locking, physical SQLite erasure, and M03
-approval remain open. No Supabase command or native Rust validation was needed for this Kotlin/Room
-change.
+The implementation remains a recovery contract rather than a claim of owner-validated native
+OpenMLS/provider behavior or a deployed serialized-message caller. The Android callback and staged
+receive seam are source-wired, while P03-031 owner validation, P03-039 outbox integration, complete
+OpenMLS operations, multi-process locking, physical SQLite erasure, and M03 approval remain open.
+No Supabase command or native Rust validation was performed for this Kotlin/Room change.
 
 **Earlier owner attempts, now resolved:** the first data compile exposed the exhaustive-`when`/
 syntax defect fixed by `5341436`; the next test compile exposed the stale `provider` reference fixed
@@ -11133,17 +11133,25 @@ The data layer now contains the restart-facing orchestration contract in
 - `MlsReceiveRecoverySupervisor` observes the owner boundary, waits until an authenticated local
   owner is published, resolves the installation device id off the caller dispatcher, and runs the
   recovery once for that owner. Owner changes cancel the previous attempt and reset the state.
-- `MlsProviderStateReaderFactory` is the native OpenMLS bridge hook. The current default factory
-  returns unavailable; it is intentionally not an empty journal and does not authorize a legacy
-  cipher or plaintext release. `DataModule` creates the supervisor eagerly so the lifecycle hook is
-  installed at process startup.
+- `MlsProviderStateReaderFactory` is the native OpenMLS bridge hook. Android now binds
+  `AndroidMlsProviderStateReaderFactory`, which captures the authenticated owner/device namespace,
+  constructs the UniFFI `MlsRecoveryStateReader`, and enters protected `MlsStoragePrimitives`
+  through a bounded synchronous callback. iOS and JVM deliberately bind the unavailable factory
+  until their native callback implementations exist; unavailable is never treated as an empty
+  journal.
+- `MlsIncomingReceivePath` consumes the gate in the deployed group-message opener and previews,
+  and now owns the staged `MlsNativeReceiveAdapter` seam. Its mutex-held admission prevents an
+  owner/restart transition from changing the namespace between the Ready check and plaintext
+  release. The OpenMLS adapter remains blocked from claiming completion until a deployed caller,
+  regenerated binding, and owner validation exist.
 - `MlsReceiveRecoveryStartupTest` covers empty-journal readiness, blocked recovery, journal and
   provider unavailability, unexpected failure, serialized concurrent triggers, owner-scoped startup,
-  and reset on owner departure.
+  and reset on owner departure. Journal restart tests cover exactly-once post-state repair and
+  safe non-processing at the authenticated pre-state.
 
-This is an orchestration handoff, not P03-031 closure. The native authenticated provider
-state-reader, complete OpenMLS receive adapter, consumption of the receive gate by the real receive
-path, and real provider-backed process-death simulation are still absent. The owner reran:
+This is still an implementation handoff, not P03-031 closure. The generated binding and owner
+native/Android validation, the production caller that supplies serialized OpenMLS messages to the staged receive path,
+and real provider-backed process-death evidence remain required. The owner reran:
 
 ```bash
 ./gradlew :core:data:jvmTest \
@@ -11153,5 +11161,6 @@ path, and real provider-backed process-death simulation are still absent. The ow
 
 The focused test returned **BUILD SUCCESSFUL in 1m 46s** with **26 actionable tasks executed**.
 Existing test-source opt-in and style diagnostics remained warnings only. This validates the
-orchestration contract and its test lifecycle; it does not provide native provider-backed recovery
-or close P03-031.
+startup orchestration contract and its test lifecycle; it does not provide owner native/Android
+validation, generated-binding validation, a deployed serialized-message caller, complete
+provider-backed process-death evidence, or close P03-031.

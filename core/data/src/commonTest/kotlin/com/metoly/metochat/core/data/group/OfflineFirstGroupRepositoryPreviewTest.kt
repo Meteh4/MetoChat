@@ -14,6 +14,7 @@ import com.metoly.metochat.core.data.e2ee.GroupMessageSeal
 import com.metoly.metochat.core.data.e2ee.GroupSenderKeyDistributor
 import com.metoly.metochat.core.data.e2ee.PersistentGroupKeySessionStore
 import com.metoly.metochat.core.data.e2ee.PersistentGroupMemberKeyPins
+import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmission
 import com.metoly.metochat.core.data.fake.FakeComposerDraftDao
 import com.metoly.metochat.core.data.fake.FakeConversationDao
 import com.metoly.metochat.core.data.fake.FakeConversationRemote
@@ -133,6 +134,7 @@ class OfflineFirstGroupRepositoryPreviewTest {
                 e2ee = e2ee,
                 owner = owner,
                 groupSession = groupSession,
+                mlsReceiveAdmission = MlsReceiveAdmission { operation -> operation() },
                 dispatcher = UnconfinedTestDispatcher(testScheduler),
             ),
             media = FakeMediaRemoteDataSource(),

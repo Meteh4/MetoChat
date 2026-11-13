@@ -80,6 +80,18 @@ cargo run --locked --features bindgen --bin uniffi-bindgen -- generate \
   --language kotlin \
   --out-dir bindings/kotlin
 
+binding_file="bindings/kotlin/uniffi/metochat_mls_core/metochat_mls_core.kt"
+[[ -f "$binding_file" ]] || fail "generated Kotlin binding missing at $binding_file"
+grep -q 'interface MlsRecoveryStateBackend' "$binding_file" || fail "generated binding omitted MlsRecoveryStateBackend"
+grep -q 'class MlsRecoveryStateReader' "$binding_file" || fail "generated binding omitted MlsRecoveryStateReader"
+grep -q 'fun `checkAvailable`' "$binding_file" || fail "generated binding omitted MlsRecoveryStateReader.checkAvailable"
+grep -q 'interface MlsStorageBackendBridge' "$binding_file" || fail "generated binding omitted MlsStorageBackendBridge"
+grep -q 'class MlsNativeReceiveResult' "$binding_file" || fail "generated binding omitted MlsNativeReceiveResult"
+grep -q 'class MlsNativeReceiveProcessor' "$binding_file" || fail "generated binding omitted MlsNativeReceiveProcessor"
+grep -q 'fun `prepareApplicationMessage`' "$binding_file" || fail "generated binding omitted MlsNativeReceiveProcessor.prepareApplicationMessage"
+grep -q 'fun `commitApplicationMessage`' "$binding_file" || fail "generated binding omitted MlsNativeReceiveProcessor.commitApplicationMessage"
+grep -q 'fun `discardApplicationMessage`' "$binding_file" || fail "generated binding omitted MlsNativeReceiveProcessor.discardApplicationMessage"
+
 printf '\nPASS: Rust validation and Kotlin binding generation completed.\n'
 printf 'Review generated bindings in: %s/bindings/kotlin\n' "$SCRIPT_DIR"
 printf 'Feature graphs are in: %s/%s\n' "$SCRIPT_DIR" "$feature_dir"

@@ -5,8 +5,9 @@ P03-025b). It has a typed UniFFI ABI bootstrap and a pinned `StorageProvider<1>`
 `src/storage.rs`. The adapter delegates all 53 always-enabled OpenMLS storage methods through the
 six-operation `MlsStorageBackend` boundary; it has no database, memory, plaintext, or key-generation
 fallback. The mobile host still has to supply the authenticated bridge to Kotlin
-`MlsStoragePrimitives`, and this crate still has no production group, credential, encrypt, decrypt,
-or UniFFI storage operation.
+`MlsStoragePrimitives`. The crate now exposes the draft UniFFI storage callback and staged receive
+processor, but it still has no owner-validated production group, credential, encrypt, decrypt, or
+serialized-OpenMLS-message caller.
 
 The crate's direct OpenMLS versions, feature selection, Rust toolchain, and UniFFI version are pinned
 in `Cargo.toml` and `rust-toolchain.toml`. `uniffi` default features are disabled; binding CLI and
@@ -24,31 +25,53 @@ falling back to OpenMLS defaults. `try_new` refuses both `PastEpochDeletionPolic
 the sender-ratchet value is consequently part of the group configuration used by OpenMLS receive
 processing. The ABI bootstrap validates construction of the boundary without creating a group.
 
-The Kotlin data-layer `MlsAtomicCommitCoordinator.commitAcceptedReceiveAndRelease` is the durable
-receive gate: a candidate post-receive group state, authenticated ciphertext/AAD event, and dedupe
-marker commit together, and application plaintext is released only after that transaction returns
-`Applied`. Replays/refusals release no plaintext, and the temporary plaintext buffer is cleared.
+The Kotlin data-layer `MlsAtomicCommitCoordinator` is the durable receive gate: the native provider
+mutation is journaled by its authenticated pre/post fence checkpoint, while the canonical
+ciphertext/AAD event, dedupe marker, and journal deletion commit together in Room. The provider-backed
+path never stores the fence marker as an application group-state snapshot. Application plaintext is
+released only after that transaction returns `Applied`; replays/refusals release no plaintext, and
+the temporary plaintext buffer is cleared.
 
 P03-030 now adds the Room `mls_commit_journal` at schema version 24 and
 `MlsCrashRecoveryCoordinator`. Its `journalAndApply` helper persists `Prepared` before the provider
 callback, requires the authenticated post-state digest, then uses the one Room transaction that
-writes group state/event/dedupe and removes the journal. On startup, the recovery port compares
-the provider's authenticated state to the recorded pre/post digests: pre means safe rollback, post
-means repair, and any missing/divergent/unavailable state remains blocked. The journal has ciphertext
-and AAD only; it stores no plaintext or serialized MLS state snapshot. This is a complete recovery
-contract and Room/data-layer implementation, not a claim that the native OpenMLS group-operation,
-provider-state reader, outbox, or host bridge is wired end to end; those remain separate work.
+writes the canonical ciphertext event/dedupe marker and removes the journal. The native provider
+already owns the complete OpenMLS mutation; its fence checkpoint is never written as an application
+`GroupState` snapshot. On startup, the recovery port compares the provider's authenticated fence
+checkpoint to the recorded pre/post digests: pre means safe rollback, post means application repair,
+and any missing/divergent/unavailable state remains blocked. The journal has ciphertext and AAD only;
+it stores no plaintext or serialized MLS state snapshot. This is a data-layer recovery contract and
+source implementation, not a claim that the native OpenMLS group-operation, provider-state reader,
+outbox, or host bridge is wired end to end; those remain separate work.
 
 ## P03-031 native recovery-state bridge contract
 
-`src/recovery_state.rs` now defines the narrow UniFFI foreign-trait boundary for the next integration
-step. A platform supplies an owner-bound `MlsRecoveryStateBackend`; Rust validates the bounded device
-and opaque GroupId address, rejects empty state, computes the SHA-256 digest over the authenticated
-serialized state, and maps backend failures or panics to typed errors. The exported
+`src/recovery_state.rs` defines the narrow UniFFI foreign-trait boundary used by the Android host
+bridge. A platform supplies an owner-bound `MlsRecoveryStateBackend`; Rust validates the bounded
+device and opaque GroupId address, rejects empty state, computes the SHA-256 digest over the
+authenticated serialized state, and maps backend failures or panics to typed errors. The exported
 `MlsRecoveryStateReader` and `MlsRecoveryStateSnapshot` contain no OpenMLS handle and do not process
-ciphertext. This is a bridge contract with unit coverage, not a claim that Kotlin/Swift storage
-callbacks, the full OpenMLS receive adapter, or the Room recovery supervisor are wired to it yet.
-
+ciphertext. Android's `AndroidMlsProviderStateReaderFactory` captures the authenticated owner/device
+namespace, enters the protected `MlsStoragePrimitives` through a bounded synchronous callback, and binds that reader
+to the startup supervisor. `MlsIncomingReceivePath` consumes the resulting explicit `Ready` gate
+before the deployed group-message opener or the native commit/release adapter may release content.
+`src/receive.rs` now supplies a two-phase native application receive: OpenMLS loads and processes
+against an in-memory staging view, returns plaintext plus authenticated AAD and pre/post provider
+fence digests, and flushes only after the host journal is durable. The fence record is written
+`pre -> in_progress -> post`; a process death during a partial flush is therefore divergent and
+remains blocked rather than being retried. Android has the owner/device-bound six-operation callback, native processor factory, and the
+`MlsNativeReceiveAdapter` wired into `MlsIncomingReceivePath`. The adapter now detaches every mutable UniFFI result buffer before clearing it, calls `prepare`,
+persists `MlsCrashRecoveryCoordinator`, calls `commit`, records `provider_applied`, and invokes
+`MlsIncomingReceivePath`'s release gate. Native commit/discard retain a pending operation when a
+host write or fence update fails, so a retry or startup recovery can inspect the same staged receive
+instead of silently losing the active-group reservation. The deployed custom group-cipher opener is still a separate
+legacy path: its recovery admission is wired, but no production caller yet supplies serialized
+OpenMLS messages to `processNativeApplication`. The iOS/Swift callback remains unavailable; owner
+Rust and Android generated-binding validation, plus a real deployed-message caller and
+provider-backed restart evidence, are still required before claiming this item closed. The native
+unit test `restart_fence_rejects_in_progress_and_unknown_markers` is only a fail-closed fence
+regression; it is not the required process-death test because it does not load a real persisted
+OpenMLS group or kill/restart an Android process.
 
 The baseline lockfile and feature graph were owner-generated on the pinned toolchain and committed
 for P03-086. This manifest now adds an optional UniFFI binding-generator feature, so the owner must

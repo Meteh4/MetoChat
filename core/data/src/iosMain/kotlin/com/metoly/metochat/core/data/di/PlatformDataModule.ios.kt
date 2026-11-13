@@ -33,6 +33,10 @@ import org.koin.core.module.Module
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
 import com.metoly.metochat.core.data.e2ee.IosWrappingKeyProvider
+import com.metoly.metochat.core.data.e2ee.MlsNativeReceiveAdapter
+import com.metoly.metochat.core.data.e2ee.MlsProviderStateReaderFactory
+import com.metoly.metochat.core.data.e2ee.UnavailableMlsNativeReceiveAdapter
+import com.metoly.metochat.core.data.e2ee.UnavailableMlsProviderStateReaderFactory
 import com.metoly.metochat.core.data.e2ee.WrappingKeyProvider
 
 // Native sign-in, device location, push and QR scanning wrap Swift code (AuthenticationServices,
@@ -43,6 +47,10 @@ internal actual val platformDataModule: Module = module {
     // The wrapping provider uses only stateless random/AES operations. Do not inject the app's CryptoPlatform:
     // its VaultCryptoKeyStore depends on ProtectedSecretVault, which depends on this provider.
     single<WrappingKeyProvider> { IosWrappingKeyProvider() }
+    // The Kotlin/Android foreign-trait bridge is not present on this target yet. Keep the native
+    // recovery gate explicitly unavailable rather than creating an empty provider reader.
+    single<MlsProviderStateReaderFactory> { UnavailableMlsProviderStateReaderFactory }
+    single<MlsNativeReceiveAdapter> { UnavailableMlsNativeReceiveAdapter }
     single<CoroutineDispatcher>(named(IO_DISPATCHER)) { Dispatchers.IO }
     single<DevicePreferencesDataSource> { IosDevicePreferencesDataSource() }
     single<NetworkMonitor> { IosNetworkMonitor(scope = get(named(APPLICATION_SCOPE))) }
