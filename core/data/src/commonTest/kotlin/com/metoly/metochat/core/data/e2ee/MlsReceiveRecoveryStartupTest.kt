@@ -8,6 +8,7 @@ import com.metoly.metochat.core.model.user.DevicePlatform
 import com.metoly.metochat.core.model.user.LocalDeviceInfo
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.coroutines.async
@@ -50,7 +51,7 @@ class MlsReceiveRecoveryStartupTest {
         assertEquals(1, blocked.count)
         assertEquals(listOf(blockedReason), blocked.reasons)
         assertTrue(startup.state.value !is MlsStartupRecoveryState.Ready)
-        assertTrue(!startup.canAcceptReceives())
+        assertFalse(startup.canAcceptReceives())
     }
 
     @Test
@@ -102,6 +103,30 @@ class MlsReceiveRecoveryStartupTest {
         owner.userId.value = null
         advanceUntilIdle()
         assertIs<MlsStartupRecoveryState.NotStarted>(startup.state.value)
+    }
+
+    @Test
+    fun supervisorRunsRecoveryOnlyAfterTheOwnerIsPublished() = runTest {
+        val owner = FakeOwner()
+        val startup = startup(MlsRecoveryRun.Completed(emptyList()))
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        MlsReceiveRecoverySupervisor(
+            owner = owner,
+            identity = FakeDeviceIdentity,
+            providerFactory = MlsProviderStateReaderFactory { _, _ -> provider() },
+            startup = startup,
+            applicationScope = this,
+            ioDispatcher = dispatcher,
+        )
+
+        advanceUntilIdle()
+        assertIs<MlsStartupRecoveryState.NotStarted>(startup.state.value)
+
+        owner.userId.value = "owner-a"
+        advanceUntilIdle()
+
+        assertEquals(MlsStartupRecoveryState.Ready(0, 0), startup.state.value)
+        assertTrue(startup.canAcceptReceives())
     }
 
     @Test
