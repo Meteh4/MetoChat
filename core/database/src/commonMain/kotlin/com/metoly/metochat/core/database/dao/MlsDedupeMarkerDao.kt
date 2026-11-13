@@ -12,19 +12,12 @@ import com.metoly.metochat.core.database.entity.MlsDedupeMarkerEntity
 @Dao
 public interface MlsDedupeMarkerDao {
 
-    /** Counts the exact owner/group/canonical identity before an insert. */
-    @Query(
-        "SELECT COUNT(*) FROM mls_dedupe_markers " +
-            "WHERE owner_id = :ownerId AND group_id = :groupId AND canonical_id = :canonicalId",
-    )
-    public suspend fun count(ownerId: String, groupId: ByteArray, canonicalId: String): Long
-
     /** Reads the marker identity before an incoming state mutation. */
     @Query(
         "SELECT * FROM mls_dedupe_markers " +
-            "WHERE owner_id = :ownerId AND group_id = :groupId AND canonical_id = :canonicalId",
+            "WHERE owner_id = :ownerId AND group_id = :groupId AND canonical_id = :canonicalId LIMIT 1",
     )
-    public suspend fun find(ownerId: String, groupId: ByteArray, canonicalId: String): MlsDedupeMarkerEntity?
+    public suspend fun find(ownerId: String, groupId: ByteArray, canonicalId: String): List<MlsDedupeMarkerEntity>
 
     /**
      * Inserts without replacing a marker. Room returns -1 when the primary key already exists,

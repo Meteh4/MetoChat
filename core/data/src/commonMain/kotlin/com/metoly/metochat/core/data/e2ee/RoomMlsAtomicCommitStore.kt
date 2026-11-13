@@ -57,9 +57,7 @@ internal class RoomMlsAtomicCommitStore(
             authenticatedData = message.copyAuthenticatedData(),
         )
         return try {
-            if (incomingEvents.count(owner, groupId, message.canonicalId) > 0L) {
-                MlsAtomicCommitWriteResult.Refused(MlsAtomicCommitWriteRefusal.AlreadyExists)
-            } else if (incomingEvents.insert(entity) < 0L) {
+            if (incomingEvents.insert(entity) < 0L) {
                 MlsAtomicCommitWriteResult.Refused(MlsAtomicCommitWriteRefusal.AlreadyExists)
             } else {
                 MlsAtomicCommitWriteResult.Applied
@@ -84,9 +82,7 @@ internal class RoomMlsAtomicCommitStore(
             contentDigest = marker.copyDigest(),
         )
         return try {
-            if (dedupeMarkers.count(owner, groupId, marker.canonicalId) > 0L) {
-                MlsAtomicCommitWriteResult.Refused(MlsAtomicCommitWriteRefusal.AlreadyExists)
-            } else if (dedupeMarkers.insert(entity) < 0L) {
+            if (dedupeMarkers.insert(entity) < 0L) {
                 MlsAtomicCommitWriteResult.Refused(MlsAtomicCommitWriteRefusal.AlreadyExists)
             } else {
                 MlsAtomicCommitWriteResult.Applied
@@ -104,12 +100,12 @@ internal class RoomMlsAtomicCommitStore(
         )
         val groupId = request.copyGroupId()
         return try {
-            val marker = dedupeMarkers.find(owner, groupId, request.dedupeMarker.canonicalId)
+            val marker = dedupeMarkers.find(owner, groupId, request.dedupeMarker.canonicalId).firstOrNull()
                 ?: return MlsIncomingDedupeLookup.Missing
             if (!marker.contentDigest.contentEquals(request.dedupeMarker.copyDigest())) {
                 return MlsIncomingDedupeLookup.Refused(MlsAtomicCommitWriteRefusal.ConstraintViolation)
             }
-            val event = incomingEvents.find(owner, groupId, request.dedupeMarker.canonicalId)
+            val event = incomingEvents.find(owner, groupId, request.dedupeMarker.canonicalId).firstOrNull()
                 ?: return MlsIncomingDedupeLookup.Refused(MlsAtomicCommitWriteRefusal.Unavailable)
             MlsIncomingDedupeLookup.Existing(
                 MlsCanonicalMessageRecord(

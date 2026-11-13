@@ -161,15 +161,16 @@ class RoomMlsAtomicCommitStoreTest {
 private class RecordingIncomingEventDao : MlsIncomingEventDao {
     val rows = mutableListOf<MlsIncomingEventEntity>()
 
-    override suspend fun count(ownerId: String, groupId: ByteArray, canonicalId: String): Long =
-        rows.count { it.ownerId == ownerId && it.canonicalId == canonicalId && it.groupId.contentEquals(groupId) }
-            .toLong()
-
-    override suspend fun find(ownerId: String, groupId: ByteArray, canonicalId: String): MlsIncomingEventEntity? =
-        rows.firstOrNull { it.ownerId == ownerId && it.canonicalId == canonicalId && it.groupId.contentEquals(groupId) }
+    override suspend fun find(ownerId: String, groupId: ByteArray, canonicalId: String): List<MlsIncomingEventEntity> =
+        rows.filter { it.ownerId == ownerId && it.canonicalId == canonicalId && it.groupId.contentEquals(groupId) }
 
     override suspend fun insert(event: MlsIncomingEventEntity): Long {
-        if (exists(event.ownerId, event.groupId, event.canonicalId)) return -1L
+        if (rows.any {
+                it.ownerId == event.ownerId &&
+                    it.canonicalId == event.canonicalId &&
+                    it.groupId.contentEquals(event.groupId)
+            }
+        ) return -1L
         rows += event.copy(
             groupId = event.groupId.copyOf(),
             ciphertext = event.ciphertext.copyOf(),
@@ -182,15 +183,16 @@ private class RecordingIncomingEventDao : MlsIncomingEventDao {
 private class RecordingDedupeMarkerDao : MlsDedupeMarkerDao {
     val rows = mutableListOf<MlsDedupeMarkerEntity>()
 
-    override suspend fun count(ownerId: String, groupId: ByteArray, canonicalId: String): Long =
-        rows.count { it.ownerId == ownerId && it.canonicalId == canonicalId && it.groupId.contentEquals(groupId) }
-            .toLong()
-
-    override suspend fun find(ownerId: String, groupId: ByteArray, canonicalId: String): MlsDedupeMarkerEntity? =
-        rows.firstOrNull { it.ownerId == ownerId && it.canonicalId == canonicalId && it.groupId.contentEquals(groupId) }
+    override suspend fun find(ownerId: String, groupId: ByteArray, canonicalId: String): List<MlsDedupeMarkerEntity> =
+        rows.filter { it.ownerId == ownerId && it.canonicalId == canonicalId && it.groupId.contentEquals(groupId) }
 
     override suspend fun insert(marker: MlsDedupeMarkerEntity): Long {
-        if (exists(marker.ownerId, marker.groupId, marker.canonicalId)) return -1L
+        if (rows.any {
+                it.ownerId == marker.ownerId &&
+                    it.canonicalId == marker.canonicalId &&
+                    it.groupId.contentEquals(marker.groupId)
+            }
+        ) return -1L
         rows += marker.copy(groupId = marker.groupId.copyOf(), contentDigest = marker.contentDigest.copyOf())
         return rows.size.toLong()
     }

@@ -12,19 +12,12 @@ import com.metoly.metochat.core.database.entity.MlsIncomingEventEntity
 @Dao
 public interface MlsIncomingEventDao {
 
-    /** Counts the exact owner/group/canonical identity before an insert. */
-    @Query(
-        "SELECT COUNT(*) FROM mls_incoming_events " +
-            "WHERE owner_id = :ownerId AND group_id = :groupId AND canonical_id = :canonicalId",
-    )
-    public suspend fun count(ownerId: String, groupId: ByteArray, canonicalId: String): Long
-
     /** Reads the committed encrypted event for a replay result. */
     @Query(
         "SELECT * FROM mls_incoming_events " +
-            "WHERE owner_id = :ownerId AND group_id = :groupId AND canonical_id = :canonicalId",
+            "WHERE owner_id = :ownerId AND group_id = :groupId AND canonical_id = :canonicalId LIMIT 1",
     )
-    public suspend fun find(ownerId: String, groupId: ByteArray, canonicalId: String): MlsIncomingEventEntity?
+    public suspend fun find(ownerId: String, groupId: ByteArray, canonicalId: String): List<MlsIncomingEventEntity>
 
     /**
      * Inserts without replacing an accepted event. Room returns -1 when the primary key already
