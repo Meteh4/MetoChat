@@ -39,6 +39,16 @@ and AAD only; it stores no plaintext or serialized MLS state snapshot. This is a
 contract and Room/data-layer implementation, not a claim that the native OpenMLS group-operation,
 provider-state reader, outbox, or host bridge is wired end to end; those remain separate work.
 
+## P03-031 native recovery-state bridge contract
+
+`src/recovery_state.rs` now defines the narrow UniFFI foreign-trait boundary for the next integration
+step. A platform supplies an owner-bound `MlsRecoveryStateBackend`; Rust validates the bounded device
+and opaque GroupId address, rejects empty state, computes the SHA-256 digest over the authenticated
+serialized state, and maps backend failures or panics to typed errors. The exported
+`MlsRecoveryStateReader` and `MlsRecoveryStateSnapshot` contain no OpenMLS handle and do not process
+ciphertext. This is a bridge contract with unit coverage, not a claim that Kotlin/Swift storage
+callbacks, the full OpenMLS receive adapter, or the Room recovery supervisor are wired to it yet.
+
 
 The baseline lockfile and feature graph were owner-generated on the pinned toolchain and committed
 for P03-086. This manifest now adds an optional UniFFI binding-generator feature, so the owner must
