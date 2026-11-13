@@ -2,7 +2,7 @@
 
 Date: 2026-11-09
 Branch: `arena/39eca1a8-metochat`
-Status: source-level review completed; closure still awaits execution of the post-fix focused JVM test on the owner toolchain.
+Status: source-level review completed and post-fix focused JVM validation passed on the owner Mac.
 
 ## Generated Kotlin binding inspection
 
@@ -32,15 +32,13 @@ Additional negative-path coverage was added to `MlsGroupStateDeletionTest` for m
 
 ## Validation boundary
 
-A local attempt to run the focused JVM test was blocked before Gradle startup because this sandbox has no Java installation (`JAVA_HOME is not set and no 'java' command could be found in PATH`). The earlier owner run predates the guard changes recorded in this review, so it is not reused as post-fix execution evidence. The generated binding inspection and targeted Python/source assertions passed; targeted `git diff --check` also passed.
+The sandbox could not run Gradle because it has no Java installation (`JAVA_HOME is not set and no 'java' command could be found in PATH`). The owner then reran the focused JVM command on macOS after these guard and test changes:
 
-Required next evidence before changing the P03-033 checkbox:
-
-```bash
-./gradlew :core:data:jvmTest \
-  --tests 'com.metoly.metochat.core.data.e2ee.MlsGroupStateDeletionTest' \
-  --tests 'com.metoly.metochat.core.data.paging.KeysetPagerTest' \
-  --console=plain
+```text
+BUILD SUCCESSFUL in 34s
+26 actionable tasks: 11 executed, 15 up-to-date
 ```
+
+Warnings were non-fatal and no selected test failed. The generated binding inspection, targeted Python/source assertions, targeted `git diff --check`, and the owner JVM validation all passed. This closes the P03-033 implementation-validation evidence gap; it does not claim complete OpenMLS operations, a connected-device deletion run, multi-process locking, physical SQLite erasure, or M03.
 
 No Supabase command, migration, deployment, destructive operation, synthetic owner, plaintext/file fallback, or connected-device action was used for this review.
