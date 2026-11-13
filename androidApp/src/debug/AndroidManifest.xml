@@ -3,6 +3,7 @@
     <application>
         <activity
             android:name=".MlsReceiveProcessDeathProbeActivity"
+            android:process=":mls_process_death_probe"
             android:exported="true"
             android:excludeFromRecents="true"
             android:noHistory="true" />
