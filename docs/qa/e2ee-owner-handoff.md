@@ -11183,3 +11183,36 @@ adb uninstall com.metoly.metochat.test >/dev/null 2>&1 || true
 Owner result: both APK tasks returned **BUILD SUCCESSFUL**; the app APK installed successfully; the connected run started **2 tests on `SM-S911B - 17`**, completed **2/2 with 0 failures**, and returned **BUILD SUCCESSFUL**. The instrumentation setup printed the known `appops set androidx.test.services` / `No UID for androidx.test.services` warning, but no test failed. This is production-Koin/session/provider/native process-death evidence for P03-031. It does not close the separate owner procedure P03-065, complete MLS send/receive operations, multi-process locking, physical SQLite erasure, or M03.
 
 Evidence source: owner terminal output supplied in this conversation, 2026-11-09. The exact owner checkout revision was not printed in the terminal excerpt; the run includes the startup-runtime fix that was pushed as `35ceed1` before the build. No Supabase command, migration, deployment, destructive operation, or additional owner command is outstanding for P03-031.
+
+### P03-032 — owner-reported retention-boundary validation (2026-11-09)
+
+Implementation commit: `bba17ef` (`feat(e2ee): bound past epoch secret retention`). It was committed on and pushed to `origin/arena/39eca1a8-metochat`; the branch remains `arena/39eca1a8-metochat`.
+
+The implementation adds the native `MlsNativeReceiveProcessor.delete_past_epoch_secrets` OpenMLS group operation, reasserts the approved `MaxEpochs(5)` policy for an older loaded group, applies the bounded seven-day deletion pass with a five-epoch cap, and wires maintenance after a committed receive/catch-up and on foreground entry through the existing `LiveUpdatesRepository` signal. The Kotlin coordinator keeps only a bounded set of opaque GroupIds and never enumerates or deletes message-secret rows itself.
+
+The owner reports that every command in the requested validation sequence completed successfully:
+
+```bash
+./native/mls-core/validate.sh
+./native/mls-core/build-android.sh
+./gradlew :core:crypto:compileAndroidMain --console=plain
+./gradlew :core:data:jvmTest \
+  --tests 'com.metoly.metochat.core.data.e2ee.MlsPastEpochSecretCleanupTest' \
+  --tests 'com.metoly.metochat.core.data.e2ee.MlsReceiveRecoveryStartupTest' \
+  --console=plain
+
+export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}"
+export PATH="$ANDROID_SDK_ROOT/platform-tools:$PATH"
+command -v adb
+adb start-server
+adb devices
+
+./gradlew :androidApp:assembleDebug :androidApp:assembleDebugAndroidTest --console=plain
+./gradlew :androidApp:connectedDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.metoly.metochat.MlsReceiveProcessDeathTest \
+  --console=plain
+```
+
+This is recorded as a pass for the implementation validation scope based on the owner's direct report. The owner did not paste the long console output into this conversation, so exact durations, Rust test counts, JVM test counts, device alias, and direct persisted past-epoch secret-count observations are deliberately not claimed. The validation also does not claim complete OpenMLS create/join/send/receive operations, P03-039 outbox integration, multi-process locking, physical SQLite erasure, or M03 approval.
+
+No Supabase command, migration, deployment, destructive operation, synthetic owner, `pm clear`, plaintext/file fallback, or production Koin/session bypass was used for P03-032. The roadmap task and manual evidence register were updated to P03 **96/19/77** and total **805/230/575**. Evidence source: owner response in this conversation, 2026-11-09; detailed terminal output remains with the owner.
