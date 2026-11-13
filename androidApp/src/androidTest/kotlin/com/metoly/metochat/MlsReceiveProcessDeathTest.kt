@@ -31,11 +31,11 @@ class MlsReceiveProcessDeathTest {
     fun preparedPreStateRollsBackAndRemainsSafeAcrossASecondRecovery() {
         val runId = newRunId("pre")
 
-        forceStopTarget()
+        killProbeProcess()
         val staged = runPhase(runId, PHASE_STAGE_PRE)
         assertTrue("stage did not complete: $staged", staged.startsWith("STAGED;mode=pre;"))
 
-        val firstRecovery = runPhase(runId, PHASE_RECOVER)
+        val firstRecovery = runPhase(runId, PHASE_RECOVER_AND_KILL)
         assertRecovery(
             report = firstRecovery,
             expectedProvider = "pre",
@@ -46,9 +46,8 @@ class MlsReceiveProcessDeathTest {
             expectedDedupe = "0",
         )
 
-        // A second process start must not reprocess or release the prepared receive.
-        forceStopTarget()
-        val secondRecovery = runPhase(runId, PHASE_RECOVER)
+        // A second probe-process start must not reprocess or release the prepared receive.
+        val secondRecovery = runPhase(runId, PHASE_RECOVER_AND_KILL)
         assertRecovery(
             report = secondRecovery,
             expectedProvider = "pre",
@@ -64,11 +63,11 @@ class MlsReceiveProcessDeathTest {
     fun preparedPostStateRepairsApplicationRowsExactlyOnceAcrossASecondRecovery() {
         val runId = newRunId("post")
 
-        forceStopTarget()
+        killProbeProcess()
         val staged = runPhase(runId, PHASE_STAGE_POST)
         assertTrue("stage did not complete: $staged", staged.startsWith("STAGED;mode=post;"))
 
-        val firstRecovery = runPhase(runId, PHASE_RECOVER)
+        val firstRecovery = runPhase(runId, PHASE_RECOVER_AND_KILL)
         assertRecovery(
             report = firstRecovery,
             expectedProvider = "post",
@@ -79,9 +78,8 @@ class MlsReceiveProcessDeathTest {
             expectedDedupe = "1",
         )
 
-        // Reopening the app must see the same committed event and marker, not duplicate either.
-        forceStopTarget()
-        val secondRecovery = runPhase(runId, PHASE_RECOVER)
+        // Reopening the probe process must see the same committed event and marker, not duplicate either.
+        val secondRecovery = runPhase(runId, PHASE_RECOVER_AND_KILL)
         assertRecovery(
             report = secondRecovery,
             expectedProvider = "post",
@@ -137,7 +135,11 @@ class MlsReceiveProcessDeathTest {
         }
         assertTrue("timed out waiting for $reportName", report != null)
         val completed = report.orEmpty()
-        if (phase == PHASE_STAGE_PRE || phase == PHASE_STAGE_POST) {
+        if (
+            phase == PHASE_STAGE_PRE ||
+            phase == PHASE_STAGE_POST ||
+            phase == PHASE_RECOVER_AND_KILL
+        ) {
             awaitProcessGone(completed)
         }
         return completed
@@ -184,9 +186,12 @@ class MlsReceiveProcessDeathTest {
         }
     }
 
-    private fun forceStopTarget() {
-        shell("am force-stop ${targetContext.packageName}")
-        SystemClock.sleep(PROCESS_SETTLE_MILLIS)
+    private fun killProbeProcess() {
+        val pids = shell("pidof $PROBE_PROCESS").trim()
+        if (pids.isNotEmpty()) {
+            shell("kill -9 $pids")
+            SystemClock.sleep(PROCESS_SETTLE_MILLIS)
+        }
     }
 
     private fun newRunId(prefix: String): String =
@@ -194,11 +199,12 @@ class MlsReceiveProcessDeathTest {
 
     private companion object {
         const val PROBE_ACTIVITY = "com.metoly.metochat.MlsReceiveProcessDeathProbeActivity"
+        const val PROBE_PROCESS = "com.metoly.metochat:mls_process_death_probe"
         const val EXTRA_RUN_ID = "mls_process_death_run_id"
         const val EXTRA_PHASE = "mls_process_death_phase"
         const val PHASE_STAGE_PRE = "stage-pre"
         const val PHASE_STAGE_POST = "stage-post"
-        const val PHASE_RECOVER = "recover"
+        const val PHASE_RECOVER_AND_KILL = "recover-kill"
         const val REPORT_TIMEOUT_MILLIS = 45_000L
         const val PROCESS_DEATH_TIMEOUT_MILLIS = 10_000L
         const val REPORT_POLL_MILLIS = 100L
