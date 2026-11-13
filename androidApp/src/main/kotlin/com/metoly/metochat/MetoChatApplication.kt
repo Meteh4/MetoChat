@@ -9,6 +9,7 @@ import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.manualFileKitCoreInitialization
 import com.metoly.metochat.restorePersistedIncomingShares
 import com.metoly.metochat.push.AppNotifications
+import com.russhwolf.settings.SettingsInitializer
 import org.koin.android.ext.koin.androidContext
 
 class MetoChatApplication : Application() {
@@ -18,6 +19,8 @@ class MetoChatApplication : Application() {
         // AndroidX Startup initializes FileKit only in the default process. The debug process-death
         // probe has its own application process, so initialize it before Koin creates Room/DAOs.
         FileKit.manualFileKitCoreInitialization(this)
+        // Supabase Auth uses a process-local no-arg Settings initializer for session storage.
+        SettingsInitializer().create(this)
         // supabase-kt obtains the application context itself through androidx.startup;
         // native sign-in (Credential Manager) gets it from Koin.
         initKoin {

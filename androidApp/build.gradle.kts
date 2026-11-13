@@ -24,6 +24,8 @@ dependencies {
     // FileKit's App Startup provider runs in the default process only; initialize it explicitly
     // before Koin so the debug process-death probe can create Room in its secondary process too.
     implementation(libs.filekit.core)
+    // Supabase Auth's no-arg Settings provider is also process-local; initialize it before Koin.
+    implementation(libs.multiplatform.settings.no.arg)
     implementation(libs.koin.android)
     implementation(libs.firebase.messaging)
     // Home-screen widgets: Jetpack Glance AppWidget (ADR 0049). Android-only, so it is declared on
