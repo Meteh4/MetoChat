@@ -99,10 +99,10 @@ class OutboxWriterTest {
             delivery = Delivery(
                 draft = MessageDraft.Text("secret MLS draft"),
                 mlsEnvelope = MlsOutboxEnvelope(
-                    groupId = byteArrayOf(1, 2, 3),
-                    epoch = 4L,
-                    serializedMessage = byteArrayOf(9, 8, 7),
-                    authenticatedData = byteArrayOf(6),
+                    byteArrayOf(1, 2, 3),
+                    4L,
+                    byteArrayOf(9, 8, 7),
+                    byteArrayOf(6),
                 ),
             ),
         )

@@ -336,20 +336,18 @@ internal class MlsAtomicCommitCoordinator(
             val admitted = groupState.withExclusiveOperation(request.localDeviceId, request.copyGroupId()) {
                 val committed = writer.withPreparedAtomicCommit(durableRecord) { prepared ->
                     try {
-                        val result = transactions.write {
+                        transactions.write {
                             writeOrAbort(MlsAtomicCommitPart.GroupState) {
                                 store.writeGroupState(this, request.serializedGroupState)
                             }
                             writeOutboxOrAbort(writer, prepared)
                             MlsAtomicCommitResult.Applied
-                        }
-                        if (result is MlsAtomicCommitResult.Applied) {
+                        }.also {
                             // The state replacement and outbox row are committed first; WAL hygiene
                             // is deliberately outside that transaction and cannot turn a committed
                             // send into a partial one.
                             transactions.checkpointAfterProtectedDelete()
                         }
-                        result
                     } catch (aborted: AtomicCommitAbort) {
                         MlsAtomicCommitResult.Refused(aborted.reason)
                     }
