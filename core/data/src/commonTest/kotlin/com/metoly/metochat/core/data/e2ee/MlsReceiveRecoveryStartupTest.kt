@@ -88,13 +88,13 @@ class MlsReceiveRecoveryStartupTest {
 
     @Test
     fun supervisorWaitsForAnOwnerAndResetsWhenTheOwnerLeaves() = runTest {
-        val owner = FakeOwner()
+        val owner = RecoveryFakeOwner()
         val opened = mutableListOf<Pair<String, String>>()
         val startup = startup(MlsRecoveryRun.Completed(emptyList()))
         val dispatcher = StandardTestDispatcher(testScheduler)
         val supervisor = MlsReceiveRecoverySupervisor(
             owner = owner,
-            identity = FakeDeviceIdentity,
+            identity = RecoveryFakeDeviceIdentity,
             providerFactory = MlsProviderStateReaderFactory { ownerId, deviceId ->
                 opened += ownerId to deviceId
                 null
@@ -123,12 +123,12 @@ class MlsReceiveRecoveryStartupTest {
 
     @Test
     fun supervisorRunsRecoveryOnlyAfterTheOwnerIsPublished() = runTest {
-        val owner = FakeOwner()
+        val owner = RecoveryFakeOwner()
         val startup = startup(MlsRecoveryRun.Completed(emptyList()))
         val dispatcher = StandardTestDispatcher(testScheduler)
         val supervisor = MlsReceiveRecoverySupervisor(
             owner = owner,
-            identity = FakeDeviceIdentity,
+            identity = RecoveryFakeDeviceIdentity,
             providerFactory = MlsProviderStateReaderFactory { _, _ -> provider() },
             startup = startup,
             applicationScope = this,
@@ -182,11 +182,11 @@ class MlsReceiveRecoveryStartupTest {
     )
 }
 
-private class FakeOwner : LocalDataOwner {
+private class RecoveryFakeOwner : LocalDataOwner {
     override val userId: MutableStateFlow<String?> = MutableStateFlow(null)
 }
 
-private object FakeDeviceIdentity : DeviceIdentity {
+private object RecoveryFakeDeviceIdentity : DeviceIdentity {
     override fun deviceInfo(): LocalDeviceInfo = LocalDeviceInfo(
         deviceId = "device-a",
         deviceName = "test-device",

@@ -122,7 +122,7 @@ impl MlsOperationalConfig {
     /// selecting `KeepAll` or an unbounded epoch count. Keeping this constructor beside the group
     /// create/join configuration prevents cleanup from drifting to a weaker policy at a call site.
     pub(crate) fn past_epoch_cleanup(&self) -> PastEpochDeletion {
-        PastEpochDeletion::older_than_duration(self.past_epoch_cleanup_age())
+        PastEpochDeletion::older_than_duration(MlsOperationalConfig::past_epoch_cleanup_age())
             .max_past_epochs(self.max_past_epochs())
     }
 

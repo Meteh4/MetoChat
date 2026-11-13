@@ -34,7 +34,7 @@ class MlsPastEpochSecretCleanupTest {
     fun foregroundRegistryIsBoundedAndDoesNotGrowWithStaleInput() = runTest {
         val cleanup = RecordingCleanup()
         val live = FakeLiveUpdates()
-        val owner = FakeOwner("owner-a")
+        val owner = CleanupFakeOwner("owner-a")
         val startup = readyStartup()
         val coordinator = coordinator(cleanup, live, owner, startup)
         advanceUntilIdle()
@@ -53,18 +53,20 @@ class MlsPastEpochSecretCleanupTest {
     private suspend fun TestScope.coordinator(
         cleanup: RecordingCleanup,
         live: FakeLiveUpdates = FakeLiveUpdates(),
-        owner: FakeOwner = FakeOwner("owner-a"),
-        startup: MlsReceiveRecoveryStartup = readyStartup(),
-    ): MlsPastEpochSecretCleanupCoordinator =
-        MlsPastEpochSecretCleanupCoordinator(
+        owner: CleanupFakeOwner = CleanupFakeOwner("owner-a"),
+        startup: MlsReceiveRecoveryStartup? = null,
+    ): MlsPastEpochSecretCleanupCoordinator {
+        val resolvedStartup = startup ?: readyStartup()
+        return MlsPastEpochSecretCleanupCoordinator(
             liveUpdates = live,
-            startup = startup,
+            startup = resolvedStartup,
             owner = owner,
-            identity = FakeDeviceIdentity,
+            identity = CleanupFakeDeviceIdentity,
             cleanup = cleanup,
             applicationScope = backgroundScope,
             ioDispatcher = StandardTestDispatcher(testScheduler),
         )
+    }
 
     private suspend fun readyStartup(): MlsReceiveRecoveryStartup =
         MlsReceiveRecoveryStartup(MlsReceiveRecoveryPort { MlsRecoveryRun.Completed(emptyList()) }).also {
@@ -98,11 +100,11 @@ private class FakeLiveUpdates : LiveUpdatesRepository {
     }
 }
 
-private class FakeOwner(initialOwner: String?) : LocalDataOwner {
+private class CleanupFakeOwner(initialOwner: String?) : LocalDataOwner {
     override val userId = MutableStateFlow(initialOwner)
 }
 
-private object FakeDeviceIdentity : DeviceIdentity {
+private object CleanupFakeDeviceIdentity : DeviceIdentity {
     override fun deviceInfo(): LocalDeviceInfo = LocalDeviceInfo(
         deviceId = "device-a",
         deviceName = "test-device",

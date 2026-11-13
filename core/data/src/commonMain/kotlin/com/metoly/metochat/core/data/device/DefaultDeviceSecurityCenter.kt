@@ -46,8 +46,8 @@ internal class DefaultDeviceSecurityCenter(
         val current = currentDeviceId()
         val currentEntry = current?.let { id -> entries.firstOrNull { it.binding.deviceId == id } }
         val alreadyRevoked = current?.let { groupStateDeletion?.isDeviceRevoked(it) == true } == true
-        if (currentEntry?.lifecycle == DeviceLifecycle.Revoked || alreadyRevoked) {
-            current?.let { groupStateDeletion?.revokeDevice(it) }
+        if (current != null && (currentEntry?.lifecycle == DeviceLifecycle.Revoked || alreadyRevoked)) {
+            groupStateDeletion?.revokeDevice(current)
         }
         // Once this installation has observed its own revocation, a stale active directory row is
         // not allowed to re-enable it. A new registration uses a new device identity; this marker
