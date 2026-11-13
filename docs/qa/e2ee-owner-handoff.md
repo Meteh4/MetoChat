@@ -10961,3 +10961,42 @@ python3 tools/verify-room-schemas.py --current-only
 First owner attempt: `:core:data:jvmTest` reached `compileTestKotlinJvm` but failed before tests because the existing `RecordingTransactions` top-level test double name collided across common test files (`No value passed for parameter 'log'`, private-class access, and redeclaration errors). The production compilation emitted only a non-fatal always-true warning at `MlsAtomicCommit.kt:163`. The test-double collision and warning were fixed in commit `fd1778e` and pushed to `arena/39eca1a8-metochat`. Separately, `:core:database:jvmTest --tests 'com.metoly.metochat.core.database.MetoDatabaseMigrationTest' --rerun-tasks` returned **BUILD SUCCESSFUL in 1m 34s** (11 actionable tasks, 11 executed), and `:core:database:kspKotlinJvm` returned **BUILD SUCCESSFUL in 20s** (5 actionable tasks, up-to-date). The verifier then refused because the generated `23.json` was not tracked: `Room export is not tracked by Git`.
 
 Rerun after pulling `fd1778e`: the concrete owner rerun returned **BUILD SUCCESSFUL** for `:core:data:jvmTest` in **3m 14s** (30 actionable tasks, 30 executed), `:core:database:jvmTest` in **2m 42s** (11 actionable tasks, 11 executed), and `:core:database:kspKotlinJvm` in **17s** (5 actionable tasks, up-to-date). The targeted data run included `MlsAtomicCommitTest`, `RoomMlsAtomicCommitStoreTest`, and `MlsStoragePrimitivesTest`; the database run included `MetoDatabaseMigrationTest`. The owner then tracked the compiler-generated `23.json` in commit `0c9737b`. Review of the merged branch confirms schema version 23, 17 entities, the expected binary incoming-event/dedupe tables and indices; `python3 tools/verify-room-schemas.py --current-only` and `python3 tools/verify-migration-schemas.py` both pass. The full Room-history verifier remains separately red only because historical `15.json` is missing; that is not attributed to P03-027 and no full-suite result is claimed. P03-027 is now checked in the roadmap. The implementation still does not claim P03-028 replay policy, P03-030 crash recovery, P03-039 outbox atomicity, complete OpenMLS operations, multi-process locking, physical SQLite erasure, or M03 approval.
+
+### P03-028 — canonical incoming-message replay dedupe (2026-11-09)
+
+Implementation and compatibility-fix commits on `arena/39eca1a8-metochat`:
+
+- `bcac928` — canonical incoming-message replay gate and focused coverage
+- `9223594` — avoid Room/KSP scalar Boolean query generation failure
+- `8a7ecc9` — use list-based Room lookups to avoid nullable/scalar generated-result failures
+- `a73b6b9` — generalize the concurrent replay test store helper
+
+`MlsAtomicCommitCoordinator.commit` now performs the canonical lookup inside the same process-scoped
+per-group admission as the P03-027 write. A matching owner/group/canonical marker returns the stored
+canonical event as `MlsAtomicCommitResult.Replayed` without opening the state/message transaction.
+A digest mismatch is refused before mutation. A missing marker proceeds through the unchanged
+P03-027 `LocalTransactions.write` containing group state, canonical event, and dedupe marker; the
+Room `INSERT ... IGNORE` result remains the duplicate-write safeguard. The lookup remains scoped by
+the authenticated owner, binary GroupId, and canonical incoming-message ID established by P03-027.
+
+Focused coverage includes missing, existing, and conflicting markers; owner/group isolation; replay
+without a second transaction or state write; and concurrent same-group receives where only one
+operation advances state and the second returns the committed canonical result.
+
+Owner command from the repository root on macOS:
+
+```bash
+./gradlew :core:data:jvmTest \
+  --tests 'com.metoly.metochat.core.data.e2ee.MlsAtomicCommitTest' \
+  --tests 'com.metoly.metochat.core.data.e2ee.RoomMlsAtomicCommitStoreTest' \
+  --rerun-tasks
+```
+
+Owner result: **BUILD SUCCESSFUL**, reported after the Room/Kotlin code-generation and concurrent
+test-helper fixes. This is targeted JVM evidence for the dedupe boundary and its focused tests; it
+is not a full `:core:data:jvmTest` result. The current Room schema remains version 23 and the
+agent-side current-schema and migration/schema static checks pass; no migration, Supabase command,
+deployment, destructive operation, or backend change was performed for P03-028.
+
+P03-028 does not claim P03-029 configuration, P03-030 crash recovery, P03-039 outbox integration,
+complete OpenMLS operations, multi-process locking, physical SQLite erasure, or M03 approval.
