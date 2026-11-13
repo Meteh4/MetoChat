@@ -11121,28 +11121,3 @@ change.
 syntax defect fixed by `5341436`; the next test compile exposed the stale `provider` reference fixed
 by `e14c6af`. Those attempts are retained as audit history. The subsequent focused data run passed,
 the owner tracked `24.json` in `ee5502c`, and the closure evidence is recorded above.
-
-### P03-031 — restart recovery orchestration handoff (not closure, 2026-11-09)
-
-The data layer now contains the restart-facing orchestration contract in
-`MlsReceiveRecoveryStartup.kt`:
-
-- `MlsReceiveRecoveryStartup` serializes recovery attempts, maps every journal outcome to a typed
-  lifecycle state, and exposes `canAcceptReceives()` only after an explicit `Ready` result. A
-  blocked, unavailable, failed, or not-started state never permits a receive.
-- `MlsReceiveRecoverySupervisor` observes the owner boundary, waits until an authenticated local
-  owner is published, resolves the installation device id off the caller dispatcher, and runs the
-  recovery once for that owner. Owner changes cancel the previous attempt and reset the state.
-- `MlsProviderStateReaderFactory` is the native OpenMLS bridge hook. The current default factory
-  returns unavailable; it is intentionally not an empty journal and does not authorize a legacy
-  cipher or plaintext release. `DataModule` creates the supervisor eagerly so the lifecycle hook is
-  installed at process startup.
-- `MlsReceiveRecoveryStartupTest` covers empty-journal readiness, blocked recovery, journal and
-  provider unavailability, unexpected failure, serialized concurrent triggers, owner-scoped startup,
-  and reset on owner departure.
-
-This is an orchestration handoff, not P03-031 closure. The native authenticated provider
-state-reader, complete OpenMLS receive adapter, consumption of the receive gate by the real receive
-path, and real provider-backed process-death simulation are still absent. No owner validation result
-is claimed from this environment because Java is not installed; the owner must run the focused
-`:core:data:jvmTest` test before this task can be checked in the roadmap.

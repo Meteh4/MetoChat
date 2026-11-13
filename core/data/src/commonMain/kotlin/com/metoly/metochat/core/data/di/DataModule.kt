@@ -36,11 +36,6 @@ import com.metoly.metochat.core.data.e2ee.MlsAtomicCommitCoordinator
 import com.metoly.metochat.core.data.e2ee.MlsAtomicCommitStore
 import com.metoly.metochat.core.data.e2ee.MlsCommitJournalStore
 import com.metoly.metochat.core.data.e2ee.MlsCrashRecoveryCoordinator
-import com.metoly.metochat.core.data.e2ee.MlsProviderStateReaderFactory
-import com.metoly.metochat.core.data.e2ee.UnavailableMlsProviderStateReaderFactory
-import com.metoly.metochat.core.data.e2ee.MlsReceiveRecoveryPort
-import com.metoly.metochat.core.data.e2ee.MlsReceiveRecoveryStartup
-import com.metoly.metochat.core.data.e2ee.MlsReceiveRecoverySupervisor
 import com.metoly.metochat.core.data.e2ee.MlsGroupStateStorage
 import com.metoly.metochat.core.data.e2ee.MlsStoragePrimitives
 import com.metoly.metochat.core.data.e2ee.OutboxPayloadProtector
@@ -312,23 +307,6 @@ public val dataModule: Module = module {
             journal = get(),
             atomicCommit = get(),
             nowMillis = { get<Clock>().now().toEpochMilliseconds() },
-        )
-    }
-    single<MlsReceiveRecoveryPort> {
-        val coordinator = get<MlsCrashRecoveryCoordinator>()
-        MlsReceiveRecoveryPort { provider -> coordinator.recover(provider) }
-    }
-    single { MlsReceiveRecoveryStartup(recovery = get()) }
-    // Until the native OpenMLS state-reader bridge exists, startup recovery stays explicitly fenced.
-    single<MlsProviderStateReaderFactory> { UnavailableMlsProviderStateReaderFactory }
-    single(createdAtStart = true) {
-        MlsReceiveRecoverySupervisor(
-            owner = get(),
-            identity = get(),
-            providerFactory = get(),
-            startup = get(),
-            applicationScope = get(named(APPLICATION_SCOPE)),
-            ioDispatcher = get(named(IO_DISPATCHER)),
         )
     }
     single { ComposerDraftProtector(records = get()) }
