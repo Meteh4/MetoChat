@@ -11108,3 +11108,12 @@ could not run Gradle because no JDK or `java` executable is installed. Do not ma
 claim the schema is validated until the owner reports the focused JVM runs, reviews/tracks `24.json`,
 and reruns both verifiers. No Supabase command or native Rust validation is needed for this Kotlin/
 Room change.
+
+**Owner attempt recorded:** the first data command reached `:core:data:compileKotlinJvm` and exposed
+an exhaustive-`when`/syntax defect in `MlsCommitJournal.kt`; database migration tests succeeded in
+**1m 50s** and `:core:database:kspKotlinJvm` succeeded in **25s**. Commit `5341436`
+(`fix(e2ee): make journal mutation mapping exhaustive`) fixes the compiler error and is pushed to the
+branch. The generated `24.json` exists in the owner's checkout but is not yet tracked, so the
+current-schema verifier correctly stopped at `Room export is not tracked by Git`. Rerun the focused
+data command after pulling `5341436`, then `git add` the compiler-produced `24.json`, rerun both
+verifiers, and push the schema export. P03-030 remains unchecked until that rerun is successful.
