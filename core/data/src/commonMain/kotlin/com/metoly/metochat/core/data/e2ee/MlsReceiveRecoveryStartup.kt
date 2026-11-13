@@ -7,6 +7,7 @@ import com.metoly.metochat.core.data.user.DeviceIdentity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -153,28 +154,26 @@ internal class MlsReceiveRecoverySupervisor(
     applicationScope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher,
 ) {
-    init {
-        applicationScope.launch {
-            owner.userId
-                .collectLatest { ownerId ->
-                    if (ownerId == null) {
-                        startup.reset()
-                        return@collectLatest
-                    }
-                    try {
-                        val localDeviceId = withContext(ioDispatcher) { identity.deviceInfo().deviceId }
-                        val provider = providerFactory.open(ownerId, localDeviceId)
-                        if (provider == null) {
-                            startup.markProviderUnavailable()
-                        } else {
-                            startup.runAtStartup(provider)
-                        }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        startup.markFailed()
-                    }
+    internal val job: Job = applicationScope.launch {
+        owner.userId
+            .collectLatest { ownerId ->
+                if (ownerId == null) {
+                    startup.reset()
+                    return@collectLatest
                 }
-        }
+                try {
+                    val localDeviceId = withContext(ioDispatcher) { identity.deviceInfo().deviceId }
+                    val provider = providerFactory.open(ownerId, localDeviceId)
+                    if (provider == null) {
+                        startup.markProviderUnavailable()
+                    } else {
+                        startup.runAtStartup(provider)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    startup.markFailed()
+                }
+            }
     }
 }

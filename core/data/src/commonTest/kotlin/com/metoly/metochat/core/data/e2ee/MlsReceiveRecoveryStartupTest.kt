@@ -12,6 +12,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -80,7 +81,7 @@ class MlsReceiveRecoveryStartupTest {
         val opened = mutableListOf<Pair<String, String>>()
         val startup = startup(MlsRecoveryRun.Completed(emptyList()))
         val dispatcher = StandardTestDispatcher(testScheduler)
-        MlsReceiveRecoverySupervisor(
+        val supervisor = MlsReceiveRecoverySupervisor(
             owner = owner,
             identity = FakeDeviceIdentity,
             providerFactory = MlsProviderStateReaderFactory { ownerId, deviceId ->
@@ -88,21 +89,25 @@ class MlsReceiveRecoveryStartupTest {
                 null
             },
             startup = startup,
-            applicationScope = backgroundScope,
+            applicationScope = this,
             ioDispatcher = dispatcher,
         )
 
-        advanceUntilIdle()
-        assertIs<MlsStartupRecoveryState.NotStarted>(startup.state.value)
+        try {
+            advanceUntilIdle()
+            assertIs<MlsStartupRecoveryState.NotStarted>(startup.state.value)
 
-        owner.userId.value = "owner-a"
-        advanceUntilIdle()
-        assertEquals(listOf("owner-a" to "device-a"), opened)
-        assertIs<MlsStartupRecoveryState.ProviderUnavailable>(startup.state.value)
+            owner.userId.value = "owner-a"
+            advanceUntilIdle()
+            assertEquals(listOf("owner-a" to "device-a"), opened)
+            assertIs<MlsStartupRecoveryState.ProviderUnavailable>(startup.state.value)
 
-        owner.userId.value = null
-        advanceUntilIdle()
-        assertIs<MlsStartupRecoveryState.NotStarted>(startup.state.value)
+            owner.userId.value = null
+            advanceUntilIdle()
+            assertIs<MlsStartupRecoveryState.NotStarted>(startup.state.value)
+        } finally {
+            supervisor.job.cancelAndJoin()
+        }
     }
 
     @Test
@@ -110,23 +115,27 @@ class MlsReceiveRecoveryStartupTest {
         val owner = FakeOwner()
         val startup = startup(MlsRecoveryRun.Completed(emptyList()))
         val dispatcher = StandardTestDispatcher(testScheduler)
-        MlsReceiveRecoverySupervisor(
+        val supervisor = MlsReceiveRecoverySupervisor(
             owner = owner,
             identity = FakeDeviceIdentity,
             providerFactory = MlsProviderStateReaderFactory { _, _ -> provider() },
             startup = startup,
-            applicationScope = backgroundScope,
+            applicationScope = this,
             ioDispatcher = dispatcher,
         )
 
-        advanceUntilIdle()
-        assertIs<MlsStartupRecoveryState.NotStarted>(startup.state.value)
+        try {
+            advanceUntilIdle()
+            assertIs<MlsStartupRecoveryState.NotStarted>(startup.state.value)
 
-        owner.userId.value = "owner-a"
-        advanceUntilIdle()
+            owner.userId.value = "owner-a"
+            advanceUntilIdle()
 
-        assertEquals(MlsStartupRecoveryState.Ready(0, 0), startup.state.value)
-        assertTrue(startup.canAcceptReceives())
+            assertEquals(MlsStartupRecoveryState.Ready(0, 0), startup.state.value)
+            assertTrue(startup.canAcceptReceives())
+        } finally {
+            supervisor.job.cancelAndJoin()
+        }
     }
 
     @Test
