@@ -98,5 +98,36 @@ internal class RoomMlsAtomicCommitStore(
         }
     }
 
+    override suspend fun lookupDedupe(request: MlsAtomicCommitRequest): MlsIncomingDedupeLookup {
+        val owner = currentOwner() ?: return MlsIncomingDedupeLookup.Refused(
+            MlsAtomicCommitWriteRefusal.Unavailable,
+        )
+        val groupId = request.copyGroupId()
+        return try {
+            val marker = dedupeMarkers.find(owner, groupId, request.dedupeMarker.canonicalId)
+                ?: return MlsIncomingDedupeLookup.Missing
+            if (!marker.contentDigest.contentEquals(request.dedupeMarker.copyDigest())) {
+                return MlsIncomingDedupeLookup.Refused(MlsAtomicCommitWriteRefusal.ConstraintViolation)
+            }
+            val event = incomingEvents.find(owner, groupId, request.dedupeMarker.canonicalId)
+                ?: return MlsIncomingDedupeLookup.Refused(MlsAtomicCommitWriteRefusal.Unavailable)
+            MlsIncomingDedupeLookup.Existing(
+                MlsCanonicalMessageRecord(
+                    conversationId = event.conversationId,
+                    canonicalId = event.canonicalId,
+                    eventKind = event.eventKind,
+                    epoch = event.epoch,
+                    groupId = event.groupId.copyOf(),
+                    ciphertext = event.ciphertext.copyOf(),
+                    authenticatedData = event.authenticatedData.copyOf(),
+                ),
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            MlsIncomingDedupeLookup.Refused(MlsAtomicCommitWriteRefusal.Unavailable)
+        }
+    }
+
     private fun currentOwner(): String? = ownerId()?.takeIf { it.isNotBlank() }
 }

@@ -19,6 +19,13 @@ public interface MlsIncomingEventDao {
     )
     public suspend fun exists(ownerId: String, groupId: ByteArray, canonicalId: String): Boolean
 
+    /** Reads the committed encrypted event for a replay result. */
+    @Query(
+        "SELECT * FROM mls_incoming_events " +
+            "WHERE owner_id = :ownerId AND group_id = :groupId AND canonical_id = :canonicalId",
+    )
+    public suspend fun find(ownerId: String, groupId: ByteArray, canonicalId: String): MlsIncomingEventEntity?
+
     /**
      * Inserts without replacing an accepted event. Room returns -1 when the primary key already
      * exists, allowing the data boundary to return a typed refusal instead of leaking SQL details.

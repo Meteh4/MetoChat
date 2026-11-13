@@ -54,6 +54,33 @@ class RoomMlsAtomicCommitStoreTest {
     }
 
     @Test
+    fun lookupDistinguishesMissingExistingAndConflictingCanonicalMarkers() = runTest {
+        val events = RecordingIncomingEventDao()
+        val markers = RecordingDedupeMarkerDao()
+        val store = RoomMlsAtomicCommitStore(events, markers) { "owner-a" }
+        val groupId = byteArrayOf(1, 2, 3)
+        val request = request(groupId)
+
+        assertIs<MlsIncomingDedupeLookup.Missing>(store.lookupDedupe(request))
+
+        store.writeCanonicalMessage(message(groupId))
+        store.writeDedupeMarker(marker(groupId))
+        val existing = assertIs<MlsIncomingDedupeLookup.Existing>(store.lookupDedupe(request))
+        assertEquals("canonical-1", existing.canonicalMessage.canonicalId)
+        assertTrue(existing.canonicalMessage.copyGroupId().contentEquals(groupId))
+        assertTrue(existing.canonicalMessage.copyCiphertext().contentEquals(byteArrayOf(7, 8, 9)))
+
+        assertEquals(
+            MlsIncomingDedupeLookup.Refused(MlsAtomicCommitWriteRefusal.ConstraintViolation),
+            store.lookupDedupe(request(groupId, digest = ByteArray(32) { 2 })),
+        )
+        assertIs<MlsIncomingDedupeLookup.Missing>(store.lookupDedupe(request(byteArrayOf(9, 8, 7))))
+        assertIs<MlsIncomingDedupeLookup.Missing>(
+            RoomMlsAtomicCommitStore(events, markers) { "owner-b" }.lookupDedupe(request(groupId)),
+        )
+    }
+
+    @Test
     fun missingAuthenticatedOwnerRefusesBeforeEitherCanonicalTableChanges() = runTest {
         val events = RecordingIncomingEventDao()
         val markers = RecordingDedupeMarkerDao()
@@ -113,10 +140,21 @@ class RoomMlsAtomicCommitStoreTest {
         authenticatedData = byteArrayOf(6),
     )
 
-    private fun marker(groupId: ByteArray) = MlsDedupeMarker(
+    private fun marker(groupId: ByteArray, digest: ByteArray = ByteArray(32) { 1 }) = MlsDedupeMarker(
         canonicalId = "canonical-1",
         groupId = groupId,
-        digest = ByteArray(32) { 1 },
+        digest = digest,
+    )
+
+    private fun request(
+        groupId: ByteArray,
+        digest: ByteArray = ByteArray(32) { 1 },
+    ) = MlsAtomicCommitRequest(
+        localDeviceId = "device-a",
+        groupId = groupId,
+        serializedGroupState = MlsSerializedGroupState(byteArrayOf(5, 4, 3)),
+        canonicalMessage = message(groupId),
+        dedupeMarker = marker(groupId, digest),
     )
 }
 
@@ -125,6 +163,9 @@ private class RecordingIncomingEventDao : MlsIncomingEventDao {
 
     override suspend fun exists(ownerId: String, groupId: ByteArray, canonicalId: String): Boolean =
         rows.any { it.ownerId == ownerId && it.canonicalId == canonicalId && it.groupId.contentEquals(groupId) }
+
+    override suspend fun find(ownerId: String, groupId: ByteArray, canonicalId: String): MlsIncomingEventEntity? =
+        rows.firstOrNull { it.ownerId == ownerId && it.canonicalId == canonicalId && it.groupId.contentEquals(groupId) }
 
     override suspend fun insert(event: MlsIncomingEventEntity): Long {
         if (exists(event.ownerId, event.groupId, event.canonicalId)) return -1L
@@ -142,6 +183,9 @@ private class RecordingDedupeMarkerDao : MlsDedupeMarkerDao {
 
     override suspend fun exists(ownerId: String, groupId: ByteArray, canonicalId: String): Boolean =
         rows.any { it.ownerId == ownerId && it.canonicalId == canonicalId && it.groupId.contentEquals(groupId) }
+
+    override suspend fun find(ownerId: String, groupId: ByteArray, canonicalId: String): MlsDedupeMarkerEntity? =
+        rows.firstOrNull { it.ownerId == ownerId && it.canonicalId == canonicalId && it.groupId.contentEquals(groupId) }
 
     override suspend fun insert(marker: MlsDedupeMarkerEntity): Long {
         if (exists(marker.ownerId, marker.groupId, marker.canonicalId)) return -1L

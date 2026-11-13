@@ -8,8 +8,12 @@ import com.metoly.metochat.core.database.dao.MlsStorageRecordDao
 import com.metoly.metochat.core.database.entity.MlsStorageRecordEntity
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 
 class MlsAtomicCommitTest {
 
@@ -85,6 +89,65 @@ class MlsAtomicCommitTest {
         assertTrue(log.isEmpty())
     }
 
+    @Test
+    fun existingCanonicalMessageReplaysWithoutOpeningTransactionOrWritingState() = runTest {
+        val log = mutableListOf<String>()
+        val transactions = RecordingTransactions(log)
+        val store = RecordingAtomicStore(log).also {
+            it.lookupResult = MlsIncomingDedupeLookup.Existing(request().canonicalMessage)
+        }
+
+        val result = coordinator(transactions, store).commit(request())
+        val replayed = assertIs<MlsAtomicCommitResult.Replayed>(result)
+
+        assertTrue(replayed.canonicalMessage.copyCiphertext().contentEquals(byteArrayOf(7, 8, 9)))
+        assertEquals(0, transactions.writes, "a replay must not open the state/message transaction")
+        assertTrue(log.isEmpty(), "a replay must not write group state or canonical data")
+        assertTrue(!store.receivedGroupAccess)
+    }
+
+    @Test
+    fun conflictingCanonicalIdentityRefusesBeforeOpeningTransaction() = runTest {
+        val log = mutableListOf<String>()
+        val transactions = RecordingTransactions(log)
+        val store = RecordingAtomicStore(log).also {
+            it.lookupResult = MlsIncomingDedupeLookup.Refused(
+                MlsAtomicCommitWriteRefusal.ConstraintViolation,
+            )
+        }
+
+        assertEquals(
+            MlsAtomicCommitResult.Refused(
+                MlsAtomicCommitRefusal.Write(
+                    MlsAtomicCommitPart.DedupeMarker,
+                    MlsAtomicCommitWriteRefusal.ConstraintViolation,
+                ),
+            ),
+            coordinator(transactions, store).commit(request()),
+        )
+        assertEquals(0, transactions.writes)
+        assertTrue(log.isEmpty())
+    }
+
+    @Test
+    fun concurrentSameCanonicalMessageCommitsStateOnlyOnceAndReplaysSecondCall() = runTest {
+        val transactions = RecordingTransactions(mutableListOf())
+        val store = ConcurrentAtomicStore()
+        val coordinator = coordinator(transactions, store)
+        val first = async { coordinator.commit(request()) }
+
+        store.groupWriteStarted.await()
+        val second = async { coordinator.commit(request()) }
+        yield()
+        assertTrue(!second.isCompleted, "the second receive must wait behind the same group admission")
+
+        store.releaseGroupWrite.complete(Unit)
+        assertEquals(MlsAtomicCommitResult.Applied, first.await())
+        assertIs<MlsAtomicCommitResult.Replayed>(second.await())
+        assertEquals(1, store.groupStateWrites)
+        assertEquals(1, transactions.writes)
+    }
+
     private suspend fun coordinator(
         transactions: RecordingTransactions,
         store: RecordingAtomicStore,
@@ -156,6 +219,9 @@ private class RecordingAtomicStore(
 ) : MlsAtomicCommitStore {
     var refusedPart: MlsAtomicCommitPart? = null
     var receivedGroupAccess: Boolean = false
+    var lookupResult: MlsIncomingDedupeLookup = MlsIncomingDedupeLookup.Missing
+
+    override suspend fun lookupDedupe(request: MlsAtomicCommitRequest): MlsIncomingDedupeLookup = lookupResult
 
     override suspend fun writeGroupState(
         access: MlsGroupStateAccess,
@@ -188,6 +254,41 @@ private class RecordingAtomicStore(
             MlsAtomicCommitPart.CanonicalMessage -> "message"
             MlsAtomicCommitPart.DedupeMarker -> "dedupe"
         }
+        return MlsAtomicCommitWriteResult.Applied
+    }
+}
+
+private class ConcurrentAtomicStore : MlsAtomicCommitStore {
+    val groupWriteStarted = CompletableDeferred<Unit>()
+    val releaseGroupWrite = CompletableDeferred<Unit>()
+    var groupStateWrites: Int = 0
+    private var committed: Boolean = false
+
+    override suspend fun lookupDedupe(request: MlsAtomicCommitRequest): MlsIncomingDedupeLookup =
+        if (committed) {
+            MlsIncomingDedupeLookup.Existing(request.canonicalMessage)
+        } else {
+            MlsIncomingDedupeLookup.Missing
+        }
+
+    override suspend fun writeGroupState(
+        access: MlsGroupStateAccess,
+        state: MlsSerializedGroupState,
+    ): MlsAtomicCommitWriteResult {
+        groupStateWrites++
+        groupWriteStarted.complete(Unit)
+        releaseGroupWrite.await()
+        return MlsAtomicCommitWriteResult.Applied
+    }
+
+    override suspend fun writeCanonicalMessage(
+        message: MlsCanonicalMessageRecord,
+    ): MlsAtomicCommitWriteResult = MlsAtomicCommitWriteResult.Applied
+
+    override suspend fun writeDedupeMarker(
+        marker: MlsDedupeMarker,
+    ): MlsAtomicCommitWriteResult {
+        committed = true
         return MlsAtomicCommitWriteResult.Applied
     }
 }

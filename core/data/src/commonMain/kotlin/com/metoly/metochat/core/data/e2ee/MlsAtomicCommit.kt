@@ -37,7 +37,15 @@ internal sealed interface MlsAtomicCommitRefusal {
 
 internal sealed interface MlsAtomicCommitResult {
     data object Applied : MlsAtomicCommitResult
+    data class Replayed(val canonicalMessage: MlsCanonicalMessageRecord) : MlsAtomicCommitResult
     data class Refused(val reason: MlsAtomicCommitRefusal) : MlsAtomicCommitResult
+}
+
+/** Result of the P03-028 lookup performed before a second group-state mutation. */
+internal sealed interface MlsIncomingDedupeLookup {
+    data object Missing : MlsIncomingDedupeLookup
+    data class Existing(val canonicalMessage: MlsCanonicalMessageRecord) : MlsIncomingDedupeLookup
+    data class Refused(val reason: MlsAtomicCommitWriteRefusal) : MlsIncomingDedupeLookup
 }
 
 /** Copy-owning serialized group state passed to the transaction writer. */
@@ -125,15 +133,20 @@ internal interface MlsAtomicCommitStore {
     suspend fun writeDedupeMarker(
         marker: MlsDedupeMarker,
     ): MlsAtomicCommitWriteResult
+
+    /** Looks up an already committed canonical event without mutating group state. */
+    suspend fun lookupDedupe(request: MlsAtomicCommitRequest): MlsIncomingDedupeLookup =
+        MlsIncomingDedupeLookup.Missing
 }
 
 /**
  * Couples one mutable group admission with one local transaction containing state, message/event,
  * and dedupe writes.
  *
- * This is the P03-027 boundary, not a complete OpenMLS adapter or a server commit. Network delivery
- * must begin only after [MlsAtomicCommitResult.Applied] is returned. P03-028/P03-039/P03-030 still
- * provide the concrete dedupe policy, outbox integration, and crash-recovery journal.
+ * This is the P03-027 boundary plus the P03-028 canonical replay gate, not a complete OpenMLS
+ * adapter or a server commit. Network delivery must begin only after [MlsAtomicCommitResult.Applied]
+ * is returned; a replay returns [MlsAtomicCommitResult.Replayed] without a state transaction.
+ * P03-039 and P03-030 still provide outbox integration and the crash-recovery journal.
  */
 internal class MlsAtomicCommitCoordinator(
     private val groupState: MlsGroupStateStorage,
@@ -141,39 +154,65 @@ internal class MlsAtomicCommitCoordinator(
     private val store: MlsAtomicCommitStore,
 ) {
 
+    /**
+     * Looks up the canonical incoming identity before opening the write transaction. The lookup and
+     * the missing-marker commit share one process-scoped group admission, so a concurrent replay
+     * cannot pass the lookup while the first receive is still committing.
+     */
     suspend fun commit(request: MlsAtomicCommitRequest): MlsAtomicCommitResult {
         request.invalidReason()?.let { return MlsAtomicCommitResult.Refused(it) }
-
         return when (
             val admitted = groupState.withExclusiveOperation(request.localDeviceId, request.copyGroupId()) {
-                val access = this
-                try {
-                    val result: MlsAtomicCommitResult = transactions.write {
-                        writeOrAbort(MlsAtomicCommitPart.GroupState) {
-                            store.writeGroupState(access, request.serializedGroupState)
-                        }
-                        writeOrAbort(MlsAtomicCommitPart.CanonicalMessage) {
-                            store.writeCanonicalMessage(request.canonicalMessage)
-                        }
-                        writeOrAbort(MlsAtomicCommitPart.DedupeMarker) {
-                            store.writeDedupeMarker(request.dedupeMarker)
-                        }
-                        MlsAtomicCommitResult.Applied
-                    }
-                    if (result is MlsAtomicCommitResult.Applied) {
-                        // Group-state replacement is a protected-record replacement. Preserve the
-                        // existing SQLite/WAL hygiene boundary only after the three writes commit.
-                        transactions.checkpointAfterProtectedDelete()
-                    }
-                    result
-                } catch (aborted: AtomicCommitAbort) {
-                    MlsAtomicCommitResult.Refused(aborted.reason)
+                when (val lookup = store.lookupDedupe(request)) {
+                    MlsIncomingDedupeLookup.Missing -> commitInsideAdmission(this, request)
+                    is MlsIncomingDedupeLookup.Existing ->
+                        MlsAtomicCommitResult.Replayed(lookup.canonicalMessage)
+                    is MlsIncomingDedupeLookup.Refused ->
+                        MlsAtomicCommitResult.Refused(
+                            MlsAtomicCommitRefusal.Write(
+                                MlsAtomicCommitPart.DedupeMarker,
+                                lookup.reason,
+                            ),
+                        )
                 }
             }
         ) {
             is MlsGroupOperationResult.Completed -> admitted.value
             is MlsGroupOperationResult.Refused ->
                 MlsAtomicCommitResult.Refused(MlsAtomicCommitRefusal.GroupState(admitted.reason))
+        }
+    }
+
+    /**
+     * Completes the atomic write while the caller already owns the process-scoped group admission.
+     * This is only reached after the canonical incoming identity was found missing.
+     */
+    private suspend fun commitInsideAdmission(
+        access: MlsGroupStateAccess,
+        request: MlsAtomicCommitRequest,
+    ): MlsAtomicCommitResult {
+        request.invalidReason()?.let { return MlsAtomicCommitResult.Refused(it) }
+        return try {
+            val result: MlsAtomicCommitResult = transactions.write {
+                writeOrAbort(MlsAtomicCommitPart.GroupState) {
+                    store.writeGroupState(access, request.serializedGroupState)
+                }
+                writeOrAbort(MlsAtomicCommitPart.CanonicalMessage) {
+                    store.writeCanonicalMessage(request.canonicalMessage)
+                }
+                writeOrAbort(MlsAtomicCommitPart.DedupeMarker) {
+                    store.writeDedupeMarker(request.dedupeMarker)
+                }
+                MlsAtomicCommitResult.Applied
+            }
+            if (result is MlsAtomicCommitResult.Applied) {
+                // Group-state replacement is a protected-record replacement. Preserve the
+                // existing SQLite/WAL hygiene boundary only after the three writes commit.
+                transactions.checkpointAfterProtectedDelete()
+            }
+            result
+        } catch (aborted: AtomicCommitAbort) {
+            MlsAtomicCommitResult.Refused(aborted.reason)
         }
     }
 
