@@ -62,7 +62,7 @@ class MlsGroupStateDeletionTest {
         assertTrue(coordinator.revokeDevice(deviceId))
 
         assertEquals(setOf(first.toList(), second.toList()), adapter.calls.map { it.toList() }.toSet())
-        assertEquals("v1", metadata.get("mls_device_revoked:device-a"))
+        assertEquals("v1", metadata.get("mls_device_revoked:6465766963652d61"))
         assertTrue(coordinator.isDeviceRevoked(deviceId))
     }
 
