@@ -11003,8 +11003,9 @@ complete OpenMLS operations, multi-process locking, physical SQLite erasure, or 
 
 ### P03-029 — bounded operational policy and receive commit gate (implementation handoff, 2026-11-09)
 
-Implementation commits: `349e816` (`feat(mls): centralize operational receive policy`) and
-`98ee3e4` (`feat(e2ee): gate receives on accepted state commit`), both pushed to
+Implementation commits: `349e816` (`feat(mls): centralize operational receive policy`),
+`98ee3e4` (`feat(e2ee): gate receives on accepted state commit`), and `f58421a`
+(`refactor(mls): keep policy values behind config boundary`), all pushed to
 `origin/arena/39eca1a8-metochat`.
 
 `native/mls-core/src/operational_policy.rs` now owns the validated operational configuration. The
