@@ -5,6 +5,8 @@ package com.metoly.metochat
 import android.app.Application
 import com.metoly.metochat.core.data.notification.AndroidFirebaseApp
 import com.metoly.metochat.di.initKoin
+import io.github.vinceglb.filekit.FileKit
+import io.github.vinceglb.filekit.manualFileKitCoreInitialization
 import com.metoly.metochat.restorePersistedIncomingShares
 import com.metoly.metochat.push.AppNotifications
 import org.koin.android.ext.koin.androidContext
@@ -13,6 +15,9 @@ class MetoChatApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // AndroidX Startup initializes FileKit only in the default process. The debug process-death
+        // probe has its own application process, so initialize it before Koin creates Room/DAOs.
+        FileKit.manualFileKitCoreInitialization(this)
         // supabase-kt obtains the application context itself through androidx.startup;
         // native sign-in (Credential Manager) gets it from Koin.
         initKoin {
