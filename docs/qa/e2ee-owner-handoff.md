@@ -11143,6 +11143,15 @@ The data layer now contains the restart-facing orchestration contract in
 
 This is an orchestration handoff, not P03-031 closure. The native authenticated provider
 state-reader, complete OpenMLS receive adapter, consumption of the receive gate by the real receive
-path, and real provider-backed process-death simulation are still absent. No owner validation result
-is claimed from this environment because Java is not installed; the owner must run the focused
-`:core:data:jvmTest` test before this task can be checked in the roadmap.
+path, and real provider-backed process-death simulation are still absent. The owner reran:
+
+```bash
+./gradlew :core:data:jvmTest \
+  --tests 'com.metoly.metochat.core.data.e2ee.MlsReceiveRecoveryStartupTest' \
+  --rerun-tasks
+```
+
+The focused test returned **BUILD SUCCESSFUL in 1m 46s** with **26 actionable tasks executed**.
+Existing test-source opt-in and style diagnostics remained warnings only. This validates the
+orchestration contract and its test lifecycle; it does not provide native provider-backed recovery
+or close P03-031.
