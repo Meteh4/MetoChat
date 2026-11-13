@@ -150,7 +150,7 @@ class MlsAtomicCommitTest {
 
     private suspend fun coordinator(
         transactions: RecordingTransactions,
-        store: RecordingAtomicStore,
+        store: MlsAtomicCommitStore,
     ): MlsAtomicCommitCoordinator = MlsAtomicCommitCoordinator(
         groupState = MlsGroupStateStorage(primitive()),
         transactions = transactions,
