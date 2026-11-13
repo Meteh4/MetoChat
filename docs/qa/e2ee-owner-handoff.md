@@ -11032,10 +11032,23 @@ Owner validation is still **pending**. From the repository root on the pinned ow
   --rerun-tasks
 ```
 
-Expected result: the native validator completes its format/tests/build/feature-audit/binding steps,
-and the focused JVM task returns `BUILD SUCCESSFUL`. The agent environment has no Cargo/Rust or JDK,
-so no owner result is claimed here. Do not check P03-029 or infer M03 approval until those commands
-are run and the result is recorded.
+Owner’s first attempt was partially successful. The focused JVM command returned **BUILD SUCCESSFUL
+in 1m 10s** with 26 actionable tasks executed; the reported Kotlin warnings were unrelated existing
+warnings. The native validator reached the pinned Cargo/Rust toolchain check, then stopped at
+`cargo fmt -- --check` because `lib.rs` and `operational_policy.rs` needed formatting. It did not
+reach native unit tests, build, feature audits, or binding generation, so this is not a native
+validation pass. The literal example path `/path/to/MetoChat` also correctly failed as a placeholder;
+the subsequent commands ran from the owner’s actual checkout, shown by the `/Users/bordo/...` paths.
+
+The formatting corrections are in commit `1908715` (`style(mls): apply rustfmt policy output`), pushed
+to `origin/arena/39eca1a8-metochat`. The owner should rerun only:
+
+```bash
+./native/mls-core/validate.sh
+```
+
+Expected result: the native validator completes its format/tests/build/feature-audit/binding steps.
+P03-029 remains unchecked until that rerun succeeds and is recorded. Do not infer M03 approval.
 
 This implementation does not claim P03-030 crash recovery, P03-032 cleanup scheduling, P03-039
 outbox integration, a complete OpenMLS operation/FFI adapter, multi-process locking, physical SQLite
