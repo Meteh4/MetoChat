@@ -11043,16 +11043,16 @@ This implementation does not claim P03-030 crash recovery, P03-032 cleanup sched
 outbox integration, a complete OpenMLS operation/FFI adapter, multi-process locking, physical SQLite
 erasure, or M03 approval.
 
-### P03-030 — durable provider/app receive journal (implementation handoff, 2026-11-09)
+### P03-030 — durable provider/app receive journal (owner-validated closure, 2026-11-09)
 
-Implementation commit: `773eaff` (`feat(e2ee): add recoverable MLS receive journal`), pushed to
-`origin/arena/39eca1a8-metochat`. The working branch now contains the P03-030 implementation, but
-the roadmap checkbox remains open until owner JVM/schema evidence is recorded. The database is bumped
-from version **23 to 24** rather than mutating the already-shipped 22 → 23 schema. `MlsCommitJournalEntity`, `MlsCommitJournalDao`, and
-`MIGRATION_23_24` add the owner-scoped journal with binary GroupId, encrypted ciphertext/AAD,
-content digest, pre-state digest, expected post-state digest, phase, and timestamps. It stores no
-plaintext and no serialized MLS state snapshot. `23.json` is deliberately unchanged; the owner must
-produce `24.json` with Room KSP.
+Implementation commits: `773eaff` (`feat(e2ee): add recoverable MLS receive journal`),
+`5341436`/`e14c6af` (compiler and focused-test fixes), and owner schema export commit `ee5502c`,
+all pushed to `origin/arena/39eca1a8-metochat`. P03-030 is now owner-validated and checked in the
+roadmap. The database is bumped from version **23 to 24** rather than mutating the already-shipped
+22 → 23 schema. `MlsCommitJournalEntity`, `MlsCommitJournalDao`, and `MIGRATION_23_24` add the
+owner-scoped journal with binary GroupId, encrypted ciphertext/AAD, content digest, pre-state
+digest, expected post-state digest, phase, and timestamps. It stores no plaintext and no serialized
+MLS state snapshot. `23.json` remains unchanged; compiler-produced `24.json` is tracked.
 
 `MlsCrashRecoveryCoordinator` defines the provider/app sequence:
 
@@ -11102,23 +11102,22 @@ python3 tools/verify-room-schemas.py --current-only
 python3 tools/verify-migration-schemas.py
 ```
 
-Agent-side evidence for this handoff is limited to `git diff --check` and the static migration/schema
-cross-check; the current-schema verifier correctly reports the expected missing `24.json`. The agent
-could not run Gradle because no JDK or `java` executable is installed. Do not mark P03-030 closed or
-claim the schema is validated until the owner reports the focused JVM runs, reviews/tracks `24.json`,
-and reruns both verifiers. No Supabase command or native Rust validation is needed for this Kotlin/
-Room change.
+Owner validation closure: the focused data test command returned **BUILD SUCCESSFUL in 1m 14s**
+with **26 actionable tasks executed**. The database migration test returned **BUILD SUCCESSFUL in
+1m 50s** with 11 tasks, and `:core:database:kspKotlinJvm` returned **BUILD SUCCESSFUL in 25s**.
+The owner tracked compiler-produced `24.json` in `ee5502c`. After pulling that export, the agent
+ran `python3 tools/verify-room-schemas.py --current-only` and
+`python3 tools/verify-migration-schemas.py`; both passed. The migration cross-check remains static
+and reports 8 rebuilds skipped and 2 historical-export blocks, while the full Room-history check
+still has the pre-existing missing `15.json` limitation. This evidence closes P03-030 only.
 
-**Owner attempt recorded:** the first data command reached `:core:data:compileKotlinJvm` and exposed
-an exhaustive-`when`/syntax defect in `MlsCommitJournal.kt`; database migration tests succeeded in
-**1m 50s** and `:core:database:kspKotlinJvm` succeeded in **25s**. Commit `5341436`
-(`fix(e2ee): make journal mutation mapping exhaustive`) fixes the compiler error and is pushed to the
-branch. The generated `24.json` exists in the owner's checkout but is not yet tracked, so the
-current-schema verifier correctly stopped at `Room export is not tracked by Git`. Rerun the focused
-data command after pulling `5341436`, then `git add` the compiler-produced `24.json`, rerun both
-verifiers, and push the schema export. P03-030 remains unchecked until that rerun is successful.
+The implementation remains a recovery contract rather than a claim that the native OpenMLS provider
+state reader or complete receive adapter is wired. P03-031 restart orchestration, P03-039 outbox
+integration, complete OpenMLS operations, multi-process locking, physical SQLite erasure, and M03
+approval remain open. No Supabase command or native Rust validation was needed for this Kotlin/Room
+change.
 
-**Second owner attempt recorded:** after pulling `5341436`, production compilation passed and test
-compilation exposed one stale `provider` reference at `MlsCommitJournalTest.kt:138`. Commit `e14c6af`
-(`fix(e2ee): remove stale recovery test reference`) removes it and is pushed. The focused data test
-command should be rerun once more; no test result is claimed from the failed compilation attempt.
+**Earlier owner attempts, now resolved:** the first data compile exposed the exhaustive-`when`/
+syntax defect fixed by `5341436`; the next test compile exposed the stale `provider` reference fixed
+by `e14c6af`. Those attempts are retained as audit history. The subsequent focused data run passed,
+the owner tracked `24.json` in `ee5502c`, and the closure evidence is recorded above.
