@@ -7,8 +7,10 @@
 //! back to `KeepAll`.
 
 use openmls::prelude::{
-    MlsGroupCreateConfig, MlsGroupJoinConfig, PastEpochDeletionPolicy, SenderRatchetConfiguration,
+    MlsGroupCreateConfig, MlsGroupJoinConfig, PastEpochDeletion, PastEpochDeletionPolicy,
+    SenderRatchetConfiguration,
 };
+use std::time::Duration;
 
 /// Maximum number of past MLS epochs retained for delayed application messages.
 const MAX_PAST_EPOCHS: usize = 5;
@@ -16,6 +18,8 @@ const MAX_PAST_EPOCHS: usize = 5;
 const SENDER_RATCHET_OUT_OF_ORDER_TOLERANCE: u32 = 32;
 /// Maximum sender-ratchet distance accepted when a message skips generations.
 const SENDER_RATCHET_MAX_FORWARD_DISTANCE: u32 = 1_000;
+/// Wall-clock retention bound applied during foreground/catch-up maintenance.
+const PAST_EPOCH_CLEANUP_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// A typed refusal from the operational policy boundary.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -110,6 +114,34 @@ impl MlsOperationalConfig {
     pub(crate) fn sender_ratchet_configuration(&self) -> &SenderRatchetConfiguration {
         &self.sender_ratchet_configuration
     }
+
+    /// The bounded maintenance pass used after foreground entry and catch-up.
+    ///
+    /// The hard `MaxEpochs(5)` policy remains enforced by OpenMLS during normal group mutation;
+    /// this second wall-clock bound removes quiet-group secrets older than seven days without ever
+    /// selecting `KeepAll` or an unbounded epoch count. Keeping this constructor beside the group
+    /// create/join configuration prevents cleanup from drifting to a weaker policy at a call site.
+    pub(crate) fn past_epoch_cleanup(&self) -> PastEpochDeletion {
+        PastEpochDeletion::older_than_duration(self.past_epoch_cleanup_age())
+            .max_past_epochs(self.max_past_epochs())
+    }
+
+    /// The hard epoch ceiling shared by normal group configuration and maintenance.
+    pub(crate) fn max_past_epochs(&self) -> usize {
+        match &self.past_epoch_deletion_policy {
+            PastEpochDeletionPolicy::MaxEpochs(value) if *value < usize::MAX => *value,
+            // `try_new` rejects both unbounded encodings; keep a fail-closed fallback if the
+            // struct is ever extended or constructed through a deserialization path.
+            PastEpochDeletionPolicy::MaxEpochs(_) | PastEpochDeletionPolicy::KeepAll => {
+                MAX_PAST_EPOCHS
+            }
+        }
+    }
+
+    /// The wall-clock bound for maintenance.
+    pub(crate) const fn past_epoch_cleanup_age() -> Duration {
+        PAST_EPOCH_CLEANUP_AGE
+    }
 }
 
 #[cfg(test)]
@@ -178,5 +210,31 @@ mod tests {
                 .expect("deserialize bounded policy"),
             PastEpochDeletionPolicy::KeepAll,
         );
+    }
+
+    #[test]
+    fn cleanup_reuses_the_hard_epoch_ceiling_and_seven_day_age() {
+        let policy = MlsOperationalConfig::approved();
+
+        assert_eq!(policy.max_past_epochs(), MAX_PAST_EPOCHS);
+        assert_eq!(
+            MlsOperationalConfig::past_epoch_cleanup_age(),
+            Duration::from_secs(7 * 24 * 60 * 60),
+        );
+        let _ = policy.past_epoch_cleanup();
+    }
+
+    #[test]
+    fn defensive_cleanup_ceiling_rejects_unbounded_serialized_policy_values() {
+        let policy = MlsOperationalConfig {
+            past_epoch_deletion_policy: PastEpochDeletionPolicy::MaxEpochs(usize::MAX),
+            sender_ratchet_configuration: SenderRatchetConfiguration::new(
+                SENDER_RATCHET_OUT_OF_ORDER_TOLERANCE,
+                SENDER_RATCHET_MAX_FORWARD_DISTANCE,
+            ),
+        };
+
+        assert_eq!(policy.max_past_epochs(), MAX_PAST_EPOCHS);
+        let _ = policy.past_epoch_cleanup();
     }
 }

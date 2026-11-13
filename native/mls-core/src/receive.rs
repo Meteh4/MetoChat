@@ -7,6 +7,7 @@
 //! death during/after a partial flush observes the explicit in-progress fence and remains blocked
 //! rather than guessing.
 
+use crate::operational_policy::MlsOperationalConfig;
 use crate::storage::{
     ForeignMlsStorageBackend, MlsStorageBackend, MlsStorageBackendBridge, MlsStorageProvider,
 };
@@ -103,6 +104,7 @@ pub struct MlsNativeReceiveProcessor {
     pending: Mutex<HashMap<String, StagedReceive>>,
     active_groups: Mutex<BTreeSet<Vec<u8>>>,
     next_operation: AtomicU64,
+    operational_policy: MlsOperationalConfig,
 }
 
 #[uniffi::export]
@@ -124,6 +126,7 @@ impl MlsNativeReceiveProcessor {
                 pending: Mutex::new(HashMap::new()),
                 active_groups: Mutex::new(BTreeSet::new()),
                 next_operation: AtomicU64::new(1),
+                operational_policy: MlsOperationalConfig::approved(),
             }))
         })
     }
@@ -199,6 +202,46 @@ impl MlsNativeReceiveProcessor {
         result
     }
 
+    /// Deletes past-epoch message secrets for one authenticated group.
+    ///
+    /// This is deliberately a native group operation: the provider callback is supplied by the
+    /// authenticated owner/device boundary, and OpenMLS selects/deletes its own message-secret
+    /// records. The operation is bounded twice: the approved `MaxEpochs(5)` policy is configured
+    /// on group creation/join, while this pass removes records older than seven days and retains
+    /// at most the same five past epochs. A missing/corrupt group fails closed and never falls back
+    /// to a Kotlin-side enumeration or an alternate store.
+    pub fn delete_past_epoch_secrets(
+        &self,
+        local_device_id: String,
+        group_id: Vec<u8>,
+    ) -> Result<(), MlsNativeReceiveError> {
+        let mut claimed_group = false;
+        let result = receive_boundary(|| {
+            validate_group_maintenance_input(&self.bound_device_id, &local_device_id, &group_id)?;
+            let reserved = self
+                .active_groups
+                .lock()
+                .map_err(|_| MlsNativeReceiveError::InternalFailure)?
+                .insert(group_id.clone());
+            if !reserved {
+                return Err(MlsNativeReceiveError::OperationUnavailable);
+            }
+            claimed_group = true;
+            self.delete_past_epoch_secrets_inner(group_id)
+        });
+        if result.is_err() && claimed_group {
+            if let Ok(mut active) = self.active_groups.lock() {
+                active.remove(&group_id);
+            }
+        }
+        if result.is_ok() {
+            if let Ok(mut active) = self.active_groups.lock() {
+                active.remove(&group_id);
+            }
+        }
+        result
+    }
+
     /// Discards a prepared operation when journal preparation is refused. The protected MLS state
     /// was never flushed, so restoring the pre fence is safe and idempotent. A failed restoration
     /// keeps the staged operation available for a later retry.
@@ -261,6 +304,34 @@ impl MlsNativeReceiveProcessor {
 }
 
 impl MlsNativeReceiveProcessor {
+    fn delete_past_epoch_secrets_inner(
+        &self,
+        group_id: Vec<u8>,
+    ) -> Result<(), MlsNativeReceiveError> {
+        let host = ForeignMlsStorageBackend::new(self.backend.clone());
+        let provider = NativeOpenMlsProvider {
+            crypto: RustCrypto::default(),
+            storage: MlsStorageProvider::new(host),
+        };
+        let openmls_group_id = openmls::prelude::GroupId::from_slice(&group_id);
+        let mut group = MlsGroup::load(provider.storage(), &openmls_group_id)
+            .map_err(|_| MlsNativeReceiveError::ProviderUnavailable)?
+            .ok_or(MlsNativeReceiveError::GroupUnavailable)?;
+        if group.past_epoch_deletion_policy()
+            != self.operational_policy.past_epoch_deletion_policy()
+        {
+            group
+                .set_past_epoch_deletion_policy(
+                    &provider,
+                    self.operational_policy.past_epoch_deletion_policy().clone(),
+                )
+                .map_err(|_| MlsNativeReceiveError::ProviderUnavailable)?;
+        }
+        group
+            .delete_past_epoch_secrets(&provider, self.operational_policy.past_epoch_cleanup())
+            .map_err(|_| MlsNativeReceiveError::ProviderUnavailable)
+    }
+
     fn prepare_inner(
         &self,
         group_id: Vec<u8>,
@@ -278,15 +349,32 @@ impl MlsNativeReceiveProcessor {
         let mut group = MlsGroup::load(provider.storage(), &openmls_group_id)
             .map_err(|_| MlsNativeReceiveError::ProviderUnavailable)?
             .ok_or(MlsNativeReceiveError::GroupUnavailable)?;
-        let pre_digest = staged.state_digest();
-        if let Some((_, expected_digest)) = existing_fence {
-            if expected_digest != pre_digest {
+        let loaded_state_digest = staged.state_digest();
+        if let Some((_, expected_digest)) = existing_fence.as_ref() {
+            if expected_digest != &loaded_state_digest {
                 // A fence from an earlier receive must agree with the authenticated provider view
                 // before another ciphertext is admitted. Otherwise a stale/cross-process mutation
                 // could be mistaken for the current pre-state.
                 return Err(MlsNativeReceiveError::ProviderUnavailable);
             }
         }
+        if group.past_epoch_deletion_policy()
+            != self.operational_policy.past_epoch_deletion_policy()
+        {
+            // Do not rewrite an older group configuration while a durable receive fence exists:
+            // that policy migration would legitimately change the digest that recovery is waiting
+            // for. The foreground maintenance pass can normalize the same group independently.
+            if existing_fence.is_some() {
+                return Err(MlsNativeReceiveError::ProviderUnavailable);
+            }
+            group
+                .set_past_epoch_deletion_policy(
+                    &provider,
+                    self.operational_policy.past_epoch_deletion_policy().clone(),
+                )
+                .map_err(|_| MlsNativeReceiveError::ProviderUnavailable)?;
+        }
+        let pre_digest = staged.state_digest();
         let input = MlsMessageIn::tls_deserialize_exact(serialized_message.as_slice())
             .map_err(|_| MlsNativeReceiveError::MessageInvalid)?;
         let protocol: ProtocolMessage = input
@@ -350,15 +438,15 @@ impl MlsNativeReceiveProcessor {
 
 /// Hybrid provider: OpenMLS's audited RustCrypto implementation supplies crypto/randomness while
 /// MetoChat's provider supplies every persistent value through the foreign protected-store bridge.
-struct NativeOpenMlsProvider {
+struct NativeOpenMlsProvider<B> {
     crypto: RustCrypto,
-    storage: MlsStorageProvider<StagedMlsStorageBackend>,
+    storage: MlsStorageProvider<B>,
 }
 
-impl TraitsOpenMlsProvider for NativeOpenMlsProvider {
+impl<B: MlsStorageBackend> TraitsOpenMlsProvider for NativeOpenMlsProvider<B> {
     type CryptoProvider = RustCrypto;
     type RandProvider = RustCrypto;
-    type StorageProvider = MlsStorageProvider<StagedMlsStorageBackend>;
+    type StorageProvider = MlsStorageProvider<B>;
 
     fn storage(&self) -> &Self::StorageProvider {
         &self.storage
@@ -623,13 +711,23 @@ fn validate_receive_input(
     group_id: &[u8],
     serialized_message: &[u8],
 ) -> Result<(), MlsNativeReceiveError> {
+    validate_group_maintenance_input(bound_device_id, local_device_id, group_id)?;
+    if serialized_message.is_empty() || serialized_message.len() > MAX_MESSAGE_BYTES {
+        return Err(MlsNativeReceiveError::InvalidInput);
+    }
+    Ok(())
+}
+
+fn validate_group_maintenance_input(
+    bound_device_id: &str,
+    local_device_id: &str,
+    group_id: &[u8],
+) -> Result<(), MlsNativeReceiveError> {
     if bound_device_id != local_device_id
         || local_device_id.is_empty()
         || local_device_id.as_bytes().len() > MAX_DEVICE_ID_BYTES
         || group_id.is_empty()
         || group_id.len() > MAX_GROUP_ID_BYTES
-        || serialized_message.is_empty()
-        || serialized_message.len() > MAX_MESSAGE_BYTES
     {
         return Err(MlsNativeReceiveError::InvalidInput);
     }
@@ -709,6 +807,27 @@ mod tests {
         ) -> Result<(), crate::storage::MlsStorageBridgeError> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn maintenance_input_reuses_the_bounded_authenticated_group_contract() {
+        assert!(validate_group_maintenance_input("device-a", "device-a", &[1, 2, 3]).is_ok());
+        assert!(matches!(
+            validate_group_maintenance_input("device-a", "device-b", &[1, 2, 3]),
+            Err(MlsNativeReceiveError::InvalidInput)
+        ));
+        assert!(matches!(
+            validate_group_maintenance_input("device-a", "device-a", &[]),
+            Err(MlsNativeReceiveError::InvalidInput)
+        ));
+        assert!(matches!(
+            validate_group_maintenance_input(
+                "device-a",
+                "device-a",
+                &vec![0; MAX_GROUP_ID_BYTES + 1],
+            ),
+            Err(MlsNativeReceiveError::InvalidInput)
+        ));
     }
 
     #[test]

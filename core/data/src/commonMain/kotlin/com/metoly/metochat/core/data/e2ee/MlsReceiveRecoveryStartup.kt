@@ -188,7 +188,7 @@ internal class MlsNativeReceiveCandidate(
 }
 
 /** Platform adapter for the two-phase native OpenMLS receive operation. */
-internal interface MlsNativeReceiveAdapter {
+internal interface MlsNativeReceiveAdapter : MlsPastEpochSecretCleanup {
     suspend fun prepare(
         localDeviceId: String,
         groupId: ByteArray,
@@ -198,6 +198,8 @@ internal interface MlsNativeReceiveAdapter {
     suspend fun commit(operationId: String): Boolean
 
     suspend fun discard(operationId: String): Boolean
+
+    override suspend fun deletePastEpochSecrets(localDeviceId: String, groupId: ByteArray): Boolean = false
 }
 
 /** Targets without a native processor remain unable to prepare a receive. */
@@ -252,6 +254,7 @@ internal class MlsIncomingReceivePath(
     private val atomicCommit: MlsAtomicCommitCoordinator,
     private val crashRecovery: MlsCrashRecoveryCoordinator? = null,
     private val nativeAdapter: MlsNativeReceiveAdapter = UnavailableMlsNativeReceiveAdapter,
+    private val maintenance: MlsPastEpochSecretMaintenance = UnavailableMlsPastEpochSecretMaintenance,
 ) : MlsReceiveAdmission, MlsNativeApplicationReceiver {
 
     /** Runs the durable commit gate and releases plaintext only after it reports success. */
@@ -282,6 +285,7 @@ internal class MlsIncomingReceivePath(
         expectedAuthenticatedData: ByteArray? = null,
         release: suspend (ByteArray) -> T,
     ): MlsIncomingReceiveResult<T> = startup.withReadyReceive {
+        maintenance.registerGroup(groupId)
         val recovery = crashRecovery
             ?: return@withReadyReceive MlsIncomingReceiveResult.Refused(
                 MlsAtomicCommitRefusal.Write(
@@ -370,10 +374,16 @@ internal class MlsIncomingReceivePath(
                 )
             }
             when (val committed = recovery.commitProviderAppliedReceive(request, key)) {
-                MlsAtomicCommitResult.Applied -> try {
-                    MlsIncomingReceiveResult.Released(release(preparedCandidate.plaintext))
-                } finally {
-                    preparedCandidate.plaintext.fill(0)
+                MlsAtomicCommitResult.Applied -> {
+                    // Catch-up/page refresh has now committed the provider and app rows. Run the
+                    // bounded native maintenance pass before releasing plaintext; a refusal keeps
+                    // OpenMLS's MaxEpochs ceiling in force and never falls back to row deletion.
+                    maintenance.afterCatchUp(localDeviceId, groupId.copyOf())
+                    try {
+                        MlsIncomingReceiveResult.Released(release(preparedCandidate.plaintext))
+                    } finally {
+                        preparedCandidate.plaintext.fill(0)
+                    }
                 }
                 is MlsAtomicCommitResult.Replayed -> {
                     preparedCandidate.plaintext.fill(0)

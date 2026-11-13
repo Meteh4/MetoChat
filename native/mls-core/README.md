@@ -64,14 +64,20 @@ remains blocked rather than being retried. Android has the owner/device-bound si
 persists `MlsCrashRecoveryCoordinator`, calls `commit`, records `provider_applied`, and invokes
 `MlsIncomingReceivePath`'s release gate. Native commit/discard retain a pending operation when a
 host write or fence update fails, so a retry or startup recovery can inspect the same staged receive
-instead of silently losing the active-group reservation. The deployed custom group-cipher opener is still a separate
-legacy path: its recovery admission is wired, but no production caller yet supplies serialized
-OpenMLS messages to `processNativeApplication`. The iOS/Swift callback remains unavailable; owner
-Rust and Android generated-binding validation, plus a real deployed-message caller and
-provider-backed restart evidence, are still required before claiming this item closed. The native
-unit test `restart_fence_rejects_in_progress_and_unknown_markers` is only a fail-closed fence
-regression; it is not the required process-death test because it does not load a real persisted
-OpenMLS group or kill/restart an Android process.
+instead of silently losing the active-group reservation. P03-032 adds the authenticated native
+`deletePastEpochSecrets` group operation: it loads the OpenMLS group through the same provider,
+reasserts the approved `MaxEpochs(5)` ceiling when an older persisted config is encountered, then
+runs `PastEpochDeletion::older_than_duration(7 days).max_past_epochs(5)`. The common lifecycle
+coordinator invokes that operation after a committed catch-up receive and on foreground entry for a
+bounded registry of observed opaque GroupIds; a maintenance refusal never falls back to Kotlin row
+enumeration or deletion. The deployed custom group-cipher opener is still a separate legacy path:
+its recovery admission is wired, but no production caller yet supplies serialized OpenMLS messages
+to `processNativeApplication`. The iOS/Swift callback remains unavailable; owner Rust and Android
+generated-binding validation, plus a real deployed-message caller and provider-backed restart
+evidence, are still required before claiming this item closed. The native unit test
+`restart_fence_rejects_in_progress_and_unknown_markers` is only a fail-closed fence regression; it
+is not the required process-death test because it does not load a real persisted OpenMLS group or
+kill/restart an Android process.
 
 The baseline lockfile and feature graph were owner-generated on the pinned toolchain and committed
 for P03-086. This manifest now adds an optional UniFFI binding-generator feature, so the owner must

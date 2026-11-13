@@ -43,6 +43,9 @@ import com.metoly.metochat.core.data.e2ee.MlsNativeApplicationReceiver
 import com.metoly.metochat.core.data.e2ee.MlsNativeReceiveAdapter
 import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmission
 import com.metoly.metochat.core.data.e2ee.MlsReceiveRecoverySupervisor
+import com.metoly.metochat.core.data.e2ee.MlsPastEpochSecretCleanup
+import com.metoly.metochat.core.data.e2ee.MlsPastEpochSecretCleanupCoordinator
+import com.metoly.metochat.core.data.e2ee.MlsPastEpochSecretMaintenance
 import com.metoly.metochat.core.data.e2ee.MlsGroupStateStorage
 import com.metoly.metochat.core.data.e2ee.MlsStoragePrimitives
 import com.metoly.metochat.core.data.e2ee.OutboxPayloadProtector
@@ -323,6 +326,18 @@ public val dataModule: Module = module {
         MlsReceiveRecoveryPort { provider -> coordinator.recover(provider) }
     }
     single { MlsReceiveRecoveryStartup(recovery = get()) }
+    single<MlsPastEpochSecretCleanup> { get<MlsNativeReceiveAdapter>() }
+    single<MlsPastEpochSecretMaintenance>(createdAtStart = true) {
+        MlsPastEpochSecretCleanupCoordinator(
+            liveUpdates = get(),
+            startup = get(),
+            owner = get(),
+            identity = get(),
+            cleanup = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+            ioDispatcher = get(named(IO_DISPATCHER)),
+        )
+    }
     // The platform module supplies the native state reader where the generated bridge exists; other
     // targets bind an explicitly unavailable factory and therefore remain fail-closed.
     single {
@@ -331,6 +346,7 @@ public val dataModule: Module = module {
             atomicCommit = get(),
             crashRecovery = get(),
             nativeAdapter = get(),
+            maintenance = get(),
         )
     } binds arrayOf(MlsReceiveAdmission::class, MlsNativeApplicationReceiver::class)
     single<MlsIncomingMessageProcessor> {
