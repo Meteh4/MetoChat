@@ -534,9 +534,9 @@ impl MlsNativeReceiveProcessor {
 
 /// Hybrid provider: OpenMLS's audited RustCrypto implementation supplies crypto/randomness while
 /// MetoChat's provider supplies every persistent value through the foreign protected-store bridge.
-struct NativeOpenMlsProvider<B> {
-    crypto: RustCrypto,
-    storage: MlsStorageProvider<B>,
+pub(crate) struct NativeOpenMlsProvider<B> {
+    pub(crate) crypto: RustCrypto,
+    pub(crate) storage: MlsStorageProvider<B>,
 }
 
 impl<B: MlsStorageBackend> TraitsOpenMlsProvider for NativeOpenMlsProvider<B> {
@@ -560,7 +560,7 @@ impl<B: MlsStorageBackend> TraitsOpenMlsProvider for NativeOpenMlsProvider<B> {
 /// In-memory transaction view for one OpenMLS receive. Reads are loaded lazily from the authenticated
 /// host; all writes are retained until [Self::flush] is called after journal preparation.
 #[derive(Clone)]
-struct StagedMlsStorageBackend {
+pub(crate) struct StagedMlsStorageBackend {
     host: Arc<ForeignMlsStorageBackend>,
     state: Arc<Mutex<StagedStorageState>>,
 }
@@ -577,14 +577,14 @@ struct StagedStorageState {
 }
 
 impl StagedMlsStorageBackend {
-    fn new(host: Arc<ForeignMlsStorageBackend>) -> Self {
+    pub(crate) fn new(host: Arc<ForeignMlsStorageBackend>) -> Self {
         Self {
             host,
             state: Arc::new(Mutex::new(StagedStorageState::default())),
         }
     }
 
-    fn host(&self) -> &ForeignMlsStorageBackend {
+    pub(crate) fn host(&self) -> &ForeignMlsStorageBackend {
         &self.host
     }
 
@@ -640,7 +640,7 @@ impl StagedMlsStorageBackend {
         Ok(rows)
     }
 
-    fn state_digest(&self) -> Vec<u8> {
+    pub(crate) fn state_digest(&self) -> Vec<u8> {
         let state = self.state.lock().expect("staged storage mutex poisoned");
         let mut canonical = Vec::new();
         for ((kind, label, key), rows) in state.rows.iter() {
@@ -658,11 +658,11 @@ impl StagedMlsStorageBackend {
         Sha256::digest(canonical).to_vec()
     }
 
-    fn post_digest(&self) -> Vec<u8> {
+    pub(crate) fn post_digest(&self) -> Vec<u8> {
         self.state_digest()
     }
 
-    fn flush(&self) -> Result<(), crate::storage::MlsStorageBridgeError> {
+    pub(crate) fn flush(&self) -> Result<(), crate::storage::MlsStorageBridgeError> {
         let dirty = {
             let state = self
                 .state
@@ -773,7 +773,7 @@ fn append_length(output: &mut Vec<u8>, length: usize) {
     output.extend_from_slice(&(length as u64).to_be_bytes());
 }
 
-fn fence_marker(status: u8, digest: &[u8]) -> Vec<u8> {
+pub(crate) fn fence_marker(status: u8, digest: &[u8]) -> Vec<u8> {
     let mut marker = Vec::with_capacity(2 + digest.len());
     marker.push(1);
     marker.push(status);
@@ -788,7 +788,7 @@ fn deletion_tombstone() -> Vec<u8> {
     ]
 }
 
-fn group_is_deleted(
+pub(crate) fn group_is_deleted(
     host: &ForeignMlsStorageBackend,
     key: &[u8],
 ) -> Result<bool, MlsNativeReceiveError> {
@@ -804,7 +804,7 @@ fn group_is_deleted(
     Ok(true)
 }
 
-fn validate_existing_fence(
+pub(crate) fn validate_existing_fence(
     host: &ForeignMlsStorageBackend,
     fence_key: &[u8],
 ) -> Result<Option<(u8, Vec<u8>)>, MlsNativeReceiveError> {

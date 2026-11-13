@@ -84,6 +84,7 @@ fn ffi_boundary<T>(
 
 mod operational_policy;
 pub mod receive;
+pub mod send;
 pub mod recovery_state;
 pub mod storage;
 mod transport_aad;

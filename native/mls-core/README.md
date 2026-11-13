@@ -5,9 +5,11 @@ P03-025b). It has a typed UniFFI ABI bootstrap and a pinned `StorageProvider<1>`
 `src/storage.rs`. The adapter delegates all 53 always-enabled OpenMLS storage methods through the
 six-operation `MlsStorageBackend` boundary; it has no database, memory, plaintext, or key-generation
 fallback. The mobile host still has to supply the authenticated bridge to Kotlin
-`MlsStoragePrimitives`. The crate now exposes the draft UniFFI storage callback and staged receive
-processor, but it still has no owner-validated production group, credential, encrypt, decrypt, or
-serialized-OpenMLS-message caller.
+`MlsStoragePrimitives`. The crate now exposes the draft UniFFI storage callback, staged receive processor, and a staged
+outbound application-message processor. It still has no owner-validated platform adapter that
+connects the outbound result to Kotlin `MlsAtomicCommitCoordinator.commitOutgoing`, no durable
+outgoing provider-flush journal, and no production network confirmation caller; the native send
+processor alone is not P03-039 closure.
 
 The crate's direct OpenMLS versions, feature selection, Rust toolchain, and UniFFI version are pinned
 in `Cargo.toml` and `rust-toolchain.toml`. `uniffi` default features are disabled; binding CLI and

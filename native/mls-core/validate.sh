@@ -93,6 +93,11 @@ grep -q 'fun `commitApplicationMessage`' "$binding_file" || fail "generated bind
 grep -q 'fun `deletePastEpochSecrets`' "$binding_file" || fail "generated binding omitted MlsNativeReceiveProcessor.deletePastEpochSecrets"
 grep -q 'fun `deleteGroupState`' "$binding_file" || fail "generated binding omitted MlsNativeReceiveProcessor.deleteGroupState"
 grep -q 'fun `discardApplicationMessage`' "$binding_file" || fail "generated binding omitted MlsNativeReceiveProcessor.discardApplicationMessage"
+grep -q 'class MlsNativeOutgoingResult' "$binding_file" || fail "generated binding omitted MlsNativeOutgoingResult"
+grep -q 'class MlsNativeOutgoingProcessor' "$binding_file" || fail "generated binding omitted MlsNativeOutgoingProcessor"
+grep -q 'fun `prepareApplicationMessage`' "$binding_file" || fail "generated binding omitted MlsNativeOutgoingProcessor.prepareApplicationMessage"
+grep -q 'fun `commitApplicationMessage`' "$binding_file" || fail "generated binding omitted MlsNativeOutgoingProcessor.commitApplicationMessage"
+grep -q 'fun `discardApplicationMessage`' "$binding_file" || fail "generated binding omitted MlsNativeOutgoingProcessor.discardApplicationMessage"
 
 printf '\nPASS: Rust validation and Kotlin binding generation completed.\n'
 printf 'Review generated bindings in: %s/bindings/kotlin\n' "$SCRIPT_DIR"
