@@ -11,8 +11,10 @@ import kotlin.jvm.JvmInline
  *
  * These contracts contain application identifiers, bounded/caller-validated byte arrays,
  * configuration and typed results only. They must never grow OpenMLS, UniFFI, Rust
- * storage/provider, private-key, group-state or exporter-secret byte types. Implementations serialize mutations per group. The adapter does
- * not perform network I/O; delivery ordering remains the data layer/Delivery Service's concern.
+ * storage/provider, private-key, group-state or exporter-secret byte types. Implementations must use
+ * [SerializedMlsConversationAdapter] or an equivalent process-shared keyed serializer so every
+ * operation for one mutable group snapshot is admitted together. The adapter does not perform
+ * network I/O; delivery ordering remains the data layer/Delivery Service's concern.
  */
 public interface MlsConversationAdapter {
     /** Creates a new local MLS group for [request]'s conversation and device. */

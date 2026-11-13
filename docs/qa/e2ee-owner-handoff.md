@@ -10904,4 +10904,22 @@ Owner command handoff from the repository root on macOS:
   --rerun-tasks
 ```
 
-Expected result: `BUILD SUCCESSFUL`; the class should now include the three P03-024 cases in addition to the existing primitive cases. This is the required owner compile/test gate. No Supabase command, migration, deployment, device run, or native Rust validation is needed for this task. Report any Kotlin compiler/test failure before starting another task.
+Owner result: **BUILD SUCCESSFUL in 4m 21s**; 30 actionable tasks, 30 executed, with configuration cache stored. This satisfies the targeted owner compile/test gate for P03-024. No Supabase command, migration, deployment, device run, or native Rust validation was needed for this task. The result does not claim complete OpenMLS group operations, a host FFI bridge, physical SQLite erasure, or M03 approval.
+
+### P03-026 — per-group MLS operation serialization (2026-11-09)
+
+Implementation commit: `ff80888 feat(mls): serialize operations per group`, on `arena/39eca1a8-metochat`; pushed successfully to `origin/arena/39eca1a8-metochat`.
+
+The implementation adds a process-shared keyed `MlsGroupOperationSerializer`. `SerializedMlsConversationAdapter` routes create/join through an account/device/conversation admission key and routes propose/commit/merge/encrypt/process/export through the group key. Cancellation-safe cleanup counts holders and waiters so a cancelled worker cannot strand a group. `MlsGroupStateStorage.withExclusiveOperation` exposes the same complete read/modify/write scope for the future stateful adapter; direct state reads/writes/deletes also pass through the keyed admission. Different groups are independent. This is a process-scoped worker boundary, not a multi-process OS lock, and it does not replace the durable Room transaction or claim OpenMLS group integration.
+
+Owner commands from the repository root on macOS:
+
+```bash
+./gradlew :core:crypto:allTests --rerun-tasks
+
+./gradlew :core:data:jvmTest \
+  --tests 'com.metoly.metochat.core.data.e2ee.MlsStoragePrimitivesTest' \
+  --rerun-tasks
+```
+
+Expected result: both commands return **BUILD SUCCESSFUL**. The crypto run must include `MlsGroupOperationSerializerTest`; the data run must include the existing P03-024 cases and `exclusiveGroupOperationSerializesConcurrentWorkerSnapshots`. Report the exact result, target/platform coverage, and any failure before P03-026 is checked. No Supabase command, migration, deployment, native Rust validation, or destructive action is needed for this task.
