@@ -7,8 +7,7 @@
 //! back to `KeepAll`.
 
 use openmls::prelude::{
-    MlsGroupCreateConfig, MlsGroupJoinConfig, PastEpochDeletionPolicy,
-    SenderRatchetConfiguration,
+    MlsGroupCreateConfig, MlsGroupJoinConfig, PastEpochDeletionPolicy, SenderRatchetConfiguration,
 };
 
 /// Maximum number of past MLS epochs retained for delayed application messages.
@@ -161,20 +160,16 @@ mod tests {
             Err(MlsOperationalConfigError::KeepAllForbidden),
         );
         assert_eq!(
-            MlsOperationalConfig::try_new(
-                PastEpochDeletionPolicy::MaxEpochs(usize::MAX),
-                ratchet,
-            ),
+            MlsOperationalConfig::try_new(PastEpochDeletionPolicy::MaxEpochs(usize::MAX), ratchet,),
             Err(MlsOperationalConfigError::MaxEpochsIsUnbounded),
         );
     }
 
     #[test]
     fn approved_policy_serializes_as_a_bounded_epoch_count() {
-        let encoded = serde_json::to_string(
-            MlsOperationalConfig::approved().past_epoch_deletion_policy(),
-        )
-        .expect("serialize bounded policy");
+        let encoded =
+            serde_json::to_string(MlsOperationalConfig::approved().past_epoch_deletion_policy())
+                .expect("serialize bounded policy");
 
         assert_eq!(encoded, MAX_PAST_EPOCHS.to_string());
         assert_ne!(encoded, usize::MAX.to_string());
