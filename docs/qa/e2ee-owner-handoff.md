@@ -11164,3 +11164,22 @@ Existing test-source opt-in and style diagnostics remained warnings only. This v
 startup orchestration contract and its test lifecycle; it does not provide owner native/Android
 validation, generated-binding validation, a deployed serialized-message caller, complete
 provider-backed process-death evidence, or close P03-031.
+
+### P03-031 — owner-validated restart recovery closure (2026-11-09)
+
+P03-031 is now closed on the owner's real-device run. The current implementation keeps the authenticated provider/native recovery boundary fail-closed: `MlsReceiveRecoveryStartup` gates receive admission, Android binds the owner/device-scoped UniFFI recovery reader and provider callback to protected Room/vault storage, and `MlsIncomingReceivePath` releases plaintext only after the journal, native provider commit, post-state journal update, and application event/dedupe commit complete. The pre-state path remains safely unprocessed and the post-state path is repaired exactly once; the second recovery is idempotent.
+
+Owner commands from the repository root on macOS:
+
+```bash
+./gradlew :androidApp:assembleDebug :androidApp:assembleDebugAndroidTest --console=plain
+adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
+adb uninstall com.metoly.metochat.test >/dev/null 2>&1 || true
+./gradlew :androidApp:connectedDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.metoly.metochat.MlsReceiveProcessDeathTest \
+  --console=plain
+```
+
+Owner result: both APK tasks returned **BUILD SUCCESSFUL**; the app APK installed successfully; the connected run started **2 tests on `SM-S911B - 17`**, completed **2/2 with 0 failures**, and returned **BUILD SUCCESSFUL**. The instrumentation setup printed the known `appops set androidx.test.services` / `No UID for androidx.test.services` warning, but no test failed. This is production-Koin/session/provider/native process-death evidence for P03-031. It does not close the separate owner procedure P03-065, complete MLS send/receive operations, multi-process locking, physical SQLite erasure, or M03.
+
+Evidence source: owner terminal output supplied in this conversation, 2026-11-09. The exact owner checkout revision was not printed in the terminal excerpt; the run includes the startup-runtime fix that was pushed as `35ceed1` before the build. No Supabase command, migration, deployment, destructive operation, or additional owner command is outstanding for P03-031.
