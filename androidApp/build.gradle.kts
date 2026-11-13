@@ -21,6 +21,7 @@ dependencies {
 
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.startup.runtime)
     // FileKit's App Startup provider runs in the default process only; initialize it explicitly
     // before Koin so the debug process-death probe can create Room in its secondary process too.
     implementation(libs.filekit.core)
