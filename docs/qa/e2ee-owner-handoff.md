@@ -11042,3 +11042,68 @@ now checked in the roadmap. This does not infer M03 approval.
 This implementation does not claim P03-030 crash recovery, P03-032 cleanup scheduling, P03-039
 outbox integration, a complete OpenMLS operation/FFI adapter, multi-process locking, physical SQLite
 erasure, or M03 approval.
+
+### P03-030 — durable provider/app receive journal (implementation handoff, 2026-11-09)
+
+The working branch now contains the P03-030 implementation, but the roadmap checkbox remains open until
+owner JVM/schema evidence is recorded. The database is bumped from version **23 to 24** rather than
+mutating the already-shipped 22 → 23 schema. `MlsCommitJournalEntity`, `MlsCommitJournalDao`, and
+`MIGRATION_23_24` add the owner-scoped journal with binary GroupId, encrypted ciphertext/AAD,
+content digest, pre-state digest, expected post-state digest, phase, and timestamps. It stores no
+plaintext and no serialized MLS state snapshot. `23.json` is deliberately unchanged; the owner must
+produce `24.json` with Room KSP.
+
+`MlsCrashRecoveryCoordinator` defines the provider/app sequence:
+
+1. `prepareReceive` durably inserts `Prepared` before the external provider mutation. The
+`journalAndApply` helper enforces this order for a new receive and does not call the provider first.
+2. The provider applies the MLS receive and `providerApplied` records the authenticated post-state
+digest (a stale or mismatched digest is refused).
+3. `commitProviderAppliedReceive`/the recovery path writes the provider's current state, canonical
+encrypted event, and dedupe marker, then deletes the journal inside the same `LocalTransactions.write`.
+4. On restart, `recover` reads pending rows and compares the provider's authenticated state: a
+prepared row at the pre-state is safely rolled back; either phase at the expected post-state is
+repaired; a missing, divergent, unavailable, or malformed state remains blocked for an explicit
+operator/provider retry. Recovery never reprocesses the ciphertext, so it cannot consume a sender
+ratchet a second time.
+
+The implementation is intentionally a bridge contract, not a claim that the native OpenMLS provider
+state reader or complete receive adapter is wired. P03-031 restart orchestration, P03-039 outbox
+integration, complete OpenMLS operations, multi-process locking, physical SQLite erasure, and M03
+approval remain open.
+
+Focused tests added:
+
+- `com.metoly.metochat.core.data.e2ee.MlsCommitJournalTest` — pre-state rollback, post-state repair,
+  provider-applied repair, stale digest refusal, divergent-state blocking, and journal-read failure.
+- `com.metoly.metochat.core.data.e2ee.RoomMlsCommitJournalStoreTest` — owner scoping, copy-safe
+  ciphertext/digest mapping, idempotent duplicate prepare, phase transition, and typed unavailability.
+- `com.metoly.metochat.core.database.MetoDatabaseMigrationTest` — explicit 23 → 24 journal migration
+  and binary/digest column preservation.
+
+Owner validation from the repository root on macOS (after reviewing the generated export):
+
+```bash
+./gradlew :core:data:jvmTest \
+  --tests 'com.metoly.metochat.core.data.e2ee.MlsCommitJournalTest' \
+  --tests 'com.metoly.metochat.core.data.e2ee.RoomMlsCommitJournalStoreTest' \
+  --tests 'com.metoly.metochat.core.data.e2ee.MlsAtomicCommitTest' \
+  --tests 'com.metoly.metochat.core.data.e2ee.RoomMlsAtomicCommitStoreTest' \
+  --rerun-tasks
+
+./gradlew :core:database:jvmTest \
+  --tests 'com.metoly.metochat.core.database.MetoDatabaseMigrationTest' \
+  --rerun-tasks
+
+./gradlew :core:database:kspKotlinJvm
+# Read the compiler-produced 24.json, then:
+python3 tools/verify-room-schemas.py --current-only
+python3 tools/verify-migration-schemas.py
+```
+
+Agent-side evidence for this handoff is limited to `git diff --check` and the static migration/schema
+cross-check; the current-schema verifier correctly reports the expected missing `24.json`. The agent
+could not run Gradle because no JDK or `java` executable is installed. Do not mark P03-030 closed or
+claim the schema is validated until the owner reports the focused JVM runs, reviews/tracks `24.json`,
+and reruns both verifiers. No Supabase command or native Rust validation is needed for this Kotlin/
+Room change.

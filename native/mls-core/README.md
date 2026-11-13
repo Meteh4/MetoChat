@@ -28,8 +28,17 @@ The Kotlin data-layer `MlsAtomicCommitCoordinator.commitAcceptedReceiveAndReleas
 receive gate: a candidate post-receive group state, authenticated ciphertext/AAD event, and dedupe
 marker commit together, and application plaintext is released only after that transaction returns
 `Applied`. Replays/refusals release no plaintext, and the temporary plaintext buffer is cleared.
-This is a commit boundary, not a claim that the native OpenMLS group-operation adapter, crash journal,
-outbox, or host bridge is complete; those remain separate roadmap work.
+
+P03-030 now adds the Room `mls_commit_journal` at schema version 24 and
+`MlsCrashRecoveryCoordinator`. Its `journalAndApply` helper persists `Prepared` before the provider
+callback, requires the authenticated post-state digest, then uses the one Room transaction that
+writes group state/event/dedupe and removes the journal. On startup, the recovery port compares
+the provider's authenticated state to the recorded pre/post digests: pre means safe rollback, post
+means repair, and any missing/divergent/unavailable state remains blocked. The journal has ciphertext
+and AAD only; it stores no plaintext or serialized MLS state snapshot. This is a complete recovery
+contract and Room/data-layer implementation, not a claim that the native OpenMLS group-operation,
+provider-state reader, outbox, or host bridge is wired end to end; those remain separate work.
+
 
 The baseline lockfile and feature graph were owner-generated on the pinned toolchain and committed
 for P03-086. This manifest now adds an optional UniFFI binding-generator feature, so the owner must

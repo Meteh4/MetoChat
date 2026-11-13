@@ -367,6 +367,31 @@ internal object MetoDatabaseMigrations {
         )
     }
 
+    /**
+     * 23 → 24, the durable receive journal for the provider/app crash boundary.
+     *
+     * The journal is deliberately in the same Room database as the application effects. It records
+     * an encrypted receive intent before an MLS provider mutation and is removed only after the
+     * canonical event and dedupe marker are durable. A recovery pass can therefore distinguish a
+     * committed operation from an interrupted one without storing plaintext or a second state copy.
+     */
+    val MIGRATION_23_24: Migration = Migration(23, 24) { connection ->
+        connection.execAll(
+            "CREATE TABLE IF NOT EXISTS `mls_commit_journal` (" +
+                "`owner_id` TEXT NOT NULL, `local_device_id` TEXT NOT NULL, `group_id` BLOB NOT NULL, " +
+                "`canonical_id` TEXT NOT NULL, `conversation_id` TEXT NOT NULL, `event_kind` TEXT NOT NULL, " +
+                "`epoch` INTEGER NOT NULL, `ciphertext` BLOB NOT NULL, `authenticated_data` BLOB NOT NULL, " +
+                "`content_digest` BLOB NOT NULL, `pre_state_digest` BLOB NOT NULL, " +
+                "`post_state_digest` BLOB NOT NULL, `phase` TEXT NOT NULL, `created_at_millis` INTEGER NOT NULL, " +
+                "`updated_at_millis` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`owner_id`, `local_device_id`, `group_id`, `canonical_id`))",
+            "CREATE INDEX IF NOT EXISTS `index_mls_commit_journal_owner_id_phase` " +
+                "ON `mls_commit_journal` (`owner_id`, `phase`)",
+            "CREATE INDEX IF NOT EXISTS `index_mls_commit_journal_owner_id_local_device_id_created_at_millis` " +
+                "ON `mls_commit_journal` (`owner_id`, `local_device_id`, `created_at_millis`)",
+        )
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -390,6 +415,7 @@ internal object MetoDatabaseMigrations {
         MIGRATION_20_21,
         MIGRATION_21_22,
         MIGRATION_22_23,
+        MIGRATION_23_24,
     )
 
     private fun SQLiteConnection.execAll(vararg statements: String) {

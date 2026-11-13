@@ -34,10 +34,13 @@ import com.metoly.metochat.core.data.e2ee.ComposerDraftProtector
 import com.metoly.metochat.core.data.e2ee.MessageMetadataProtector
 import com.metoly.metochat.core.data.e2ee.MlsAtomicCommitCoordinator
 import com.metoly.metochat.core.data.e2ee.MlsAtomicCommitStore
+import com.metoly.metochat.core.data.e2ee.MlsCommitJournalStore
+import com.metoly.metochat.core.data.e2ee.MlsCrashRecoveryCoordinator
 import com.metoly.metochat.core.data.e2ee.MlsGroupStateStorage
 import com.metoly.metochat.core.data.e2ee.MlsStoragePrimitives
 import com.metoly.metochat.core.data.e2ee.OutboxPayloadProtector
 import com.metoly.metochat.core.data.e2ee.RoomMlsAtomicCommitStore
+import com.metoly.metochat.core.data.e2ee.RoomMlsCommitJournalStore
 import com.metoly.metochat.core.data.e2ee.MetadataMigrationJournal
 import com.metoly.metochat.core.data.e2ee.MetadataSecretCiphertextStore
 import com.metoly.metochat.core.data.e2ee.MigrationJournal
@@ -276,6 +279,13 @@ public val dataModule: Module = module {
         )
     }
     single { MlsGroupStateStorage(primitives = get()) }
+    single<MlsCommitJournalStore> {
+        val owner = get<LocalDataOwner>()
+        RoomMlsCommitJournalStore(
+            dao = get(),
+            ownerId = { owner.userId.value },
+        )
+    }
     single<MlsAtomicCommitStore> {
         val owner = get<LocalDataOwner>()
         RoomMlsAtomicCommitStore(
@@ -289,6 +299,14 @@ public val dataModule: Module = module {
             groupState = get(),
             transactions = get(),
             store = get(),
+            journal = get(),
+        )
+    }
+    single {
+        MlsCrashRecoveryCoordinator(
+            journal = get(),
+            atomicCommit = get(),
+            nowMillis = { get<Clock>().now().toEpochMilliseconds() },
         )
     }
     single { ComposerDraftProtector(records = get()) }

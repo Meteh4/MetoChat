@@ -4,11 +4,13 @@ package com.metoly.metochat.core.data.e2ee
 
 import com.metoly.metochat.core.database.LocalTransactions
 
-/** The three logical effects that must be committed together for one accepted MLS event. */
+/** The three protocol effects plus the recovery-fence deletion used by a repaired receive. */
 internal enum class MlsAtomicCommitPart {
     GroupState,
     CanonicalMessage,
     DedupeMarker,
+    /** Journal removal is part of a recovered commit, not a new protocol effect. */
+    Journal,
 }
 
 /** Typed write refusals; no database exception or SQL detail crosses the MLS boundary. */
@@ -159,12 +161,15 @@ internal interface MlsAtomicCommitStore {
  * This is the P03-027 boundary plus the P03-028 canonical replay gate, not a complete OpenMLS
  * adapter or a server commit. Network delivery must begin only after [MlsAtomicCommitResult.Applied]
  * is returned; a replay returns [MlsAtomicCommitResult.Replayed] without a state transaction.
- * P03-039 and P03-030 still provide outbox integration and the crash-recovery journal.
+ * The optional [journal] is used only by the P03-030 recovery path; ordinary receives keep the
+ * original three-effect transaction until the native provider adapter supplies the prepare call.
+ * P03-039 still provides outbox integration.
  */
 internal class MlsAtomicCommitCoordinator(
     private val groupState: MlsGroupStateStorage,
     private val transactions: LocalTransactions,
     private val store: MlsAtomicCommitStore,
+    private val journal: MlsCommitJournalStore? = null,
 ) {
 
     /**
@@ -184,6 +189,53 @@ internal class MlsAtomicCommitCoordinator(
                     MlsIncomingDedupeLookup.Missing -> commitInsideAdmission(this, request)
                     is MlsIncomingDedupeLookup.Existing ->
                         MlsAtomicCommitResult.Replayed(lookup.canonicalMessage)
+                    is MlsIncomingDedupeLookup.Refused ->
+                        MlsAtomicCommitResult.Refused(
+                            MlsAtomicCommitRefusal.Write(
+                                MlsAtomicCommitPart.DedupeMarker,
+                                lookup.reason,
+                            ),
+                        )
+                }
+            }
+        ) {
+            is MlsGroupOperationResult.Completed -> admitted.value
+            is MlsGroupOperationResult.Refused ->
+                MlsAtomicCommitResult.Refused(MlsAtomicCommitRefusal.GroupState(admitted.reason))
+        }
+    }
+
+    /**
+     * Repairs application effects after the provider is already at the recorded post-state.
+     *
+     * The journal row is deleted inside the same Room transaction as group state, event, and
+     * dedupe. If this transaction is interrupted, Room rolls all four effects back and the journal
+     * remains available for the next startup recovery pass.
+     */
+    suspend fun commitRecoveredReceive(
+        request: MlsAtomicCommitRequest,
+        journalKey: MlsCommitJournalKey,
+    ): MlsAtomicCommitResult {
+        val journalStore = journal
+            ?: return MlsAtomicCommitResult.Refused(
+                MlsAtomicCommitRefusal.Write(
+                    MlsAtomicCommitPart.Journal,
+                    MlsAtomicCommitWriteRefusal.Unavailable,
+                ),
+            )
+        request.invalidReason()?.let { return MlsAtomicCommitResult.Refused(it) }
+        return when (
+            val admitted = groupState.withExclusiveOperation(request.localDeviceId, request.copyGroupId()) {
+                when (val lookup = store.lookupDedupe(request)) {
+                    MlsIncomingDedupeLookup.Missing -> commitInsideAdmission(this, request, journalKey)
+                    is MlsIncomingDedupeLookup.Existing -> try {
+                        transactions.write {
+                            deleteJournalOrAbort(journalStore, journalKey)
+                            MlsAtomicCommitResult.Replayed(lookup.canonicalMessage)
+                        }
+                    } catch (aborted: AtomicCommitAbort) {
+                        MlsAtomicCommitResult.Refused(aborted.reason)
+                    }
                     is MlsIncomingDedupeLookup.Refused ->
                         MlsAtomicCommitResult.Refused(
                             MlsAtomicCommitRefusal.Write(
@@ -250,6 +302,7 @@ internal class MlsAtomicCommitCoordinator(
     private suspend fun commitInsideAdmission(
         access: MlsGroupStateAccess,
         request: MlsAtomicCommitRequest,
+        journalKey: MlsCommitJournalKey? = null,
     ): MlsAtomicCommitResult {
         request.invalidReason()?.let { return MlsAtomicCommitResult.Refused(it) }
         return try {
@@ -262,6 +315,16 @@ internal class MlsAtomicCommitCoordinator(
                 }
                 writeOrAbort(MlsAtomicCommitPart.DedupeMarker) {
                     store.writeDedupeMarker(request.dedupeMarker)
+                }
+                journalKey?.let { key ->
+                    val journalStore = journal
+                        ?: throw AtomicCommitAbort(
+                            MlsAtomicCommitRefusal.Write(
+                                MlsAtomicCommitPart.Journal,
+                                MlsAtomicCommitWriteRefusal.Unavailable,
+                            ),
+                        )
+                    deleteJournalOrAbort(journalStore, key)
                 }
                 MlsAtomicCommitResult.Applied
             }
@@ -287,12 +350,27 @@ internal class MlsAtomicCommitCoordinator(
         }
     }
 
+    private suspend fun deleteJournalOrAbort(
+        journalStore: MlsCommitJournalStore,
+        key: MlsCommitJournalKey,
+    ) {
+        when (journalStore.delete(key)) {
+            MlsJournalMutation.Applied -> Unit
+            else -> throw AtomicCommitAbort(
+                MlsAtomicCommitRefusal.Write(
+                    MlsAtomicCommitPart.Journal,
+                    MlsAtomicCommitWriteRefusal.Unavailable,
+                ),
+            )
+        }
+    }
+
     private class AtomicCommitAbort(
         val reason: MlsAtomicCommitRefusal,
     ) : RuntimeException()
 }
 
-private fun MlsAtomicCommitRequest.invalidReason(): MlsAtomicCommitRefusal? {
+internal fun MlsAtomicCommitRequest.invalidReason(): MlsAtomicCommitRefusal? {
     if (localDeviceId.isBlank() || MlsGroupStateAddress.key(localDeviceId, groupId) == null) {
         return MlsAtomicCommitRefusal.InvalidInput
     }

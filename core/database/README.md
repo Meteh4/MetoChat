@@ -4,7 +4,7 @@
 does an upgrade or downgrade do to them*. It does not replace `docs/security/p01-secret-inventory.md` (the per-secret inventory with its roadmap boxes) or
 `docs/security/message-cache-policy.md` (what each surface holds); it is the map, and those are the details.
 
-`MetoDatabase.VERSION` is **23** and `exportSchema = true`; the exports live next to this file and are described in `schemas/README.md`.
+`MetoDatabase.VERSION` is **24** and `exportSchema = true`; the exports live next to this file and are described in `schemas/README.md`. Version 24 adds the durable MLS receive journal (`mls_commit_journal`) through `MIGRATION_23_24`; it does not rewrite the version-23 incoming-event or dedupe rows.
 
 ## What is sealed, and what a dump shows
 
@@ -17,6 +17,7 @@ does an upgrade or downgrade do to them*. It does not replace `docs/security/p01
 | `mls_storage_records` | the P01 protected-record envelope, authenticated by owner, label, key, schema generation and envelope version | owner/label/key namespace, item index and schema generation; no OpenMLS plaintext |
 | `mls_incoming_events` | the MLS ciphertext and authenticated-data bytes are authenticated by the MLS protocol boundary before release; no plaintext column exists | owner, binary group id, canonical/conversation ids, event kind and epoch; ciphertext/AAD remain bytes |
 | `mls_dedupe_markers` | the digest is not plaintext content, and the owner/group/canonical identity is scoped to the local authenticated account | owner, binary group id, canonical id and 32-byte digest |
+| `mls_commit_journal` | ciphertext and authenticated-data bytes are retained as the encrypted receive intent; state digests are not message plaintext | owner, local device/group/canonical identity, event metadata, phase, timestamps and state/content digests; no plaintext or serialized MLS state snapshot |
 | `conversations`, `friends`, `groups`, `profiles`, `paging_states`, sticker and notification tables | not sealed | titles, names, cursors, preferences. Who a device talks to is visible in a dump; nothing here claims otherwise |
 
 Files on disk are separate: the sealed media objects and their keys are covered by the P01 media boxes, and the plaintext scratch, cache and export directories by
@@ -56,7 +57,6 @@ These are decisions, not missing work:
 
 - **`15.json` is missing.** Version 15 was a real intermediate step (`MIGRATION_14_15` adds `messages.mentions_json`), so the full-history check cannot pass.
   Recovery is tracked as P00-107; nothing is hand-written in the meantime.
-- **`23.json` was removed, never renumbered** (P00-108): it declared version 23 while the source said 21 and described columns that exist nowhere in the code. Inventing
-  a schema file to fill either gap would produce migration references that misrepresent the source history.
+- **`23.json` is the real version-23 export** for the incoming MLS event and dedupe tables (P03-027). It is preserved unchanged; version 24 adds the journal through a real 23 → 24 migration.
 
-Both are recorded in `schemas/README.md` with the reasoning; neither is papered over with a hand-made export.
+The missing `15.json` is recorded in `schemas/README.md` with the reasoning and is not papered over with a hand-made export. The new `24.json` must likewise be compiler-produced and human-reviewed.

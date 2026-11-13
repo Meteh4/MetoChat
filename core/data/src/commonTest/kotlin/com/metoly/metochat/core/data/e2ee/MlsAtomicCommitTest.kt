@@ -303,6 +303,7 @@ private class RecordingAtomicStore(
             MlsAtomicCommitPart.GroupState -> "state"
             MlsAtomicCommitPart.CanonicalMessage -> "message"
             MlsAtomicCommitPart.DedupeMarker -> "dedupe"
+            MlsAtomicCommitPart.Journal -> "journal"
         }
         return MlsAtomicCommitWriteResult.Applied
     }

@@ -15,9 +15,9 @@ import kotlinx.coroutines.test.runTest
  *
  * The helper compares migrated databases with compiler-exported historical schemas, which this
  * repository has not committed yet (see `core/database/schemas/README.md`). A build of the current
- * version 23 exports only `23.json`; earlier versions need their original exports. These tests
+ * version 24 exports only `24.json`; earlier versions need their original exports. These tests
  * guard the version chain and key data-preserving SQL, but cannot validate the full Room schema.
- * Add helper-based migration validation after the real 1–23 exports are committed.
+ * Add helper-based migration validation after the real 1–24 exports are committed.
  */
 class MetoDatabaseMigrationTest {
 
@@ -336,6 +336,67 @@ class MetoDatabaseMigrationTest {
                 expected = "010203",
                 actual = connection.textValue(
                     "SELECT hex(`content_digest`) FROM `mls_dedupe_markers` WHERE `canonical_id` = 'canonical-1'",
+                ),
+            )
+        } finally {
+            connection.close()
+        }
+    }
+
+    @Test
+    fun upgradingToVersion24CreatesTheRecoverableMlsCommitJournal() = runTest {
+        val driver = BundledSQLiteDriver()
+        val connection = driver.open(":memory:")
+        try {
+            connection.execSQL(
+                "CREATE TABLE `mls_incoming_events` (`owner_id` TEXT NOT NULL, `group_id` BLOB NOT NULL, " +
+                    "`canonical_id` TEXT NOT NULL, `conversation_id` TEXT NOT NULL, `event_kind` TEXT NOT NULL, " +
+                    "`epoch` INTEGER NOT NULL, `ciphertext` BLOB NOT NULL, `authenticated_data` BLOB NOT NULL, " +
+                    "PRIMARY KEY(`owner_id`, `group_id`, `canonical_id`))",
+            )
+            connection.execSQL(
+                "INSERT INTO `mls_incoming_events` " +
+                    "(`owner_id`, `group_id`, `canonical_id`, `conversation_id`, `event_kind`, `epoch`, " +
+                    "`ciphertext`, `authenticated_data`) VALUES " +
+                    "('owner-a', X'00FF', 'legacy-event', 'conversation-a', 'application', 4, X'0102', X'03')",
+            )
+
+            MetoDatabaseMigrations.MIGRATION_23_24.migrate(connection)
+
+            assertEquals(23, MetoDatabaseMigrations.MIGRATION_23_24.startVersion)
+            assertEquals(24, MetoDatabaseMigrations.MIGRATION_23_24.endVersion)
+            assertEquals(
+                expected = 0,
+                actual = connection.intValue("SELECT COUNT(*) FROM `mls_commit_journal`"),
+            )
+            assertEquals(
+                expected = "0102",
+                actual = connection.textValue(
+                    "SELECT hex(`ciphertext`) FROM `mls_incoming_events` WHERE `canonical_id` = 'legacy-event'",
+                ),
+                "the 23 → 24 journal migration must not rewrite existing incoming events",
+            )
+            connection.execSQL(
+                "INSERT INTO `mls_commit_journal` " +
+                    "(`owner_id`, `local_device_id`, `group_id`, `canonical_id`, `conversation_id`, `event_kind`, " +
+                    "`epoch`, `ciphertext`, `authenticated_data`, `content_digest`, `pre_state_digest`, " +
+                    "`post_state_digest`, `phase`, `created_at_millis`, `updated_at_millis`) " +
+                    "VALUES ('owner-a', 'device-a', X'00FF', 'canonical-1', 'conversation-a', 'application', " +
+                    "4, X'0102', X'03', X'010203', X'0405', X'0607', 'provider_applied', 10, 10)",
+            )
+            assertEquals(
+                expected = "provider_applied",
+                actual = connection.textValue(
+                    "SELECT `phase` FROM `mls_commit_journal` " +
+                        "WHERE `owner_id` = 'owner-a' AND `local_device_id` = 'device-a' " +
+                        "AND `canonical_id` = 'canonical-1'",
+                ),
+            )
+            assertEquals(
+                expected = "0405",
+                actual = connection.textValue(
+                    "SELECT hex(`pre_state_digest`) FROM `mls_commit_journal` " +
+                        "WHERE `canonical_id` = 'canonical-1'",
                 ),
             )
         } finally {
