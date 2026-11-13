@@ -1343,6 +1343,13 @@ internal class OfflineFirstMessageRepository(
 
     private suspend fun runDelivery(store: ConversationStore, clientId: ClientMessageId) {
         val initial = store.deliveries.value[clientId] ?: return
+        if (initial.mlsEnvelope != null) {
+            // MLS payloads are admitted by MlsAtomicCommitCoordinator and require the future MLS
+            // transport caller to submit these exact bytes. Never reinterpret an MLS outbox row as
+            // the legacy direct/group path while that caller is unavailable.
+            fail(store, clientId, MessageError.EncryptionFailed)
+            return
+        }
         if ((initial.encryptedForPeerKey != null || initial.encryptedSenderKeyId != null) &&
             initial.sealedContent == null
         ) {

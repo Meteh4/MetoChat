@@ -29,6 +29,10 @@ import kotlinx.serialization.Serializable
  * @property sealedContent the exact ciphertext, nonce, key id, and (for a group) signature/epoch
  *   that may already have reached the server. It must be stored durably before the RPC; a restart
  *   cannot re-encrypt the same client id with a different random nonce or ratchet step.
+ * @property mlsEnvelope the exact serialized MLS application message and its committed group/epoch
+ *   binding. It is inside the payload sealed by [OutboxPayloadProtector], never a cleartext Room
+ *   column. The P03-039 atomic commit path fills this before its single state-plus-outbox write;
+ *   older deliveries leave it null until the real MLS sender is wired.
  * @property sealedGroupIntent set durably before any group media upload. Once this attempt chose
  *   encryption, a restart or server-side rollout change must not reinterpret it as plaintext.
  */
@@ -51,5 +55,49 @@ internal data class Delivery(
     val encryptedForPeerKey: String? = null,
     val encryptedSenderKeyId: String? = null,
     val sealedContent: MessageContent.Encrypted? = null,
+    /** Complete MLS wire bytes, group id, epoch, and authenticated data for the future MLS send path. */
+    val mlsEnvelope: MlsOutboxEnvelope? = null,
     val sealedGroupIntent: Boolean = false,
 )
+
+/**
+ * The exact MLS application payload that must survive a restart unchanged.
+ *
+ * This is deliberately part of [Delivery], so [OutboxPayloadProtector] seals it with the draft and
+ * delivery progress. It is not a server DTO and it is never reconstructed by re-encrypting a
+ * plaintext draft. Byte arrays are copied at the boundary and compared by content when a retry is
+ * admitted to the atomic commit path.
+ */
+@Serializable
+internal class MlsOutboxEnvelope(
+    /** Owned by the envelope after the atomic request has copied the native input. */
+    val groupId: ByteArray,
+    val epoch: Long,
+    /** Owned serialized MLS wire bytes; never a reference to a mutable native result after admission. */
+    val serializedMessage: ByteArray,
+    val authenticatedData: ByteArray,
+) {
+    init {
+        // Production callers enter through MlsAtomicOutgoingRequest, which copies the native
+        // buffers before constructing this object; deserialization creates a new owned JSON value.
+        // Consumers use the copy accessors below rather than handing an internal array onward.
+        require(groupId.isNotEmpty())
+        require(serializedMessage.isNotEmpty())
+    }
+
+    fun copyGroupId(): ByteArray = groupId.copyOf()
+
+    fun copySerializedMessage(): ByteArray = serializedMessage.copyOf()
+
+    fun copyAuthenticatedData(): ByteArray = authenticatedData.copyOf()
+
+    fun matches(
+        expectedGroupId: ByteArray,
+        expectedEpoch: Long,
+        expectedMessage: ByteArray,
+        expectedAuthenticatedData: ByteArray,
+    ): Boolean = epoch == expectedEpoch &&
+        groupId.contentEquals(expectedGroupId) &&
+        serializedMessage.contentEquals(expectedMessage) &&
+        authenticatedData.contentEquals(expectedAuthenticatedData)
+}

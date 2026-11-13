@@ -3,13 +3,25 @@
 package com.metoly.metochat.core.data.e2ee
 
 import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.data.message.Delivery
+import com.metoly.metochat.core.data.message.MlsOutboxEnvelope
+import com.metoly.metochat.core.data.message.OutboxRecord
 import com.metoly.metochat.core.database.LocalTransactions
 import com.metoly.metochat.core.database.dao.MlsStorageRecordDao
 import com.metoly.metochat.core.database.entity.MlsStorageRecordEntity
+import com.metoly.metochat.core.database.entity.OutboxEntity
+import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageDraft
+import com.metoly.metochat.core.model.message.OutgoingMessage
+import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
@@ -262,13 +274,123 @@ class MlsAtomicCommitTest {
         assertEquals(1, transactions.writes)
     }
 
+    @Test
+    fun outgoingStateAndExactMlsPayloadAreWrittenInOneTransaction() = runTest {
+        val log = mutableListOf<String>()
+        val transactions = RecordingTransactions(log)
+        val outbox = RecordingAtomicOutbox(log)
+        val coordinator = coordinator(transactions, RecordingAtomicStore(log), outbox)
+        val request = outgoingRequest()
+
+        assertEquals(MlsAtomicCommitResult.Applied, coordinator.commitOutgoing(request, outgoingRecord()))
+        assertEquals(1, transactions.writes)
+        assertEquals(listOf("state", "outbox"), log)
+        val envelope = assertNotNull(outbox.record?.delivery?.mlsEnvelope)
+        assertTrue(envelope.matches(GROUP_ID, 9L, MLS_MESSAGE, MLS_AAD))
+    }
+
+    @Test
+    fun outgoingOutboxRefusalRollsBackTheCandidateState() = runTest {
+        val log = mutableListOf<String>()
+        val transactions = RecordingTransactions(log)
+        val outbox = RecordingAtomicOutbox(log).also {
+            it.refused = MlsAtomicCommitWriteRefusal.OwnerChanged
+        }
+        val coordinator = coordinator(transactions, RecordingAtomicStore(log), outbox)
+
+        assertEquals(
+            MlsAtomicCommitResult.Refused(
+                MlsAtomicCommitRefusal.Write(
+                    MlsAtomicCommitPart.Outbox,
+                    MlsAtomicCommitWriteRefusal.OwnerChanged,
+                ),
+            ),
+            coordinator.commitOutgoing(outgoingRequest(), outgoingRecord()),
+        )
+        assertEquals(1, transactions.writes)
+        assertTrue(log.isEmpty(), "an outbox refusal must roll back the state write")
+    }
+
+    @Test
+    fun outgoingStateRefusalNeverWritesTheOutbox() = runTest {
+        val log = mutableListOf<String>()
+        val transactions = RecordingTransactions(log)
+        val store = RecordingAtomicStore(log).also {
+            it.refusedPart = MlsAtomicCommitPart.GroupState
+        }
+        val outbox = RecordingAtomicOutbox(log)
+        val coordinator = coordinator(transactions, store, outbox)
+
+        assertEquals(
+            MlsAtomicCommitResult.Refused(
+                MlsAtomicCommitRefusal.Write(
+                    MlsAtomicCommitPart.GroupState,
+                    MlsAtomicCommitWriteRefusal.ConstraintViolation,
+                ),
+            ),
+            coordinator.commitOutgoing(outgoingRequest(), outgoingRecord()),
+        )
+        assertTrue(log.isEmpty())
+        assertTrue(outbox.record == null, "the outbox must not be inserted after state refusal")
+    }
+
+    @Test
+    fun outgoingRetryCannotReplaceAnAlreadyBoundMlsPayload() = runTest {
+        val log = mutableListOf<String>()
+        val transactions = RecordingTransactions(log)
+        val outbox = RecordingAtomicOutbox(log)
+        val firstRequest = outgoingRequest()
+        val existing = outgoingRecord().copy(
+            delivery = outgoingRecord().delivery.copy(
+                mlsEnvelope = MlsOutboxEnvelope(GROUP_ID, 9L, MLS_MESSAGE, MLS_AAD),
+            ),
+        )
+        val different = outgoingRequest(message = byteArrayOf(99))
+
+        assertEquals(
+            MlsAtomicCommitResult.Refused(
+                MlsAtomicCommitRefusal.Write(
+                    MlsAtomicCommitPart.Outbox,
+                    MlsAtomicCommitWriteRefusal.ConstraintViolation,
+                ),
+            ),
+            coordinator(transactions, RecordingAtomicStore(log), outbox).commitOutgoing(different, existing),
+        )
+        assertTrue(log.isEmpty())
+        assertTrue(firstRequest.copySerializedMessage().contentEquals(MLS_MESSAGE))
+    }
+
     private suspend fun coordinator(
         transactions: RecordingTransactions,
         store: MlsAtomicCommitStore,
+        outbox: MlsAtomicOutboxWriter? = null,
     ): MlsAtomicCommitCoordinator = MlsAtomicCommitCoordinator(
         groupState = MlsGroupStateStorage(primitive()),
         transactions = transactions,
         store = store,
+        outbox = outbox,
+    )
+
+    private fun outgoingRequest(message: ByteArray = MLS_MESSAGE) = MlsAtomicOutgoingRequest(
+        localDeviceId = "device-a",
+        groupId = GROUP_ID,
+        serializedGroupState = MlsSerializedGroupState(byteArrayOf(8, 8, 8)),
+        conversationId = CONVERSATION_ID,
+        clientMessageId = CLIENT_ID,
+        epoch = 9L,
+        serializedMessage = message,
+        authenticatedData = MLS_AAD,
+    )
+
+    private fun outgoingRecord() = OutboxRecord(
+        message = OutgoingMessage(
+            clientId = ClientMessageId(CLIENT_ID),
+            conversationId = ConversationId(CONVERSATION_ID),
+            content = MessageContent.Text("the plaintext stays behind the outbox seal"),
+            createdAt = Instant.fromEpochSeconds(1),
+            status = OutgoingMessageStatus.Sending,
+        ),
+        delivery = Delivery(draft = MessageDraft.Text("the plaintext stays behind the outbox seal")),
     )
 
     private fun request(
@@ -298,6 +420,12 @@ class MlsAtomicCommitTest {
     }
 
     private companion object {
+        val GROUP_ID = byteArrayOf(1, 2, 3)
+        val MLS_MESSAGE = byteArrayOf(11, 12, 13)
+        val MLS_AAD = byteArrayOf(21, 22)
+        const val CONVERSATION_ID = "conversation-mls"
+        const val CLIENT_ID = "client-mls"
+
         suspend fun primitive(): MlsStoragePrimitives = MlsStoragePrimitives(
             records = ProtectedRecordStore(
                 vault = InMemorySecretVault(),
@@ -367,8 +495,48 @@ private class RecordingAtomicStore(
             MlsAtomicCommitPart.GroupState -> "state"
             MlsAtomicCommitPart.CanonicalMessage -> "message"
             MlsAtomicCommitPart.DedupeMarker -> "dedupe"
+            MlsAtomicCommitPart.Outbox -> "outbox"
             MlsAtomicCommitPart.Journal -> "journal"
         }
+        return MlsAtomicCommitWriteResult.Applied
+    }
+}
+
+private class RecordingAtomicOutbox(
+    private val log: MutableList<String>,
+) : MlsAtomicOutboxWriter {
+    var refused: MlsAtomicCommitWriteRefusal? = null
+    var record: OutboxRecord? = null
+    private var pending: OutboxRecord? = null
+
+    override suspend fun <T> withPreparedAtomicCommit(
+        record: OutboxRecord,
+        block: suspend (MlsPreparedOutboxWrite) -> T,
+    ): T? {
+        pending = record
+        return block(
+            MlsPreparedOutboxWrite(
+                ownerId = "owner-a",
+                generation = 0L,
+                entity = OutboxEntity(
+                    clientId = record.message.clientId.value,
+                    conversationId = record.message.conversationId.value,
+                    createdAtMicros = 1L,
+                    contentJson = "sealed1:opaque",
+                    failureJson = null,
+                    deliveryJson = "",
+                ),
+            ),
+        )
+    }
+
+    override suspend fun writePreparedWithinTransaction(
+        prepared: MlsPreparedOutboxWrite,
+    ): MlsAtomicCommitWriteResult {
+        val refusal = refused
+        if (refusal != null) return MlsAtomicCommitWriteResult.Refused(refusal)
+        record = pending
+        log += "outbox"
         return MlsAtomicCommitWriteResult.Applied
     }
 }

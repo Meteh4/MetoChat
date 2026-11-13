@@ -9,6 +9,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.serialization.decodeFromString
 
 class DeliveryTest {
 
@@ -35,13 +37,33 @@ class DeliveryTest {
     }
 
     @Test
+    fun exactMlsMessageAndEpochSurviveTheOutboxJsonRoundTrip() {
+        val groupId = byteArrayOf(1, 2, 3)
+        val serializedMessage = byteArrayOf(4, 5, 6)
+        val authenticatedData = byteArrayOf(7, 8)
+        val delivery = Delivery(
+            draft = MessageDraft.Text("opaque MLS payload"),
+            mlsEnvelope = MlsOutboxEnvelope(groupId, 12L, serializedMessage, authenticatedData),
+        )
+
+        val restored = LocalJson.decodeFromString<Delivery>(
+            LocalJson.encodeToString(Delivery.serializer(), delivery),
+        )
+        val envelope = restored.mlsEnvelope
+        assertEquals(12L, envelope?.epoch)
+        assertTrue(envelope?.matches(groupId, 12L, serializedMessage, authenticatedData) == true)
+    }
+
+    @Test
     fun olderOutboxRowsWithoutTheNewFieldRemainReadable() {
         val delivery = Delivery(draft = MessageDraft.Text("old outbox record"))
         val oldJson = LocalJson.encodeToString(Delivery.serializer(), delivery)
         assertFalse(oldJson.contains("sealedGroupIntent"))
+        assertFalse(oldJson.contains("mlsEnvelope"))
         val restored = LocalJson.decodeFromString(Delivery.serializer(), oldJson)
 
         assertNull(restored.sealedContent)
+        assertNull(restored.mlsEnvelope)
         assertEquals(false, restored.sealedGroupIntent)
         assertEquals(delivery.draft, restored.draft)
     }

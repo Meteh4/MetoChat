@@ -11233,3 +11233,21 @@ Post-fix owner validation:
 - `ktlint` was unavailable, so generated-binding formatting is not claimed.
 
 This closes P03-033 implementation validation only; it does not claim complete OpenMLS create/join/send/receive operations, P03-039 outbox integration, multi-process locking, physical SQLite erasure, connected-device deletion evidence, or M03 approval. No Supabase command, migration, deployment, destructive operation, synthetic owner, `pm clear`, plaintext/file fallback, or production Koin/session bypass was used. P03-034, P03-035, P03-039, complete OpenMLS operations, multi-process locking, physical SQLite erasure, and M03 remain open.
+
+### P03-039 — atomic outgoing state-plus-outbox implementation handoff (2026-11-09)
+
+The current branch now contains the unvalidated P03-039 implementation seam; the roadmap task remains open until the owner runs the focused tests and reviews the real MLS caller integration. `MlsAtomicCommitCoordinator.commitOutgoing` admits the local device and opaque GroupId through the existing process-shared group serializer, holds the `OutboxWriter` write admission while the payload is sealed and the outer `LocalTransactions.write` runs, then writes the candidate serialized group state and the prepared encrypted `OutboxEntity` in that one transaction. An outbox refusal, owner/generation change, state refusal, or Room write failure aborts the transaction. The exact serialized MLS message, authenticated data, group ID, epoch, and client binding are carried inside the `Delivery.mlsEnvelope` payload, which remains protected by `OutboxPayloadProtector`; a conflicting envelope under the same client ID is refused. The method performs no network I/O, and its `Applied` result is the only handoff at which an MLS caller may submit the network request. The existing incoming canonical-message/dedupe boundary is unchanged.
+
+The legacy `OfflineFirstMessageRepository` refuses an outbox row carrying an MLS envelope rather than reinterpreting it through the legacy direct/group transport while the complete MLS sender is not wired. This is a fail-closed migration boundary, not a claim that complete OpenMLS send/resume or P03-038 is complete.
+
+Focused owner command:
+
+```bash
+./gradlew :core:data:jvmTest \
+  --tests 'com.metoly.metochat.core.data.e2ee.MlsAtomicCommitTest' \
+  --tests 'com.metoly.metochat.core.data.message.DeliveryTest' \
+  --tests 'com.metoly.metochat.core.data.message.OutboxWriterTest' \
+  --console=plain
+```
+
+No owner build/test result is claimed for this handoff yet. No Supabase command, migration, deployment, destructive operation, synthetic owner/session, `pm clear`, plaintext/file fallback, or connected-device action was used. P03-035…P03-039’s complete MLS caller/fan-out/confirmation chain, complete OpenMLS operations, multi-process locking, physical SQLite erasure, and M03 remain open.

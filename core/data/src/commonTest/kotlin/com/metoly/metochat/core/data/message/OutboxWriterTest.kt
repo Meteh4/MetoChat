@@ -3,6 +3,8 @@
 package com.metoly.metochat.core.data.message
 
 import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.data.e2ee.MlsAtomicCommitWriteResult
+import com.metoly.metochat.core.data.e2ee.OutboxOpen
 import com.metoly.metochat.core.data.e2ee.OutboxPayloadProtector
 import com.metoly.metochat.core.data.e2ee.ProtectedRecordStore
 import com.metoly.metochat.core.data.e2ee.RecordTestVault
@@ -12,11 +14,20 @@ import com.metoly.metochat.core.data.fake.FakeOutboxDao
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.LocalOwnerState
 import com.metoly.metochat.core.database.entity.OutboxEntity
+import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageDraft
+import com.metoly.metochat.core.model.message.OutgoingMessage
+import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.serialization.decodeFromString
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -67,6 +78,49 @@ class OutboxWriterTest {
             outbox.rows.value.keys,
             "a queued operation from a store that was erased wrote into the new one",
         )
+    }
+
+    @Test
+    fun atomicPreparationSealsTheExactMlsEnvelopeBeforeTheOuterTransactionInsertsIt() = runTest {
+        val outbox = FakeOutboxDao()
+        val owner = TestOwner()
+        val protector = protector()
+        val writer = OutboxWriter(outbox, owner, protector, backgroundScope)
+        runCurrent()
+        val record = OutboxRecord(
+            message = OutgoingMessage(
+                clientId = ClientMessageId("mls-client"),
+                conversationId = ConversationId("mls-conversation"),
+                content = MessageContent.Text("secret MLS draft"),
+                createdAt = Instant.fromEpochSeconds(1),
+                status = OutgoingMessageStatus.Sending,
+            ),
+            delivery = Delivery(
+                draft = MessageDraft.Text("secret MLS draft"),
+                mlsEnvelope = MlsOutboxEnvelope(
+                    groupId = byteArrayOf(1, 2, 3),
+                    epoch = 4L,
+                    serializedMessage = byteArrayOf(9, 8, 7),
+                    authenticatedData = byteArrayOf(6),
+                ),
+            ),
+        )
+
+        val result = assertNotNull(
+            writer.withPreparedAtomicCommit(record) { prepared ->
+                assertTrue(outbox.rows.value.isEmpty(), "preparation must not make a row durable")
+                assertTrue(prepared.entity.contentJson.startsWith("sealed1:"))
+                assertTrue(!prepared.entity.contentJson.contains("secret MLS draft"))
+                writer.writePreparedWithinTransaction(prepared)
+            },
+        )
+        assertEquals(MlsAtomicCommitWriteResult.Applied, result)
+        val stored = assertNotNull(outbox.rows.value["mls-client"])
+        val opened = assertIs<OutboxOpen.Sealed>(protector.open(OWNER, "mls-client", stored.contentJson))
+        val envelope = assertNotNull(
+            LocalJson.decodeFromString<Delivery>(opened.payload.deliveryJson).mlsEnvelope,
+        )
+        assertTrue(envelope.matches(byteArrayOf(1, 2, 3), 4L, byteArrayOf(9, 8, 7), byteArrayOf(6)))
     }
 
     private fun row() = OutboxEntity(

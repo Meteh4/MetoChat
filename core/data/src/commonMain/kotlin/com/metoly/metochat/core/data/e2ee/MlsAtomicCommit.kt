@@ -2,13 +2,17 @@
 
 package com.metoly.metochat.core.data.e2ee
 
+import com.metoly.metochat.core.data.message.MlsOutboxEnvelope
+import com.metoly.metochat.core.data.message.OutboxRecord
 import com.metoly.metochat.core.database.LocalTransactions
+import com.metoly.metochat.core.database.entity.OutboxEntity
 
-/** The three protocol effects plus the recovery-fence deletion used by a repaired receive. */
+/** The protocol effects plus recovery-fence and outgoing-outbox effects. */
 internal enum class MlsAtomicCommitPart {
     GroupState,
     CanonicalMessage,
     DedupeMarker,
+    Outbox,
     /** Journal removal is part of a recovered commit, not a new protocol effect. */
     Journal,
 }
@@ -17,6 +21,7 @@ internal enum class MlsAtomicCommitPart {
 internal sealed interface MlsAtomicCommitWriteRefusal {
     data object AlreadyExists : MlsAtomicCommitWriteRefusal
     data object ConstraintViolation : MlsAtomicCommitWriteRefusal
+    data object OwnerChanged : MlsAtomicCommitWriteRefusal
     data class GroupState(val reason: MlsStorageRefusal) : MlsAtomicCommitWriteRefusal
     data object Unavailable : MlsAtomicCommitWriteRefusal
 }
@@ -134,6 +139,62 @@ internal class MlsAtomicCommitRequest(
 }
 
 /**
+ * Candidate outgoing state and the identifiers that must be carried by its durable outbox row.
+ *
+ * The serialized MLS message is copied into [MlsOutboxEnvelope] before the write. A caller may
+ * provide a record that already carries the same envelope when resuming an operation; a different
+ * envelope under the same client id is refused rather than re-encrypted. The native adapter must
+ * treat [serializedGroupState] as a candidate and must not flush an advanced provider snapshot
+ * independently before this boundary returns [MlsAtomicCommitResult.Applied].
+ */
+internal class MlsAtomicOutgoingRequest(
+    val localDeviceId: String,
+    groupId: ByteArray,
+    val serializedGroupState: MlsSerializedGroupState,
+    val conversationId: String,
+    val clientMessageId: String,
+    val epoch: Long,
+    serializedMessage: ByteArray,
+    authenticatedData: ByteArray,
+) {
+    private val group = groupId.copyOf()
+    private val message = serializedMessage.copyOf()
+    private val aad = authenticatedData.copyOf()
+
+    fun copyGroupId(): ByteArray = group.copyOf()
+
+    fun copySerializedMessage(): ByteArray = message.copyOf()
+
+    fun copyAuthenticatedData(): ByteArray = aad.copyOf()
+}
+
+/** A pre-sealed outbox entity waiting to be inserted by the caller's outer Room transaction. */
+internal class MlsPreparedOutboxWrite(
+    val ownerId: String,
+    val generation: Long,
+    val entity: OutboxEntity,
+)
+
+/**
+ * Transaction-aware writer boundary for the encrypted outgoing outbox.
+ *
+ * [withPreparedAtomicCommit] holds the outbox writer's write admission while it seals the payload
+ * and while the caller opens its outer [LocalTransactions.write]. This prevents an ordinary queued
+ * save from overtaking the MLS commit. The callback must call [writePreparedWithinTransaction]
+ * inside that one transaction; the implementation must not open a nested transaction.
+ */
+internal interface MlsAtomicOutboxWriter {
+    suspend fun <T> withPreparedAtomicCommit(
+        record: OutboxRecord,
+        block: suspend (MlsPreparedOutboxWrite) -> T,
+    ): T?
+
+    suspend fun writePreparedWithinTransaction(
+        prepared: MlsPreparedOutboxWrite,
+    ): MlsAtomicCommitWriteResult
+}
+
+/**
  * Transaction-aware writer boundary for the three local effects.
  *
  * Implementations must use the supplied [MlsGroupStateAccess] and the Room DAOs directly; they must
@@ -171,13 +232,17 @@ internal interface MlsAtomicCommitStore {
  * The optional [journal] is used by the P03-030 recovery path. Provider-backed recovery writes only
  * the canonical event/dedupe pair and removes the journal because the native provider already owns
  * the complete OpenMLS mutation; the legacy direct path retains its protected group-state write.
- * P03-039 still provides outbox integration.
+ *
+ * [commitOutgoing] is the P03-039 send boundary. It uses the same group admission and outer
+ * [LocalTransactions.write] for the candidate post-operation state and the encrypted outbox row.
+ * It performs no network I/O; a caller may submit only after [MlsAtomicCommitResult.Applied].
  */
 internal class MlsAtomicCommitCoordinator(
     private val groupState: MlsGroupStateStorage,
     private val transactions: LocalTransactions,
     private val store: MlsAtomicCommitStore,
     private val journal: MlsCommitJournalStore? = null,
+    private val outbox: MlsAtomicOutboxWriter? = null,
 ) {
 
     /**
@@ -206,6 +271,95 @@ internal class MlsAtomicCommitCoordinator(
                             ),
                         )
                 }
+            }
+        ) {
+            is MlsGroupOperationResult.Completed -> admitted.value
+            is MlsGroupOperationResult.Refused ->
+                MlsAtomicCommitResult.Refused(MlsAtomicCommitRefusal.GroupState(admitted.reason))
+        }
+    }
+
+    /**
+     * Commits one outgoing MLS state advance and its encrypted retry payload together.
+     *
+     * The exact serialized message is added to [record]'s delivery payload before the outbox
+     * writer seals it. Sealing is allowed before the SQL transaction because it has no durable side
+     * effect; the prepared entity is inserted only by [writePreparedWithinTransaction] inside the
+     * same transaction as [MlsAtomicCommitStore.writeGroupState]. A refusal or a Room exception
+     * therefore rolls back both effects. This method intentionally returns before any network call.
+     */
+    suspend fun commitOutgoing(
+        request: MlsAtomicOutgoingRequest,
+        record: OutboxRecord,
+    ): MlsAtomicCommitResult {
+        request.invalidReason(record)?.let { return MlsAtomicCommitResult.Refused(it) }
+        val writer = outbox
+            ?: return MlsAtomicCommitResult.Refused(
+                MlsAtomicCommitRefusal.Write(
+                    MlsAtomicCommitPart.Outbox,
+                    MlsAtomicCommitWriteRefusal.Unavailable,
+                ),
+            )
+        val existing = record.delivery.mlsEnvelope
+        val message = request.copySerializedMessage()
+        val authenticatedData = request.copyAuthenticatedData()
+        if (existing != null && !existing.matches(
+                expectedGroupId = request.copyGroupId(),
+                expectedEpoch = request.epoch,
+                expectedMessage = message,
+                expectedAuthenticatedData = authenticatedData,
+            )
+        ) {
+            return MlsAtomicCommitResult.Refused(
+                MlsAtomicCommitRefusal.Write(
+                    MlsAtomicCommitPart.Outbox,
+                    MlsAtomicCommitWriteRefusal.ConstraintViolation,
+                ),
+            )
+        }
+        val durableRecord = if (existing == null) {
+            record.copy(
+                delivery = record.delivery.copy(
+                    mlsEnvelope = MlsOutboxEnvelope(
+                        groupId = request.copyGroupId(),
+                        epoch = request.epoch,
+                        serializedMessage = message,
+                        authenticatedData = authenticatedData,
+                    ),
+                ),
+            )
+        } else {
+            record
+        }
+
+        return when (
+            val admitted = groupState.withExclusiveOperation(request.localDeviceId, request.copyGroupId()) {
+                val committed = writer.withPreparedAtomicCommit(durableRecord) { prepared ->
+                    try {
+                        val result = transactions.write {
+                            writeOrAbort(MlsAtomicCommitPart.GroupState) {
+                                store.writeGroupState(this, request.serializedGroupState)
+                            }
+                            writeOutboxOrAbort(writer, prepared)
+                            MlsAtomicCommitResult.Applied
+                        }
+                        if (result is MlsAtomicCommitResult.Applied) {
+                            // The state replacement and outbox row are committed first; WAL hygiene
+                            // is deliberately outside that transaction and cannot turn a committed
+                            // send into a partial one.
+                            transactions.checkpointAfterProtectedDelete()
+                        }
+                        result
+                    } catch (aborted: AtomicCommitAbort) {
+                        MlsAtomicCommitResult.Refused(aborted.reason)
+                    }
+                }
+                committed ?: MlsAtomicCommitResult.Refused(
+                    MlsAtomicCommitRefusal.Write(
+                        MlsAtomicCommitPart.Outbox,
+                        MlsAtomicCommitWriteRefusal.Unavailable,
+                    ),
+                )
             }
         ) {
             is MlsGroupOperationResult.Completed -> admitted.value
@@ -391,6 +545,19 @@ internal class MlsAtomicCommitCoordinator(
         }
     }
 
+    private suspend fun writeOutboxOrAbort(
+        writer: MlsAtomicOutboxWriter,
+        prepared: MlsPreparedOutboxWrite,
+    ) {
+        when (val result = writer.writePreparedWithinTransaction(prepared)) {
+            MlsAtomicCommitWriteResult.Applied -> Unit
+            is MlsAtomicCommitWriteResult.Refused ->
+                throw AtomicCommitAbort(
+                    MlsAtomicCommitRefusal.Write(MlsAtomicCommitPart.Outbox, result.reason),
+                )
+        }
+    }
+
     private suspend fun deleteJournalOrAbort(
         journalStore: MlsCommitJournalStore,
         key: MlsCommitJournalKey,
@@ -431,5 +598,34 @@ internal fun MlsAtomicCommitRequest.invalidReason(): MlsAtomicCommitRefusal? {
         return MlsAtomicCommitRefusal.InvalidInput
     }
     if (canonicalMessage.copyCiphertext().isEmpty()) return MlsAtomicCommitRefusal.InvalidInput
+    return null
+}
+
+internal fun MlsAtomicOutgoingRequest.invalidReason(record: OutboxRecord): MlsAtomicCommitRefusal? {
+    if (localDeviceId.isBlank() || MlsGroupStateAddress.key(localDeviceId, copyGroupId()) == null) {
+        return MlsAtomicCommitRefusal.InvalidInput
+    }
+    if (serializedGroupState.size == 0 || conversationId.isBlank() || clientMessageId.isBlank() || epoch < 0L) {
+        return MlsAtomicCommitRefusal.InvalidInput
+    }
+    if (copySerializedMessage().isEmpty() ||
+        record.message.conversationId.value != conversationId ||
+        record.message.clientId.value != clientMessageId
+    ) {
+        return MlsAtomicCommitRefusal.InvalidInput
+    }
+    val existing = record.delivery.mlsEnvelope
+    if (existing != null && !existing.matches(
+            expectedGroupId = copyGroupId(),
+            expectedEpoch = epoch,
+            expectedMessage = copySerializedMessage(),
+            expectedAuthenticatedData = copyAuthenticatedData(),
+        )
+    ) {
+        return MlsAtomicCommitRefusal.Write(
+            MlsAtomicCommitPart.Outbox,
+            MlsAtomicCommitWriteRefusal.ConstraintViolation,
+        )
+    }
     return null
 }

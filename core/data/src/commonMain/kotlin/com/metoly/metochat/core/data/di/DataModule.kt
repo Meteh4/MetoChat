@@ -34,6 +34,7 @@ import com.metoly.metochat.core.data.e2ee.ComposerDraftProtector
 import com.metoly.metochat.core.data.e2ee.MessageMetadataProtector
 import com.metoly.metochat.core.data.e2ee.MlsAtomicCommitCoordinator
 import com.metoly.metochat.core.data.e2ee.MlsAtomicCommitStore
+import com.metoly.metochat.core.data.e2ee.MlsAtomicOutboxWriter
 import com.metoly.metochat.core.data.e2ee.MlsCommitJournalStore
 import com.metoly.metochat.core.data.e2ee.MlsCrashRecoveryCoordinator
 import com.metoly.metochat.core.data.e2ee.MlsReceiveRecoveryPort
@@ -325,6 +326,7 @@ public val dataModule: Module = module {
             transactions = get(),
             store = get(),
             journal = get(),
+            outbox = get(),
         )
     }
     single {
@@ -627,6 +629,7 @@ public val dataModule: Module = module {
         OsmLocationRepository(device = get(), geocoding = get(), languageTag = ::deviceLanguageTag)
     }
     single { OutboxWriter(outbox = get(), owner = get(), protector = get(), scope = get(named(APPLICATION_SCOPE))) }
+    single<MlsAtomicOutboxWriter> { get<OutboxWriter>() }
     // Eager: messages left in the outbox by the previous run are sent without opening their chat.
     single<MessageRepository>(createdAtStart = true) {
         OfflineFirstMessageRepository(

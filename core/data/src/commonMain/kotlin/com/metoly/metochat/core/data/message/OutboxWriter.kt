@@ -4,6 +4,10 @@ package com.metoly.metochat.core.data.message
 
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.suspendRunCatching
+import com.metoly.metochat.core.data.e2ee.MlsAtomicCommitWriteRefusal
+import com.metoly.metochat.core.data.e2ee.MlsAtomicCommitWriteResult
+import com.metoly.metochat.core.data.e2ee.MlsAtomicOutboxWriter
+import com.metoly.metochat.core.data.e2ee.MlsPreparedOutboxWrite
 import com.metoly.metochat.core.data.e2ee.OutboxOpen
 import com.metoly.metochat.core.data.e2ee.OutboxPayloadProtector
 import com.metoly.metochat.core.data.e2ee.OutboxStoredPayload
@@ -20,10 +24,13 @@ import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.serializer
 
@@ -35,15 +42,17 @@ internal data class OutboxRecord(val message: OutgoingMessage, val delivery: Del
  * Mirrors the unconfirmed messages into the `outbox` table, so they survive app restarts.
  *
  * The repository keeps the live state in memory (that keeps the send order exact and the UI
- * instant); every change that matters for resuming is written here, in order, by one coroutine.
- * Upload progress is not stored: an interrupted upload starts the file again.
+ * instant); every ordinary change that matters for resuming is written here, in order, by one
+ * coroutine. The MLS atomic-send path uses the transaction-aware methods below instead of this
+ * queue so its prepared sealed entity joins the group-state transaction. Upload progress is not
+ * stored: an interrupted upload starts the file again.
  */
 internal class OutboxWriter(
     private val outbox: OutboxDao,
     private val owner: LocalDataOwner,
     private val protector: OutboxPayloadProtector,
     scope: CoroutineScope,
-) {
+) : MlsAtomicOutboxWriter {
 
     private sealed interface Operation {
         val userId: String
@@ -65,6 +74,8 @@ internal class OutboxWriter(
 
     private val log = Logger.withTag("OutboxWriter")
     private val operations = Channel<Operation>(Channel.UNLIMITED)
+    /** Shared by ordinary queue writes and the MLS state-plus-outbox transaction admission. */
+    private val atomicWriteMutex = Mutex()
 
     init {
         scope.launch {
@@ -75,10 +86,12 @@ internal class OutboxWriter(
                     continue
                 }
                 val result = suspendRunCatching {
-                    when (operation) {
-                        is Operation.Save -> persist(operation.userId, operation.record)
-                        is Operation.SaveConfirmed -> persist(operation.userId, operation.record)
-                        is Operation.Remove -> outbox.delete(operation.clientId)
+                    atomicWriteMutex.withLock {
+                        when (operation) {
+                            is Operation.Save -> persist(operation.userId, operation.record)
+                            is Operation.SaveConfirmed -> persist(operation.userId, operation.record)
+                            is Operation.Remove -> outbox.delete(operation.clientId)
+                        }
                     }
                 }.onFailure { log.e(it) { "Writing the outbox failed" } }
                 if (operation is Operation.SaveConfirmed) operation.confirmed.complete(result.isSuccess)
@@ -95,6 +108,55 @@ internal class OutboxWriter(
         val confirmed = CompletableDeferred<Boolean>()
         operations.send(Operation.SaveConfirmed(userId, owner.generation.value, record, confirmed))
         return confirmed.await()
+    }
+
+    /**
+     * Prepares the encrypted entity for the MLS state-plus-outbox transaction without inserting it.
+     *
+     * The owner and generation are captured with the sealed entity. The coordinator checks them
+     * again when it inserts the entity inside its already-open [LocalTransactions.write], so an
+     * erase or account handoff cannot write an old payload into a new owner namespace.
+     */
+    override suspend fun <T> withPreparedAtomicCommit(
+        record: OutboxRecord,
+        block: suspend (MlsPreparedOutboxWrite) -> T,
+    ): T? = atomicWriteMutex.withLock {
+        val userId = owner.userId.value ?: return@withLock null
+        val generation = owner.generation.value
+        val entity = try {
+            record.toEntity(userId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return@withLock null
+        }
+        block(MlsPreparedOutboxWrite(userId = userId, generation = generation, entity = entity))
+    }
+
+    /**
+     * Inserts a prepared sealed entity into the caller's transaction. This method deliberately does
+     * not call [LocalTransactions.write] or enqueue an asynchronous operation: the MLS coordinator
+     * holds [atomicWriteMutex], owns the outer transaction, and turns a refusal into rollback of
+     * the state write too.
+     */
+    override suspend fun writePreparedWithinTransaction(
+        prepared: MlsPreparedOutboxWrite,
+    ): MlsAtomicCommitWriteResult {
+        if (owner.userId.value != prepared.ownerId || owner.generation.value != prepared.generation) {
+            return MlsAtomicCommitWriteResult.Refused(
+                MlsAtomicCommitWriteRefusal.OwnerChanged,
+            )
+        }
+        return try {
+            outbox.upsert(prepared.entity)
+            MlsAtomicCommitWriteResult.Applied
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            MlsAtomicCommitWriteResult.Refused(
+                MlsAtomicCommitWriteRefusal.Unavailable,
+            )
+        }
     }
 
     fun remove(userId: String, clientId: ClientMessageId) {
