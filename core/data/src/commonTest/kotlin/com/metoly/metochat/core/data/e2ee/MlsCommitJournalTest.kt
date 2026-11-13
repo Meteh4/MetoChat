@@ -135,7 +135,6 @@ class MlsCommitJournalTest {
             recovery.providerApplied(requestKey(request), stale),
         )
         assertEquals(MlsCommitJournalPhase.PREPARED, journal.entry?.phase)
-        provider.state = MlsProviderStateRead.Available(byteArrayOf(8), pre)
     }
 
     @Test
