@@ -12,11 +12,11 @@ use openmls::prelude::{
 };
 
 /// Maximum number of past MLS epochs retained for delayed application messages.
-pub(crate) const MAX_PAST_EPOCHS: usize = 5;
+const MAX_PAST_EPOCHS: usize = 5;
 /// Number of skipped sender generations retained for out-of-order delivery.
-pub(crate) const SENDER_RATCHET_OUT_OF_ORDER_TOLERANCE: u32 = 32;
+const SENDER_RATCHET_OUT_OF_ORDER_TOLERANCE: u32 = 32;
 /// Maximum sender-ratchet distance accepted when a message skips generations.
-pub(crate) const SENDER_RATCHET_MAX_FORWARD_DISTANCE: u32 = 1_000;
+const SENDER_RATCHET_MAX_FORWARD_DISTANCE: u32 = 1_000;
 
 /// A typed refusal from the operational policy boundary.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
