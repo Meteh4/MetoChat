@@ -11004,8 +11004,9 @@ complete OpenMLS operations, multi-process locking, physical SQLite erasure, or 
 ### P03-029 — bounded operational policy and receive commit gate (implementation handoff, 2026-11-09)
 
 Implementation commits: `349e816` (`feat(mls): centralize operational receive policy`),
-`98ee3e4` (`feat(e2ee): gate receives on accepted state commit`), and `f58421a`
-(`refactor(mls): keep policy values behind config boundary`), all pushed to
+`98ee3e4` (`feat(e2ee): gate receives on accepted state commit`), `f58421a`
+(`refactor(mls): keep policy values behind config boundary`), and `1908715`
+(`style(mls): apply rustfmt policy output`), all pushed to
 `origin/arena/39eca1a8-metochat`.
 
 `native/mls-core/src/operational_policy.rs` now owns the validated operational configuration. The
@@ -11022,33 +11023,21 @@ release plaintext for replays/refusals, and clears the temporary byte array in e
 coverage was added to `MlsAtomicCommitTest` for successful release, refusal, replay, and plaintext
 clearing.
 
-Owner validation is still **pending**. From the repository root on the pinned owner environments:
-
-```bash
-./native/mls-core/validate.sh
-./gradlew :core:data:jvmTest \\
-  --tests 'com.metoly.metochat.core.data.e2ee.MlsAtomicCommitTest' \\
-  --tests 'com.metoly.metochat.core.data.e2ee.RoomMlsAtomicCommitStoreTest' \\
-  --rerun-tasks
-```
-
-Owner’s first attempt was partially successful. The focused JVM command returned **BUILD SUCCESSFUL
-in 1m 10s** with 26 actionable tasks executed; the reported Kotlin warnings were unrelated existing
-warnings. The native validator reached the pinned Cargo/Rust toolchain check, then stopped at
-`cargo fmt -- --check` because `lib.rs` and `operational_policy.rs` needed formatting. It did not
-reach native unit tests, build, feature audits, or binding generation, so this is not a native
-validation pass. The literal example path `/path/to/MetoChat` also correctly failed as a placeholder;
-the subsequent commands ran from the owner’s actual checkout, shown by the `/Users/bordo/...` paths.
-
-The formatting corrections are in commit `1908715` (`style(mls): apply rustfmt policy output`), pushed
-to `origin/arena/39eca1a8-metochat`. The owner should rerun only:
+Owner validation completed on the pinned owner environment. The native command:
 
 ```bash
 ./native/mls-core/validate.sh
 ```
 
-Expected result: the native validator completes its format/tests/build/feature-audit/binding steps.
-P03-029 remains unchecked until that rerun succeeds and is recorded. Do not infer M03 approval.
+returned PASS for Rust formatting, **11/11 Rust unit tests**, the default-feature build, default and
+bindgen feature audits, the forbidden-feature/clonable scan, and UniFFI Kotlin binding generation.
+The generated-binding `ktlint` step was unavailable, so generated-binding formatting is not claimed.
+The default build emitted non-fatal dead-code warnings for the intentionally scaffolded transport AAD
+module and policy accessors; the validator still completed successfully.
+
+The focused JVM command from the earlier owner run returned **BUILD SUCCESSFUL in 1m 10s** with 26
+actionable tasks executed. Together these results satisfy the P03-029 owner validation. The task is
+now checked in the roadmap. This does not infer M03 approval.
 
 This implementation does not claim P03-030 crash recovery, P03-032 cleanup scheduling, P03-039
 outbox integration, a complete OpenMLS operation/FFI adapter, multi-process locking, physical SQLite
