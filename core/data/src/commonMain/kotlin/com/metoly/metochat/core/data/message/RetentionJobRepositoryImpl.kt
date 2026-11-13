@@ -65,10 +65,31 @@ public class RetentionJobRepositoryImpl(
         // `decodeList<T>()` resolves the DTO serializer at runtime — and on Kotlin/Native a
         // missing serializer throws instead of falling back to reflection. Even with a correct DTO,
         // an offline device or a rejected read must not crash the screen over an audit list.
+        // The column list is explicit, so the P06-033 lifecycle counters have to be named here to be
+        // read at all; on a server that predates 20270118121600 this select fails and the guard below
+        // reports an empty history rather than crashing.
         val rows = suspendRunCatching {
             supabase.postgrest
                 .from("retention_run_log")
-                .select(Columns.list("id", "started_at", "finished_at", "tombstones_deleted", "hidden_deleted", "storage_orphans_deleted", "status", "error_message")) {
+                .select(
+                    Columns.list(
+                        "id",
+                        "started_at",
+                        "finished_at",
+                        "tombstones_deleted",
+                        "hidden_deleted",
+                        "storage_orphans_deleted",
+                        "attachments_marking_enabled",
+                        "attachments_marked_eligible",
+                        "attachments_marking_examined",
+                        "attachments_marking_skipped",
+                        "attachments_queued_for_worker",
+                        "attachments_physically_deleted",
+                        "attachments_deletion_failed",
+                        "status",
+                        "error_message",
+                    ),
+                ) {
                     order("started_at", Order.DESCENDING)
                     limit(50L)
                 }

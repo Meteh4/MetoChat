@@ -6,6 +6,8 @@ import com.metoly.metochat.core.data.fake.FakeMessageRepository
 import com.metoly.metochat.core.domain.message.repository.DirectMessageParticipants
 import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
@@ -206,6 +208,85 @@ class DecryptMessageUseCaseSecurityTest {
         assertEquals(AppResult.Failure(MessageError.KeyUntrusted), DecryptMessageUseCase(mine, repository)(row.id))
     }
 
+    @Test
+    fun aPhotoSealedForAnotherConversationIsNotShownInThisConversation() = runTest {
+        val receiver = CryptoPlatform().also { it.ensureIdentity() }
+        val sender = CryptoPlatform().also { it.ensureIdentity() }
+        // The sender is in both conversations and copied the photo of the other one here. Every field of the manifest is
+        // internally consistent and its tag is genuine — for the other conversation. Nothing the downloader checks can
+        // notice; only this device, which knows which conversation it is reading, can (P06-014).
+        val row = sealedPhotoRow(sender, receiver, photoSealedFor("another-conversation"))
+        val repository = FakeMessageRepository().apply {
+            stored = row
+            participants = DirectMessageParticipants(UserId("me"), UserId("peer"))
+            peerKeys = listOf(sender.identityOrNull()!!.publicKey)
+        }
+
+        assertEquals(AppResult.Failure(MessageError.DecryptionFailed), DecryptMessageUseCase(receiver, repository)(row.id))
+    }
+
+    @Test
+    fun aPhotoSealedForThisConversationIsShownWithItsManifestIntact() = runTest {
+        val receiver = CryptoPlatform().also { it.ensureIdentity() }
+        val sender = CryptoPlatform().also { it.ensureIdentity() }
+        val photo = photoSealedFor(CHAT.value)
+        val row = sealedPhotoRow(sender, receiver, photo)
+        val repository = FakeMessageRepository().apply {
+            stored = row
+            participants = DirectMessageParticipants(UserId("me"), UserId("peer"))
+            peerKeys = listOf(sender.identityOrNull()!!.publicKey)
+        }
+
+        // The control for the refusal above: the same path with a manifest that names this conversation opens, and the
+        // manifest reaches the viewer unaltered, which is what lets the download verify the object too.
+        assertEquals(
+            AppResult.Success(SealedContent.Opened.Content(photo)),
+            DecryptMessageUseCase(receiver, repository).openWithReply(row.id),
+        )
+    }
+
+    /** A photo whose manifest was built for [conversation], sealed under a fresh key like any uploaded file. */
+    private fun photoSealedFor(conversation: String): MessageContent {
+        val crypto = CryptoPlatform()
+        val key = crypto.newFileKey()
+        val bytes = ByteArray(3) { it.toByte() }
+        val manifest = crypto.buildAttachmentManifest(
+            fileKey = key,
+            objectPath = PHOTO_PATH,
+            plainSizeBytes = bytes.size.toLong(),
+            cipherSha256 = crypto.sha256Hex(bytes),
+            context = conversation,
+        )
+        return MessageContent.Image(
+            ImageAttachment(
+                source = MediaSource.Remote(
+                    path = PHOTO_PATH,
+                    key = key,
+                    sizeBytes = bytes.size.toLong(),
+                    manifest = manifest,
+                ),
+                sizeBytes = bytes.size.toLong(),
+                mimeType = "image/png",
+            ),
+        )
+    }
+
+    private fun sealedPhotoRow(sender: CryptoPlatform, recipient: CryptoPlatform, content: MessageContent): Message {
+        val plaintext = SealedContent.encode(
+            content,
+            SealedContent.Context(conversationId = CHAT.value, clientId = CLIENT_ID.value),
+        )
+        val sealed = sender.encryptSession(recipient.identityOrNull()!!.publicKey, plaintext)
+        return Message(
+            id = MESSAGE_ID,
+            clientId = CLIENT_ID,
+            conversationId = CHAT,
+            senderId = UserId("peer"),
+            content = MessageContent.Encrypted(sealed.ciphertext, sealed.nonce, sealed.senderKeyId),
+            sentAt = Instant.parse("2026-10-31T12:00:00Z"),
+        )
+    }
+
     private fun sealedRow(sender: CryptoPlatform, recipient: CryptoPlatform, senderId: UserId): Message {
         val plaintext = SealedContent.encode(
             MessageContent.Text("hello"),
@@ -226,5 +307,6 @@ class DecryptMessageUseCaseSecurityTest {
         val CHAT = ConversationId("conversation")
         val CLIENT_ID = ClientMessageId("client")
         val MESSAGE_ID = MessageId("message")
+        const val PHOTO_PATH = "chat/photos/a.png"
     }
 }

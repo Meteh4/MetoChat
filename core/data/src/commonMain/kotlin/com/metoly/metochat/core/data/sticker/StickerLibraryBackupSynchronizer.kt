@@ -305,14 +305,14 @@ internal class StickerLibraryBackupSynchronizer(
             when {
                 currentLocal == null -> currentCloud?.let { remoteItem ->
                     if (remoteItem.isDeleted) {
-                        // Nothing to do and nothing to fetch: a tombstone only reaches the cloud
-                        // after the object it names was deleted (see pushLocalItem), so the
-                        // storage call would be a request that can only 404.
+                        // Nothing to do and nothing to fetch: the tombstone is the whole record, and
+                        // its object has already left the reference model (P06-062).
                         return@let
                     }
                     if (packs[remoteItem.packId]?.isDeleted == true) {
-                        // The pack went away elsewhere: its stickers go with it, as tombstones.
-                        deleteRemoteObject(userId, remoteItem.storagePath)
+                        // The pack went away elsewhere: its stickers go with it, as tombstones. The
+                        // object is not deleted here — the tombstone below releases the reference and
+                        // the worker owns the bytes (P06-062).
                         if (remoteItem != remoteItems[id]) remote.upsertItem(remoteItem)
                     } else if (packs[remoteItem.packId] != null) {
                         restoreItem(userId, remoteItem, null)
@@ -335,9 +335,11 @@ internal class StickerLibraryBackupSynchronizer(
         var local = original
         val targetPath = storagePath(userId, local.packId, local.id, local.mimeType)
         if (local.isDeleted) {
-            // The object first, then the tombstone: a tombstone in the account means the bytes are
-            // gone, which is what lets a later pull ignore it (ADR 0041).
-            setOfNotNull(cloud?.storagePath, targetPath).forEach { path -> deleteRemoteObject(userId, path) }
+            // P06-062: writing the tombstone IS the deletion. The server drops this item's
+            // `sticker_pack_item` reference in the same transaction, the object loses its last
+            // reference, and the worker erases the bytes. Deleting the object here would erase a
+            // registered object behind the registry's back — the half-state this class no longer
+            // produces: registry rows that claim `uploaded` for bytes the client already removed.
             remote.upsertItem(local.toBackup(userId, targetPath))
             if (!isCurrent(userId)) return
             dao.markItemBackedUp(local.id)
@@ -386,7 +388,8 @@ internal class StickerLibraryBackupSynchronizer(
             cloud.sizeBytes == bytes.size.toLong()
         if (!assetAlreadyBackedUp) remote.uploadSticker(targetPath, bytes, local.mimeType)
         if (backup != cloud) remote.upsertItem(backup)
-        cloud?.storagePath?.takeIf { it != targetPath }?.let { deleteRemoteObject(userId, it) }
+        // A relocation moves the row's path, so the server drops the old reference in the same write and
+        // the superseded object becomes a deletion candidate. No client delete (P06-062).
         if (!isCurrent(userId)) return
         // The row is in the backup now. A failure before this point leaves the flag set, so the
         // next reconcile repeats the (idempotent) upload instead of forgetting it.
@@ -471,19 +474,8 @@ internal class StickerLibraryBackupSynchronizer(
             // one, or every future reconcile would download the same bytes again.
             remote.uploadSticker(targetPath, bytes, cloud.mimeType)
             remote.upsertItem(cloud.copy(storagePath = targetPath))
-            deleteRemoteObject(userId, cloud.storagePath)
+            // The old path loses its reference with that write; the worker collects it (P06-062).
         }
-    }
-
-    /**
-     * Deletes an object of the account's sticker folder. Tombstones written elsewhere may carry no
-     * path at all, and a row may name a path outside this account: neither can be turned into a
-     * request, and failing the whole reconcile over one malformed row would stop every other
-     * sticker from being backed up. Both are logged and skipped.
-     */
-    private suspend fun deleteRemoteObject(userId: String, path: String) {
-        val owned = ownedPathOrNull(userId, path) ?: return
-        remote.deleteSticker(owned)
     }
 
     private suspend fun writeLocalFile(packId: String, itemId: String, mimeType: String, bytes: ByteArray): String {

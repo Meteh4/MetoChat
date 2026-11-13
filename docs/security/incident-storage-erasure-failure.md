@@ -1,5 +1,13 @@
 # INC-002 — Erasure paths delete catalog rows but leave physical bytes
 
+
+> **Method correction, 2026-11-09:** References below to the project S3-compatible listing or S3
+> diff as an independent/authoritative physical-backend inventory are superseded. Upstream Storage
+> source routes S3 listing through a database listing; the deployed version is not established.
+> The old P00-092 procedure must not be run or used to infer physical erasure or recoverability.
+> A documented independent method is needed; until then physical status remains Unknown. See the
+> STOP notice in `docs/qa/storage-orphan-reconciliation-runbook.md`.
+
 **Status:** Confirmed by live inspection + primary vendor documentation. **Retention contained 2026-11-09; the three erasure paths remain unsafe.**
 **Finding:** MC-001. **Requirements:** SR-20, SR-21. **Tasks:** P00-092…P00-095, P06-022…P06-042.
 **Related:** `docs/security/incident-retention-storage-loss.md` (INC-001) — same root anti-pattern, opposite consequence.

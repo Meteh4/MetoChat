@@ -2,6 +2,12 @@
 
 package com.metoly.metochat.core.data.message
 
+import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.data.e2ee.ComposerDraftProtector
+import com.metoly.metochat.core.data.e2ee.RecordTestVault
+import com.metoly.metochat.core.data.e2ee.ProtectedRecordStore
+import com.metoly.metochat.core.data.e2ee.VaultForTest
+import com.metoly.metochat.core.data.e2ee.WrappingKeyVault
 import com.metoly.metochat.core.data.fake.FakeComposerDraftDao
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.model.conversation.ConversationId
@@ -21,9 +27,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 
 /**
- * The drafts of the composer on the device (ADR 0034): the text comes back with the reply it
- * quotes, an empty composer keeps no row, an unreadable quote never takes the text with it, and
- * nothing is read or written for an account the database does not belong to.
+ * The drafts of the composer on the device (ADR 0034, P01-015): the text comes back with the reply it quotes,
+ * the row itself holds neither of them in the clear, a row that does not authenticate shows no draft at all,
+ * an empty composer keeps no row, and nothing is read or written for an account the database does not belong to.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class OfflineFirstComposerDraftRepositoryTest {
@@ -34,7 +40,11 @@ class OfflineFirstComposerDraftRepositoryTest {
     private val clock = object : Clock {
         override fun now(): Instant = Instant.fromEpochSeconds(UPDATED_AT_SECONDS)
     }
-    private val repository = OfflineFirstComposerDraftRepository(drafts = drafts, owner = owner, clock = clock)
+    private val vaultStore = RecordTestVault.store()
+    private val protector = ComposerDraftProtector(
+        ProtectedRecordStore(WrappingKeyVault(VaultForTest(vaultStore), vaultStore), CryptoPlatform()),
+    )
+    private val repository = OfflineFirstComposerDraftRepository(drafts = drafts, owner = owner, clock = clock, protector = protector)
 
     private val quote = ReplyPreview(
         messageId = MessageId("message"),
@@ -61,15 +71,12 @@ class OfflineFirstComposerDraftRepositoryTest {
     }
 
     @Test
-    fun aQuoteThisVersionCannotReadKeepsTheText() = runTest {
+    fun aDraftThatDoesNotOpenShowsNothingRatherThanAFragment() = runTest {
         repository.saveDraft(conversationId, ComposerDraft(text = "On my way", replyTo = quote))
-        drafts.rows.value = drafts.rows.value.mapValues { (_, row) -> row.copy(replyJson = "{not json") }
+        // A truncated or edited row: the sealed payload no longer authenticates.
+        drafts.rows.value = drafts.rows.value.mapValues { (_, row) -> row.copy(text = row.text.dropLast(4)) }
 
-        val stored = repository.readDraft(conversationId)
-
-        assertNotNull(stored)
-        assertEquals("On my way", stored.text)
-        assertNull(stored.replyTo)
+        assertNull(repository.readDraft(conversationId), "half a draft is not a draft")
     }
 
     @Test
@@ -78,8 +85,21 @@ class OfflineFirstComposerDraftRepositoryTest {
         owner.userId.value = null
 
         assertNull(repository.readDraft(conversationId))
+        val before = drafts.rows.value.getValue(conversationId.value)
         repository.saveDraft(conversationId, ComposerDraft(text = "Another thought"))
-        assertEquals("On my way", drafts.rows.value[conversationId.value]?.text)
+
+        assertEquals(before, drafts.rows.value.getValue(conversationId.value), "a signed-out save changes nothing")
+    }
+
+    @Test
+    fun theStoredRowNeverHoldsTheSentenceThatWasTyped() = runTest {
+        repository.saveDraft(conversationId, ComposerDraft(text = "On my way", replyTo = quote))
+
+        val row = drafts.rows.value.getValue(conversationId.value)
+
+        assertTrue(!row.text.contains("On my way"), "the draft must be sealed at rest: ${row.text}")
+        assertNull(row.replyJson, "the quote travels inside the sealed payload, not beside it")
+        assertEquals(ComposerDraft(text = "On my way", replyTo = quote), repository.readDraft(conversationId))
     }
 
     private companion object {

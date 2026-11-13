@@ -1,0 +1,157 @@
+# MetoChat MLS core
+
+This is the repository-owned Rust crate for the OpenMLS integration (roadmap P03-086 and
+P03-025b). It has a typed UniFFI ABI bootstrap and a pinned `StorageProvider<1>` adapter in
+`src/storage.rs`. The adapter delegates all 53 always-enabled OpenMLS storage methods through the
+six-operation `MlsStorageBackend` boundary; it has no database, memory, plaintext, or key-generation
+fallback. The mobile host still has to supply the authenticated bridge to Kotlin
+`MlsStoragePrimitives`, and this crate still has no production group, credential, encrypt, decrypt,
+or UniFFI storage operation.
+
+The crate's direct OpenMLS versions, feature selection, Rust toolchain, and UniFFI version are pinned
+in `Cargo.toml` and `rust-toolchain.toml`. `uniffi` default features are disabled; binding CLI and
+platform integration are separate tasks. Do not add `openmls/test-utils`, a default feature set,
+`openmls_basic_credential/clonable`, or debug/draft features to make a build succeed.
+
+The baseline lockfile and feature graph were owner-generated on the pinned toolchain and committed
+for P03-086. This manifest now adds an optional UniFFI binding-generator feature, so the owner must
+regenerate `Cargo.lock` and re-check the resolved feature graph for this change before committing it.
+Keep normal builds on the default feature set; the CLI feature is only for explicit binding generation.
+
+## Owner-run first resolution and verification
+
+From the repository root, run these commands on the approved Rust environment. `rustup` must be the
+proxy that honors the local pin; stop if `cargo --version` is not `1.91.0` or contains a vendor marker.
+
+```bash
+set -eu
+cd native/mls-core
+cargo_version="$(cargo --version)"
+rustc_version="$(rustc --version)"
+active_toolchain="$(rustup show active-toolchain)"
+printf 'cargo: %s\nrustc: %s\nactive toolchain: %s\n' "$cargo_version" "$rustc_version" "$active_toolchain"
+case "$cargo_version" in
+  "cargo 1.91.0 "*) ;;
+  *) echo "STOP: expected cargo 1.91.0"; exit 1 ;;
+esac
+case "$rustc_version" in
+  "rustc 1.91.0 "*) ;;
+  *) echo "STOP: expected rustc 1.91.0"; exit 1 ;;
+esac
+case "$cargo_version $active_toolchain" in
+  *Homebrew*) echo "STOP: Homebrew rust binaries do not honor the toolchain pin"; exit 1 ;;
+esac
+case "$active_toolchain" in
+  1.91.0-*) echo "PASS: pinned rustup toolchain is active" ;;
+  *) echo "STOP: rustup does not report the pinned 1.91.0 toolchain"; exit 1 ;;
+esac
+echo "Resolving exact dependencies and creating Cargo.lock..."
+cargo generate-lockfile
+echo "Building the scaffold with the generated lockfile..."
+cargo build --locked
+echo "Capturing resolved Cargo features..."
+cargo tree --locked -e features --prefix none | sort -u > /tmp/metochat-mls-features.txt
+echo "Feature graph written to /tmp/metochat-mls-features.txt"
+if grep -nE 'feature "(crypto-debug|content-debug|unchecked-conversions|test-utils|all-ciphersuites|generate-kats|backtrace|draft-ietf-mls-pq-ciphersuites|extensions-draft|extensions-draft-test-dependencies|virtual-clients-draft|virtual-clients-draft-test-dependencies|targeted-messages-draft|targeted-messages-draft-test-dependencies|sqlite-provider|libcrux-provider|0-8-1-storage-format|migration-import|js|js-test|clonable)"' /tmp/metochat-mls-features.txt; then
+  echo "FAIL: forbidden feature present in resolved graph"
+  exit 1
+else
+  echo "PASS: forbidden feature set absent from resolved graph"
+fi
+cp /tmp/metochat-mls-features.txt /tmp/metochat-mls-features-probe.txt
+echo 'openmls_basic_credential feature "clonable"' >> /tmp/metochat-mls-features-probe.txt
+test "$(grep -cE 'feature "(clonable|crypto-debug|test-utils)"' /tmp/metochat-mls-features-probe.txt)" -gt 0
+```
+
+The final `grep -cE` must return a positive count, proving the assertion pattern detects the
+`clonable` hazard. Keep the owner-run build output and resolved graph under the evidence workflow's
+approved location. Record only the evidence identifier and result in the roadmap; do not paste
+private or machine-specific data into this repository.
+
+The approved feature list and the reason for checking the resolved graph (not only this manifest)
+are documented in ADR 0064 and `docs/qa/openmls-host-spike-runbook.md` §4. Android/JVM/Swift linking
+is not provided by this crate yet; the current UniFFI export is only a typed ABI bootstrap and does
+not enable MLS operations.
+
+## Owner-run Rust panic-boundary and Kotlin binding check
+
+After pulling the scaffold, run the single validation script from the repository root (or use the
+script path from any working directory):
+
+```bash
+./native/mls-core/validate.sh
+```
+
+It changes into this crate automatically and invokes Cargo/Rustc through `rustup run 1.91.0`, so a
+Homebrew Rust earlier on `PATH` cannot override the pin. It then runs format, unit-test, and build
+checks; audits both default and `bindgen` feature graphs (including a scanner mutation probe); and
+generates Kotlin bindings into `native/mls-core/bindings/kotlin`. Gradle compiles the generated file
+in a separate bindings module without rewriting upstream output; handwritten `core:crypto` APIs remain
+under strict `explicitApi()`. It requires an existing `Cargo.lock` and deliberately does not rewrite it. If the lockfile is missing, run
+`cd native/mls-core && cargo generate-lockfile` once, review the resulting lockfile, then rerun the
+script. The `minimal` Rustup profile omits `rustfmt`; install it once with
+`rustup component add rustfmt --toolchain 1.91.0-aarch64-apple-darwin` if the script reports it missing.
+
+The Rust tests must show that a synthetic panic maps to a typed error and an ABI mismatch remains a
+typed initialization error. Do not add a handwritten JNI/JNA substitute, and do not treat the ABI
+bootstrap as an initialized MLS/storage provider.
+
+## Owner-run Android native libraries
+
+The owner-approved Android ABI set is `arm64-v8a` and `x86_64` (arm64 devices plus x86_64 emulators).
+From the repository root, install the pinned cargo-ndk tool if needed, then build and stage the Android
+libraries with the script:
+
+```bash
+rustup run 1.91.0 cargo install cargo-ndk --version 4.1.2 --locked
+./native/mls-core/build-android.sh
+./gradlew :core:crypto:compileAndroidMain --console=plain
+```
+
+The script pins both its own and cargo-ndk's child Cargo/Rustc processes to Rust 1.91.0, installs the
+matching Rust targets, builds for Android API 24, requests 16 KiB ELF LOAD alignment, audits the
+produced segments with the NDK's `llvm-readelf`, and stages the two `.so` files
+under `core/crypto/src/androidMain/jniLibs/`. The staged binaries are local build artifacts and are
+intentionally ignored by Git. `ANDROID_NDK_HOME` may be set to the NDK directory if automatic Android
+Studio SDK discovery does not find it. Then, with an ABI-supported Android device/emulator attached, run the real JNA/UniFFI smoke test:
+
+```bash
+./gradlew :androidApp:connectedDebugAndroidTest --console=plain
+```
+
+The instrumentation test calls `AndroidMlsCoreRuntime.initialize()` and requires ABI 1. Keep its
+result and the ABI/page-size evidence in the owner's approved evidence workflow.
+
+## Owner-run iOS static libraries and UniFFI bindings
+
+On the owner's macOS/Xcode environment, build the same Rust core for iOS devices and both supported
+simulator architectures, generate the UniFFI Swift source plus XCFramework-compatible C header/module
+map, and package the native static libraries:
+
+```bash
+./native/mls-core/build-ios.sh
+```
+
+The script pins Cargo to Rust 1.91.0, builds `aarch64-apple-ios`, `aarch64-apple-ios-sim`, and
+`x86_64-apple-ios`, combines the simulator slices with `lipo`, and uses the pinned UniFFI 0.32.2
+`uniffi-bindgen-swift` entry point. The FFI map is a plain Clang `module` (not `framework module`),
+because the XCFramework packages static libraries with `-library`; its name, `metochat_mls_coreFFI`,
+matches the generated Swift import. Xcode receives the platform-specific generated-header paths.
+The script creates timestamped evidence artifacts below the ignored
+`native/mls-core/target/` directory, then installs the framework and generated Swift source into the
+ignored stable paths `iosApp/Frameworks/MetoChatMlsCore.xcframework` and
+`iosApp/iosApp/Generated/MlsCore/`. The Xcode project links the XCFramework and compiles the generated
+Swift source. Save the command output and build evidence through the owner's approved evidence workflow.
+
+To compile the Xcode app against the generated bindings, run:
+
+```bash
+xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp \
+  -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+```
+
+`iOSApp.init()` calls `IosMlsCoreBootstrapRuntime.initialize()`, retains the opaque handle, and
+preserves any UniFFI error as an `Error` rather than text. A successful Xcode build does not prove the
+runtime call succeeded on a simulator/device, nor exercise byte-array mapping (the bootstrap API has
+no byte-array operation). Those remain P03-005 acceptance gates; do not mark iOS FFI complete from
+static-library creation alone.

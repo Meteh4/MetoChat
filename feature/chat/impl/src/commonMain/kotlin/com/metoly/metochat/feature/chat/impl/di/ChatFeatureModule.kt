@@ -47,7 +47,7 @@ val chatFeatureModule: Module = module {
         )
     }
     factoryOf(::ChatStickerUseCases)
-    // The chat gathers 25 dependencies, more than Koin's `factoryOf` overloads reach, so the call
+    // The chat gathers more dependencies than Koin's `factoryOf` overloads reach, so the call
     // is spelled out: every parameter is still resolved from the module graph by its type.
     factory {
         ChatUseCases(
@@ -84,6 +84,8 @@ val chatFeatureModule: Module = module {
             security = get(),
             verifySafetyNumber = get(),
             sealed = get(),
+            getMlsDeviceComparisons = get(),
+            markMlsDeviceCompared = get(),
         )
     }
     factoryOf(::ChatPeerUseCases)

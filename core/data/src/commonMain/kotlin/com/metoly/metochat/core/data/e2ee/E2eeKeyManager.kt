@@ -101,7 +101,8 @@ internal class E2eeKeyManager(
         }.distinctUntilChanged()
 
     override fun observeKeyChanges(conversationId: ConversationId): Flow<Unit> =
-        observeReadiness(conversationId).map { Unit }
+        // An empty lambda rather than `{ Unit }`: the value is thrown away either way, and `Unit` as a bare expression is a compiler warning in a clean build.
+        observeReadiness(conversationId).map { }
 
     internal fun observePinnedKeyChanges(): Flow<Pair<List<MetadataEntity>, Int>> =
         combine(metadata.observeByPrefix(PEER_KEY_PREFIX).distinctUntilChanged(), identityRevision) { pins, revision ->

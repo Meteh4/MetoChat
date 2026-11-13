@@ -172,6 +172,10 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_unsu
 import com.metoly.metochat.feature.chat.impl.resources.chat_menu_security
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expired
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_comparison_scan_match
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_comparison_scan_mismatch
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_safety_number_scan_subtitle
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_safety_number_scan_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_muted
 import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_unmuted
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_original_not_loaded
@@ -604,6 +608,12 @@ internal fun ChatDestination(
             // A missing first key is a retryable preparation issue, not a verification task.
             ChatEffect.EncryptionKeyPending -> scope.launch {
                 toastState.show(getString(Res.string.chat_e2ee_first_key_pending), MetoToastKind.Info)
+            }
+            ChatEffect.MlsSafetyNumberMatched -> scope.launch {
+                toastState.show(getString(Res.string.chat_mls_comparison_scan_match), MetoToastKind.Info)
+            }
+            ChatEffect.MlsSafetyNumberMismatch -> scope.launch {
+                toastState.show(getString(Res.string.chat_mls_comparison_scan_mismatch), MetoToastKind.Error)
             }
             // E2EE: explain missing preparation separately from a mismatched or unusable key.
             is ChatEffect.ShowDecryptionError -> scope.launch {
@@ -1681,6 +1691,8 @@ internal fun ChatScreen(
     val scanTitle = stringResource(Res.string.chat_e2ee_scan_title)
     val scanSubtitle = stringResource(Res.string.chat_e2ee_scan_subtitle)
     val scanCancel = stringResource(Res.string.chat_e2ee_scan_cancel)
+    val mlsScanTitle = stringResource(Res.string.chat_mls_safety_number_scan_title)
+    val mlsScanSubtitle = stringResource(Res.string.chat_mls_safety_number_scan_subtitle)
     val onScanSafetyNumber = remember(accentArgb, scanTitle, scanSubtitle, scanCancel, onAction) {
         { changedKeyNumber: String? ->
             onAction(
@@ -1690,6 +1702,22 @@ internal fun ChatScreen(
                     subtitle = scanSubtitle,
                     cancelLabel = scanCancel,
                     changedKeyNumber = changedKeyNumber,
+                ),
+            )
+        }
+    }
+    val onScanMlsSafetyNumber = remember(accentArgb, mlsScanTitle, mlsScanSubtitle, scanCancel, onAction) {
+        { comparison: MlsDeviceComparisonUi ->
+            onAction(
+                ChatAction.ScanMlsSafetyNumber(
+                    peerDeviceId = comparison.peerDeviceId,
+                    peerKeyVersion = comparison.peerKeyVersion,
+                    peerFingerprint = comparison.peerFingerprint,
+                    safetyNumber = comparison.safetyNumber,
+                    accentArgb = accentArgb,
+                    title = mlsScanTitle,
+                    subtitle = mlsScanSubtitle,
+                    cancelLabel = scanCancel,
                 ),
             )
         }
@@ -1707,8 +1735,32 @@ internal fun ChatScreen(
                 onMismatch = { onAction(ChatAction.ReportSafetyNumberMismatch) },
                 canScan = security.canScanSafetyNumber,
                 onScan = { onScanSafetyNumber(null) },
+                onOpenMlsComparisons = { onAction(ChatAction.OpenMlsComparisonDialog) },
             )
         }
+    if (securityUi.isMlsComparisonDialogVisible) {
+        MlsDeviceComparisonDialog(
+            comparisons = securityUi.mlsComparisons,
+            isLoading = securityUi.isMlsComparisonsLoading,
+            isLoaded = securityUi.isMlsComparisonsLoaded,
+            hasError = securityUi.mlsComparisonFailure != null,
+            markingPeerDeviceId = securityUi.markingMlsPeerDeviceId,
+            canScan = securityUi.security?.canScanSafetyNumber == true,
+            onRetry = { onAction(ChatAction.OpenMlsComparisonDialog) },
+            onScan = onScanMlsSafetyNumber,
+            onMarkCompared = { comparison ->
+                onAction(
+                    ChatAction.MarkMlsDeviceCompared(
+                        peerDeviceId = comparison.peerDeviceId,
+                        peerKeyVersion = comparison.peerKeyVersion,
+                        peerFingerprint = comparison.peerFingerprint,
+                        safetyNumber = comparison.safetyNumber,
+                    ),
+                )
+            },
+            onDismiss = { onAction(ChatAction.DismissMlsComparisonDialog) },
+        )
+    }
     // A reinstall, restore or directory substitution: a different key stays pending until the
     // number on the peer's screen is entered/scanned, not merely accepted with a tap.
     securityUi.security?.takeIf { security -> security.isKeyChangeDialogVisible }?.let { security ->
@@ -1721,6 +1773,7 @@ internal fun ChatScreen(
                 onMismatch = { onAction(ChatAction.ReportSafetyNumberMismatch) },
                 canScan = security.canScanSafetyNumber,
                 onScan = { onScanSafetyNumber(changedSafetyNumber) },
+                onOpenMlsComparisons = { onAction(ChatAction.OpenMlsComparisonDialog) },
             )
         }
     }
@@ -1955,6 +2008,7 @@ private suspend fun ChatEffect.message(): String = when (this) {
     ChatEffect.StickerRemoved, ChatEffect.PeerUnblocked, is ChatEffect.RequestForward, ChatEffect.OpenSearch,
     // The E2EE effects are toasted by the screen (see the handler above), not reported as text.
     is ChatEffect.ShowDecryptionError, is ChatEffect.KeyUntrusted, ChatEffect.EncryptionKeyPending,
+    ChatEffect.MlsSafetyNumberMatched, ChatEffect.MlsSafetyNumberMismatch,
     -> ""
 }
 

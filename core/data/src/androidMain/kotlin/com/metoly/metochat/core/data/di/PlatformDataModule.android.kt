@@ -44,8 +44,12 @@ import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.Module
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
+import com.metoly.metochat.core.data.e2ee.AndroidWrappingKeyProvider
+import com.metoly.metochat.core.data.e2ee.WrappingKeyProvider
 
 internal actual val platformDataModule: Module = module {
+    // The vault's wrapping key (P01-003): AES-256-GCM in the Android Keystore, StrongBox where the device has it.
+    single<WrappingKeyProvider> { AndroidWrappingKeyProvider() }
     // Eager: it must observe activities from the very first one to know the current UI host.
     single(createdAtStart = true) { ForegroundActivityTracker(androidApplication()) }
 

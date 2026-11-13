@@ -4,6 +4,9 @@ package com.metoly.metochat.core.data.message
 
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.suspendRunCatching
+import com.metoly.metochat.core.data.e2ee.OutboxOpen
+import com.metoly.metochat.core.data.e2ee.OutboxPayloadProtector
+import com.metoly.metochat.core.data.e2ee.OutboxStoredPayload
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.LocalJson
 import com.metoly.metochat.core.data.local.instantOfEpochMicros
@@ -38,21 +41,26 @@ internal data class OutboxRecord(val message: OutgoingMessage, val delivery: Del
 internal class OutboxWriter(
     private val outbox: OutboxDao,
     private val owner: LocalDataOwner,
+    private val protector: OutboxPayloadProtector,
     scope: CoroutineScope,
 ) {
 
     private sealed interface Operation {
         val userId: String
 
-        class Save(override val userId: String, val entity: OutboxEntity) : Operation
+        /** The owner generation the work was queued under (P01-027); a mismatch means the store it was written for no longer exists. */
+        val generation: Long
+
+        class Save(override val userId: String, override val generation: Long, val record: OutboxRecord) : Operation
 
         class SaveConfirmed(
             override val userId: String,
-            val entity: OutboxEntity,
+            override val generation: Long,
+            val record: OutboxRecord,
             val confirmed: CompletableDeferred<Boolean>,
         ) : Operation
 
-        class Remove(override val userId: String, val clientId: String) : Operation
+        class Remove(override val userId: String, override val generation: Long, val clientId: String) : Operation
     }
 
     private val log = Logger.withTag("OutboxWriter")
@@ -61,15 +69,15 @@ internal class OutboxWriter(
     init {
         scope.launch {
             for (operation in operations) {
-                // Written for an account that is no longer the owner: its data is gone.
-                if (owner.userId.value != operation.userId) {
+                // Written for an account that is no longer the owner, or for a store that has since been erased (P01-027): its data is gone either way.
+                if (owner.userId.value != operation.userId || owner.generation.value != operation.generation) {
                     if (operation is Operation.SaveConfirmed) operation.confirmed.complete(false)
                     continue
                 }
                 val result = suspendRunCatching {
                     when (operation) {
-                        is Operation.Save -> outbox.upsert(operation.entity)
-                        is Operation.SaveConfirmed -> outbox.upsert(operation.entity)
+                        is Operation.Save -> persist(operation.userId, operation.record)
+                        is Operation.SaveConfirmed -> persist(operation.userId, operation.record)
                         is Operation.Remove -> outbox.delete(operation.clientId)
                     }
                 }.onFailure { log.e(it) { "Writing the outbox failed" } }
@@ -79,38 +87,94 @@ internal class OutboxWriter(
     }
 
     fun save(userId: String, record: OutboxRecord) {
-        operations.trySend(Operation.Save(userId, record.toEntity()))
+        operations.trySend(Operation.Save(userId, owner.generation.value, record))
     }
 
     /** Wait for the same ordered writer to commit the recipient binding before any E2EE RPC. */
     suspend fun saveDurably(userId: String, record: OutboxRecord): Boolean {
         val confirmed = CompletableDeferred<Boolean>()
-        operations.send(Operation.SaveConfirmed(userId, record.toEntity(), confirmed))
+        operations.send(Operation.SaveConfirmed(userId, owner.generation.value, record, confirmed))
         return confirmed.await()
     }
 
     fun remove(userId: String, clientId: ClientMessageId) {
-        operations.trySend(Operation.Remove(userId, clientId.value))
+        operations.trySend(Operation.Remove(userId, owner.generation.value, clientId.value))
     }
 
-    /** Every stored message, oldest first. */
-    suspend fun readAll(): List<OutboxRecord> = outbox.all().mapNotNull { entity ->
-        entity.toRecord() ?: run {
-            log.w { "Dropping an outbox entry this version cannot read" }
-            outbox.delete(entity.clientId)
-            null
+    /** Every stored message, oldest first. Reading one is a vault call, so this is a loop and not a `mapNotNull`. */
+    suspend fun readAll(): List<OutboxRecord> {
+        val records = mutableListOf<OutboxRecord>()
+        for (entity in outbox.all()) read(entity)?.let(records::add)
+        return records
+    }
+
+    /**
+     * Sealed **before** it is durable (P01-016). A payload the vault refuses to seal is not written at all — a `SaveConfirmed` then answers `false`, which is the
+     * barrier the direct-encryption path waits on before any RPC, so a message is never sent with an outbox row that does not exist.
+     */
+    private suspend fun persist(userId: String, record: OutboxRecord) {
+        outbox.upsert(record.toEntity(userId))
+    }
+
+    private suspend fun read(entity: OutboxEntity): OutboxRecord? {
+        val userId = owner.userId.value ?: return null
+        return when (val opened = protector.open(userId, entity.clientId, entity.contentJson)) {
+            is OutboxOpen.Sealed -> opened.payload.toRecord(entity)
+                ?: run {
+                    log.w { "Keeping an outbox entry this version cannot decode" }
+                    null
+                }
+            OutboxOpen.Legacy -> entity.toRecord() ?: run {
+                log.w { "Dropping an outbox entry this version cannot read" }
+                outbox.delete(entity.clientId)
+                null
+            }
+            is OutboxOpen.Refused -> {
+                // A locked vault is not a reason to lose a pending message: the row stays and a later launch resumes it.
+                log.w { "An outbox entry could not be opened (${opened.state}): ${entity.clientId}" }
+                null
+            }
         }
     }
-}
 
-private fun OutboxRecord.toEntity(): OutboxEntity = OutboxEntity(
-    clientId = message.clientId.value,
-    conversationId = message.conversationId.value,
-    createdAtMicros = message.createdAt.toEpochMicros(),
-    contentJson = LocalJson.encodeToString(serializer<MessageContent>(), message.content),
-    failureJson = (message.status as? OutgoingMessageStatus.Failed)?.let { LocalJson.encodeToString(serializer<MessageError>(), it.error) },
-    deliveryJson = LocalJson.encodeToString(Delivery.serializer(), delivery),
-)
+    private suspend fun OutboxStoredPayload.toRecord(entity: OutboxEntity): OutboxRecord? {
+        val failure = failureJson?.let { runCatching { LocalJson.decodeFromString(serializer<MessageError>(), it) }.getOrNull() }
+        val delivery = runCatching { LocalJson.decodeFromString(Delivery.serializer(), deliveryJson) }.getOrNull() ?: return null
+        val content = runCatching { LocalJson.decodeFromString(serializer<MessageContent>(), contentJson) }.getOrNull() ?: return null
+        return OutboxRecord(
+            message = OutgoingMessage(
+                clientId = ClientMessageId(entity.clientId),
+                conversationId = ConversationId(entity.conversationId),
+                content = content,
+                createdAt = instantOfEpochMicros(entity.createdAtMicros),
+                status = failure?.let { OutgoingMessageStatus.Failed(it) } ?: OutgoingMessageStatus.Sending,
+                mentions = (delivery.draft as? MessageDraft.Text)?.mentions.orEmpty(),
+            ),
+            delivery = delivery,
+        )
+    }
+
+    /** Seals the row, or refuses: a `null` here means the entry was not written anywhere. */
+    private suspend fun OutboxRecord.toEntity(userId: String): OutboxEntity {
+        val payload = OutboxStoredPayload(
+            contentJson = LocalJson.encodeToString(serializer<MessageContent>(), message.content),
+            deliveryJson = LocalJson.encodeToString(Delivery.serializer(), delivery),
+            failureJson = (message.status as? OutgoingMessageStatus.Failed)?.let {
+                LocalJson.encodeToString(serializer<MessageError>(), it.error)
+            },
+        )
+        val sealed = protector.seal(userId, message.clientId.value, payload)
+        check(sealed != null) { "The outbox payload could not be sealed (${protector.lastState})" }
+        return OutboxEntity(
+            clientId = message.clientId.value,
+            conversationId = message.conversationId.value,
+            createdAtMicros = message.createdAt.toEpochMicros(),
+            contentJson = sealed,
+            failureJson = null,
+            deliveryJson = "",
+        )
+    }
+}
 
 private fun OutboxEntity.toRecord(): OutboxRecord? = runCatching {
     val failure = failureJson?.let { LocalJson.decodeFromString(serializer<MessageError>(), it) }

@@ -29,3 +29,7 @@ FIREBASE_ANDROID_APP_ID=1:1234567890:android:abcdef1234567890
 FIREBASE_PROJECT_ID=your-firebase-project
 FIREBASE_API_KEY=AIzaSy...
 FIREBASE_SENDER_ID=1234567890
+
+# Legacy JWT anon keys require an HS256-shaped header, 32-byte signature, and flat unescaped
+# header/payload with a unique role claim of "anon". Other non-empty formats fail; use the
+# Supabase publishable key instead. This check does not verify signatures or replace server auth.

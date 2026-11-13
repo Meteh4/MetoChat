@@ -4,6 +4,7 @@ package com.metoly.metochat.core.data.sticker
 
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.media.LocalFileEntry
 import com.metoly.metochat.core.data.media.LocalFileStore
 import com.metoly.metochat.core.database.dao.StickerLibraryDao
 import com.metoly.metochat.core.database.entity.StickerPackEntity
@@ -172,6 +173,9 @@ internal class FakeLocalFileStore : LocalFileStore {
     override suspend fun delete(path: String) {
         files.value = files.value.filterKeys { it != path && !it.startsWith("$path/") }
     }
+
+    override suspend fun entries(directory: String, recursive: Boolean): List<LocalFileEntry> =
+        error("Not needed by these tests")
 
     override fun outboxDirectory(clientId: String): String = "/files/outbox/$clientId"
 

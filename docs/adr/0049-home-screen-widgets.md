@@ -298,7 +298,7 @@ Full verification on a machine with JDK 17+, Android SDK, Xcode and CocoaPods-fr
 ```bash
 ./gradlew :core:model:allTests :core:data:allTests :core:ui:allTests :shared:allTests
 ./gradlew :androidApp:assembleDebug
-./gradlew :desktopApp:packageDistributionForCurrentOS  # or :desktopApp:run
+./gradlew :desktopApp:packageDistributionForCurrentOS
 xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp \
   -destination 'platform=iOS Simulator,name=iPhone 16' build
 ```

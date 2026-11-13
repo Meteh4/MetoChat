@@ -5,6 +5,8 @@ package com.metoly.metochat.core.data.di
 import com.metoly.metochat.core.common.di.APPLICATION_SCOPE
 import com.metoly.metochat.core.crypto.CryptoKeyStore
 import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.crypto.IDENTITY_KEY_NAME
+import com.metoly.metochat.core.crypto.TRUSTED_DEVICES_KEY_NAME
 import com.metoly.metochat.core.data.auth.ExternalAuthErrorBus
 import com.metoly.metochat.core.data.auth.SupabaseAuthCallbackHandler
 import com.metoly.metochat.core.data.auth.SupabaseAuthRepository
@@ -14,11 +16,36 @@ import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.connectivity.RealtimeLiveUpdatesRepository
 import com.metoly.metochat.core.data.conversation.OfflineFirstConversationRepository
 import com.metoly.metochat.core.data.conversation.SealedPreviewOpener
+import com.metoly.metochat.core.data.device.KeyHistoryRepository
+import com.metoly.metochat.core.data.device.DefaultDeviceSecurityCenter
+import com.metoly.metochat.core.data.device.MlsDeviceDirectorySource
+import com.metoly.metochat.core.data.device.SupabaseMlsDeviceDirectorySource
+import com.metoly.metochat.core.data.device.SupabaseMlsDeviceComparisonRepository
+import com.metoly.metochat.core.data.device.KeyHistoryStorage
+import com.metoly.metochat.core.data.device.PreferencesKeyHistoryStorage
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
 import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
 import com.metoly.metochat.core.data.e2ee.GroupSenderKeyDistributor
+import com.metoly.metochat.core.data.e2ee.GROUP_SECRET_PREFIXES
 import com.metoly.metochat.core.data.e2ee.MetadataCryptoKeyStore
+import com.metoly.metochat.core.data.e2ee.ProtectedRecordStore
+import com.metoly.metochat.core.data.e2ee.ComposerDraftProtector
+import com.metoly.metochat.core.data.e2ee.MessageMetadataProtector
+import com.metoly.metochat.core.data.e2ee.OutboxPayloadProtector
+import com.metoly.metochat.core.data.e2ee.MetadataMigrationJournal
+import com.metoly.metochat.core.data.e2ee.MetadataSecretCiphertextStore
+import com.metoly.metochat.core.data.e2ee.MigrationJournal
+import com.metoly.metochat.core.data.e2ee.ManifestVaultEraser
+import com.metoly.metochat.core.data.e2ee.ProtectedSecretVault
+import com.metoly.metochat.core.data.e2ee.VaultNameRecorder
+import com.metoly.metochat.core.data.e2ee.recordVaultName
+import com.metoly.metochat.core.database.dao.MetadataDao
+import com.metoly.metochat.core.database.entity.MetadataEntity
+import com.metoly.metochat.core.data.e2ee.VaultEraser
+import com.metoly.metochat.core.data.e2ee.SecretCiphertextStore
+import com.metoly.metochat.core.data.e2ee.VaultCryptoKeyStore
+import com.metoly.metochat.core.data.e2ee.WrappingKeyVault
 import com.metoly.metochat.core.data.e2ee.PersistentGroupKeySessionStore
 import com.metoly.metochat.core.data.e2ee.PersistentGroupMemberKeyPins
 import com.metoly.metochat.core.data.e2ee.SupabaseDeviceLinkRepository
@@ -27,6 +54,10 @@ import com.metoly.metochat.core.data.friend.BlockedUsersRepositoryImpl
 import com.metoly.metochat.core.data.friend.OfflineFirstFriendRepository
 import com.metoly.metochat.core.data.group.OfflineFirstGroupRepository
 import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.user.DeviceIdentity
+import com.metoly.metochat.core.domain.device.DeviceSecurityCenter
+import com.metoly.metochat.core.domain.device.MlsDeviceComparisonRepository
+import com.metoly.metochat.core.data.local.LocalBlockedState
 import com.metoly.metochat.core.data.local.SessionLocalDataOwner
 import com.metoly.metochat.core.data.location.OsmLocationRepository
 import com.metoly.metochat.core.data.media.FileKitDeviceMediaSaver
@@ -71,6 +102,8 @@ import com.metoly.metochat.core.data.widget.WidgetPreviewOpener
 import com.metoly.metochat.core.data.widget.WidgetSnapshotPublisher
 import com.metoly.metochat.core.database.dao.ConversationDao
 import com.metoly.metochat.core.database.dao.MessageDao
+import com.metoly.metochat.core.database.LocalDatabaseAvailability
+import com.metoly.metochat.core.database.RoomSchemaProbe
 import com.metoly.metochat.core.database.di.databaseModule
 import com.metoly.metochat.core.domain.auth.AuthCallbackHandler
 import com.metoly.metochat.core.domain.auth.repository.EmailAuthRepository
@@ -118,6 +151,8 @@ import com.metoly.metochat.core.network.di.networkModule
 import com.metoly.metochat.core.network.sticker.StickerLibraryBackupRemoteDataSource
 import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import org.koin.core.module.Module
@@ -159,13 +194,93 @@ public val dataModule: Module = module {
             sessionRepository = get(),
             metadata = get(),
             eraser = get(),
+            vault = get(),
             files = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
         )
     }
     // E2EE (ADR 0048): the device key lives in the local database, so it is erased with the
     // account it belongs to; the manager publishes it and pins conversation peer keys.
-    single<CryptoKeyStore> { MetadataCryptoKeyStore(metadata = get()) }
+    //
+    // The vault behind it (ADR 0066, P01-012): the identity and the trust list are sealed with a Keystore-wrapped key, and the legacy
+    // `crypto:` rows are migrated the first time a read needs them. Everything else stays plain until its own box moves it.
+    single<SecretCiphertextStore> { MetadataSecretCiphertextStore(metadata = get()) }
+    single<ProtectedSecretVault> { WrappingKeyVault(provider = get(), store = get()) }
+    single<MigrationJournal> { MetadataMigrationJournal(metadata = get()) }
+
+    // P02-021: the verification store. Loaded once at construction so the first frame can say "verified" or "unverified" instead of flickering through both.
+    // Reads only: the directory and its history are written by server-side RPCs and triggers, never by a client.
+    single<MlsDeviceDirectorySource> { SupabaseMlsDeviceDirectorySource(supabase = get()) }
+    single<MlsDeviceComparisonRepository> {
+        val owner = get<LocalDataOwner>()
+        val identity = get<DeviceIdentity>()
+        val ioDispatcher = get<CoroutineDispatcher>(named(IO_DISPATCHER))
+        SupabaseMlsDeviceComparisonRepository(
+            source = get(),
+            ownerAccountId = { owner.userId.value },
+            currentDeviceId = { withContext(ioDispatcher) { identity.deviceInfo().deviceId } },
+            crypto = get(),
+            keyHistory = get(),
+        )
+    }
+    single<KeyHistoryStorage> { PreferencesKeyHistoryStorage(preferences = get()) }
+    single {
+        KeyHistoryRepository(storage = get<KeyHistoryStorage>()).also { repository ->
+            // Seeding happens before anything can observe: an empty ledger would read as first contact for a device already compared.
+            repository.load()
+        }
+    }
+    single<DeviceSecurityCenter> {
+        val owner = get<LocalDataOwner>()
+        val identity = get<DeviceIdentity>()
+        val ioDispatcher = get<CoroutineDispatcher>(named(IO_DISPATCHER))
+        DefaultDeviceSecurityCenter(
+            source = get(),
+            repository = get(),
+            accountId = { owner.userId.value },
+            // `deviceInfo()` may create and persist this installation's id on first use, so never call it from Compose's main dispatcher.
+            currentDeviceId = { withContext(ioDispatcher) { identity.deviceInfo().deviceId } },
+        )
+    }
+    // P01-030 / ADR 0082: the account's protected secrets are erased with its tables and files, verified by read-back.
+    single<VaultEraser> { ManifestVaultEraser(vault = get(), metadata = get()) }
+    // P01-037: the database file's state, measured once at start so a screen can tell "this build is older than the file" from "the file cannot be read" — and
+    // offer the retry instead of a crash. Constructed here because the application scope lives in this module; `:core:database` only describes the state.
+    single(createdAtStart = true) {
+        LocalDatabaseAvailability(
+            probe = RoomSchemaProbe(get()),
+            scope = get(named(APPLICATION_SCOPE)),
+        )
+    }
+    // The one question the screen asks: may the app be used right now, and if not, why (P01-037).
+    single(createdAtStart = true) {
+        LocalBlockedState(
+            availability = get(),
+            owner = get(),
+            scope = get(named(APPLICATION_SCOPE)),
+        )
+    }
+    single { ProtectedRecordStore(vault = get(), crypto = get()) }
+    single { ComposerDraftProtector(records = get()) }
+    single { OutboxPayloadProtector(records = get()) }
+    single { MessageMetadataProtector(records = get()) }
+    single<CryptoKeyStore> {
+        // P01-030: every sealed name is recorded in the owner's manifest before it is written, so a sign-out can delete it by name and verify it is gone.
+        val metadataForManifest = get<MetadataDao>()
+        VaultCryptoKeyStore(
+            vault = get(),
+            sealedNames = setOf(IDENTITY_KEY_NAME, TRUSTED_DEVICES_KEY_NAME),
+            plain = MetadataCryptoKeyStore(metadata = get()),
+            journal = get(),
+            // Group sender keys and member pins are named per group and member, so their class is described by prefix (P01-014).
+            sealedPrefixes = GROUP_SECRET_PREFIXES,
+            recorded = VaultNameRecorder { name ->
+                metadataForManifest.get(MetadataEntity.OWNER_USER_ID)?.let { owner ->
+                    recordVaultName(metadataForManifest, owner, name)
+                }
+            },
+        )
+    }
     single { CryptoPlatform(keyStore = get()) }
     // Group sender keys (ADR 0057): stored beside the identity key, distributed per member, and
     // used only for a group the server has switched on.
@@ -381,7 +496,7 @@ public val dataModule: Module = module {
     single<LocationRepository> {
         OsmLocationRepository(device = get(), geocoding = get(), languageTag = ::deviceLanguageTag)
     }
-    single { OutboxWriter(outbox = get(), owner = get(), scope = get(named(APPLICATION_SCOPE))) }
+    single { OutboxWriter(outbox = get(), owner = get(), protector = get(), scope = get(named(APPLICATION_SCOPE))) }
     // Eager: messages left in the outbox by the previous run are sent without opening their chat.
     single<MessageRepository>(createdAtStart = true) {
         OfflineFirstMessageRepository(
@@ -396,6 +511,7 @@ public val dataModule: Module = module {
             metadata = get(),
             transactions = get(),
             outbox = get(),
+            metadataProtector = get(),
             owner = get(),
             network = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
@@ -407,7 +523,7 @@ public val dataModule: Module = module {
     // The composer's unsent text (ADR 0034): device-local, written when typing pauses.
     single<RetentionJobRepository> { RetentionJobRepositoryImpl(supabase = get()) }
     single<ComposerDraftRepository> {
-        OfflineFirstComposerDraftRepository(drafts = get(), owner = get(), clock = get())
+        OfflineFirstComposerDraftRepository(drafts = get(), owner = get(), clock = get(), protector = get())
     }
     single<TypingRepository> { SupabaseTypingRepository(remote = get(), sessionRepository = get()) }
 

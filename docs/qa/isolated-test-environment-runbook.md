@@ -1,5 +1,41 @@
 # Isolated Supabase test environment — P00-055
 
+> ## RETIRED — N/A by owner decision 2026-11-10. Do not follow this procedure.
+>
+> **The second project this document builds no longer exists.** Read-only confirmation on 2026-11-10:
+> `GET /v1/projects/jvgmwgzewzoruiesfqdn` returns **`404 Resource has been removed`**, and `list_projects`
+> returns exactly one project — `wflcfgmqwymgqnuuxwqc` (ap-northeast-2, PostgreSQL 17.11.0.002,
+> ACTIVE_HEALTHY). The owner's decision, restated the same day: *"Metochat dev kullanılmayacak. Dev diye bir
+> şey yok. tamamen aklından çıkart bunu lütfen. Uygulama henüz yayınlanmadığı için ana proje zaten dev
+> görevi görüyor. İçerisindeki tüm veri vazgeçilebilir test verileri."*
+>
+> **Everything below is a historical record, kept rather than deleted so the reasoning stays traceable**
+> (the owner chose retirement under an N/A banner over deletion). Concretely, what no longer holds:
+>
+> - The **two-project model** and the whole "production is never a target" rule. There is one project and it
+>   **is** the target. Its data is expendable test data because the app is unreleased.
+> - **Stage A / Stage B** and the parity argument behind them ("reproduce production exactly, then add the
+>   journal deliberately"). With one project there is nothing to reproduce; by the owner's decision of
+>   2026-11-10 the journal is applied **together** with the six P06 files.
+> - **`tools/setup-dev-environment.sh` and `tools/apply-dev-stage-a.sh`**, which implement the held-file and
+>   `EXPECTED_TOTAL` machinery described here. Both now refuse to run (`exit 2`) with the decision recorded
+>   in their headers. Their constants describe the tree as it was, and the 13/13 stub-CLI evidence recorded
+>   in AUDIT-078 refers to them **before** that hard stop was added.
+> - The **78-vs-77 ordering trap** this document was written around. It is still a real trap, but in a
+>   different shape: a checkout of `main` carries 76 files while the database now carries 84, so the danger
+>   is no longer "a naive build lands one migration ahead" but "a stale checkout tries to re-apply what is
+>   already there and fails on `create constraint trigger`, which has no `IF NOT EXISTS` form".
+>
+> **What replaces it:** `docs/qa/p06-isolated-verification-runbook.md` (whose filename is also historical),
+> re-targeted to the single project — §1 verifies the target and captures a read-only census, §2 is the
+> owner's `supabase db push` of all seven unapplied files, and §3–§6b are the probes, which the owner
+> assigned to the **agent** to run through the connector with every expected value pre-registered. P00-055
+> itself stays `[ ]` as an **N/A** task, not as pending work.
+>
+> Two rules from this document survive unchanged and still bind: **no production backup may be restored**
+> into any project, and a **destructive operation needs its own explicit approval** with the exact target and
+> consequences stated first — expendable data is not blanket authorization to delete it.
+
 **Task:** P00-055. **Owner action.** The agent creates no project, spends no money, and performs no
 write to any Supabase project.
 
@@ -66,18 +102,24 @@ If the owner later upgrades to Pro **and** revisits ADR 0074, branching can be r
 merits. Until then: **create a second Free project**, which is what the vendor itself recommends for a
 dev/production split.
 
-## 0b. Owner's actual environment — recorded 2026-11-09
+## 0b. Owner's actual environment — recorded 2026-11-09, SUPERSEDED 2026-11-10
 
-The owner created the second project. Verified read-only through the connector:
+The owner created the second project. Verified read-only through the connector **at that time**:
 
-| Role | Name | Project ref | Region | Postgres |
-| --- | --- | --- | --- | --- |
-| Production — **never a target** | metehan.soydan900@gmail.com's Project | `wflcfgmqwymgqnuuxwqc` | ap-northeast-2 | 17.11.0.002 |
-| Dev — the only permitted target | **MetoChat-Dev** | **`jvgmwgzewzoruiesfqdn`** | ap-northeast-1 | 17.11.0.018 |
+| Role as recorded 2026-11-09 | Name | Project ref | Region | Postgres | Status read 2026-11-10 |
+| --- | --- | --- | --- | --- | --- |
+| Production — "never a target" | metehan.soydan900@gmail.com's Project | `wflcfgmqwymgqnuuxwqc` | ap-northeast-2 | 17.11.0.002 | **the only project that exists, and now the only target** |
+| Dev — "the only permitted target" | **MetoChat-Dev** | **`jvgmwgzewzoruiesfqdn`** | ap-northeast-1 | 17.11.0.018 | **DELETED — `404 Resource has been removed`** |
+
+Both halves of that role assignment are now wrong, in opposite directions: the project that was never to be
+touched is the only one left, and the one that was the only permitted target is gone. When it was deleted is
+not recorded anywhere; only the observation is (read-only, 2026-11-10).
 
 The dev project was confirmed **empty** before any command was issued: 0 public tables, 0 buckets,
 0 auth users, **no `supabase_migrations.schema_migrations` table**, `pg_cron` not installed. Its one
-public function is the platform default `rls_auto_enable`, not application schema.
+public function was the platform default `rls_auto_enable`, not application schema. Stage A was then applied
+to it and verified — work whose subject no longer exists, which is why the record is kept and labelled rather
+than quietly removed.
 
 **Two differences from production, recorded rather than glossed over:** the region differs
 (ap-northeast-1 vs -2), which is irrelevant to these tests, and the Postgres patch level differs
@@ -87,11 +129,24 @@ must be reported, not assumed away.
 
 ### The checkout trap
 
-`main` carries **76** migrations. This branch carries **78** — the guard
-(`20270118120300`) and the journal (`20270118120400`) exist **only** on
-`arena/5c0fb8bf-metochat`. An owner working from `main` would push 76 migrations, silently omitting the
-very guard P00-033/034 must test, and Stage A would not reproduce production. The setup script therefore
-checks for the guard file and the 78-file count **before linking anything**.
+`main` carries **76** migrations. This branch carries **84** — the guard (`20270118120300`) and the
+journal (`20270118120400`) exist only on the `arena/*` work branches, and the six P06 files
+(`20270118120500` registry, `20270118120600` references, `20270118120700` capture, `20270118120800`
+backfill, `20270118120900` group photos, `20270118121000` remaining classes) exist **only** on
+`arena/39eca1a8-metochat`. An owner working from `main` would push 76 migrations, silently omitting the very
+guard P00-033/034 must test, and Stage A would not reproduce production. The setup script therefore checks
+for the guard file, for all seven unapplied files, and for the **84**-file count **before linking anything**.
+
+The six P06 files are additionally **order-dependent**: `…120600` creates a foreign key into the table
+`…120500` creates, `…120700`/`…120800` reference both, and `…120900`/`…121000` each depend on all four —
+they insert into both tables, call two of `…120700`'s primitives, read its gate table and write the
+`physical_state` column `…120800` adds. Applying a subset fails on unresolved relations, functions or columns, and a syntax
+parse cannot detect that.
+
+The count is a deliberate fingerprint of the tree Stage A expects. Both scripts keep the unapplied set in
+one place (`UNAPPLIED` / `UNAPPLIED_VERSIONS` / `EXPECTED_TOTAL`), so **adding any further unapplied
+migration requires updating those three values in the same commit** — otherwise Stage A either aborts on
+the count or, worse, applies a file that is not in production.
 
 ## 0c. Stage A setup script — one copy-paste block
 
@@ -100,27 +155,54 @@ never applies a migration: there is no `supabase db push` without `--dry-run` an
 
 ```bash
 cd ~/AndroidStudioProjects/MetoChat
-git fetch origin arena/5c0fb8bf-metochat
-git switch arena/5c0fb8bf-metochat
+git remote
+git switch arena/39eca1a8-metochat
 bash tools/setup-dev-environment.sh
 ```
 
-What it guarantees, each **proven by a fake-CLI test** rather than asserted:
+**Retired 2026-11-10:** the script itself now prints `STOP: this script is retired (N/A) by owner decision
+2026-11-10.` and exits **2**, so this block is kept only as the historical shape of Stage A.
+
+The owner fetches this repository by their own method; the `git` lines are the shape of the update, not a
+required transport. Whatever fetches it, the checkout must contain all **84** migration files. `git remote`
+prints the fetch remote's name rather than assuming it: on the owner's Mac that name is **`main`**, and
+`git fetch origin …` fails there with `'origin' does not appear to be a git repository` (observed 2026-11-10).
+
+What it guarantees, each **proven by a fake-CLI test** rather than asserted. The table was re-run in full
+on 2026-11-09 after the P06-002 registry was added, with a stub `supabase` on `PATH` that never contacts
+any database (AUDIT-073):
 
 | Guard | Test result |
 | --- | --- |
-| Happy path: 77 pending, journal excluded | exit 0 |
-| CLI links to production instead of dev | **exit 1**, refuses |
-| Dry run leaks the journal | **exit 1**, refuses |
-| Guard missing (owner on `main`) | **exit 1**, before linking |
-| Journal restored on every abort | verified present, tree clean |
+| Happy path: 84 present, all seven unapplied files held, 77 pending | exit 0, push called once with 77 |
+| CLI links to production instead of dev | **exit 1**, refuses, no push call, nothing held yet |
+| Dry run leaks the journal (`…120400`) | **exit 1**, refuses, **no push call** |
+| Dry run leaks the P06-002 registry (`…120500`) | **exit 1**, refuses, **no push call** |
+| Dry run leaks the P06-003 references (`…120600`) | **exit 1**, refuses, **no push call** |
+| Dry run leaks the P06-009 capture (`…120700`) | **exit 1**, refuses, **no push call** |
+| Dry run leaks the P06-004 backfill (`…120800`) | **exit 1**, refuses, **no push call** |
+| Dry run leaks the P06-005 group photos (`…120900`) | **exit 1**, refuses, **no push call** |
+| Dry run leaks the P06-006 remaining classes (`…121000`) | **exit 1**, refuses, **no push call** |
+| Guard missing (owner on `main`) | **exit 1**, before linking — no `project-ref` file created |
+| Registry / references / capture / backfill / group-photo / remaining-classes file missing | **exit 1**, before linking |
+| Wrong file count (85 present) | **exit 1**, before linking |
+| All seven held files restored on every abort | verified present (84), `git status` on `supabase/migrations/` clean |
 
-The journal is held in a temp directory and restored by an `EXIT`/`INT`/`TERM` trap, so a failure or
-Ctrl-C cannot leave the repository missing a migration.
+All seven unapplied migrations are held in a temp directory and restored by an `EXIT`/`INT`/`TERM` trap,
+so a failure or Ctrl-C cannot leave the repository missing a migration. The trap now removes its temp
+directory with `rm -rf` instead of `rmdir`: the dry-run log lives in that directory, so the previous
+`rmdir` always failed silently and leaked it. The path is one the script itself created with `mktemp -d`.
 
 **After it prints its result, send the output back.** The actual push is the next deliberate step.
 
 ## 0d. Dry run reviewed — 2026-11-09
+
+> **Superseded expectation, same day.** The run below was observed when the tree held **78** files and
+> only the journal was unapplied. Later on 2026-11-09 the P06-002 registry
+> (`20270118120500_attachment_object_registry.sql`) was added as a second unapplied file, so a fresh run
+> must now report **79 present** and hold **two** files while still listing **77 pending**. The owner's
+> recorded observations below are unchanged history, not the current expectation; only the counts and the
+> held-file list moved. Nothing about production's ledger (77 applied, head `20270118120300`) changed.
 
 The owner ran `tools/setup-dev-environment.sh`. Output verified:
 
@@ -242,25 +324,74 @@ project is *linked*, and linking is silent:
 
 ## 2. The ordering trap — do not skip this section
 
-A plain `supabase db push` against an empty project applies **all 78** local migrations in filename
-order. The last two are:
+A plain `supabase db push` against an empty project applies **all 84** local migrations in filename
+order. The last eight are:
 
 ```
 20270118120300_retention_storage_safety_guard.sql   <- in production
 20270118120400_storage_deletion_journal.sql        <- NOT in production, unvalidated
+20270118120500_attachment_object_registry.sql      <- NOT in production, P06-002, never executed
+20270118120600_attachment_object_references.sql    <- NOT in production, P06-003, never executed
+20270118120700_attachment_reference_capture.sql    <- NOT in production, P06-009, never executed
+20270118120800_attachment_registry_backfill.sql    <- NOT in production, P06-004, never executed
+20270118120900_group_photo_registration.sql        <- NOT in production, P06-005, never executed
+20270118121000_remaining_media_class_registration.sql <- NOT in production, P06-006, never executed
 ```
 
 Production's ledger head is `20270118120300` (77 applied). So a naive push produces a test project that
-is **one migration ahead of production**, with the unvalidated journal already installed. Two
-consequences:
+is **seven migrations ahead of production**, with the unvalidated journal and all six P06 files already
+installed. Eight consequences:
 
 - It is the wrong environment for **P00-033/P00-034**, which must test the guard *as production has it*.
 - It silently performs **P00-099**'s deployment step before you have reviewed it, so the "does the
   trigger even get created on a platform-owned table?" question is answered by accident instead of by
   observation.
+- It installs P06-002's `attachment_objects` before its constraints, partial indexes and grants have been
+  reviewed against PostgreSQL 17 and before the owner approved applying it, so that approval would later
+  be about a table that already exists rather than one that does not.
+- It installs P06-003's `attachment_object_references` in the same unreviewed state — and that file has an
+  `on delete restrict` foreign key **into** P06-002's table, so the two are order-dependent: applying
+  P06-003 without P06-002 fails on an unresolved relation, which a syntax parse cannot detect.
+- It attaches P06-009's two triggers to the **live** `message_attachments` table. The gate is seeded
+  closed so they are no-ops, but "closed" is not "absent": from that moment every attachment insert
+  registers a deferred event and every attachment delete fires the cleanup trigger, each doing one indexed
+  gate lookup. That is a small, permanent per-row cost on the message write path, incurred by a file nobody
+  approved applying — and its deferred-constraint-trigger behaviour is exactly what should be observed
+  deliberately in an isolated project rather than discovered in production.
 
-**Therefore: build the environment in two stages.** Stage A reproduces production exactly; Stage B adds
-the journal deliberately, as P00-099.
+- It installs P06-004's two new columns on `attachment_objects` and a `SECURITY DEFINER` backfill function
+  for message attachments. The columns themselves are inert (`physical_state` defaults to `unknown`) and
+  the file never calls the function, so no row is backfilled — but the function would let `service_role`
+  write registry rows derived from `message_attachments`, and an owner reviewing it *after* a naive push
+  would be reviewing a file whose columns already exist rather than deciding whether to add them. It is
+  also the fourth order-dependent file: it alters P06-002's table and inserts into P06-003's.
+- It attaches P06-005's trigger to the **live** `conversations` table, where it fires on every conversation
+  INSERT (direct chats included) and on every `group_photo_path` UPDATE. The gate is the same one P06-009
+  seeds closed, so it reads the gate and returns — but that is one indexed lookup per conversation created,
+  forever, from a file nobody approved applying. With the gate *open* it would also start writing registry
+  and reference rows for group photos and would read `storage.objects` for their metadata, which is exactly
+  the behaviour that should be observed deliberately in an isolated project. It is the fifth
+  order-dependent file: it needs both tables, two of P06-009's primitives, its gate table and P06-004's new
+  column.
+- It attaches P06-006's **five** triggers to live tables, including the two hottest ones: `messages` (every
+  INSERT, every UPDATE of `link_preview`, every DELETE) and `profiles` (every INSERT and UPDATE), plus
+  `sticker_pack_items`, `dsar_export_jobs` and `link_preview_cache`. Each fires, reads the same closed gate
+  and returns, so with the gate closed the cost is one indexed lookup per row event — but on `messages` that
+  is per message sent, forever, from a file nobody approved applying. With the gate *open* it would also
+  start writing registry and reference rows for avatars, stickers, exports and both link-preview holders,
+  and would derive object paths out of public URLs. It is the sixth order-dependent file and depends on the
+  same four as P06-005.
+
+**Therefore: build the environment in two stages.** Stage A reproduces production exactly, holding **all
+seven** unapplied files out of the tree; Stage B adds the journal deliberately, as P00-099. None of the
+six P06 files is part of Stage B — applying each is its own owner approval, they must be applied in
+version order, and no procedure here performs any of them. Running P06-004's, P06-005's or P06-006's
+backfill is a separate approval again, since each is a data write rather than a schema change.
+
+What to do *after* those approvals is a separate owner-run procedure:
+`docs/qa/p06-isolated-verification-runbook.md`. It applies the six P06 files to the disposable dev project
+deliberately (holding the journal out, so Stage B / P00-099 stays its own decision) and then observes the
+runtime behaviour a syntax parse cannot check. It is part of neither Stage A nor Stage B.
 
 ## 3. Stage A — reproduce production (terminal, ~10 minutes)
 
@@ -367,10 +498,14 @@ test ref and the three values above as its evidence. P00-033/P00-034 can now be 
 Only after Stage A is recorded, and only in the test project:
 
 ```bash
-supabase migration list --linked | tail -3   # must show 20270118120400 as Local-only
-supabase db push --dry-run                   # must list exactly ONE pending: 20270118120400
+supabase migration list --linked | tail -3
+supabase db push --dry-run
 supabase db push
 ```
+
+Expected: `migration list` shows `20270118120400` as **Local-only**, and `--dry-run` lists **exactly one**
+pending migration, `20270118120400`. These blocks are comment-free because interactive zsh treats a pasted
+`#` as an argument, not a comment (see the P06 runbook §1's note and AUDIT-080).
 
 Then follow `docs/qa/storage-deletion-journal-runbook.md` §2 for the three runtime checks. Its check (c)
 forces a journal failure on purpose — **that is the step that must never touch production.**

@@ -298,10 +298,9 @@ internal class OfflineFirstGroupRepository(
                 }
                 throw error
             }
-            current.groupPhotoPath?.let { oldPath ->
-                suspendRunCatching { media.delete(listOf(oldPath)) }
-                    .onFailure { log.w(it) { "Deleting the previous group photo failed" } }
-            }
+            // P06-069: the replaced object is NOT deleted here. It has a registry row, so the client's
+            // Storage delete is refused by policy; the registry transition (and the worker) own the bytes.
+            // Deleting it from the client was what produced a referenced object with no bytes.
         }.exceptionOrNull()
 
         if (error != null) {
@@ -322,12 +321,8 @@ internal class OfflineFirstGroupRepository(
                 throw GroupOperationException(GroupError.PermissionDenied)
             }
             remote.removeGroupPhoto(conversationId.value)
-            // The row no longer points at the object: deleting it is housekeeping, as when a photo
-            // is replaced, and a refusal (another admin uploaded it) must not undo the removal.
-            current.groupPhotoPath?.let { oldPath ->
-                suspendRunCatching { media.delete(listOf(oldPath)) }
-                    .onFailure { log.w(it) { "Deleting the removed group photo failed" } }
-            }
+            // P06-069: no client delete. The registry row for the removed object is what decides when its
+            // bytes go, and the worker is the only thing that erases registered objects.
         }.exceptionOrNull()
         if (error != null) {
             log.w(error) { "Removing a group photo failed" }

@@ -153,10 +153,18 @@ class FakeMessageRepository : MessageRepository {
     var peerKeys: List<String> = emptyList()
     var peerKeyUntrusted: Boolean = false
     var participants: DirectMessageParticipants? = null
-    override suspend fun e2eePeerKeys(conversationId: ConversationId): List<String> = peerKeys
+    val peerKeyReadCounts = mutableListOf<Int>()
+    val participantAvailabilityReads = mutableListOf<Boolean>()
+    override suspend fun e2eePeerKeys(conversationId: ConversationId): List<String> {
+        peerKeyReadCounts += peerKeys.size
+        return peerKeys
+    }
     override suspend fun pinnedPeerKeyForOpening(conversationId: ConversationId): String? = peerKeys.firstOrNull()
     override suspend fun isPeerKeyUntrusted(conversationId: ConversationId): Boolean = peerKeyUntrusted
-    override suspend fun directMessageParticipants(conversationId: ConversationId): DirectMessageParticipants? = participants
+    override suspend fun directMessageParticipants(conversationId: ConversationId): DirectMessageParticipants? {
+        participantAvailabilityReads += participants != null
+        return participants
+    }
 
     /** Held while set, so a test can tap twice before the first forward answers. */
     var forwardGate: CompletableDeferred<Unit>? = null

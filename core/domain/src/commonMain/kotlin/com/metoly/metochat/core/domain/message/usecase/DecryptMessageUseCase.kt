@@ -15,6 +15,7 @@ import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.SealedContent
+import com.metoly.metochat.core.model.message.manifestsSealedOutside
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -59,7 +60,7 @@ public class DecryptMessageUseCase(
 
         val content = stored.content
         if (content !is MessageContent.Encrypted) {
-            return AppResult.Success(SealedContent.Opened.Content(content))
+            return received(stored.conversationId, content)
         }
 
         // Group ciphertext (ADR 0057) carries its epoch and signature; it is opened with the
@@ -69,7 +70,7 @@ public class DecryptMessageUseCase(
         if (groupEpoch != null) {
             val opened = runCatching { repository.openGroupMessage(stored) }.getOrNull()
                 ?: return AppResult.Failure(MessageError.DecryptionFailed)
-            return AppResult.Success(opened)
+            return received(stored.conversationId, opened)
         }
 
         // `sender_id` comes from the server; the conversation's participants come from local
@@ -120,16 +121,49 @@ public class DecryptMessageUseCase(
                 // A sealed message carries the whole content (text, caption, location, sticker) in
                 // a versioned envelope; a payload without it is raw text from an earlier build.
                 when (val opened = SealedContent.open(bytes, context)) {
-                    is SealedContent.Opened.Content -> AppResult.Success(opened)
-                    is SealedContent.Opened.RawText -> AppResult.Success(
-                        SealedContent.Opened.Content(MessageContent.Text(opened.text)),
-                    )
+                    is SealedContent.Opened.Content -> received(stored.conversationId, opened)
+                    is SealedContent.Opened.RawText -> received(stored.conversationId, MessageContent.Text(opened.text))
                     is SealedContent.Opened.Refused -> AppResult.Failure(MessageError.DecryptionFailed)
                 }
             },
             onFailure = { error -> AppResult.Failure(error.toMessageError()) },
         )
     }
+
+    /**
+     * The content of a message, once every file it names has been checked against the conversation the row belongs to
+     * (P06-014, the reader's half).
+     *
+     * A v2 manifest carries the conversation it was sealed for **inside its tag**, so a manifest copied out of another
+     * conversation is still a valid manifest — of the other conversation. Nothing the downloader checks can notice
+     * that on its own: the object, the key and the digest all belong together. Only the reader knows which conversation
+     * it is reading, and this is where it says so.
+     *
+     * The whole message is refused rather than shown with one unreadable file: a message that names another
+     * conversation's object was either built from a copy or is trying to make this device open something that was never
+     * meant for it, and neither is a thing to render. [MessageError.DecryptionFailed] is the honest code — from this
+     * device's point of view the content did not authenticate for the conversation it arrived in.
+     *
+     * A sealed row has already been through the same check inside `SealedContent.open`, which is where every reader
+     * meets it. This one is for a row that was never sealed at all, and it is the same function, so the two cannot drift.
+     */
+    private fun received(
+        conversationId: ConversationId,
+        content: MessageContent,
+    ): AppResult<SealedContent.Opened.Content, MessageError> =
+        received(conversationId, SealedContent.Opened.Content(content))
+
+    private fun received(
+        conversationId: ConversationId,
+        opened: SealedContent.Opened.Content,
+    ): AppResult<SealedContent.Opened.Content, MessageError> =
+        if (opened.content.manifestsSealedOutside(conversationId).isEmpty()) {
+            AppResult.Success(opened)
+        } else {
+            // The reply snapshot travels with the payload and is kept when the payload is accepted; a refused message
+            // has no part that is worth showing.
+            AppResult.Failure(MessageError.DecryptionFailed)
+        }
 }
 
 /** Maps a failed decryption to the error the chat bubble shows. */

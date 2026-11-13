@@ -7,6 +7,8 @@ package com.metoly.metochat.feature.profile.impl.ui.devices
 import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.model.user.DevicePlatform
+import com.metoly.metochat.core.domain.device.DeviceSecurityNotice
+import com.metoly.metochat.core.domain.device.DeviceSecurityRow
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.serialization.Serializable
@@ -92,6 +94,10 @@ internal data class DevicesUiState(
     val revokingDeviceId: String? = null,
     val isRevokingOthers: Boolean = false,
     val isLoadErrorDismissed: Boolean = false,
+    val securityRows: ImmutableList<DeviceSecurityRow> = persistentListOf(),
+    val securityNotices: ImmutableList<DeviceSecurityNotice> = persistentListOf(),
+    val securityLoadError: String? = null,
+    val isSecurityLoading: Boolean = false,
 ) {
     val currentDevice: DeviceUi? get() = devices.firstOrNull { it.isCurrent }
 
@@ -145,6 +151,9 @@ internal sealed interface DevicesAction {
 
     @Serializable
     data object LoadErrorDismissed : DevicesAction
+
+    @Serializable
+    data class ApproveSecurityNotice(val notice: DeviceSecurityNotice) : DevicesAction
 }
 
 /** What the screen says out loud once an action ended; the list itself follows the repository. */

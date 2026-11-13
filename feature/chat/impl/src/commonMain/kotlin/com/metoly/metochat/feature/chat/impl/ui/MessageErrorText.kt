@@ -6,6 +6,7 @@ import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_action_not_allowed
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_attachment_not_ready
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_blank
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_conversation_not_found
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_confirmation_unknown
@@ -48,6 +49,7 @@ internal fun MessageError.textResource(): StringResource = when (this) {
     is MessageError.VideoTooLargeAsPicked -> Res.string.chat_error_video_too_large_as_picked
     MessageError.UnsupportedFile -> Res.string.chat_error_unsupported_file
     MessageError.FileUnreadable -> Res.string.chat_error_file_unreadable
+    MessageError.AttachmentNotReady -> Res.string.chat_error_attachment_not_ready
     MessageError.InvalidLocation -> Res.string.chat_error_invalid_location
     MessageError.InvalidPoll -> Res.string.chat_error_invalid_poll
     MessageError.ConversationNotFound -> Res.string.chat_error_conversation_not_found
@@ -79,6 +81,7 @@ internal suspend fun messageErrorText(error: MessageError): String = when (error
     MessageError.Blank,
     MessageError.UnsupportedFile,
     MessageError.FileUnreadable,
+    MessageError.AttachmentNotReady,
     MessageError.InvalidLocation,
     MessageError.InvalidPoll,
     MessageError.ConversationNotFound,

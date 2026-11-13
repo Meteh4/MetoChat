@@ -1,6 +1,7 @@
 @file:Suppress("RedundantSuppression", "SpellCheckingInspection")
 
 import com.codingfeline.buildkonfig.compiler.FieldSpec.Type.STRING
+import java.nio.ByteBuffer
 import java.util.Base64
 import java.util.Properties
 
@@ -67,12 +68,100 @@ fun normalizeSupabaseUrl(url: String): String {
     return result
 }
 
-/** True for `sb_secret_...` keys and legacy JWT keys whose role is `service_role`. */
-fun isSecretKey(key: String): Boolean {
-    if (key.startsWith("sb_secret_")) return true
-    val payload = key.split('.').getOrNull(1) ?: return false
-    val json = runCatching { String(Base64.getUrlDecoder().decode(payload)) }.getOrNull() ?: return false
-    return json.replace(" ", "").contains("\"role\":\"service_role\"")
+/**
+ * Conservative configuration guard, not JWT signature verification. The backend still validates
+ * credentials. Empty configuration remains allowed for local builds without Supabase configured.
+ * Legacy tokens require an HS256-shaped header, 32-byte signature and an unescaped, flat
+ * payload with a unique `role: anon`. Shape checks do not authenticate the signature.
+ * Unsupported but otherwise valid JWTs fail closed; use the project's publishable key instead.
+ */
+fun isSupportedClientKey(key: String): Boolean {
+    if (key.isEmpty()) return true
+    if (key.length > 16384) return false
+    if (Regex("sb_publishable_[A-Za-z0-9_-]+").matches(key)) return true
+
+    val parts = key.split('.')
+    if (parts.size != 3 || parts.any { !Regex("[A-Za-z0-9_-]+").matches(it) }) return false
+    val decoded = try {
+        val decoder = Base64.getUrlDecoder()
+        val header = decoder.decode(parts[0])
+        val payload = decoder.decode(parts[1])
+        val signature = decoder.decode(parts[2])
+        if (header.size > 4096 || payload.size > 8192 || signature.size != 32) return false
+        listOf(header, payload).map {
+            Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(it)).toString()
+        }
+    } catch (_: Exception) {
+        return false
+    }
+    val header = parseFlatJwtObject(decoded[0]) ?: return false
+    val payload = parseFlatJwtObject(decoded[1]) ?: return false
+    // The server, not this shape check, verifies the JWT signature.
+    return header["alg"] == "\"HS256\"" &&
+        (header["typ"] == null || header["typ"] == "\"JWT\"") &&
+        payload["role"] == "\"anon\""
+}
+
+/** Reject escapes, nested objects and duplicate claims rather than guessing their meaning. */
+fun parseFlatJwtObject(json: String): Map<String, String>? {
+    val field = Regex("""[ \t\r\n]*"([^"\\\u0000-\u001F]+)"[ \t\r\n]*:[ \t\r\n]*("[^"\\\u0000-\u001F]*"|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null)[ \t\r\n]*""")
+    var pos = 0
+    fun skipWhitespace() {
+        while (pos < json.length && json[pos] in " \t\r\n") pos++
+    }
+    skipWhitespace()
+    if (pos >= json.length || json[pos++] != '{') return null
+    skipWhitespace()
+    val fields = mutableMapOf<String, String>()
+    if (pos < json.length && json[pos] == '}') return null
+    while (true) {
+        val match = field.find(json, pos) ?: return null
+        if (match.range.first != pos) return null
+        val name = match.groupValues[1]
+        if (fields.put(name, match.groupValues[2]) != null) return null
+        pos = match.range.last + 1
+        if (pos >= json.length) return null
+        when (json[pos++]) {
+            ',' -> continue
+            '}' -> break
+            else -> return null
+        }
+    }
+    skipWhitespace()
+    return if (pos == json.length) fields else null
+}
+
+// Owner-run only; invented strings only. This is not JWT authentication or artifact inspection.
+tasks.register("verifySyntheticSupabaseKeyGuard") {
+    doLast {
+        fun encode(value: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(value)
+        fun token(payload: String, header: String = "{\"alg\":\"HS256\",\"typ\":\"JWT\"}", signature: ByteArray = ByteArray(32)): String =
+            encode(header.toByteArray(Charsets.UTF_8)) + "." +
+                encode(payload.toByteArray(Charsets.UTF_8)) + "." + encode(signature)
+        val cases = listOf(
+            Triple("missing configuration", "", true),
+            Triple("publishable", "sb_publishable_synthetic", true),
+            Triple("legacy anon", token("{\"role\":\"anon\",\"iss\":\"supabase\"}"), true),
+            Triple("legacy anon whitespace", token("{ \n \"role\" \t: \"anon\" }"), true),
+            Triple("secret prefix", "sb_secret_synthetic", false),
+            Triple("service role whitespace", token("{\"role\"\n:\t\"service_role\"}"), false),
+            Triple("escaped service role", token("{\"role\":\"service_\\u0072ole\"}"), false),
+            Triple("escaped role field", token("{\"ro\\u006ce\":\"service_role\"}"), false),
+            Triple("duplicate role", token("{\"role\":\"anon\",\"role\":\"service_role\"}"), false),
+            Triple("nested JSON", token("{\"role\":\"anon\",\"nested\":{}}"), false),
+            Triple("invalid JSON", token("{\"role\":\"anon\",}"), false),
+            Triple("malformed JWT", "e30.!.c2ln", false),
+            Triple("empty header", token("{\"role\":\"anon\"}", "{}"), false),
+            Triple("duplicate header", token("{\"role\":\"anon\"}", "{\"alg\":\"HS256\",\"alg\":\"none\"}"), false),
+            Triple("unsupported algorithm", token("{\"role\":\"anon\"}", "{\"alg\":\"none\"}"), false),
+            Triple("short signature", token("{\"role\":\"anon\"}", signature = ByteArray(4)), false),
+            Triple("unknown key", "unknown_synthetic", false),
+        )
+        cases.forEach { (label, value, expected) ->
+            check(isSupportedClientKey(value) == expected) { "Synthetic key guard case failed: $label" }
+        }
+        println("Synthetic Supabase key guard cases: PASS (${cases.size})")
+    }
 }
 
 val supabaseUrl = normalizeSupabaseUrl(secret("SUPABASE_URL"))
@@ -112,8 +201,8 @@ check(googleWebClientId.isEmpty() || googleWebClientId.endsWith(".apps.googleuse
         "(Google Cloud Console > APIs & Services > Credentials > OAuth 2.0 Client IDs > Web application)."
 }
 
-check(!isSecretKey(supabasePublishableKey)) {
-    "SUPABASE_PUBLISHABLE_KEY contains a secret / service_role key. Use the publishable (anon) key instead: " +
+check(isSupportedClientKey(supabasePublishableKey)) {
+    "SUPABASE_PUBLISHABLE_KEY has a secret, malformed or unsupported format. Use the publishable key instead: " +
         "Supabase Dashboard > Project Settings > API Keys."
 }
 if (supabaseUrl.isEmpty() || supabasePublishableKey.isEmpty()) {

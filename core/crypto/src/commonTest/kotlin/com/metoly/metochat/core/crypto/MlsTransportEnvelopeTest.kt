@@ -1,0 +1,171 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.crypto
+
+import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.user.UserId
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
+
+public class MlsTransportEnvelopeTest {
+    private val context = MlsTransportContext(
+        accountId = UserId("account-A"),
+        conversationId = ConversationId("conv-A"),
+        groupId = byteArrayOf(0x00, 0x7f, 0xff.toByte()),
+        senderDeviceId = "device-7",
+        clientMessageId = "client-9",
+    )
+
+    @Test
+    public fun versionedEnvelopePreservesOpaqueMessageBytesAndRoutingFields() {
+        val message = byteArrayOf(0x00, 0x80.toByte(), 0xff.toByte(), 0x01)
+        val envelope = MlsTransportEnvelope(context, MlsProtocolBytes(message))
+
+        val encoded = envelope.encode()
+        assertContentEquals(
+            byteArrayOf(0x4d, 0x54, 0x43, 0x4d, 0x01, 0x00, 0x01) +
+                field("conv-A") +
+                field(byteArrayOf(0x00, 0x7f, 0xff.toByte())) +
+                field("device-7") +
+                field("client-9") +
+                field(message),
+            encoded,
+        )
+        assertContentEquals(message, envelope.copyMessage().copyBytes())
+        assertContentEquals(context.authenticatedData(), envelope.authenticatedData())
+    }
+
+    @Test
+    public fun parserRoundTripsEnvelopeWithoutChangingProtocolBytesOrAad() {
+        val original = MlsTransportEnvelope(context, MlsProtocolBytes(byteArrayOf(0, 1, 0xff.toByte())))
+        val parsed = parse(original.encode())
+
+        assertEquals(context, parsed.context)
+        assertContentEquals(original.copyMessage().copyBytes(), parsed.copyMessage().copyBytes())
+        assertContentEquals(original.authenticatedData(), parsed.authenticatedData())
+    }
+
+    @Test
+    public fun receiverAccountIsSuppliedLocallyAndWrongConversationIsRefused() {
+        val original = MlsTransportEnvelope(context, MlsProtocolBytes(byteArrayOf(1, 2, 3)))
+        val encoded = original.encode()
+        val otherAccount = MlsTransportEnvelope.parse(
+            encoded,
+            UserId("account-B"),
+            context.conversationId,
+        )
+
+        assertNotEquals(original.authenticatedData().toList(), otherAccount.authenticatedData().toList())
+        assertFailure(MlsTransportEnvelopeFailure.WrongConversation) {
+            MlsTransportEnvelope.parse(encoded, context.accountId, ConversationId("conv-B"))
+        }
+    }
+
+    @Test
+    public fun parserRejectsTruncationAndTrailingDataBeforeReturningAnEnvelope() {
+        val encoded = MlsTransportEnvelope(context, MlsProtocolBytes(byteArrayOf(1, 2, 3))).encode()
+
+        for (size in 0 until encoded.size) {
+            assertFailure(MlsTransportEnvelopeFailure.Malformed) {
+                parse(encoded.copyOf(size))
+            }
+        }
+        assertFailure(MlsTransportEnvelopeFailure.Malformed) {
+            parse(encoded + byteArrayOf(0))
+        }
+    }
+
+    @Test
+    public fun parserRejectsUnknownVersionSuiteAndInvalidUtf8WithoutFallback() {
+        val encoded = MlsTransportEnvelope(context, MlsProtocolBytes(byteArrayOf(1))).encode()
+        val unknownVersion = encoded.copyOf().also { it[4] = 2 }
+        val unknownSuite = encoded.copyOf().also { it[6] = 2 }
+        val invalidUtf8 = encoded.copyOf().also { it[11] = 0xff.toByte() }
+
+        assertFailure(MlsTransportEnvelopeFailure.UnsupportedVersion) {
+            parse(unknownVersion)
+        }
+        assertFailure(MlsTransportEnvelopeFailure.UnsupportedCiphersuite) {
+            parse(unknownSuite)
+        }
+        assertFailure(MlsTransportEnvelopeFailure.Malformed) {
+            parse(invalidUtf8)
+        }
+    }
+
+    @Test
+    public fun parserRefusesOversizedEnvelopeAndDeclaredFieldBeforeCopyingIt() {
+        val encoded = MlsTransportEnvelope(context, MlsProtocolBytes(byteArrayOf(1))).encode()
+        val tooLarge = ByteArray(1_048_577)
+        val impossibleFieldLength = encoded.copyOf().also {
+            for (index in 7..10) it[index] = 0xff.toByte()
+        }
+
+        assertFailure(MlsTransportEnvelopeFailure.Oversized) {
+            parse(tooLarge)
+        }
+        assertFailure(MlsTransportEnvelopeFailure.Oversized) {
+            parse(impossibleFieldLength)
+        }
+    }
+
+    @Test
+    public fun authenticatedDataChangesForEveryRoutingIdentity() {
+        val original = context.authenticatedData()
+        val changed = listOf(
+            MlsTransportContext(UserId("account-B"), ConversationId("conv-A"), context.copyGroupId(), "device-7", "client-9"),
+            MlsTransportContext(UserId("account-A"), ConversationId("conv-B"), context.copyGroupId(), "device-7", "client-9"),
+            MlsTransportContext(UserId("account-A"), ConversationId("conv-A"), byteArrayOf(0x01), "device-7", "client-9"),
+            MlsTransportContext(UserId("account-A"), ConversationId("conv-A"), context.copyGroupId(), "device-8", "client-9"),
+            MlsTransportContext(UserId("account-A"), ConversationId("conv-A"), context.copyGroupId(), "device-7", "client-10"),
+        )
+
+        changed.forEach { assertNotEquals(original.toList(), it.authenticatedData().toList()) }
+    }
+
+    @Test
+    public fun routingAndMessageInputsAreDefensivelyCopied() {
+        val sourceGroup = byteArrayOf(1, 2, 3)
+        val sourceMessage = byteArrayOf(4, 5, 6)
+        val ownedContext = MlsTransportContext(
+            UserId("account"),
+            ConversationId("conv"),
+            sourceGroup,
+            "device",
+            "client",
+        )
+        val envelope = MlsTransportEnvelope(ownedContext, MlsProtocolBytes(sourceMessage))
+        val before = envelope.encode()
+        sourceGroup[0] = 99
+        sourceMessage[0] = 99
+
+        assertContentEquals(before, envelope.encode())
+        val copiedGroup = ownedContext.copyGroupId()
+        copiedGroup[0] = 0
+        assertContentEquals(before, envelope.encode())
+    }
+
+    private fun parse(encoded: ByteArray): MlsTransportEnvelope =
+        MlsTransportEnvelope.parse(encoded, context.accountId, context.conversationId)
+
+    private fun assertFailure(
+        expected: MlsTransportEnvelopeFailure,
+        block: () -> Unit,
+    ) {
+        val exception = assertFailsWith<MlsTransportEnvelopeException> { block() }
+        assertEquals(expected, exception.failure)
+    }
+
+    private fun field(value: String): ByteArray = field(value.encodeToByteArray())
+
+    private fun field(value: ByteArray): ByteArray =
+        byteArrayOf(
+            (value.size ushr 24).toByte(),
+            (value.size ushr 16).toByte(),
+            (value.size ushr 8).toByte(),
+            value.size.toByte(),
+        ) + value
+}
