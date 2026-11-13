@@ -12,6 +12,7 @@ import com.metoly.metochat.core.data.e2ee.VaultForTest
 import com.metoly.metochat.core.data.e2ee.WrappingKeyVault
 import com.metoly.metochat.core.data.fake.FakeOutboxDao
 import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.local.LocalJson
 import com.metoly.metochat.core.data.local.LocalOwnerState
 import com.metoly.metochat.core.database.entity.OutboxEntity
 import com.metoly.metochat.core.model.conversation.ConversationId

@@ -130,7 +130,7 @@ internal class OutboxWriter(
         } catch (_: Exception) {
             return@withLock null
         }
-        block(MlsPreparedOutboxWrite(userId = userId, generation = generation, entity = entity))
+        block(MlsPreparedOutboxWrite(ownerId = userId, generation = generation, entity = entity))
     }
 
     /**
