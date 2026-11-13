@@ -98,10 +98,7 @@ impl MlsRecoveryStateReader {
         group_id: Vec<u8>,
     ) -> Result<Option<MlsRecoveryStateSnapshot>, MlsRecoveryStateError> {
         validate_address(&local_device_id, &group_id)?;
-        let Some(serialized_state) = self
-            .backend
-            .read_state(local_device_id, group_id)?
-        else {
+        let Some(serialized_state) = self.backend.read_state(local_device_id, group_id)? else {
             return Ok(None);
         };
 
