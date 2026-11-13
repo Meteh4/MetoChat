@@ -148,7 +148,7 @@ internal class MlsAtomicCommitCoordinator(
             val admitted = groupState.withExclusiveOperation(request.localDeviceId, request.copyGroupId()) {
                 val access = this
                 try {
-                    val result = transactions.write {
+                    val result: MlsAtomicCommitResult = transactions.write {
                         writeOrAbort(MlsAtomicCommitPart.GroupState) {
                             store.writeGroupState(access, request.serializedGroupState)
                         }
