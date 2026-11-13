@@ -11000,3 +11000,42 @@ deployment, destructive operation, or backend change was performed for P03-028.
 
 P03-028 does not claim P03-029 configuration, P03-030 crash recovery, P03-039 outbox integration,
 complete OpenMLS operations, multi-process locking, physical SQLite erasure, or M03 approval.
+
+### P03-029 — bounded operational policy and receive commit gate (implementation handoff, 2026-11-09)
+
+Implementation commit: `349e816` (`feat(mls): centralize operational receive policy`), pushed to
+`origin/arena/39eca1a8-metochat`. The follow-up receive-gate changes are currently in the working
+tree and must be committed separately after review.
+
+`native/mls-core/src/operational_policy.rs` now owns the validated operational configuration. The
+approved policy is `PastEpochDeletionPolicy::MaxEpochs(5)` plus
+`SenderRatchetConfiguration::new(32, 1000)`. Create and Welcome-join config builders consume that
+configuration, and the bootstrap validates the boundary without creating an MLS group. The input
+constructor refuses both `KeepAll` and `MaxEpochs(usize::MAX)`; the latter is the OpenMLS
+serialization value that reloads as `KeepAll`.
+
+`MlsAtomicCommitCoordinator.commitAcceptedReceiveAndRelease` adds the data-layer receive gate. It
+writes the candidate group state, authenticated ciphertext/AAD event, and dedupe marker in the
+existing transaction; it invokes the plaintext release callback only after `Applied`, refuses to
+release plaintext for replays/refusals, and clears the temporary byte array in every outcome. Focused
+coverage was added to `MlsAtomicCommitTest` for successful release, refusal, replay, and plaintext
+clearing.
+
+Owner validation is still **pending**. From the repository root on the pinned owner environments:
+
+```bash
+./native/mls-core/validate.sh
+./gradlew :core:data:jvmTest \\
+  --tests 'com.metoly.metochat.core.data.e2ee.MlsAtomicCommitTest' \\
+  --tests 'com.metoly.metochat.core.data.e2ee.RoomMlsAtomicCommitStoreTest' \\
+  --rerun-tasks
+```
+
+Expected result: the native validator completes its format/tests/build/feature-audit/binding steps,
+and the focused JVM task returns `BUILD SUCCESSFUL`. The agent environment has no Cargo/Rust or JDK,
+so no owner result is claimed here. Do not check P03-029 or infer M03 approval until those commands
+are run and the result is recorded.
+
+This implementation does not claim P03-030 crash recovery, P03-032 cleanup scheduling, P03-039
+outbox integration, a complete OpenMLS operation/FFI adapter, multi-process locking, physical SQLite
+erasure, or M03 approval.

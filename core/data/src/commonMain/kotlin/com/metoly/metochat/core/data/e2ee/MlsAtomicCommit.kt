@@ -41,6 +41,19 @@ internal sealed interface MlsAtomicCommitResult {
     data class Refused(val reason: MlsAtomicCommitRefusal) : MlsAtomicCommitResult
 }
 
+/**
+ * Result of an incoming application receive after the durable commit gate.
+ *
+ * Plaintext is released only for [Released], and only after the state, canonical ciphertext/AAD,
+ * and dedupe marker have committed together. Replays and refusals deliberately carry no plaintext
+ * release path.
+ */
+internal sealed interface MlsIncomingReceiveResult<out T> {
+    data class Released<T>(val value: T) : MlsIncomingReceiveResult<T>
+    data class Replayed(val canonicalMessage: MlsCanonicalMessageRecord) : MlsIncomingReceiveResult<Nothing>
+    data class Refused(val reason: MlsAtomicCommitRefusal) : MlsIncomingReceiveResult<Nothing>
+}
+
 /** Result of the P03-028 lookup performed before a second group-state mutation. */
 internal sealed interface MlsIncomingDedupeLookup {
     data object Missing : MlsIncomingDedupeLookup
@@ -158,8 +171,12 @@ internal class MlsAtomicCommitCoordinator(
      * Looks up the canonical incoming identity before opening the write transaction. The lookup and
      * the missing-marker commit share one process-scoped group admission, so a concurrent replay
      * cannot pass the lookup while the first receive is still committing.
+     *
+     * [request.serializedGroupState] is the candidate post-receive state. It is not durable until
+     * this method returns [MlsAtomicCommitResult.Applied]. A process/replay refusal therefore cannot
+     * leave a second sender-ratchet or group-state mutation behind in the app database.
      */
-    suspend fun commit(request: MlsAtomicCommitRequest): MlsAtomicCommitResult {
+    suspend fun commitAcceptedReceive(request: MlsAtomicCommitRequest): MlsAtomicCommitResult {
         request.invalidReason()?.let { return MlsAtomicCommitResult.Refused(it) }
         return when (
             val admitted = groupState.withExclusiveOperation(request.localDeviceId, request.copyGroupId()) {
@@ -180,6 +197,49 @@ internal class MlsAtomicCommitCoordinator(
             is MlsGroupOperationResult.Completed -> admitted.value
             is MlsGroupOperationResult.Refused ->
                 MlsAtomicCommitResult.Refused(MlsAtomicCommitRefusal.GroupState(admitted.reason))
+        }
+    }
+
+    /**
+     * Compatibility name for callers that already use the P03-027/P03-028 coordinator directly.
+     * New incoming processing must use [commitAcceptedReceive] or the release-gated overload below.
+     */
+    suspend fun commit(request: MlsAtomicCommitRequest): MlsAtomicCommitResult =
+        commitAcceptedReceive(request)
+
+    /**
+     * Couples durable receive acceptance to application plaintext release.
+     *
+     * The MLS adapter may process/decrypt into [plaintext] before calling this method, but the
+     * caller's release callback runs only after [commitAcceptedReceive] has durably committed all
+     * three effects. The byte array is cleared on success, replay, refusal, cancellation, or any
+     * transaction failure; no plaintext is persisted by this coordinator.
+     */
+    suspend fun <T> commitAcceptedReceiveAndRelease(
+        request: MlsAtomicCommitRequest,
+        plaintext: ByteArray,
+        release: suspend (ByteArray) -> T,
+    ): MlsIncomingReceiveResult<T> {
+        val committed = try {
+            commitAcceptedReceive(request)
+        } catch (failure: Throwable) {
+            plaintext.fill(0)
+            throw failure
+        }
+        return when (committed) {
+            MlsAtomicCommitResult.Applied -> try {
+                MlsIncomingReceiveResult.Released(release(plaintext))
+            } finally {
+                plaintext.fill(0)
+            }
+            is MlsAtomicCommitResult.Replayed -> {
+                plaintext.fill(0)
+                MlsIncomingReceiveResult.Replayed(committed.canonicalMessage)
+            }
+            is MlsAtomicCommitResult.Refused -> {
+                plaintext.fill(0)
+                MlsIncomingReceiveResult.Refused(committed.reason)
+            }
         }
     }
 

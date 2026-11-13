@@ -13,6 +13,24 @@ in `Cargo.toml` and `rust-toolchain.toml`. `uniffi` default features are disable
 platform integration are separate tasks. Do not add `openmls/test-utils`, a default feature set,
 `openmls_basic_credential/clonable`, or debug/draft features to make a build succeed.
 
+## P03-029 operational policy boundary
+
+`src/operational_policy.rs` is the only native owner of the runtime MLS retention and sender-ratchet
+values. `MlsOperationalConfig::approved()` constructs `MaxEpochs(5)` and
+`SenderRatchetConfiguration::new(32, 1000)`, and its private fields prevent call sites from silently
+falling back to OpenMLS defaults. `try_new` refuses both `PastEpochDeletionPolicy::KeepAll` and
+`PastEpochDeletionPolicy::MaxEpochs(usize::MAX)`, including the value that OpenMLS serializes as
+`KeepAll` after a restart. The create and Welcome-join helpers consume this validated configuration;
+the sender-ratchet value is consequently part of the group configuration used by OpenMLS receive
+processing. The ABI bootstrap validates construction of the boundary without creating a group.
+
+The Kotlin data-layer `MlsAtomicCommitCoordinator.commitAcceptedReceiveAndRelease` is the durable
+receive gate: a candidate post-receive group state, authenticated ciphertext/AAD event, and dedupe
+marker commit together, and application plaintext is released only after that transaction returns
+`Applied`. Replays/refusals release no plaintext, and the temporary plaintext buffer is cleared.
+This is a commit boundary, not a claim that the native OpenMLS group-operation adapter, crash journal,
+outbox, or host bridge is complete; those remain separate roadmap work.
+
 The baseline lockfile and feature graph were owner-generated on the pinned toolchain and committed
 for P03-086. This manifest now adds an optional UniFFI binding-generator feature, so the owner must
 regenerate `Cargo.lock` and re-check the resolved feature graph for this change before committing it.

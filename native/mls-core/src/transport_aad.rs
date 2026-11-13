@@ -92,7 +92,7 @@ mod tests {
     use super::{
         release_application_plaintext, require_expected_aad, AadContextError, TransportAadContext,
     };
-    use crate::operational_policy::MlsOperationalPolicy;
+    use crate::operational_policy::MlsOperationalConfig;
     use openmls::prelude::{tls_codec::*, *};
     use openmls_basic_credential::SignatureKeyPair;
     use openmls_rust_crypto::OpenMlsRustCrypto;
@@ -146,7 +146,7 @@ mod tests {
         let mut alice_group = MlsGroup::new(
             &alice_provider,
             &alice_key,
-            &MlsOperationalPolicy::create_group_config(),
+            &MlsOperationalConfig::approved().create_group_config(),
             alice_credential,
         )
         .expect("create Alice group");
@@ -170,7 +170,7 @@ mod tests {
         };
         let mut bob_group = StagedWelcome::new_from_welcome(
             &bob_provider,
-            &MlsOperationalPolicy::join_group_config(),
+            &MlsOperationalConfig::approved().join_group_config(),
             welcome,
             Some(alice_group.export_ratchet_tree().into()),
         )

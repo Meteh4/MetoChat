@@ -56,6 +56,10 @@ impl MlsCoreBootstrap {
                     actual: MLS_CORE_ABI_VERSION,
                 });
             }
+            // Validate the one adapter-owned operational policy at the native boundary. This only
+            // builds configs; it does not create a group or load/store any MLS state.
+            let policy = operational_policy::MlsOperationalConfig::approved();
+            let _ = (policy.create_group_config(), policy.join_group_config());
             Ok(Arc::new(Self {
                 abi_version: MLS_CORE_ABI_VERSION,
             }))

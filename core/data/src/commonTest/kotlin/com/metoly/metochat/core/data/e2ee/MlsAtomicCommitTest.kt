@@ -74,6 +74,56 @@ class MlsAtomicCommitTest {
     }
 
     @Test
+    fun incomingPlaintextIsReleasedOnlyAfterAtomicCommitAndThenCleared() = runTest {
+        val plaintext = byteArrayOf(42, 7)
+        var released = false
+
+        val result = coordinator(RecordingTransactions(mutableListOf()), RecordingAtomicStore(mutableListOf()))
+            .commitAcceptedReceiveAndRelease(request(), plaintext) { bytes ->
+                released = true
+                assertTrue(bytes.contentEquals(byteArrayOf(42, 7)))
+                "rendered"
+            }
+
+        assertEquals(MlsIncomingReceiveResult.Released("rendered"), result)
+        assertTrue(released)
+        assertTrue(plaintext.all { it == 0.toByte() }, "plaintext must be cleared after release")
+    }
+
+    @Test
+    fun refusedOrReplayedReceiveNeverReleasesPlaintext() = runTest {
+        val refusedPlaintext = byteArrayOf(1, 2, 3)
+        val refusingStore = RecordingAtomicStore(mutableListOf()).also {
+            it.refusedPart = MlsAtomicCommitPart.CanonicalMessage
+        }
+        var refusedRelease = false
+        val refused = coordinator(RecordingTransactions(mutableListOf()), refusingStore)
+            .commitAcceptedReceiveAndRelease(request(), refusedPlaintext) {
+                refusedRelease = true
+                Unit
+            }
+
+        assertIs<MlsIncomingReceiveResult.Refused>(refused)
+        assertTrue(!refusedRelease)
+        assertTrue(refusedPlaintext.all { it == 0.toByte() })
+
+        val replayedPlaintext = byteArrayOf(4, 5, 6)
+        val replayingStore = RecordingAtomicStore(mutableListOf()).also {
+            it.lookupResult = MlsIncomingDedupeLookup.Existing(request().canonicalMessage)
+        }
+        var replayedRelease = false
+        val replayed = coordinator(RecordingTransactions(mutableListOf()), replayingStore)
+            .commitAcceptedReceiveAndRelease(request(), replayedPlaintext) {
+                replayedRelease = true
+                Unit
+            }
+
+        assertIs<MlsIncomingReceiveResult.Replayed>(replayed)
+        assertTrue(!replayedRelease)
+        assertTrue(replayedPlaintext.all { it == 0.toByte() })
+    }
+
+    @Test
     fun invalidCrossGroupMessageRefusesBeforeOpeningAWriteTransaction() = runTest {
         val log = mutableListOf<String>()
         val transactions = RecordingTransactions(log)
