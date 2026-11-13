@@ -11,7 +11,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -157,7 +156,6 @@ internal class MlsReceiveRecoverySupervisor(
     init {
         applicationScope.launch {
             owner.userId
-                .distinctUntilChanged()
                 .collectLatest { ownerId ->
                     if (ownerId == null) {
                         startup.reset()
