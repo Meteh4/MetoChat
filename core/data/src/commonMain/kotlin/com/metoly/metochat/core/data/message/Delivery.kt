@@ -9,6 +9,7 @@ import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.ReplyPreview
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 /**
  * How far the delivery of one unconfirmed message got; stored in the outbox so that it resumes
@@ -77,9 +78,9 @@ internal class MlsOutboxEnvelope(
     @SerialName("serializedMessage") private val storedSerializedMessage: ByteArray,
     @SerialName("authenticatedData") private val storedAuthenticatedData: ByteArray,
 ) {
-    private val groupId = storedGroupId.copyOf()
-    private val serializedMessage = storedSerializedMessage.copyOf()
-    private val authenticatedData = storedAuthenticatedData.copyOf()
+    @Transient private val groupId = storedGroupId.copyOf()
+    @Transient private val serializedMessage = storedSerializedMessage.copyOf()
+    @Transient private val authenticatedData = storedAuthenticatedData.copyOf()
 
     init {
         require(groupId.isNotEmpty())
