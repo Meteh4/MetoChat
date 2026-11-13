@@ -346,6 +346,27 @@ internal object MetoDatabaseMigrations {
         )
     }
 
+    /** 22 → 23, the atomic incoming MLS event and dedupe rows. */
+    val MIGRATION_22_23: Migration = Migration(22, 23) { connection ->
+        connection.execAll(
+            "CREATE TABLE IF NOT EXISTS `mls_incoming_events` (" +
+                "`owner_id` TEXT NOT NULL, `group_id` BLOB NOT NULL, `canonical_id` TEXT NOT NULL, " +
+                "`conversation_id` TEXT NOT NULL, `event_kind` TEXT NOT NULL, `epoch` INTEGER NOT NULL, " +
+                "`ciphertext` BLOB NOT NULL, `authenticated_data` BLOB NOT NULL, " +
+                "PRIMARY KEY(`owner_id`, `group_id`, `canonical_id`))",
+            "CREATE INDEX IF NOT EXISTS `index_mls_incoming_events_owner_id_conversation_id` " +
+                "ON `mls_incoming_events` (`owner_id`, `conversation_id`)",
+            "CREATE INDEX IF NOT EXISTS `index_mls_incoming_events_owner_id_canonical_id` " +
+                "ON `mls_incoming_events` (`owner_id`, `canonical_id`)",
+            "CREATE TABLE IF NOT EXISTS `mls_dedupe_markers` (" +
+                "`owner_id` TEXT NOT NULL, `group_id` BLOB NOT NULL, `canonical_id` TEXT NOT NULL, " +
+                "`content_digest` BLOB NOT NULL, " +
+                "PRIMARY KEY(`owner_id`, `group_id`, `canonical_id`))",
+            "CREATE INDEX IF NOT EXISTS `index_mls_dedupe_markers_owner_id_canonical_id` " +
+                "ON `mls_dedupe_markers` (`owner_id`, `canonical_id`)",
+        )
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -368,6 +389,7 @@ internal object MetoDatabaseMigrations {
         MIGRATION_19_20,
         MIGRATION_20_21,
         MIGRATION_21_22,
+        MIGRATION_22_23,
     )
 
     private fun SQLiteConnection.execAll(vararg statements: String) {

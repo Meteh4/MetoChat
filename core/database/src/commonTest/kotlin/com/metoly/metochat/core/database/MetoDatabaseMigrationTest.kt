@@ -15,9 +15,9 @@ import kotlinx.coroutines.test.runTest
  *
  * The helper compares migrated databases with compiler-exported historical schemas, which this
  * repository has not committed yet (see `core/database/schemas/README.md`). A build of the current
- * version 22 exports only `22.json`; earlier versions need their original exports. These tests
+ * version 23 exports only `23.json`; earlier versions need their original exports. These tests
  * guard the version chain and key data-preserving SQL, but cannot validate the full Room schema.
- * Add helper-based migration validation after the real 1–22 exports are committed.
+ * Add helper-based migration validation after the real 1–23 exports are committed.
  */
 class MetoDatabaseMigrationTest {
 
@@ -290,6 +290,52 @@ class MetoDatabaseMigrationTest {
                 expected = 1,
                 actual = connection.intValue(
                     "SELECT `schema_generation` FROM `mls_storage_records` WHERE `record_key` = 'key-a'",
+                ),
+            )
+        } finally {
+            connection.close()
+        }
+    }
+
+    @Test
+    fun upgradingToVersion23CreatesBinaryIncomingEventAndDedupeTables() = runTest {
+        val driver = BundledSQLiteDriver()
+        val connection = driver.open(":memory:")
+        try {
+            MetoDatabaseMigrations.MIGRATION_22_23.migrate(connection)
+
+            assertEquals(22, MetoDatabaseMigrations.MIGRATION_22_23.startVersion)
+            assertEquals(23, MetoDatabaseMigrations.MIGRATION_22_23.endVersion)
+            assertEquals(
+                expected = 0,
+                actual = connection.intValue("SELECT COUNT(*) FROM `mls_incoming_events`"),
+            )
+            assertEquals(
+                expected = 0,
+                actual = connection.intValue("SELECT COUNT(*) FROM `mls_dedupe_markers`"),
+            )
+            connection.execSQL(
+                "INSERT INTO `mls_incoming_events` " +
+                    "(`owner_id`, `group_id`, `canonical_id`, `conversation_id`, `event_kind`, `epoch`, " +
+                    "`ciphertext`, `authenticated_data`) " +
+                    "VALUES ('owner-a', X'00FF', 'canonical-1', 'conversation-a', 'application', 4, X'0102', X'03')",
+            )
+            connection.execSQL(
+                "INSERT INTO `mls_dedupe_markers` " +
+                    "(`owner_id`, `group_id`, `canonical_id`, `content_digest`) " +
+                    "VALUES ('owner-a', X'00FF', 'canonical-1', X'010203')",
+            )
+            assertEquals(
+                expected = "00FF",
+                actual = connection.textValue(
+                    "SELECT hex(`group_id`) FROM `mls_incoming_events` WHERE `canonical_id` = 'canonical-1'",
+                ),
+                "the incoming event keeps the opaque GroupId as binary data",
+            )
+            assertEquals(
+                expected = "010203",
+                actual = connection.textValue(
+                    "SELECT hex(`content_digest`) FROM `mls_dedupe_markers` WHERE `canonical_id` = 'canonical-1'",
                 ),
             )
         } finally {

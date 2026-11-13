@@ -10908,7 +10908,7 @@ Owner result: **BUILD SUCCESSFUL in 4m 21s**; 30 actionable tasks, 30 executed, 
 
 ### P03-026 — per-group MLS operation serialization (2026-11-09)
 
-Implementation commit: `ff80888 feat(mls): serialize operations per group`, on `arena/39eca1a8-metochat`; pushed successfully to `origin/arena/39eca1a8-metochat`.
+Implementation is present in the current working tree under `arena/39eca1a8-metochat`; the current branch HEAD is `d532c8d` and this worktree contains a broader uncommitted change set, so no standalone P03-026 commit/push is claimed in this evidence row.
 
 The implementation adds a process-shared keyed `MlsGroupOperationSerializer`. `SerializedMlsConversationAdapter` routes create/join through an account/device/conversation admission key and routes propose/commit/merge/encrypt/process/export through the group key. Cancellation-safe cleanup counts holders and waiters so a cancelled worker cannot strand a group. `MlsGroupStateStorage.withExclusiveOperation` exposes the same complete read/modify/write scope for the future stateful adapter; direct state reads/writes/deletes also pass through the keyed admission. Different groups are independent. This is a process-scoped worker boundary, not a multi-process OS lock, and it does not replace the durable Room transaction or claim OpenMLS group integration.
 
@@ -10922,4 +10922,40 @@ Owner commands from the repository root on macOS:
   --rerun-tasks
 ```
 
-Expected result: both commands return **BUILD SUCCESSFUL**. The crypto run must include `MlsGroupOperationSerializerTest`; the data run must include the existing P03-024 cases and `exclusiveGroupOperationSerializesConcurrentWorkerSnapshots`. Report the exact result, target/platform coverage, and any failure before P03-026 is checked. No Supabase command, migration, deployment, native Rust validation, or destructive action is needed for this task.
+Owner result: both commands returned **BUILD SUCCESSFUL**. `./gradlew :core:crypto:allTests --rerun-tasks` completed in **2m 59s** with 26 actionable tasks executed; `./gradlew :core:data:jvmTest --tests 'com.metoly.metochat.core.data.e2ee.MlsStoragePrimitivesTest' --rerun-tasks` completed in **1m 8s** with 26 actionable tasks executed. Configuration cache was reused for the reported runs. This validates the process-shared per-group serializer, adapter routing, cancellation cleanup, and the exclusive group-state worker scope on the owner-reported Gradle paths. No Supabase command, migration, deployment, native Rust validation, destructive action, multi-process lock, complete OpenMLS protocol integration, or M03 approval is claimed.
+
+### P03-027 — atomic local MLS commit boundary (2026-11-09)
+
+The current working tree adds `MlsAtomicCommitCoordinator` and `MlsAtomicCommitStore` under `core/data`. The contract carries copy-owned serialized group state, a canonical encrypted message/event record with no plaintext field, and a digest-bound dedupe marker. The coordinator first admits the group through `MlsGroupStateStorage`, then calls group-state, canonical-message, and dedupe writes in one `LocalTransactions.write` block. Any typed part refusal raises an internal rollback signal; no partial success is returned. This is a transaction boundary/contract, not a claim that the concrete Room message/dedupe tables, outbox integration, crash journal, or complete OpenMLS adapter already exist.
+
+Owner command from the repository root on macOS:
+
+```bash
+./gradlew :core:data:jvmTest \
+  --tests 'com.metoly.metochat.core.data.e2ee.MlsAtomicCommitTest' \
+  --tests 'com.metoly.metochat.core.data.e2ee.MlsStoragePrimitivesTest' \
+  --rerun-tasks
+```
+
+Owner result: **BUILD SUCCESSFUL in 1m 35s**; 30 actionable tasks, 30 executed. The targeted run included successful ordering plus message-refusal rollback, dedupe-refusal rollback, and cross-group input refusal. This validates the coordinator contract and recording rollback scenarios only; it does not establish concrete Room-backed canonical-event/dedupe persistence. P03-027 remains unchecked until that production persistence boundary is implemented. No Supabase command, migration, deployment, native Rust validation, or destructive action was needed for this task.
+
+The concrete boundary now adds `MlsIncomingEventEntity` and `MlsDedupeMarkerEntity` with binary GroupId BLOB columns, DAOs wired into `MetoDatabase`, a 22 → 23 local migration, and `RoomMlsAtomicCommitStore`. The group-state writer uses `MlsStoragePrimitives.writeWithinTransaction` through `MlsGroupStateAccess`, so it does not open a nested Room transaction; canonical ciphertext/AAD and the dedupe digest are inserted by the same outer `LocalTransactions.write`. Owner lookup is still supplied by `LocalDataOwner`; no caller-provided owner namespace is accepted.
+
+Owner validation handoff from the repository root on macOS (prerequisite: a working JDK/Android SDK and the repository's configured Gradle dependencies; do not run Supabase commands):
+
+```bash
+./gradlew :core:data:jvmTest \
+  --tests 'com.metoly.metochat.core.data.e2ee.MlsAtomicCommitTest' \
+  --tests 'com.metoly.metochat.core.data.e2ee.RoomMlsAtomicCommitStoreTest' \
+  --tests 'com.metoly.metochat.core.data.e2ee.MlsStoragePrimitivesTest' \
+  --rerun-tasks
+
+./gradlew :core:database:jvmTest \
+  --tests 'com.metoly.metochat.core.database.MetoDatabaseMigrationTest' \
+  --rerun-tasks
+
+./gradlew :core:database:kspKotlinJvm
+python3 tools/verify-room-schemas.py --current-only
+```
+
+Expected result: both Gradle test commands return **BUILD SUCCESSFUL**, the Room processor writes `core/database/schemas/com.metoly.metochat.core.database.MetoDatabase/23.json`, and the current-schema verifier passes. Report the exact results and inspect the generated schema before P03-027 is checked. The implementation still does not claim P03-028 replay policy, P03-030 crash recovery, P03-039 outbox atomicity, complete OpenMLS operations, multi-process locking, physical SQLite erasure, or M03 approval.

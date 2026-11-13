@@ -40,7 +40,9 @@ import com.metoly.metochat.core.data.e2ee.WrappingKeyProvider
 // entry point (`initKoin(nativeSignIn:location:push:qrScanner:)`), not here.
 internal actual val platformDataModule: Module = module {
     // The vault's root is a device-only Keychain item (P01-004): after first unlock, never in a backup, and not in any extension's access group.
-    single<WrappingKeyProvider> { IosWrappingKeyProvider(crypto = get()) }
+    // The wrapping provider uses only stateless random/AES operations. Do not inject the app's CryptoPlatform:
+    // its VaultCryptoKeyStore depends on ProtectedSecretVault, which depends on this provider.
+    single<WrappingKeyProvider> { IosWrappingKeyProvider() }
     single<CoroutineDispatcher>(named(IO_DISPATCHER)) { Dispatchers.IO }
     single<DevicePreferencesDataSource> { IosDevicePreferencesDataSource() }
     single<NetworkMonitor> { IosNetworkMonitor(scope = get(named(APPLICATION_SCOPE))) }

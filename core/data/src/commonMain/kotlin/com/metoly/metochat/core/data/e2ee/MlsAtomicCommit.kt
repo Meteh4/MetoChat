@@ -1,0 +1,217 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.e2ee
+
+import com.metoly.metochat.core.database.LocalTransactions
+
+/** The three logical effects that must be committed together for one accepted MLS event. */
+internal enum class MlsAtomicCommitPart {
+    GroupState,
+    CanonicalMessage,
+    DedupeMarker,
+}
+
+/** Typed write refusals; no database exception or SQL detail crosses the MLS boundary. */
+internal sealed interface MlsAtomicCommitWriteRefusal {
+    data object AlreadyExists : MlsAtomicCommitWriteRefusal
+    data object ConstraintViolation : MlsAtomicCommitWriteRefusal
+    data class GroupState(val reason: MlsStorageRefusal) : MlsAtomicCommitWriteRefusal
+    data object Unavailable : MlsAtomicCommitWriteRefusal
+}
+
+/** A single part writer result. A refusal aborts the enclosing transaction. */
+internal sealed interface MlsAtomicCommitWriteResult {
+    data object Applied : MlsAtomicCommitWriteResult
+    data class Refused(val reason: MlsAtomicCommitWriteRefusal) : MlsAtomicCommitWriteResult
+}
+
+/** Reasons returned by the all-or-nothing commit coordinator. */
+internal sealed interface MlsAtomicCommitRefusal {
+    data object InvalidInput : MlsAtomicCommitRefusal
+    data class GroupState(val reason: MlsStorageRefusal) : MlsAtomicCommitRefusal
+    data class Write(
+        val part: MlsAtomicCommitPart,
+        val reason: MlsAtomicCommitWriteRefusal,
+    ) : MlsAtomicCommitRefusal
+}
+
+internal sealed interface MlsAtomicCommitResult {
+    data object Applied : MlsAtomicCommitResult
+    data class Refused(val reason: MlsAtomicCommitRefusal) : MlsAtomicCommitResult
+}
+
+/** Copy-owning serialized group state passed to the transaction writer. */
+internal class MlsSerializedGroupState(bytes: ByteArray) {
+    private val content = bytes.copyOf()
+
+    val size: Int get() = content.size
+
+    fun copyBytes(): ByteArray = content.copyOf()
+}
+
+/**
+ * Canonical encrypted message/event row.
+ *
+ * Only authenticated ciphertext and authenticated-data bytes cross this contract. There is no
+ * plaintext field. The group ID is copied into the record so a writer cannot accidentally commit a
+ * message under a different mutable group scope.
+ */
+internal class MlsCanonicalMessageRecord(
+    val conversationId: String,
+    val canonicalId: String,
+    val eventKind: String,
+    val epoch: Long,
+    groupId: ByteArray,
+    ciphertext: ByteArray,
+    authenticatedData: ByteArray,
+) {
+    private val group = groupId.copyOf()
+    private val sealed = ciphertext.copyOf()
+    private val aad = authenticatedData.copyOf()
+
+    fun copyGroupId(): ByteArray = group.copyOf()
+
+    fun copyCiphertext(): ByteArray = sealed.copyOf()
+
+    fun copyAuthenticatedData(): ByteArray = aad.copyOf()
+}
+
+/** Durable idempotency marker for the exact canonical ciphertext/event identity. */
+internal class MlsDedupeMarker(
+    val canonicalId: String,
+    groupId: ByteArray,
+    digest: ByteArray,
+) {
+    private val group = groupId.copyOf()
+    private val contentDigest = digest.copyOf()
+
+    fun copyGroupId(): ByteArray = group.copyOf()
+
+    fun copyDigest(): ByteArray = contentDigest.copyOf()
+}
+
+/** One input to the all-or-nothing local commit. */
+internal class MlsAtomicCommitRequest(
+    val localDeviceId: String,
+    val groupId: ByteArray,
+    val serializedGroupState: MlsSerializedGroupState,
+    val canonicalMessage: MlsCanonicalMessageRecord,
+    val dedupeMarker: MlsDedupeMarker,
+) {
+    private val group = groupId.copyOf()
+
+    fun copyGroupId(): ByteArray = group.copyOf()
+}
+
+/**
+ * Transaction-aware writer boundary for the three local effects.
+ *
+ * Implementations must use the supplied [MlsGroupStateAccess] and the Room DAOs directly; they must
+ * not open a second transaction. Every method is called inside the one [LocalTransactions.write]
+ * block owned by [MlsAtomicCommitCoordinator]. A returned refusal is converted into an internal
+ * abort so the transaction rolls back all earlier parts.
+ */
+internal interface MlsAtomicCommitStore {
+
+    suspend fun writeGroupState(
+        access: MlsGroupStateAccess,
+        state: MlsSerializedGroupState,
+    ): MlsAtomicCommitWriteResult
+
+    suspend fun writeCanonicalMessage(
+        message: MlsCanonicalMessageRecord,
+    ): MlsAtomicCommitWriteResult
+
+    suspend fun writeDedupeMarker(
+        marker: MlsDedupeMarker,
+    ): MlsAtomicCommitWriteResult
+}
+
+/**
+ * Couples one mutable group admission with one local transaction containing state, message/event,
+ * and dedupe writes.
+ *
+ * This is the P03-027 boundary, not a complete OpenMLS adapter or a server commit. Network delivery
+ * must begin only after [MlsAtomicCommitResult.Applied] is returned. P03-028/P03-039/P03-030 still
+ * provide the concrete dedupe policy, outbox integration, and crash-recovery journal.
+ */
+internal class MlsAtomicCommitCoordinator(
+    private val groupState: MlsGroupStateStorage,
+    private val transactions: LocalTransactions,
+    private val store: MlsAtomicCommitStore,
+) {
+
+    suspend fun commit(request: MlsAtomicCommitRequest): MlsAtomicCommitResult {
+        request.invalidReason()?.let { return MlsAtomicCommitResult.Refused(it) }
+
+        return when (
+            val admitted = groupState.withExclusiveOperation(request.localDeviceId, request.copyGroupId()) {
+                val access = this
+                try {
+                    val result = transactions.write {
+                        writeOrAbort(MlsAtomicCommitPart.GroupState) {
+                            store.writeGroupState(access, request.serializedGroupState)
+                        }
+                        writeOrAbort(MlsAtomicCommitPart.CanonicalMessage) {
+                            store.writeCanonicalMessage(request.canonicalMessage)
+                        }
+                        writeOrAbort(MlsAtomicCommitPart.DedupeMarker) {
+                            store.writeDedupeMarker(request.dedupeMarker)
+                        }
+                        MlsAtomicCommitResult.Applied
+                    }
+                    if (result is MlsAtomicCommitResult.Applied) {
+                        // Group-state replacement is a protected-record replacement. Preserve the
+                        // existing SQLite/WAL hygiene boundary only after the three writes commit.
+                        transactions.checkpointAfterProtectedDelete()
+                    }
+                    result
+                } catch (aborted: AtomicCommitAbort) {
+                    MlsAtomicCommitResult.Refused(aborted.reason)
+                }
+            }
+        ) {
+            is MlsGroupOperationResult.Completed -> admitted.value
+            is MlsGroupOperationResult.Refused ->
+                MlsAtomicCommitResult.Refused(MlsAtomicCommitRefusal.GroupState(admitted.reason))
+        }
+    }
+
+    private suspend fun writeOrAbort(
+        part: MlsAtomicCommitPart,
+        write: suspend () -> MlsAtomicCommitWriteResult,
+    ) {
+        when (val result = write()) {
+            MlsAtomicCommitWriteResult.Applied -> Unit
+            is MlsAtomicCommitWriteResult.Refused ->
+                throw AtomicCommitAbort(MlsAtomicCommitRefusal.Write(part, result.reason))
+        }
+    }
+
+    private class AtomicCommitAbort(
+        val reason: MlsAtomicCommitRefusal,
+    ) : RuntimeException()
+}
+
+private fun MlsAtomicCommitRequest.invalidReason(): MlsAtomicCommitRefusal? {
+    if (localDeviceId.isBlank() || MlsGroupStateAddress.key(localDeviceId, groupId) == null) {
+        return MlsAtomicCommitRefusal.InvalidInput
+    }
+    if (serializedGroupState.size == 0) return MlsAtomicCommitRefusal.InvalidInput
+    if (canonicalMessage.conversationId.isBlank() ||
+        canonicalMessage.canonicalId.isBlank() ||
+        canonicalMessage.eventKind.isBlank() ||
+        canonicalMessage.epoch < 0L ||
+        !canonicalMessage.copyGroupId().contentEquals(groupId)
+    ) {
+        return MlsAtomicCommitRefusal.InvalidInput
+    }
+    if (dedupeMarker.canonicalId != canonicalMessage.canonicalId ||
+        !dedupeMarker.copyGroupId().contentEquals(groupId) ||
+        dedupeMarker.copyDigest().size != 32
+    ) {
+        return MlsAtomicCommitRefusal.InvalidInput
+    }
+    if (canonicalMessage.copyCiphertext().isEmpty()) return MlsAtomicCommitRefusal.InvalidInput
+    return null
+}

@@ -32,8 +32,12 @@ import com.metoly.metochat.core.data.e2ee.MetadataCryptoKeyStore
 import com.metoly.metochat.core.data.e2ee.ProtectedRecordStore
 import com.metoly.metochat.core.data.e2ee.ComposerDraftProtector
 import com.metoly.metochat.core.data.e2ee.MessageMetadataProtector
+import com.metoly.metochat.core.data.e2ee.MlsAtomicCommitCoordinator
+import com.metoly.metochat.core.data.e2ee.MlsAtomicCommitStore
+import com.metoly.metochat.core.data.e2ee.MlsGroupStateStorage
 import com.metoly.metochat.core.data.e2ee.MlsStoragePrimitives
 import com.metoly.metochat.core.data.e2ee.OutboxPayloadProtector
+import com.metoly.metochat.core.data.e2ee.RoomMlsAtomicCommitStore
 import com.metoly.metochat.core.data.e2ee.MetadataMigrationJournal
 import com.metoly.metochat.core.data.e2ee.MetadataSecretCiphertextStore
 import com.metoly.metochat.core.data.e2ee.MigrationJournal
@@ -269,6 +273,22 @@ public val dataModule: Module = module {
             dao = get(),
             transactions = get(),
             ownerId = { owner.userId.value },
+        )
+    }
+    single { MlsGroupStateStorage(primitives = get()) }
+    single<MlsAtomicCommitStore> {
+        val owner = get<LocalDataOwner>()
+        RoomMlsAtomicCommitStore(
+            incomingEvents = get(),
+            dedupeMarkers = get(),
+            ownerId = { owner.userId.value },
+        )
+    }
+    single {
+        MlsAtomicCommitCoordinator(
+            groupState = get(),
+            transactions = get(),
+            store = get(),
         )
     }
     single { ComposerDraftProtector(records = get()) }
