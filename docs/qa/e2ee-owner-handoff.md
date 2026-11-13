@@ -10937,4 +10937,4 @@ Owner command from the repository root on macOS:
   --rerun-tasks
 ```
 
-Expected result: **BUILD SUCCESSFUL**. The run must include successful ordering plus message-refusal rollback, dedupe-refusal rollback, and cross-group input refusal. Report the exact result before P03-027 is checked. No Supabase command, migration, deployment, native Rust validation, or destructive action is needed for this task.
+Owner result: **BUILD SUCCESSFUL in 1m 35s**; 30 actionable tasks, 30 executed. The targeted run included successful ordering plus message-refusal rollback, dedupe-refusal rollback, and cross-group input refusal. This validates the coordinator contract and recording rollback scenarios only; it does not establish concrete Room-backed canonical-event/dedupe persistence. P03-027 remains unchecked until that production persistence boundary is implemented. No Supabase command, migration, deployment, native Rust validation, or destructive action was needed for this task.
