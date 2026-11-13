@@ -11045,9 +11045,10 @@ erasure, or M03 approval.
 
 ### P03-030 — durable provider/app receive journal (implementation handoff, 2026-11-09)
 
-The working branch now contains the P03-030 implementation, but the roadmap checkbox remains open until
-owner JVM/schema evidence is recorded. The database is bumped from version **23 to 24** rather than
-mutating the already-shipped 22 → 23 schema. `MlsCommitJournalEntity`, `MlsCommitJournalDao`, and
+Implementation commit: `773eaff` (`feat(e2ee): add recoverable MLS receive journal`), pushed to
+`origin/arena/39eca1a8-metochat`. The working branch now contains the P03-030 implementation, but
+the roadmap checkbox remains open until owner JVM/schema evidence is recorded. The database is bumped
+from version **23 to 24** rather than mutating the already-shipped 22 → 23 schema. `MlsCommitJournalEntity`, `MlsCommitJournalDao`, and
 `MIGRATION_23_24` add the owner-scoped journal with binary GroupId, encrypted ciphertext/AAD,
 content digest, pre-state digest, expected post-state digest, phase, and timestamps. It stores no
 plaintext and no serialized MLS state snapshot. `23.json` is deliberately unchanged; the owner must
