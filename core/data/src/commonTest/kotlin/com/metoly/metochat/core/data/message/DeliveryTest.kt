@@ -45,13 +45,17 @@ class DeliveryTest {
             draft = MessageDraft.Text("opaque MLS payload"),
             mlsEnvelope = MlsOutboxEnvelope(groupId, 12L, serializedMessage, authenticatedData),
         )
+        groupId[0] = 99
+        serializedMessage[0] = 99
+        authenticatedData[0] = 99
 
-        val restored = LocalJson.decodeFromString<Delivery>(
-            LocalJson.encodeToString(Delivery.serializer(), delivery),
-        )
+        val encoded = LocalJson.encodeToString(Delivery.serializer(), delivery)
+        assertTrue(encoded.contains("groupId"))
+        assertTrue(encoded.contains("serializedMessage"))
+        val restored = LocalJson.decodeFromString<Delivery>(encoded)
         val envelope = restored.mlsEnvelope
         assertEquals(12L, envelope?.epoch)
-        assertTrue(envelope?.matches(groupId, 12L, serializedMessage, authenticatedData) == true)
+        assertTrue(envelope?.matches(byteArrayOf(1, 2, 3), 12L, byteArrayOf(4, 5, 6), byteArrayOf(7, 8)) == true)
     }
 
     @Test

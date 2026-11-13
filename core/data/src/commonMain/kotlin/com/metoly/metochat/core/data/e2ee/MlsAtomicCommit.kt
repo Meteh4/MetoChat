@@ -321,10 +321,10 @@ internal class MlsAtomicCommitCoordinator(
             record.copy(
                 delivery = record.delivery.copy(
                     mlsEnvelope = MlsOutboxEnvelope(
-                        groupId = request.copyGroupId(),
-                        epoch = request.epoch,
-                        serializedMessage = message,
-                        authenticatedData = authenticatedData,
+                        request.copyGroupId(),
+                        request.epoch,
+                        message,
+                        authenticatedData,
                     ),
                 ),
             )

@@ -7,6 +7,7 @@ import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.ReplyPreview
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
@@ -70,17 +71,17 @@ internal data class Delivery(
  */
 @Serializable
 internal class MlsOutboxEnvelope(
-    /** Owned by the envelope after the atomic request has copied the native input. */
-    val groupId: ByteArray,
+    /** The serialized name stays stable while the private backing array remains copy-owned. */
+    @SerialName("groupId") private val storedGroupId: ByteArray,
     val epoch: Long,
-    /** Owned serialized MLS wire bytes; never a reference to a mutable native result after admission. */
-    val serializedMessage: ByteArray,
-    val authenticatedData: ByteArray,
+    @SerialName("serializedMessage") private val storedSerializedMessage: ByteArray,
+    @SerialName("authenticatedData") private val storedAuthenticatedData: ByteArray,
 ) {
+    private val groupId = storedGroupId.copyOf()
+    private val serializedMessage = storedSerializedMessage.copyOf()
+    private val authenticatedData = storedAuthenticatedData.copyOf()
+
     init {
-        // Production callers enter through MlsAtomicOutgoingRequest, which copies the native
-        // buffers before constructing this object; deserialization creates a new owned JSON value.
-        // Consumers use the copy accessors below rather than handing an internal array onward.
         require(groupId.isNotEmpty())
         require(serializedMessage.isNotEmpty())
     }
