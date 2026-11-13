@@ -35,7 +35,7 @@ class MlsStoragePrimitivesTest {
     @Test
     fun writeAndReadRoundTripOnlyStoresAProtectedEnvelope() = runTest {
         val dao = FakeMlsStorageRecordDao()
-        val transactions = RecordingTransactions()
+        val transactions = PrimitiveRecordingTransactions()
         val primitive = primitive(dao, transactions)
         val plaintext = "serialized group state".encodeToByteArray()
 
@@ -106,7 +106,7 @@ class MlsStoragePrimitivesTest {
     fun absentOrLockedVaultRefusesBeforeTheDaoCanChange() = runTest {
         val absentVault = InMemorySecretVault()
         val absentDao = FakeMlsStorageRecordDao()
-        val absentTransactions = RecordingTransactions()
+        val absentTransactions = PrimitiveRecordingTransactions()
         val absentPrimitive = primitive(absentDao, absentTransactions, vault = absentVault)
 
         assertEquals(
@@ -118,7 +118,7 @@ class MlsStoragePrimitivesTest {
 
         val lockedVault = provisionedVault().also { it.locked = true }
         val lockedDao = FakeMlsStorageRecordDao()
-        val lockedTransactions = RecordingTransactions()
+        val lockedTransactions = PrimitiveRecordingTransactions()
         val lockedPrimitive = primitive(lockedDao, lockedTransactions, vault = lockedVault)
 
         assertEquals(
@@ -281,7 +281,7 @@ class MlsStoragePrimitivesTest {
 
     private suspend fun primitive(
         dao: FakeMlsStorageRecordDao,
-        transactions: RecordingTransactions = RecordingTransactions(),
+        transactions: PrimitiveRecordingTransactions = PrimitiveRecordingTransactions(),
         owner: String = OWNER,
         vault: InMemorySecretVault? = null,
     ): MlsStoragePrimitives {
@@ -305,7 +305,7 @@ class MlsStoragePrimitivesTest {
     }
 }
 
-private class RecordingTransactions : LocalTransactions {
+private class PrimitiveRecordingTransactions : LocalTransactions {
 
     var writes: Int = 0
     var checkpoints: Int = 0
