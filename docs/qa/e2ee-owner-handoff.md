@@ -11117,3 +11117,8 @@ branch. The generated `24.json` exists in the owner's checkout but is not yet tr
 current-schema verifier correctly stopped at `Room export is not tracked by Git`. Rerun the focused
 data command after pulling `5341436`, then `git add` the compiler-produced `24.json`, rerun both
 verifiers, and push the schema export. P03-030 remains unchecked until that rerun is successful.
+
+**Second owner attempt recorded:** after pulling `5341436`, production compilation passed and test
+compilation exposed one stale `provider` reference at `MlsCommitJournalTest.kt:138`. Commit `e14c6af`
+(`fix(e2ee): remove stale recovery test reference`) removes it and is pushed. The focused data test
+command should be rerun once more; no test result is claimed from the failed compilation attempt.
