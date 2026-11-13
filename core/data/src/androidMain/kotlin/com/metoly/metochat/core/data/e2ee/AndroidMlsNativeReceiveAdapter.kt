@@ -132,6 +132,34 @@ internal class AndroidMlsNativeReceiveAdapter(
             }
         }
 
+    override suspend fun deleteGroupState(localDeviceId: String, groupId: ByteArray): Boolean =
+        withContext(ioDispatcher) {
+            operationMutex.withLock {
+                val ownerId = owner.userId.value ?: return@withLock false
+                val bound = processor?.takeIf {
+                    it.ownerId == ownerId && it.deviceId == localDeviceId
+                } ?: run {
+                    processor = null
+                    preparedOperations.clear()
+                    factory.openNativeReceiveProcessor(ownerId, localDeviceId)?.let {
+                        BoundProcessor(ownerId, localDeviceId, it).also { next -> processor = next }
+                    }
+                } ?: return@withLock false
+                if (!isCurrentBinding(bound)) return@withLock false
+                val nativeGroupId = groupId.copyOf()
+                try {
+                    bound.processor.deleteGroupState(localDeviceId, nativeGroupId)
+                    true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    false
+                } finally {
+                    nativeGroupId.fill(0)
+                }
+            }
+        }
+
     override suspend fun commit(operationId: String): Boolean = withContext(ioDispatcher) {
         operationMutex.withLock {
             val bound = preparedOperations[operationId] ?: return@withLock false

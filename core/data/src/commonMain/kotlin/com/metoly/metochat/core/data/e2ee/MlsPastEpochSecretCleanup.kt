@@ -57,6 +57,7 @@ internal class MlsPastEpochSecretCleanupCoordinator(
     private val cleanup: MlsPastEpochSecretCleanup,
     applicationScope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher,
+    private val groupStateDeletion: MlsGroupStateDeletionCoordinator? = null,
 ) : MlsPastEpochSecretMaintenance {
 
     private val groupsMutex = Mutex()
@@ -77,14 +78,18 @@ internal class MlsPastEpochSecretCleanupCoordinator(
                 }
         }
         applicationScope.launch {
-            owner.userId.distinctUntilChanged().collect {
+            // StateFlow already suppresses equal values; applying distinctUntilChanged here is
+            // deprecated in the pinned coroutines version and adds no owner-transition safety.
+            owner.userId.collect {
                 groupsMutex.withLock { clearGroupsLocked() }
             }
         }
     }
 
-    override suspend fun registerGroup(groupId: ByteArray) {
-        if (groupId.isEmpty() || groupId.size > MAX_GROUP_ID_BYTES) return
+    override suspend fun registerGroup(groupId: ByteArray): Boolean {
+        if (groupId.isEmpty() || groupId.size > MAX_GROUP_ID_BYTES) return false
+        val allowed = groupStateDeletion?.registerGroup(groupId) ?: true
+        if (!allowed) return false
         groupsMutex.withLock {
             val registered = RegisteredMlsGroup(groupId)
             groups.remove(registered)
@@ -94,11 +99,12 @@ internal class MlsPastEpochSecretCleanupCoordinator(
             }
             groups.add(registered)
         }
+        return true
     }
 
     /** Called while the receive startup mutex is already held after provider commit/catch-up. */
     override suspend fun afterCatchUp(localDeviceId: String, groupId: ByteArray) {
-        registerGroup(groupId)
+        if (!registerGroup(groupId)) return
         runCleanup(localDeviceId, groupId)
     }
 
@@ -152,13 +158,14 @@ internal class MlsPastEpochSecretCleanupCoordinator(
 
 /** Lifecycle hooks consumed by the native receive path without exposing OpenMLS types. */
 internal interface MlsPastEpochSecretMaintenance {
-    suspend fun registerGroup(groupId: ByteArray)
+    /** Returns false when the authenticated deletion coordinator refuses the GroupId. */
+    suspend fun registerGroup(groupId: ByteArray): Boolean
 
     suspend fun afterCatchUp(localDeviceId: String, groupId: ByteArray)
 }
 
 internal object UnavailableMlsPastEpochSecretMaintenance : MlsPastEpochSecretMaintenance {
-    override suspend fun registerGroup(groupId: ByteArray) = Unit
+    override suspend fun registerGroup(groupId: ByteArray): Boolean = true
 
     override suspend fun afterCatchUp(localDeviceId: String, groupId: ByteArray) = Unit
 }

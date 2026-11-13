@@ -70,7 +70,13 @@ reasserts the approved `MaxEpochs(5)` ceiling when an older persisted config is 
 runs `PastEpochDeletion::older_than_duration(7 days).max_past_epochs(5)`. The common lifecycle
 coordinator invokes that operation after a committed catch-up receive and on foreground entry for a
 bounded registry of observed opaque GroupIds; a maintenance refusal never falls back to Kotlin row
-enumeration or deletion. The deployed custom group-cipher opener is still a separate legacy path:
+enumeration or deletion. P03-033 adds `deleteGroupState`: it writes a protected native deletion
+tombstone, calls OpenMLS `MlsGroup::delete` through the authenticated provider, and removes the
+receive fence only after the provider deletion succeeds. Kotlin keeps an account-scoped negative
+snapshot marker and filters omitted/stale group-list and conversation-detail responses before they
+can upsert a row; a local-device revocation walks the persisted opaque-group registry. Neither a
+stale Realtime snapshot nor a stale device-directory row can clear those markers or authorize a
+native receive for the retired GroupId. The deployed custom group-cipher opener is still a separate legacy path:
 its recovery admission is wired, but no production caller yet supplies serialized OpenMLS messages
 to `processNativeApplication`. The iOS/Swift callback remains unavailable; owner Rust and Android
 generated-binding validation, plus a real deployed-message caller and provider-backed restart

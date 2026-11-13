@@ -158,7 +158,7 @@ internal class MlsReceiveRecoveryStartup(
  * Missing admission is not a legacy success path: targets/tests that do not install an explicit
  * implementation receive [MlsReceiveAdmissionUnavailable] and remain fenced.
  */
-internal fun interface MlsReceiveAdmission {
+internal interface MlsReceiveAdmission {
     suspend fun <T> withReadyReceive(operation: suspend () -> T): T?
 }
 
@@ -188,7 +188,7 @@ internal class MlsNativeReceiveCandidate(
 }
 
 /** Platform adapter for the two-phase native OpenMLS receive operation. */
-internal interface MlsNativeReceiveAdapter : MlsPastEpochSecretCleanup {
+internal interface MlsNativeReceiveAdapter : MlsPastEpochSecretCleanup, MlsGroupStateDeletionAdapter {
     suspend fun prepare(
         localDeviceId: String,
         groupId: ByteArray,
@@ -200,6 +200,8 @@ internal interface MlsNativeReceiveAdapter : MlsPastEpochSecretCleanup {
     suspend fun discard(operationId: String): Boolean
 
     override suspend fun deletePastEpochSecrets(localDeviceId: String, groupId: ByteArray): Boolean = false
+
+    override suspend fun deleteGroupState(localDeviceId: String, groupId: ByteArray): Boolean = false
 }
 
 /** Targets without a native processor remain unable to prepare a receive. */
@@ -282,10 +284,17 @@ internal class MlsIncomingReceivePath(
         canonicalId: String,
         eventKind: String,
         serializedMessage: ByteArray,
-        expectedAuthenticatedData: ByteArray? = null,
+        expectedAuthenticatedData: ByteArray?,
         release: suspend (ByteArray) -> T,
     ): MlsIncomingReceiveResult<T> = startup.withReadyReceive {
-        maintenance.registerGroup(groupId)
+        if (!maintenance.registerGroup(groupId)) {
+            return@withReadyReceive MlsIncomingReceiveResult.Refused(
+                MlsAtomicCommitRefusal.Write(
+                    MlsAtomicCommitPart.GroupState,
+                    MlsAtomicCommitWriteRefusal.Unavailable,
+                ),
+            )
+        }
         val recovery = crashRecovery
             ?: return@withReadyReceive MlsIncomingReceiveResult.Refused(
                 MlsAtomicCommitRefusal.Write(

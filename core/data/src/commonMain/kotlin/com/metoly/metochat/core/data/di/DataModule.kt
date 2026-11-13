@@ -47,6 +47,7 @@ import com.metoly.metochat.core.data.e2ee.MlsPastEpochSecretCleanup
 import com.metoly.metochat.core.data.e2ee.MlsPastEpochSecretCleanupCoordinator
 import com.metoly.metochat.core.data.e2ee.MlsPastEpochSecretMaintenance
 import com.metoly.metochat.core.data.e2ee.MlsGroupStateStorage
+import com.metoly.metochat.core.data.e2ee.MlsGroupStateDeletionCoordinator
 import com.metoly.metochat.core.data.e2ee.MlsStoragePrimitives
 import com.metoly.metochat.core.data.e2ee.OutboxPayloadProtector
 import com.metoly.metochat.core.data.e2ee.RoomMlsAtomicCommitStore
@@ -241,6 +242,7 @@ public val dataModule: Module = module {
             currentDeviceId = { withContext(ioDispatcher) { identity.deviceInfo().deviceId } },
             crypto = get(),
             keyHistory = get(),
+            groupStateDeletion = get(),
         )
     }
     single<KeyHistoryStorage> { PreferencesKeyHistoryStorage(preferences = get()) }
@@ -260,6 +262,7 @@ public val dataModule: Module = module {
             accountId = { owner.userId.value },
             // `deviceInfo()` may create and persist this installation's id on first use, so never call it from Compose's main dispatcher.
             currentDeviceId = { withContext(ioDispatcher) { identity.deviceInfo().deviceId } },
+            groupStateDeletion = get(),
         )
     }
     // P01-030 / ADR 0082: the account's protected secrets are erased with its tables and files, verified by read-back.
@@ -291,6 +294,16 @@ public val dataModule: Module = module {
         )
     }
     single { MlsGroupStateStorage(primitives = get()) }
+    single {
+        val owner = get<LocalDataOwner>()
+        MlsGroupStateDeletionCoordinator(
+            adapter = get<MlsNativeReceiveAdapter>(),
+            metadata = get(),
+            owner = owner,
+            identity = get(),
+            ioDispatcher = get(named(IO_DISPATCHER)),
+        )
+    }
     single<MlsCommitJournalStore> {
         val owner = get<LocalDataOwner>()
         RoomMlsCommitJournalStore(
@@ -336,6 +349,7 @@ public val dataModule: Module = module {
             cleanup = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
             ioDispatcher = get(named(IO_DISPATCHER)),
+            groupStateDeletion = get(),
         )
     }
     // The platform module supplies the native state reader where the generated bridge exists; other
@@ -514,6 +528,7 @@ public val dataModule: Module = module {
             network = get(),
             clock = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
+            groupStateDeletion = get(),
         )
     }
     single<GroupRepository> {
@@ -535,6 +550,7 @@ public val dataModule: Module = module {
             owner = get(),
             network = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
+            groupStateDeletion = get(),
         )
     }
     // Eager: foreground presence heartbeats and clean disconnects run automatically for the signed-in

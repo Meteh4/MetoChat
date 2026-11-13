@@ -134,7 +134,9 @@ class OfflineFirstGroupRepositoryPreviewTest {
                 e2ee = e2ee,
                 owner = owner,
                 groupSession = groupSession,
-                mlsReceiveAdmission = MlsReceiveAdmission { operation -> operation() },
+                mlsReceiveAdmission = object : MlsReceiveAdmission {
+                    override suspend fun <T> withReadyReceive(operation: suspend () -> T): T? = operation()
+                },
                 dispatcher = UnconfinedTestDispatcher(testScheduler),
             ),
             media = FakeMediaRemoteDataSource(),

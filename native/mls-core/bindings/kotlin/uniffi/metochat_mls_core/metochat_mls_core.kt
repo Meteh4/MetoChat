@@ -719,6 +719,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_metochat_mls_core_fn_method_mlsnativereceiveprocessor_delete_past_epoch_secrets(`ptr`: Long,`localDeviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
+    external fun uniffi_metochat_mls_core_fn_method_mlsnativereceiveprocessor_delete_group_state(`ptr`: Long,`localDeviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
     external fun uniffi_metochat_mls_core_fn_method_mlsnativereceiveprocessor_discard_application_message(`ptr`: Long,`operationId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
     external fun uniffi_metochat_mls_core_fn_method_mlsnativereceiveprocessor_prepare_application_message(`ptr`: Long,`localDeviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,`serializedMessage`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
@@ -1612,6 +1614,8 @@ public interface MlsNativeReceiveProcessorInterface {
 
     fun `deletePastEpochSecrets`(`localDeviceId`: kotlin.String, `groupId`: kotlin.ByteArray)
 
+    fun `deleteGroupState`(`localDeviceId`: kotlin.String, `groupId`: kotlin.ByteArray)
+
     fun `discardApplicationMessage`(`operationId`: kotlin.String)
 
     fun `prepareApplicationMessage`(`localDeviceId`: kotlin.String, `groupId`: kotlin.ByteArray, `serializedMessage`: kotlin.ByteArray): MlsNativeReceiveResult
@@ -1740,6 +1744,18 @@ open class MlsNativeReceiveProcessor: Disposable, AutoCloseable, MlsNativeReceiv
     callWithHandle {
     uniffiRustCallWithError(MlsNativeReceiveException) { _status ->
     UniffiLib.uniffi_metochat_mls_core_fn_method_mlsnativereceiveprocessor_delete_past_epoch_secrets(
+        it,
+        FfiConverterString.lower(`localDeviceId`),FfiConverterByteArray.lower(`groupId`),_status)
+}
+    }
+
+
+
+    @Throws(MlsNativeReceiveException::class)override fun `deleteGroupState`(`localDeviceId`: kotlin.String, `groupId`: kotlin.ByteArray)
+        =
+    callWithHandle {
+    uniffiRustCallWithError(MlsNativeReceiveException) { _status ->
+    UniffiLib.uniffi_metochat_mls_core_fn_method_mlsnativereceiveprocessor_delete_group_state(
         it,
         FfiConverterString.lower(`localDeviceId`),FfiConverterByteArray.lower(`groupId`),_status)
 }

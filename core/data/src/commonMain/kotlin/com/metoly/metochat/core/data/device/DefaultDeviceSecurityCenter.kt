@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.data.device
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.data.e2ee.MlsGroupStateDeletionCoordinator
 import com.metoly.metochat.core.domain.device.DeviceSecurityCenter
 import com.metoly.metochat.core.domain.device.DeviceSecurityNotice
 import com.metoly.metochat.core.domain.device.DeviceSecurityRow
@@ -20,6 +21,7 @@ internal class DefaultDeviceSecurityCenter(
     private val repository: KeyHistoryRepository,
     private val accountId: () -> String?,
     private val currentDeviceId: suspend () -> String?,
+    private val groupStateDeletion: MlsGroupStateDeletionCoordinator? = null,
 ) : DeviceSecurityCenter {
 
     private val notices = KeyChangeNoticeQueue(repository.ledger)
@@ -42,9 +44,24 @@ internal class DefaultDeviceSecurityCenter(
         val previouslyKnown = repository.ledger.accepted.value.keys.toSet()
         // Resolve installation identity before mutating the ledger: a platform-preferences failure must not turn an unseen key into a pin with no first-contact frame.
         val current = currentDeviceId()
+        val currentEntry = current?.let { id -> entries.firstOrNull { it.binding.deviceId == id } }
+        val alreadyRevoked = current?.let { groupStateDeletion?.isDeviceRevoked(it) == true } == true
+        if (currentEntry?.lifecycle == DeviceLifecycle.Revoked || alreadyRevoked) {
+            current?.let { groupStateDeletion?.revokeDevice(it) }
+        }
+        // Once this installation has observed its own revocation, a stale active directory row is
+        // not allowed to re-enable it. A new registration uses a new device identity; this marker
+        // is never cleared by an ordinary directory refresh.
+        val guardedEntries = if (current != null && (currentEntry?.lifecycle == DeviceLifecycle.Revoked || alreadyRevoked)) {
+            entries.map { entry ->
+                if (entry.binding.deviceId == current) entry.copy(lifecycle = DeviceLifecycle.Revoked) else entry
+            }
+        } else {
+            entries
+        }
 
         // Observation happens here, in directory order, before any notice is read: the queue's answer must reflect this read, not the previous one.
-        entries.forEach { entry ->
+        guardedEntries.forEach { entry ->
             val record = DeviceKeyRecord(
                 accountId = account,
                 deviceId = entry.binding.deviceId,
@@ -56,9 +73,9 @@ internal class DefaultDeviceSecurityCenter(
         }
 
         val rows = DeviceListModel.build(
-            entries = entries,
+            entries = guardedEntries,
             currentDevice = current?.let { id ->
-                entries.firstOrNull { it.binding.deviceId == id }?.binding
+                guardedEntries.firstOrNull { it.binding.deviceId == id }?.binding
             },
             ledger = repository.ledger,
             accountId = account,

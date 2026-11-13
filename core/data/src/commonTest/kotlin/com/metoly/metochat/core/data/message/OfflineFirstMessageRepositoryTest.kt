@@ -187,7 +187,9 @@ class OfflineFirstMessageRepositoryTest {
         groupGate: GroupEncryptionGate? = null,
         groupSession: GroupMessageCipherSession? = null,
         mlsReceiveAdmission: MlsReceiveAdmission =
-            if (groupSession == null) MlsReceiveAdmissionUnavailable else MlsReceiveAdmission { operation -> operation() },
+            if (groupSession == null) MlsReceiveAdmissionUnavailable else object : MlsReceiveAdmission {
+                override suspend fun <T> withReadyReceive(operation: suspend () -> T): T? = operation()
+            },
         clock: Clock = object : Clock {
             override fun now(): Instant = Instant.fromEpochSeconds(0)
         },

@@ -4,6 +4,7 @@ package com.metoly.metochat.core.data.device
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.data.e2ee.MlsGroupStateDeletionCoordinator
 import com.metoly.metochat.core.domain.device.MlsDeviceComparison
 import com.metoly.metochat.core.domain.device.MlsDeviceComparisonFailure
 import com.metoly.metochat.core.domain.device.MlsDeviceComparisonRepository
@@ -21,6 +22,7 @@ internal class SupabaseMlsDeviceComparisonRepository(
     private val currentDeviceId: suspend () -> String?,
     private val crypto: CryptoPlatform,
     private val keyHistory: KeyHistoryRepository,
+    private val groupStateDeletion: MlsGroupStateDeletionCoordinator? = null,
 ) : MlsDeviceComparisonRepository {
 
     override suspend fun compareWith(peerAccountId: String): AppResult<List<MlsDeviceComparison>, MlsDeviceComparisonFailure> {
@@ -33,9 +35,17 @@ internal class SupabaseMlsDeviceComparisonRepository(
             is AppResult.Success -> result.data
             is AppResult.Failure -> return AppResult.Failure(MlsDeviceComparisonFailure.LocalDirectoryUnavailable)
         }
-        val local = localEntries.firstOrNull {
-            it.binding.deviceId == currentDevice && it.lifecycle == DeviceLifecycle.Active
-        } ?: return AppResult.Failure(MlsDeviceComparisonFailure.LocalCredentialUnavailable)
+        val localEntry = localEntries.firstOrNull { it.binding.deviceId == currentDevice }
+        val alreadyRevoked = groupStateDeletion?.isDeviceRevoked(currentDevice) == true
+        if (localEntry?.lifecycle == DeviceLifecycle.Revoked || alreadyRevoked) {
+            // A directory answer is a revocation signal, not permission to keep using the
+            // previously cached group state. The coordinator retains the negative fence even if
+            // its physical provider erase has to be retried later.
+            groupStateDeletion?.revokeDevice(currentDevice)
+            return AppResult.Failure(MlsDeviceComparisonFailure.LocalCredentialUnavailable)
+        }
+        val local = localEntry?.takeIf { it.lifecycle == DeviceLifecycle.Active }
+            ?: return AppResult.Failure(MlsDeviceComparisonFailure.LocalCredentialUnavailable)
 
         val peerEntries = when (val result = source.loadDirectory(peerAccountId)) {
             is AppResult.Success -> result.data

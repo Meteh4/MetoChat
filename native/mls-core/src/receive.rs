@@ -31,12 +31,23 @@ const PROVIDER_STORAGE_VERSION: [u8; 2] = [0, 1];
 /// protected record rather than treating an absent native provider as an empty journal.
 pub const RECEIVE_FENCE_LABEL: &[u8] = b"MetoChatReceiveFence";
 
+/// A protected negative record that survives group-state deletion. A stale directory or Realtime
+/// snapshot may still mention the conversation, but it cannot make this GroupId usable again.
+pub const GROUP_DELETION_TOMBSTONE_LABEL: &[u8] = b"MetoChatGroupDeletionTombstone";
+const GROUP_DELETION_TOMBSTONE_VERSION: u8 = 1;
+const GROUP_DELETION_TOMBSTONE_DELETED: u8 = 1;
+
 /// Builds the provider-versioned fence key for the opaque GroupId.
 pub fn receive_fence_key(group_id: &[u8]) -> Vec<u8> {
     let mut key = Vec::with_capacity(group_id.len() + PROVIDER_STORAGE_VERSION.len());
     key.extend_from_slice(group_id);
     key.extend_from_slice(&PROVIDER_STORAGE_VERSION);
     key
+}
+
+/// Builds the provider-versioned key for the protected deletion tombstone.
+pub fn group_deletion_tombstone_key(group_id: &[u8]) -> Vec<u8> {
+    receive_fence_key(group_id)
 }
 
 /// Payload-free errors returned by native receive processing. No OpenMLS/provider error text,
@@ -242,6 +253,43 @@ impl MlsNativeReceiveProcessor {
         result
     }
 
+    /// Hard-deletes all OpenMLS records addressed by one group through the authenticated provider.
+    ///
+    /// The tombstone is written first and is deliberately not part of [MlsGroup::delete]. This
+    /// ordering makes a provider failure fail closed: an old directory/realtime row can be cached,
+    /// but a later native receive will still refuse the retired GroupId rather than recreating or
+    /// accepting state from the stale snapshot.
+    pub fn delete_group_state(
+        &self,
+        local_device_id: String,
+        group_id: Vec<u8>,
+    ) -> Result<(), MlsNativeReceiveError> {
+        let mut claimed_group = false;
+        let result = receive_boundary(|| {
+            validate_group_maintenance_input(&self.bound_device_id, &local_device_id, &group_id)?;
+            // Fence before contending with an in-flight receive. If a prepared operation already
+            // owns the group, its later commit also observes this tombstone and cannot flush stale
+            // state after this deletion request.
+            self.write_group_deletion_tombstone(&group_id)?;
+            let reserved = self
+                .active_groups
+                .lock()
+                .map_err(|_| MlsNativeReceiveError::InternalFailure)?
+                .insert(group_id.clone());
+            if !reserved {
+                return Err(MlsNativeReceiveError::OperationUnavailable);
+            }
+            claimed_group = true;
+            self.delete_group_state_inner(group_id)
+        });
+        if claimed_group {
+            if let Ok(mut active) = self.active_groups.lock() {
+                active.remove(&group_id);
+            }
+        }
+        result
+    }
+
     /// Discards a prepared operation when journal preparation is refused. The protected MLS state
     /// was never flushed, so restoring the pre fence is safe and idempotent. A failed restoration
     /// keeps the staged operation available for a later retry.
@@ -269,6 +317,9 @@ impl MlsNativeReceiveProcessor {
 
     fn commit_staged(&self, staged: &StagedReceive) -> Result<(), MlsNativeReceiveError> {
         let host = staged.storage.host();
+        if group_is_deleted(host, &group_deletion_tombstone_key(&staged.group_id))? {
+            return Err(MlsNativeReceiveError::GroupUnavailable);
+        }
         let fence_key = receive_fence_key(&staged.group_id);
         host.write(
             RECEIVE_FENCE_LABEL,
@@ -309,6 +360,9 @@ impl MlsNativeReceiveProcessor {
         group_id: Vec<u8>,
     ) -> Result<(), MlsNativeReceiveError> {
         let host = ForeignMlsStorageBackend::new(self.backend.clone());
+        if group_is_deleted(&host, &group_deletion_tombstone_key(&group_id))? {
+            return Err(MlsNativeReceiveError::GroupUnavailable);
+        }
         let provider = NativeOpenMlsProvider {
             crypto: RustCrypto::default(),
             storage: MlsStorageProvider::new(host),
@@ -332,12 +386,64 @@ impl MlsNativeReceiveProcessor {
             .map_err(|_| MlsNativeReceiveError::ProviderUnavailable)
     }
 
+    fn write_group_deletion_tombstone(
+        &self,
+        group_id: &[u8],
+    ) -> Result<(), MlsNativeReceiveError> {
+        let host = ForeignMlsStorageBackend::new(self.backend.clone());
+        let key = group_deletion_tombstone_key(group_id);
+        host.write(
+            GROUP_DELETION_TOMBSTONE_LABEL,
+            &key,
+            deletion_tombstone(),
+        )
+        .map_err(|_| MlsNativeReceiveError::ProviderUnavailable)?;
+        // Treat a successful callback write as insufficient until the protected provider can read
+        // back the exact marker. This keeps a partial/ambiguous host mutation fail-closed before
+        // OpenMLS deletion begins.
+        if !group_is_deleted(&host, &key)? {
+            return Err(MlsNativeReceiveError::ProviderUnavailable);
+        }
+        Ok(())
+    }
+
+    fn delete_group_state_inner(
+        &self,
+        group_id: Vec<u8>,
+    ) -> Result<(), MlsNativeReceiveError> {
+        let host = ForeignMlsStorageBackend::new(self.backend.clone());
+        let provider = NativeOpenMlsProvider {
+            crypto: RustCrypto::default(),
+            storage: MlsStorageProvider::new(host),
+        };
+        let openmls_group_id = openmls::prelude::GroupId::from_slice(&group_id);
+        if let Some(mut group) = MlsGroup::load(provider.storage(), &openmls_group_id)
+            .map_err(|_| MlsNativeReceiveError::ProviderUnavailable)?
+        {
+            group
+                .delete(provider.storage())
+                .map_err(|_| MlsNativeReceiveError::ProviderUnavailable)?;
+        }
+
+        // The receive fence is not an OpenMLS record, so MlsGroup::delete does not know about it.
+        // Remove it only after the provider's group deletion has completed; the negative tombstone
+        // above remains as the durable authority against a stale snapshot.
+        let fence_host = ForeignMlsStorageBackend::new(self.backend.clone());
+        fence_host
+            .delete(RECEIVE_FENCE_LABEL, &receive_fence_key(&group_id))
+            .map_err(|_| MlsNativeReceiveError::ProviderUnavailable)
+    }
+
     fn prepare_inner(
         &self,
         group_id: Vec<u8>,
         serialized_message: Vec<u8>,
     ) -> Result<MlsNativeReceiveResult, MlsNativeReceiveError> {
         let host = Arc::new(ForeignMlsStorageBackend::new(self.backend.clone()));
+        let deletion_key = group_deletion_tombstone_key(&group_id);
+        if group_is_deleted(host.as_ref(), &deletion_key)? {
+            return Err(MlsNativeReceiveError::GroupUnavailable);
+        }
         let fence_key = receive_fence_key(&group_id);
         let existing_fence = validate_existing_fence(host.as_ref(), &fence_key)?;
         let staged = StagedMlsStorageBackend::new(host.clone());
@@ -685,6 +791,26 @@ fn fence_marker(status: u8, digest: &[u8]) -> Vec<u8> {
     marker
 }
 
+fn deletion_tombstone() -> Vec<u8> {
+    vec![GROUP_DELETION_TOMBSTONE_VERSION, GROUP_DELETION_TOMBSTONE_DELETED]
+}
+
+fn group_is_deleted(
+    host: &ForeignMlsStorageBackend,
+    key: &[u8],
+) -> Result<bool, MlsNativeReceiveError> {
+    let Some(marker) = host
+        .read(GROUP_DELETION_TOMBSTONE_LABEL, key)
+        .map_err(|_| MlsNativeReceiveError::ProviderUnavailable)?
+    else {
+        return Ok(false);
+    };
+    if marker != deletion_tombstone() {
+        return Err(MlsNativeReceiveError::ProviderUnavailable);
+    }
+    Ok(true)
+}
+
 fn validate_existing_fence(
     host: &ForeignMlsStorageBackend,
     fence_key: &[u8],
@@ -908,6 +1034,52 @@ mod tests {
         ) -> Result<(), crate::storage::MlsStorageBridgeError> {
             Err(crate::storage::MlsStorageBridgeError::Unavailable)
         }
+    }
+
+    #[test]
+    fn native_deletion_tombstone_refuses_a_later_receive() {
+        let backend = Arc::new(FenceBackend::default());
+        let processor = MlsNativeReceiveProcessor::new(backend.clone(), "device-a".to_owned())
+            .expect("valid processor");
+        let host = ForeignMlsStorageBackend::new(backend);
+        host.write(
+            GROUP_DELETION_TOMBSTONE_LABEL,
+            &group_deletion_tombstone_key(&[1, 2, 3]),
+            deletion_tombstone(),
+        )
+        .expect("tombstone write");
+
+        assert!(matches!(
+            processor.prepare_application_message("device-a".to_owned(), vec![1, 2, 3], vec![9]),
+            Err(MlsNativeReceiveError::GroupUnavailable)
+        ));
+        assert!(processor.active_groups.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn native_deletion_tombstone_blocks_a_staged_commit() {
+        let backend = Arc::new(FenceBackend::default());
+        let processor = MlsNativeReceiveProcessor::new(backend.clone(), "device-a".to_owned())
+            .expect("valid processor");
+        let host = Arc::new(ForeignMlsStorageBackend::new(backend.clone()));
+        let group_id = vec![4, 5, 6];
+        host.write(
+            GROUP_DELETION_TOMBSTONE_LABEL,
+            &group_deletion_tombstone_key(&group_id),
+            deletion_tombstone(),
+        )
+        .expect("tombstone write");
+        let staged = StagedReceive {
+            storage: StagedMlsStorageBackend::new(host),
+            group_id,
+            pre_marker: fence_marker(0, &[1; 32]),
+            post_marker: fence_marker(2, &[2; 32]),
+        };
+
+        assert!(matches!(
+            processor.commit_staged(&staged),
+            Err(MlsNativeReceiveError::GroupUnavailable)
+        ));
     }
 
     #[test]
