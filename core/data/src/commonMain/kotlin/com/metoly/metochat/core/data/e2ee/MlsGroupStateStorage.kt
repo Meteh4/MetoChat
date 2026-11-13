@@ -102,6 +102,13 @@ internal class MlsGroupStateAccess internal constructor(
     suspend fun write(serializedState: ByteArray): MlsStorageMutation =
         primitives.write(label, key, serializedState)
 
+    /**
+     * Replaces the protected row without opening another transaction. Only a concrete atomic
+     * store may call this while its caller already owns [com.metoly.metochat.core.database.LocalTransactions.write].
+     */
+    internal suspend fun writeWithinTransaction(serializedState: ByteArray): MlsStorageMutation =
+        primitives.writeWithinTransaction(label, key, serializedState)
+
     suspend fun delete(): MlsStorageMutation = primitives.delete(label, key)
 }
 

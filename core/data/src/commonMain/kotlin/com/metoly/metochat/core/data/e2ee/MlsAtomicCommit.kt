@@ -15,6 +15,7 @@ internal enum class MlsAtomicCommitPart {
 internal sealed interface MlsAtomicCommitWriteRefusal {
     data object AlreadyExists : MlsAtomicCommitWriteRefusal
     data object ConstraintViolation : MlsAtomicCommitWriteRefusal
+    data class GroupState(val reason: MlsStorageRefusal) : MlsAtomicCommitWriteRefusal
     data object Unavailable : MlsAtomicCommitWriteRefusal
 }
 
@@ -147,7 +148,7 @@ internal class MlsAtomicCommitCoordinator(
             val admitted = groupState.withExclusiveOperation(request.localDeviceId, request.copyGroupId()) {
                 val access = this
                 try {
-                    transactions.write {
+                    val result = transactions.write {
                         writeOrAbort(MlsAtomicCommitPart.GroupState) {
                             store.writeGroupState(access, request.serializedGroupState)
                         }
@@ -159,6 +160,12 @@ internal class MlsAtomicCommitCoordinator(
                         }
                         MlsAtomicCommitResult.Applied
                     }
+                    if (result is MlsAtomicCommitResult.Applied) {
+                        // Group-state replacement is a protected-record replacement. Preserve the
+                        // existing SQLite/WAL hygiene boundary only after the three writes commit.
+                        transactions.checkpointAfterProtectedDelete()
+                    }
+                    result
                 } catch (aborted: AtomicCommitAbort) {
                     MlsAtomicCommitResult.Refused(aborted.reason)
                 }

@@ -4,7 +4,7 @@
 does an upgrade or downgrade do to them*. It does not replace `docs/security/p01-secret-inventory.md` (the per-secret inventory with its roadmap boxes) or
 `docs/security/message-cache-policy.md` (what each surface holds); it is the map, and those are the details.
 
-`MetoDatabase.VERSION` is **21** and `exportSchema = true`; the exports live next to this file and are described in `schemas/README.md`.
+`MetoDatabase.VERSION` is **23** and `exportSchema = true`; the exports live next to this file and are described in `schemas/README.md`.
 
 ## What is sealed, and what a dump shows
 
@@ -14,6 +14,9 @@ does an upgrade or downgrade do to them*. It does not replace `docs/security/p01
 | `messages` | `content_json` for a sealed message is the `MessageContent.Encrypted` (ciphertext and nonce only); beside it, the quote and the link preview as of P01-018 | sender id, conversation id, timestamps, reactions, mentions, the star flag. A **plaintext conversation** is stored as typed — a product choice, not an oversight |
 | `composer_drafts` | the draft text, with its quote inside the same sealed payload (P01-015) | conversation id and the timestamp |
 | `outbox` | the pending payload — content, delivery and error together, bound to the owner and the client id (P01-016) | client id, conversation id, timestamp; `content_json` holds the sealed bytes |
+| `mls_storage_records` | the P01 protected-record envelope, authenticated by owner, label, key, schema generation and envelope version | owner/label/key namespace, item index and schema generation; no OpenMLS plaintext |
+| `mls_incoming_events` | the MLS ciphertext and authenticated-data bytes are authenticated by the MLS protocol boundary before release; no plaintext column exists | owner, binary group id, canonical/conversation ids, event kind and epoch; ciphertext/AAD remain bytes |
+| `mls_dedupe_markers` | the digest is not plaintext content, and the owner/group/canonical identity is scoped to the local authenticated account | owner, binary group id, canonical id and 32-byte digest |
 | `conversations`, `friends`, `groups`, `profiles`, `paging_states`, sticker and notification tables | not sealed | titles, names, cursors, preferences. Who a device talks to is visible in a dump; nothing here claims otherwise |
 
 Files on disk are separate: the sealed media objects and their keys are covered by the P01 media boxes, and the plaintext scratch, cache and export directories by

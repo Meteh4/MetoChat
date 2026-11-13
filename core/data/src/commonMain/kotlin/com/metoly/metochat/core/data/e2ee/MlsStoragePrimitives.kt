@@ -146,12 +146,47 @@ internal class MlsStoragePrimitives(
             is ProtectedRecordSeal.Refused -> return MlsStorageMutation.Refused(MlsStorageRefusal.Vault(sealed.state))
         }
 
-        transactions.write {
-            // `write` replaces a logical key, including any append rows left by a previous list use.
-            dao.delete(owner, canonicalLabel, canonicalKey)
-            dao.write(row(owner, canonicalLabel, canonicalKey, itemIndex = 0, envelope = envelope))
+        val result = transactions.write {
+            writeEnvelope(owner, canonicalLabel, canonicalKey, envelope)
         }
-        transactions.checkpointAfterProtectedDelete()
+        if (result is MlsStorageMutation.Applied) {
+            transactions.checkpointAfterProtectedDelete()
+        }
+        return result
+    }
+
+    /**
+     * Seals and replaces a singleton inside a transaction owned by a larger atomic commit.
+     *
+     * This is deliberately separate from [write]: calling [write] here would open a nested Room
+     * transaction and could allow group state to commit independently of the canonical event and
+     * dedupe rows. The caller must already be inside [LocalTransactions.write].
+     */
+    internal suspend fun writeWithinTransaction(
+        label: ByteArray,
+        key: ByteArray,
+        plaintext: ByteArray,
+    ): MlsStorageMutation {
+        val owner = currentOwner() ?: return MlsStorageMutation.Refused(MlsStorageRefusal.OwnerUnavailable)
+        val canonicalLabel = canonicalMlsStorageComponent(label)
+        val canonicalKey = canonicalMlsStorageComponent(key)
+        val envelope = when (val sealed = records.write(context(owner, canonicalLabel, canonicalKey), plaintext)) {
+            is ProtectedRecordSeal.Stored -> sealed.bytes
+            ProtectedRecordSeal.NoMasterKey -> return MlsStorageMutation.Refused(MlsStorageRefusal.NoMasterKey)
+            is ProtectedRecordSeal.Refused -> return MlsStorageMutation.Refused(MlsStorageRefusal.Vault(sealed.state))
+        }
+        return writeEnvelope(owner, canonicalLabel, canonicalKey, envelope)
+    }
+
+    private suspend fun writeEnvelope(
+        owner: String,
+        canonicalLabel: String,
+        canonicalKey: String,
+        envelope: ByteArray,
+    ): MlsStorageMutation {
+        // `write` replaces a logical key, including any append rows left by a previous list use.
+        dao.delete(owner, canonicalLabel, canonicalKey)
+        dao.write(row(owner, canonicalLabel, canonicalKey, itemIndex = 0, envelope = envelope))
         return MlsStorageMutation.Applied
     }
 

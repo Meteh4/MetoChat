@@ -10938,3 +10938,24 @@ Owner command from the repository root on macOS:
 ```
 
 Owner result: **BUILD SUCCESSFUL in 1m 35s**; 30 actionable tasks, 30 executed. The targeted run included successful ordering plus message-refusal rollback, dedupe-refusal rollback, and cross-group input refusal. This validates the coordinator contract and recording rollback scenarios only; it does not establish concrete Room-backed canonical-event/dedupe persistence. P03-027 remains unchecked until that production persistence boundary is implemented. No Supabase command, migration, deployment, native Rust validation, or destructive action was needed for this task.
+
+The concrete boundary now adds `MlsIncomingEventEntity` and `MlsDedupeMarkerEntity` with binary GroupId BLOB columns, DAOs wired into `MetoDatabase`, a 22 → 23 local migration, and `RoomMlsAtomicCommitStore`. The group-state writer uses `MlsStoragePrimitives.writeWithinTransaction` through `MlsGroupStateAccess`, so it does not open a nested Room transaction; canonical ciphertext/AAD and the dedupe digest are inserted by the same outer `LocalTransactions.write`. Owner lookup is still supplied by `LocalDataOwner`; no caller-provided owner namespace is accepted.
+
+Owner validation handoff from the repository root on macOS (prerequisite: a working JDK/Android SDK and the repository's configured Gradle dependencies; do not run Supabase commands):
+
+```bash
+./gradlew :core:data:jvmTest \
+  --tests 'com.metoly.metochat.core.data.e2ee.MlsAtomicCommitTest' \
+  --tests 'com.metoly.metochat.core.data.e2ee.RoomMlsAtomicCommitStoreTest' \
+  --tests 'com.metoly.metochat.core.data.e2ee.MlsStoragePrimitivesTest' \
+  --rerun-tasks
+
+./gradlew :core:database:jvmTest \
+  --tests 'com.metoly.metochat.core.database.MetoDatabaseMigrationTest' \
+  --rerun-tasks
+
+./gradlew :core:database:kspKotlinJvm
+python3 tools/verify-room-schemas.py --current-only
+```
+
+Expected result: both Gradle test commands return **BUILD SUCCESSFUL**, the Room processor writes `core/database/schemas/com.metoly.metochat.core.database.MetoDatabase/23.json`, and the current-schema verifier passes. Report the exact results and inspect the generated schema before P03-027 is checked. The implementation still does not claim P03-028 replay policy, P03-030 crash recovery, P03-039 outbox atomicity, complete OpenMLS operations, multi-process locking, physical SQLite erasure, or M03 approval.
