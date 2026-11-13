@@ -57,7 +57,7 @@ internal class RoomMlsAtomicCommitStore(
             authenticatedData = message.copyAuthenticatedData(),
         )
         return try {
-            if (incomingEvents.exists(owner, groupId, message.canonicalId)) {
+            if (incomingEvents.count(owner, groupId, message.canonicalId) > 0L) {
                 MlsAtomicCommitWriteResult.Refused(MlsAtomicCommitWriteRefusal.AlreadyExists)
             } else if (incomingEvents.insert(entity) < 0L) {
                 MlsAtomicCommitWriteResult.Refused(MlsAtomicCommitWriteRefusal.AlreadyExists)
@@ -84,7 +84,7 @@ internal class RoomMlsAtomicCommitStore(
             contentDigest = marker.copyDigest(),
         )
         return try {
-            if (dedupeMarkers.exists(owner, groupId, marker.canonicalId)) {
+            if (dedupeMarkers.count(owner, groupId, marker.canonicalId) > 0L) {
                 MlsAtomicCommitWriteResult.Refused(MlsAtomicCommitWriteRefusal.AlreadyExists)
             } else if (dedupeMarkers.insert(entity) < 0L) {
                 MlsAtomicCommitWriteResult.Refused(MlsAtomicCommitWriteRefusal.AlreadyExists)

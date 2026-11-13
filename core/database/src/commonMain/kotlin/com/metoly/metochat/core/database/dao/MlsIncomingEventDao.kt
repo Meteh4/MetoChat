@@ -12,12 +12,12 @@ import com.metoly.metochat.core.database.entity.MlsIncomingEventEntity
 @Dao
 public interface MlsIncomingEventDao {
 
-    /** Checks the exact owner/group/canonical identity before an insert. */
+    /** Counts the exact owner/group/canonical identity before an insert. */
     @Query(
-        "SELECT EXISTS(SELECT 1 FROM mls_incoming_events " +
-            "WHERE owner_id = :ownerId AND group_id = :groupId AND canonical_id = :canonicalId)",
+        "SELECT COUNT(*) FROM mls_incoming_events " +
+            "WHERE owner_id = :ownerId AND group_id = :groupId AND canonical_id = :canonicalId",
     )
-    public suspend fun exists(ownerId: String, groupId: ByteArray, canonicalId: String): Boolean
+    public suspend fun count(ownerId: String, groupId: ByteArray, canonicalId: String): Long
 
     /** Reads the committed encrypted event for a replay result. */
     @Query(

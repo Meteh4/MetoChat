@@ -12,12 +12,12 @@ import com.metoly.metochat.core.database.entity.MlsDedupeMarkerEntity
 @Dao
 public interface MlsDedupeMarkerDao {
 
-    /** Checks the exact owner/group/canonical identity before an insert. */
+    /** Counts the exact owner/group/canonical identity before an insert. */
     @Query(
-        "SELECT EXISTS(SELECT 1 FROM mls_dedupe_markers " +
-            "WHERE owner_id = :ownerId AND group_id = :groupId AND canonical_id = :canonicalId)",
+        "SELECT COUNT(*) FROM mls_dedupe_markers " +
+            "WHERE owner_id = :ownerId AND group_id = :groupId AND canonical_id = :canonicalId",
     )
-    public suspend fun exists(ownerId: String, groupId: ByteArray, canonicalId: String): Boolean
+    public suspend fun count(ownerId: String, groupId: ByteArray, canonicalId: String): Long
 
     /** Reads the marker identity before an incoming state mutation. */
     @Query(

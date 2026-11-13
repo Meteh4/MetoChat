@@ -161,8 +161,9 @@ class RoomMlsAtomicCommitStoreTest {
 private class RecordingIncomingEventDao : MlsIncomingEventDao {
     val rows = mutableListOf<MlsIncomingEventEntity>()
 
-    override suspend fun exists(ownerId: String, groupId: ByteArray, canonicalId: String): Boolean =
-        rows.any { it.ownerId == ownerId && it.canonicalId == canonicalId && it.groupId.contentEquals(groupId) }
+    override suspend fun count(ownerId: String, groupId: ByteArray, canonicalId: String): Long =
+        rows.count { it.ownerId == ownerId && it.canonicalId == canonicalId && it.groupId.contentEquals(groupId) }
+            .toLong()
 
     override suspend fun find(ownerId: String, groupId: ByteArray, canonicalId: String): MlsIncomingEventEntity? =
         rows.firstOrNull { it.ownerId == ownerId && it.canonicalId == canonicalId && it.groupId.contentEquals(groupId) }
@@ -181,8 +182,9 @@ private class RecordingIncomingEventDao : MlsIncomingEventDao {
 private class RecordingDedupeMarkerDao : MlsDedupeMarkerDao {
     val rows = mutableListOf<MlsDedupeMarkerEntity>()
 
-    override suspend fun exists(ownerId: String, groupId: ByteArray, canonicalId: String): Boolean =
-        rows.any { it.ownerId == ownerId && it.canonicalId == canonicalId && it.groupId.contentEquals(groupId) }
+    override suspend fun count(ownerId: String, groupId: ByteArray, canonicalId: String): Long =
+        rows.count { it.ownerId == ownerId && it.canonicalId == canonicalId && it.groupId.contentEquals(groupId) }
+            .toLong()
 
     override suspend fun find(ownerId: String, groupId: ByteArray, canonicalId: String): MlsDedupeMarkerEntity? =
         rows.firstOrNull { it.ownerId == ownerId && it.canonicalId == canonicalId && it.groupId.contentEquals(groupId) }
