@@ -50,7 +50,7 @@ internal class MlsGroupStateDeletionCoordinator(
 ) {
 
     private val mutex = Mutex()
-    private var memoryOwner: String? = null
+    private var memoryOwner: OwnerSnapshot? = null
     private val knownGroups = LinkedHashSet<ByteArrayKey>()
     private val deletedGroups = LinkedHashSet<ByteArrayKey>()
     private val revokedDevices = LinkedHashSet<String>()
@@ -58,20 +58,23 @@ internal class MlsGroupStateDeletionCoordinator(
     /** Records a group before a native receive/maintenance operation can make it relevant. */
     suspend fun registerGroup(groupId: ByteArray): Boolean {
         val key = boundedKey(groupId) ?: return false
-        val ownerId = owner.userId.value ?: return false
+        val ownerSnapshot = currentOwnerSnapshot() ?: return false
         // A revoked installation must not admit a newly observed GroupId merely because the
         // directory started returning it again. Resolve the identity on the IO dispatcher, then
         // check the durable revocation marker while holding the same mutex as registration.
         val localDeviceId = currentLocalDeviceId() ?: return false
         return mutex.withLock {
-            if (owner.userId.value != ownerId) return@withLock false
-            switchOwnerLocked(ownerId)
-            if (isDeviceRevokedLocked(localDeviceId) || isDeletedLocked(key)) return@withLock false
+            if (!isCurrentOwner(ownerSnapshot)) return@withLock false
+            switchOwnerLocked(ownerSnapshot)
+            val revoked = suspendRunCatching { isDeviceRevokedLocked(localDeviceId) }.getOrDefault(true)
+            val deleted = suspendRunCatching { isDeletedLocked(key) }.getOrDefault(true)
+            if (revoked || deleted || !isCurrentOwner(ownerSnapshot)) return@withLock false
             val persisted = suspendRunCatching {
                 metadata.put(MetadataEntity(KNOWN_GROUP_PREFIX + key.hex, TOMBSTONE_SCHEMA))
             }.isSuccess
-            if (persisted) knownGroups += key
-            persisted
+            if (!persisted || !isCurrentOwner(ownerSnapshot)) return@withLock false
+            knownGroups += key
+            true
         }
     }
 
@@ -82,14 +85,15 @@ internal class MlsGroupStateDeletionCoordinator(
     /** Whether a group has been durably retired for this account. */
     suspend fun isDeleted(groupId: ByteArray): Boolean {
         val key = boundedKey(groupId) ?: return true
-        val ownerId = owner.userId.value ?: return true
+        val ownerSnapshot = currentOwnerSnapshot() ?: return true
         return suspendRunCatching {
             mutex.withLock {
                 // The owner can change while the metadata read is suspended. Never answer a
                 // question for the previous account from the new owner's receive boundary.
-                if (owner.userId.value != ownerId) return@withLock true
-                switchOwnerLocked(ownerId)
-                isDeletedLocked(key)
+                if (!isCurrentOwner(ownerSnapshot)) return@withLock true
+                switchOwnerLocked(ownerSnapshot)
+                val deleted = isDeletedLocked(key)
+                if (!isCurrentOwner(ownerSnapshot)) true else deleted
             }
         }.getOrDefault(true)
     }
@@ -103,17 +107,21 @@ internal class MlsGroupStateDeletionCoordinator(
      */
     suspend fun deleteGroupState(groupId: ByteArray): Boolean {
         val key = boundedKey(groupId) ?: return false
-        val ownerId = owner.userId.value ?: return false
+        val ownerSnapshot = currentOwnerSnapshot() ?: return false
         val tombstoneWritten = mutex.withLock {
-            if (owner.userId.value != ownerId) return@withLock false
-            switchOwnerLocked(ownerId)
+            if (!isCurrentOwner(ownerSnapshot)) return@withLock false
+            switchOwnerLocked(ownerSnapshot)
             deletedGroups += key
             knownGroups.remove(key)
-            suspendRunCatching {
+            val persisted = suspendRunCatching {
                 metadata.put(MetadataEntity(DELETED_GROUP_PREFIX + key.hex, TOMBSTONE_SCHEMA))
                 metadata.get(DELETED_GROUP_PREFIX + key.hex) == TOMBSTONE_SCHEMA
             }.getOrDefault(false)
+            // Never cross into the native provider unless the durable negative marker was both
+            // written and read back while the same authenticated owner/generation was current.
+            persisted && isCurrentOwner(ownerSnapshot)
         }
+        if (!tombstoneWritten || !isCurrentOwner(ownerSnapshot)) return false
 
         val localDeviceId = try {
             withContext(ioDispatcher) { identity.deviceInfo().deviceId }
@@ -122,6 +130,7 @@ internal class MlsGroupStateDeletionCoordinator(
         } catch (_: Exception) {
             return false
         }
+        if (!isCurrentOwner(ownerSnapshot)) return false
         val nativeDeleted = try {
             operations.withOpaqueGroup(localDeviceId, key.bytes) {
                 adapter.deleteGroupState(localDeviceId, key.bytes.copyOf())
@@ -133,8 +142,9 @@ internal class MlsGroupStateDeletionCoordinator(
         }
         // A tombstone without a native delete is an intentional fail-closed state. The caller may
         // retry the physical erase later, but it must not clear this marker merely because the
-        // adapter was unavailable.
-        return tombstoneWritten && nativeDeleted
+        // adapter was unavailable. An owner/generation transition also turns the result into a
+        // refusal, even if a native callback completed concurrently.
+        return tombstoneWritten && nativeDeleted && isCurrentOwner(ownerSnapshot)
     }
 
     suspend fun deleteConversationGroup(conversationId: String): Boolean =
@@ -143,36 +153,42 @@ internal class MlsGroupStateDeletionCoordinator(
     /** Marks the current installation revoked before deleting its known group states. */
     suspend fun revokeDevice(localDeviceId: String): Boolean {
         if (localDeviceId.isBlank()) return false
-        val ownerId = owner.userId.value ?: return false
+        val ownerSnapshot = currentOwnerSnapshot() ?: return false
+        // This boundary only revokes the authenticated current installation. A stale directory
+        // row or caller-provided peer device id must not redirect the sweep to a different marker
+        // while the native delete still runs against this installation's provider namespace.
+        if (currentLocalDeviceId() != localDeviceId) return false
         val revocationWritten = mutex.withLock {
-            if (owner.userId.value != ownerId) return@withLock false
-            switchOwnerLocked(ownerId)
+            if (!isCurrentOwner(ownerSnapshot)) return@withLock false
+            switchOwnerLocked(ownerSnapshot)
             revokedDevices += localDeviceId
-            suspendRunCatching {
+            val persisted = suspendRunCatching {
                 metadata.put(MetadataEntity(REVOKED_DEVICE_PREFIX + localDeviceId.toHex(), TOMBSTONE_SCHEMA))
                 metadata.get(REVOKED_DEVICE_PREFIX + localDeviceId.toHex()) == TOMBSTONE_SCHEMA
             }.getOrDefault(false)
+            persisted && isCurrentOwner(ownerSnapshot)
         }
-        if (!revocationWritten) return false
-        val groups = knownGroupSnapshot(ownerId)
+        if (!revocationWritten || !isCurrentOwner(ownerSnapshot)) return false
+        val groups = knownGroupSnapshot(ownerSnapshot) ?: return false
         var allDeleted = true
         for (groupId in groups) {
-            if (!deleteGroupState(groupId.bytes)) allDeleted = false
+            if (!isCurrentOwner(ownerSnapshot) || !deleteGroupState(groupId.bytes)) allDeleted = false
         }
-        return allDeleted
+        return allDeleted && isCurrentOwner(ownerSnapshot)
     }
 
     /** A stale active row cannot undo a revocation already observed by this installation. */
     suspend fun isDeviceRevoked(localDeviceId: String): Boolean {
         if (localDeviceId.isBlank()) return true
-        val ownerId = owner.userId.value ?: return true
+        val ownerSnapshot = currentOwnerSnapshot() ?: return true
         return suspendRunCatching {
             mutex.withLock {
                 // A directory answer for the old owner must never authorize this installation after
                 // the local owner flow has moved on. An owner transition is therefore a refusal.
-                if (owner.userId.value != ownerId) return@withLock true
-                switchOwnerLocked(ownerId)
-                isDeviceRevokedLocked(localDeviceId)
+                if (!isCurrentOwner(ownerSnapshot)) return@withLock true
+                switchOwnerLocked(ownerSnapshot)
+                val revoked = isDeviceRevokedLocked(localDeviceId)
+                if (!isCurrentOwner(ownerSnapshot)) true else revoked
             }
         }.getOrDefault(true)
     }
@@ -196,22 +212,25 @@ internal class MlsGroupStateDeletionCoordinator(
         return persisted
     }
 
-    private suspend fun knownGroupSnapshot(ownerId: String): List<ByteArrayKey> {
+    private suspend fun knownGroupSnapshot(ownerSnapshot: OwnerSnapshot): List<ByteArrayKey>? {
         val stored = suspendRunCatching {
             metadata.observeByPrefix(KNOWN_GROUP_PREFIX).first()
                 .mapNotNull { row -> row.name.removePrefix(KNOWN_GROUP_PREFIX).decodeHex()?.let(::ByteArrayKey) }
-        }.getOrDefault(emptyList())
+        }.getOrNull() ?: return null
         return mutex.withLock {
-            if (owner.userId.value != ownerId) return@withLock emptyList()
-            switchOwnerLocked(ownerId)
+            if (!isCurrentOwner(ownerSnapshot)) return@withLock null
+            switchOwnerLocked(ownerSnapshot)
             val candidates = (knownGroups + stored).distinctBy { it.hex }
             val live = ArrayList<ByteArrayKey>(candidates.size)
             for (candidate in candidates) {
-                // A metadata read refusal is not permission to sweep an unknown group. Keep the
-                // candidate fail-closed; a later revocation retry can inspect it again.
-                if (!suspendRunCatching { isDeletedLocked(candidate) }.getOrDefault(true)) live += candidate
+                if (!isCurrentOwner(ownerSnapshot)) return@withLock null
+                // A metadata read refusal is not permission to report a complete sweep. Abort the
+                // revocation and let the caller retry with the durable device marker intact.
+                val deleted = suspendRunCatching { isDeletedLocked(candidate) }.getOrNull()
+                    ?: return@withLock null
+                if (!deleted) live += candidate
             }
-            live
+            if (!isCurrentOwner(ownerSnapshot)) null else live
         }
     }
 
@@ -225,13 +244,24 @@ internal class MlsGroupStateDeletionCoordinator(
         return persisted
     }
 
-    private fun switchOwnerLocked(ownerId: String) {
-        if (memoryOwner == ownerId) return
-        memoryOwner = ownerId
+    private fun currentOwnerSnapshot(): OwnerSnapshot? =
+        owner.userId.value?.takeIf { it.isNotBlank() }?.let { OwnerSnapshot(it, owner.generation.value) }
+
+    private fun isCurrentOwner(snapshot: OwnerSnapshot): Boolean =
+        owner.userId.value == snapshot.id && owner.generation.value == snapshot.generation
+
+    private fun switchOwnerLocked(snapshot: OwnerSnapshot) {
+        if (memoryOwner == snapshot) return
+        memoryOwner = snapshot
         knownGroups.clear()
         deletedGroups.clear()
         revokedDevices.clear()
     }
+
+    private data class OwnerSnapshot(
+        val id: String,
+        val generation: Long,
+    )
 
     private companion object {
         const val KNOWN_GROUP_PREFIX: String = "mls_group_seen:"
