@@ -9,7 +9,6 @@ import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.ReplyPreview
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.Transient
 
 /**
  * How far the delivery of one unconfirmed message got; stored in the outbox so that it resumes
@@ -73,25 +72,27 @@ internal data class Delivery(
 @Serializable
 internal class MlsOutboxEnvelope(
     /** The serialized name stays stable while the private backing array remains copy-owned. */
-    @SerialName("groupId") private val storedGroupId: ByteArray,
+    @SerialName("groupId") private var storedGroupId: ByteArray,
     val epoch: Long,
-    @SerialName("serializedMessage") private val storedSerializedMessage: ByteArray,
-    @SerialName("authenticatedData") private val storedAuthenticatedData: ByteArray,
+    @SerialName("serializedMessage") private var storedSerializedMessage: ByteArray,
+    @SerialName("authenticatedData") private var storedAuthenticatedData: ByteArray,
 ) {
-    @Transient private val groupId = storedGroupId.copyOf()
-    @Transient private val serializedMessage = storedSerializedMessage.copyOf()
-    @Transient private val authenticatedData = storedAuthenticatedData.copyOf()
-
     init {
-        require(groupId.isNotEmpty())
-        require(serializedMessage.isNotEmpty())
+        // Copy into the serialized backing properties themselves. This keeps the JSON field names
+        // stable while ensuring a caller cannot mutate the envelope after admission by retaining
+        // one of the constructor arrays.
+        storedGroupId = storedGroupId.copyOf()
+        storedSerializedMessage = storedSerializedMessage.copyOf()
+        storedAuthenticatedData = storedAuthenticatedData.copyOf()
+        require(storedGroupId.isNotEmpty())
+        require(storedSerializedMessage.isNotEmpty())
     }
 
-    fun copyGroupId(): ByteArray = groupId.copyOf()
+    fun copyGroupId(): ByteArray = storedGroupId.copyOf()
 
-    fun copySerializedMessage(): ByteArray = serializedMessage.copyOf()
+    fun copySerializedMessage(): ByteArray = storedSerializedMessage.copyOf()
 
-    fun copyAuthenticatedData(): ByteArray = authenticatedData.copyOf()
+    fun copyAuthenticatedData(): ByteArray = storedAuthenticatedData.copyOf()
 
     fun matches(
         expectedGroupId: ByteArray,
@@ -99,7 +100,7 @@ internal class MlsOutboxEnvelope(
         expectedMessage: ByteArray,
         expectedAuthenticatedData: ByteArray,
     ): Boolean = epoch == expectedEpoch &&
-        groupId.contentEquals(expectedGroupId) &&
-        serializedMessage.contentEquals(expectedMessage) &&
-        authenticatedData.contentEquals(expectedAuthenticatedData)
+        storedGroupId.contentEquals(expectedGroupId) &&
+        storedSerializedMessage.contentEquals(expectedMessage) &&
+        storedAuthenticatedData.contentEquals(expectedAuthenticatedData)
 }
