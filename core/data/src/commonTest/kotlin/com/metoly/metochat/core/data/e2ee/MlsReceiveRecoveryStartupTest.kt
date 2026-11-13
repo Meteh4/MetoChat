@@ -88,7 +88,7 @@ class MlsReceiveRecoveryStartupTest {
                 null
             },
             startup = startup,
-            applicationScope = this,
+            applicationScope = backgroundScope,
             ioDispatcher = dispatcher,
         )
 
@@ -115,7 +115,7 @@ class MlsReceiveRecoveryStartupTest {
             identity = FakeDeviceIdentity,
             providerFactory = MlsProviderStateReaderFactory { _, _ -> provider() },
             startup = startup,
-            applicationScope = this,
+            applicationScope = backgroundScope,
             ioDispatcher = dispatcher,
         )
 
