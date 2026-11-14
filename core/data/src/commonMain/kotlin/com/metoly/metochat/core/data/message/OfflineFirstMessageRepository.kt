@@ -303,6 +303,9 @@ internal class OfflineFirstMessageRepository(
                 val dropped = stores.getAndUpdate { current -> current.filterValues { it.userId == userId } }
                     .values.filter { it.userId != userId }
                 for (store in dropped) {
+                    // Sign-out/account switch must release the in-memory own-echo plaintext along
+                    // with the rest of the old conversation store, not wait for garbage collection.
+                    store.confirmedMlsContent.value = emptyMap()
                     val jobs = store.jobs.value
                     jobs.values.forEach { it.cancel() }
                     if (jobs.isNotEmpty()) applicationScope.launch { discardScratch(store.userId, jobs.keys) }
@@ -2319,7 +2322,7 @@ internal class MessageTimelineAssembler(private val viewerId: String) {
         outgoing: List<OutgoingMessage>,
         confirmedMlsContent: Map<MessageId, ConfirmedMlsEcho> = emptyMap(),
     ): MessageTimeline {
-        if (stored.items !== indexedMessages || confirmedMlsContent !== indexedMlsContent) {
+        if (stored.items !== indexedMessages || confirmedMlsContent != indexedMlsContent) {
             indexedMessages = stored.items
             indexedMlsContent = confirmedMlsContent
             displayedMessages = if (confirmedMlsContent.isEmpty()) {

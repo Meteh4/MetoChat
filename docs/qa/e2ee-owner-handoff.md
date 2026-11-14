@@ -11300,4 +11300,4 @@ Owner commands from `<repo>` (Java/JAVA_HOME and the normal Gradle/Kotlin toolch
 
 Expected: the focused assembler test and Android production compilation complete successfully. Report the first concrete compiler/test failure if blocked. This sandbox still has no Java runtime, so no Kotlin validation is claimed here.
 
-Follow-up hardening in the same source-only boundary also evicts the ephemeral own-echo content when a change row is deleted, changes sender/encryption state, or carries a different MLS transport. This prevents a deleted or conflicting server row from reusing a previous in-memory plaintext overlay.
+Follow-up hardening in the same source-only boundary also evicts the ephemeral own-echo content when a change row is deleted, changes sender/encryption state, or carries a different MLS transport. It explicitly clears the cache on account switch/sign-out and compares cache values safely when a caller supplies an equivalent map instance. This prevents a deleted or conflicting server row from reusing a previous in-memory plaintext overlay.
