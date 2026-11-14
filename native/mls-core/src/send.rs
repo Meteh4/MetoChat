@@ -14,7 +14,7 @@
 
 use crate::receive::{
     fence_marker, group_deletion_tombstone_key, group_is_deleted, receive_fence_key,
-    validate_existing_fence, NativeOpenMlsProvider, StagedMlsStorageBackend, RECEIVE_FENCE_LABEL,
+    validate_existing_fence, NativeOpenMlsProvider, StagedMlsStorageBackend,
 };
 use crate::storage::{
     ForeignMlsStorageBackend, MlsStorageBackend, MlsStorageBackendBridge, MlsStorageProvider,
@@ -528,6 +528,7 @@ fn outgoing_boundary<T>(
 mod tests {
     use super::*;
     use crate::operational_policy::MlsOperationalConfig;
+    use crate::receive::RECEIVE_FENCE_LABEL;
     use crate::storage::MlsStorageBridgeError;
     use openmls::prelude::*;
     use openmls_rust_crypto::RustCrypto;
