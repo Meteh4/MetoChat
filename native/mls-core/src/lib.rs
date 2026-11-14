@@ -87,8 +87,28 @@ fn ffi_boundary<T>(
 /// owner, or provider value can enter the diagnostic channel. The public UniFFI errors remain
 /// payload-free and fail closed; this is process log context only.
 #[cfg(target_os = "android")]
+#[link(name = "log")]
+unsafe extern "C" {
+    fn __android_log_write(
+        priority: std::ffi::c_int,
+        tag: *const std::ffi::c_char,
+        text: *const std::ffi::c_char,
+    ) -> std::ffi::c_int;
+}
+
+#[cfg(target_os = "android")]
 pub(crate) fn native_mls_diag(stage: &'static str) {
-    eprintln!("[MLS-NATIVE-DIAG] stage={stage}");
+    if stage.len() > 96 {
+        return;
+    }
+    let Ok(text) = std::ffi::CString::new(format!("[MLS-NATIVE-DIAG] stage={stage}")) else {
+        return;
+    };
+    // SAFETY: both C strings are NUL-terminated, borrowed only for this synchronous call, and
+    // contain fixed stage text; no application/provider bytes are passed to logcat.
+    unsafe {
+        let _ = __android_log_write(3, c"MetoChatMLS".as_ptr(), text.as_ptr());
+    }
 }
 
 #[cfg(not(target_os = "android"))]
