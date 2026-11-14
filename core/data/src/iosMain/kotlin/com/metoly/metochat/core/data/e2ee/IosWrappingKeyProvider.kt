@@ -28,6 +28,8 @@ import platform.CoreFoundation.CFTypeRefVar
 import platform.CoreFoundation.kCFAllocatorDefault
 import platform.CoreFoundation.kCFBooleanTrue
 import platform.CoreFoundation.kCFStringEncodingUTF8
+import platform.CoreFoundation.kCFTypeDictionaryKeyCallBacks
+import platform.CoreFoundation.kCFTypeDictionaryValueCallBacks
 import platform.Security.SecItemAdd
 import platform.Security.SecItemCopyMatching
 import platform.Security.errSecDuplicateItem
@@ -177,7 +179,16 @@ internal class IosWrappingKeyProvider(
 
     /** Class, service and account: the identity of the item, for every call. The caller releases it. */
     private fun baseQuery(): CFMutableDictionaryRef? = memScoped {
-        val query = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, null, null) ?: return@memScoped null
+        // The dictionary must own/retain the CFString keys and values. Passing null callbacks
+        // creates a non-retaining dictionary; releasing serviceRef/accountRef below would leave
+        // dangling CFString pointers which can crash inside SecItemCopyMatching (observed on the
+        // iOS simulator during login).
+        val query = CFDictionaryCreateMutable(
+            kCFAllocatorDefault,
+            0,
+            kCFTypeDictionaryKeyCallBacks.ptr,
+            kCFTypeDictionaryValueCallBacks.ptr,
+        ) ?: return@memScoped null
         val serviceRef = CFStringCreateWithCString(kCFAllocatorDefault, service.cstr.ptr, kCFStringEncodingUTF8)
         val accountRef = CFStringCreateWithCString(kCFAllocatorDefault, account.cstr.ptr, kCFStringEncodingUTF8)
         if (serviceRef == null || accountRef == null) {
