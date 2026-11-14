@@ -1,0 +1,986 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.e2ee
+
+import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.crypto.MlsProtocolBytes
+import com.metoly.metochat.core.crypto.MlsTransportContext
+import com.metoly.metochat.core.crypto.MlsTransportEnvelope
+import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
+import com.metoly.metochat.core.data.message.Delivery
+import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource
+import com.metoly.metochat.core.data.message.MessagePreparationException
+import com.metoly.metochat.core.data.message.MlsOutboxEnvelope
+import com.metoly.metochat.core.data.user.DeviceIdentity
+import com.metoly.metochat.core.model.user.DevicePlatform
+import com.metoly.metochat.core.model.user.LocalDeviceInfo
+import com.metoly.metochat.core.model.user.UserId
+import kotlin.io.encoding.Base64
+import com.metoly.metochat.core.data.message.OutboxRecord
+import com.metoly.metochat.core.database.LocalTransactions
+import com.metoly.metochat.core.database.dao.MlsStorageRecordDao
+import com.metoly.metochat.core.database.entity.MlsStorageRecordEntity
+import com.metoly.metochat.core.database.entity.OutboxEntity
+import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageDraft
+import com.metoly.metochat.core.model.message.OutgoingMessage
+import com.metoly.metochat.core.model.message.OutgoingMessageStatus
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.time.Instant
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
+
+class MlsAtomicCommitTest {
+
+    @Test
+    fun blankMessageKindRefusesBeforeNativePreparationAndClearsPlaintext() = runTest {
+        val native = RecordingOutgoingAdapter(confirm = true)
+        val sender = MlsOutgoingMessageSender(
+            native = native,
+            atomicCommit = coordinator(
+                RecordingTransactions(mutableListOf()),
+                RecordingAtomicStore(mutableListOf()),
+                RecordingAtomicOutbox(mutableListOf()),
+            ),
+            remote = FakeMessageRemoteDataSource(),
+            owner = FakeLocalDataOwner("owner-a"),
+            identity = TestOutgoingIdentity,
+        )
+        val plaintext = byteArrayOf(31, 32)
+
+        assertEquals(
+            MlsOutgoingCommitResult.Refused,
+            sender.prepareAndCommit(outgoingRecord(), plaintext, "  "),
+        )
+        assertTrue(plaintext.all { it == 0.toByte() })
+        assertEquals(0, native.prepareCalls)
+    }
+
+    @Test
+    fun nativeCandidateDetachesEveryFfiByteBufferBeforeTheResultIsCleared() {
+        val plaintext = byteArrayOf(1, 2)
+        val authenticatedData = byteArrayOf(3, 4)
+        val serializedState = byteArrayOf(5, 6)
+        val preDigest = byteArrayOf(7, 8)
+        val postDigest = byteArrayOf(9, 10)
+        val contentDigest = byteArrayOf(11, 12)
+        val candidate = MlsNativeReceiveCandidate(
+            operationId = "operation-1",
+            plaintext = plaintext,
+            authenticatedData = authenticatedData,
+            epoch = 3,
+            serializedGroupState = serializedState,
+            preStateDigest = preDigest,
+            postStateDigest = postDigest,
+            contentDigest = contentDigest,
+        )
+
+        listOf(plaintext, authenticatedData, serializedState, preDigest, postDigest, contentDigest)
+            .forEach { it.fill(0) }
+
+        assertTrue(candidate.plaintext.contentEquals(byteArrayOf(1, 2)))
+        assertTrue(candidate.authenticatedData.contentEquals(byteArrayOf(3, 4)))
+        assertTrue(candidate.serializedGroupState.contentEquals(byteArrayOf(5, 6)))
+        assertTrue(candidate.preStateDigest.contentEquals(byteArrayOf(7, 8)))
+        assertTrue(candidate.postStateDigest.contentEquals(byteArrayOf(9, 10)))
+        assertTrue(candidate.contentDigest.contentEquals(byteArrayOf(11, 12)))
+    }
+
+    @Test
+    fun outgoingCandidateDetachesEveryFfiByteBufferBeforeTheResultIsCleared() {
+        val serializedMessage = byteArrayOf(13, 14)
+        val authenticatedData = byteArrayOf(15, 16)
+        val serializedState = byteArrayOf(17, 18)
+        val preDigest = byteArrayOf(19, 20)
+        val postDigest = byteArrayOf(21, 22)
+        val contentDigest = byteArrayOf(23, 24)
+        val candidate = MlsNativeOutgoingCandidate(
+            operationId = "operation-outgoing-1",
+            serializedMessage = serializedMessage,
+            authenticatedData = authenticatedData,
+            epoch = 3,
+            serializedGroupState = serializedState,
+            preStateDigest = preDigest,
+            postStateDigest = postDigest,
+            contentDigest = contentDigest,
+        )
+
+        listOf(serializedMessage, authenticatedData, serializedState, preDigest, postDigest, contentDigest)
+            .forEach { it.fill(0) }
+
+        assertTrue(candidate.serializedMessage.contentEquals(byteArrayOf(13, 14)))
+        assertTrue(candidate.authenticatedData.contentEquals(byteArrayOf(15, 16)))
+        assertTrue(candidate.serializedGroupState.contentEquals(byteArrayOf(17, 18)))
+        assertTrue(candidate.preStateDigest.contentEquals(byteArrayOf(19, 20)))
+        assertTrue(candidate.postStateDigest.contentEquals(byteArrayOf(21, 22)))
+        assertTrue(candidate.contentDigest.contentEquals(byteArrayOf(23, 24)))
+    }
+
+    @Test
+    fun stateMessageAndDedupeAreWrittenInOneTransactionAndInOrder() = runTest {
+        val log = mutableListOf<String>()
+        val transactions = RecordingTransactions(log)
+        val store = RecordingAtomicStore(log)
+        val coordinator = coordinator(transactions, store)
+
+        assertEquals(MlsAtomicCommitResult.Applied, coordinator.commit(request()))
+        assertEquals(1, transactions.writes)
+        assertEquals(listOf("state", "message", "dedupe"), log)
+        assertTrue(store.receivedGroupAccess)
+    }
+
+    @Test
+    fun messageRefusalRollsBackTheStatePartAndNeverLeavesAmarker() = runTest {
+        val log = mutableListOf<String>()
+        val transactions = RecordingTransactions(log)
+        val store = RecordingAtomicStore(log).also {
+            it.refusedPart = MlsAtomicCommitPart.CanonicalMessage
+        }
+        val result = coordinator(transactions, store).commit(request())
+
+        assertEquals(
+            MlsAtomicCommitResult.Refused(
+                MlsAtomicCommitRefusal.Write(
+                    MlsAtomicCommitPart.CanonicalMessage,
+                    MlsAtomicCommitWriteRefusal.ConstraintViolation,
+                ),
+            ),
+            result,
+        )
+        assertEquals(1, transactions.writes)
+        assertTrue(log.isEmpty(), "the transaction must roll back the earlier group-state write")
+    }
+
+    @Test
+    fun dedupeRefusalRollsBackStateAndCanonicalMessageTogether() = runTest {
+        val log = mutableListOf<String>()
+        val transactions = RecordingTransactions(log)
+        val store = RecordingAtomicStore(log).also {
+            it.refusedPart = MlsAtomicCommitPart.DedupeMarker
+        }
+        val result = coordinator(transactions, store).commit(request())
+
+        assertEquals(
+            MlsAtomicCommitResult.Refused(
+                MlsAtomicCommitRefusal.Write(
+                    MlsAtomicCommitPart.DedupeMarker,
+                    MlsAtomicCommitWriteRefusal.AlreadyExists,
+                ),
+            ),
+            result,
+        )
+        assertTrue(log.isEmpty(), "a marker conflict must not leave state or message effects committed")
+    }
+
+    @Test
+    fun incomingPlaintextIsReleasedOnlyAfterAtomicCommitAndThenCleared() = runTest {
+        val plaintext = byteArrayOf(42, 7)
+        var released = false
+
+        val result = coordinator(RecordingTransactions(mutableListOf()), RecordingAtomicStore(mutableListOf()))
+            .commitAcceptedReceiveAndRelease(request(), plaintext) { bytes ->
+                released = true
+                assertTrue(bytes.contentEquals(byteArrayOf(42, 7)))
+                "rendered"
+            }
+
+        assertEquals(MlsIncomingReceiveResult.Released("rendered"), result)
+        assertTrue(released)
+        assertTrue(plaintext.all { it == 0.toByte() }, "plaintext must be cleared after release")
+    }
+
+    @Test
+    fun refusedOrReplayedReceiveNeverReleasesPlaintext() = runTest {
+        val refusedPlaintext = byteArrayOf(1, 2, 3)
+        val refusingStore = RecordingAtomicStore(mutableListOf()).also {
+            it.refusedPart = MlsAtomicCommitPart.CanonicalMessage
+        }
+        var refusedRelease = false
+        val refused = coordinator(RecordingTransactions(mutableListOf()), refusingStore)
+            .commitAcceptedReceiveAndRelease(request(), refusedPlaintext) {
+                refusedRelease = true
+                Unit
+            }
+
+        assertIs<MlsIncomingReceiveResult.Refused>(refused)
+        assertTrue(!refusedRelease)
+        assertTrue(refusedPlaintext.all { it == 0.toByte() })
+
+        val replayedPlaintext = byteArrayOf(4, 5, 6)
+        val replayingStore = RecordingAtomicStore(mutableListOf()).also {
+            it.lookupResult = MlsIncomingDedupeLookup.Existing(request().canonicalMessage)
+        }
+        var replayedRelease = false
+        val replayed = coordinator(RecordingTransactions(mutableListOf()), replayingStore)
+            .commitAcceptedReceiveAndRelease(request(), replayedPlaintext) {
+                replayedRelease = true
+                Unit
+            }
+
+        assertIs<MlsIncomingReceiveResult.Replayed>(replayed)
+        assertTrue(!replayedRelease)
+        assertTrue(replayedPlaintext.all { it == 0.toByte() })
+    }
+
+    @Test
+    fun receivePathDoesNotProcessOrReleaseUntilRecoveryIsReady() = runTest {
+        val transactions = RecordingTransactions(mutableListOf())
+        val atomic = RecordingAtomicStore(mutableListOf())
+        val coordinator = coordinator(transactions, atomic)
+        val startup = MlsReceiveRecoveryStartup(
+            recovery = MlsReceiveRecoveryPort { MlsRecoveryRun.Completed(emptyList()) },
+        )
+        val path = MlsIncomingReceivePath(startup, coordinator)
+
+        val blockedPlaintext = byteArrayOf(8, 8)
+        val blocked = path.commitAcceptedReceiveAndRelease(request(), blockedPlaintext) { "must-not-run" }
+        assertEquals(MlsIncomingReceiveResult.RecoveryNotReady, blocked)
+        assertTrue(blockedPlaintext.all { it == 0.toByte() })
+        assertEquals(0, transactions.writes)
+        assertTrue(atomic.writes.isEmpty())
+
+        startup.runAtStartup(object : MlsProviderStateReader {
+            override suspend fun read(localDeviceId: String, groupId: ByteArray): MlsProviderStateRead =
+                MlsProviderStateRead.Unavailable
+
+            override suspend fun checkAvailability(): MlsProviderStateAvailability =
+                MlsProviderStateAvailability.Available
+        })
+        val readyPlaintext = byteArrayOf(9, 9)
+        val ready = path.commitAcceptedReceiveAndRelease(request(), readyPlaintext) { bytes ->
+            assertTrue(bytes.contentEquals(byteArrayOf(9, 9)))
+            "released"
+        }
+        assertEquals(MlsIncomingReceiveResult.Released("released"), ready)
+        assertTrue(readyPlaintext.all { it == 0.toByte() })
+        assertEquals(1, transactions.writes)
+    }
+
+    @Test
+    fun invalidCrossGroupMessageRefusesBeforeOpeningAWriteTransaction() = runTest {
+        val log = mutableListOf<String>()
+        val transactions = RecordingTransactions(log)
+        val store = RecordingAtomicStore(log)
+        val groupId = byteArrayOf(1, 2, 3)
+        val invalid = request(groupId = groupId, messageGroupId = byteArrayOf(9))
+
+        assertEquals(
+            MlsAtomicCommitResult.Refused(MlsAtomicCommitRefusal.InvalidInput),
+            coordinator(transactions, store).commit(invalid),
+        )
+        assertEquals(0, transactions.writes)
+        assertTrue(log.isEmpty())
+    }
+
+    @Test
+    fun existingCanonicalMessageReplaysWithoutOpeningTransactionOrWritingState() = runTest {
+        val log = mutableListOf<String>()
+        val transactions = RecordingTransactions(log)
+        val store = RecordingAtomicStore(log).also {
+            it.lookupResult = MlsIncomingDedupeLookup.Existing(request().canonicalMessage)
+        }
+
+        val result = coordinator(transactions, store).commit(request())
+        val replayed = assertIs<MlsAtomicCommitResult.Replayed>(result)
+
+        assertTrue(replayed.canonicalMessage.copyCiphertext().contentEquals(byteArrayOf(7, 8, 9)))
+        assertEquals(0, transactions.writes, "a replay must not open the state/message transaction")
+        assertTrue(log.isEmpty(), "a replay must not write group state or canonical data")
+        assertTrue(!store.receivedGroupAccess)
+    }
+
+    @Test
+    fun conflictingCanonicalIdentityRefusesBeforeOpeningTransaction() = runTest {
+        val log = mutableListOf<String>()
+        val transactions = RecordingTransactions(log)
+        val store = RecordingAtomicStore(log).also {
+            it.lookupResult = MlsIncomingDedupeLookup.Refused(
+                MlsAtomicCommitWriteRefusal.ConstraintViolation,
+            )
+        }
+
+        assertEquals(
+            MlsAtomicCommitResult.Refused(
+                MlsAtomicCommitRefusal.Write(
+                    MlsAtomicCommitPart.DedupeMarker,
+                    MlsAtomicCommitWriteRefusal.ConstraintViolation,
+                ),
+            ),
+            coordinator(transactions, store).commit(request()),
+        )
+        assertEquals(0, transactions.writes)
+        assertTrue(log.isEmpty())
+    }
+
+    @Test
+    fun concurrentSameCanonicalMessageCommitsStateOnlyOnceAndReplaysSecondCall() = runTest {
+        val transactions = RecordingTransactions(mutableListOf())
+        val store = ConcurrentAtomicStore()
+        val coordinator = coordinator(transactions, store)
+        val first = async { coordinator.commit(request()) }
+
+        store.groupWriteStarted.await()
+        val second = async { coordinator.commit(request()) }
+        yield()
+        assertTrue(!second.isCompleted, "the second receive must wait behind the same group admission")
+
+        store.releaseGroupWrite.complete(Unit)
+        assertEquals(MlsAtomicCommitResult.Applied, first.await())
+        assertIs<MlsAtomicCommitResult.Replayed>(second.await())
+        assertEquals(1, store.groupStateWrites)
+        assertEquals(1, transactions.writes)
+    }
+
+    @Test
+    fun outgoingStateAndExactMlsPayloadAreWrittenInOneTransaction() = runTest {
+        val log = mutableListOf<String>()
+        val transactions = RecordingTransactions(log)
+        val outbox = RecordingAtomicOutbox(log)
+        val coordinator = coordinator(transactions, RecordingAtomicStore(log), outbox)
+        val request = outgoingRequest()
+
+        assertEquals(MlsAtomicCommitResult.Applied, coordinator.commitOutgoing(request, outgoingRecord()))
+        assertEquals(1, transactions.writes)
+        assertEquals(listOf("state", "outbox"), log)
+        val envelope = assertNotNull(outbox.record?.delivery?.mlsEnvelope)
+        assertTrue(
+            envelope.matches(
+                GROUP_ID,
+                9L,
+                MLS_MESSAGE,
+                MLS_AAD,
+                expectedTransport = "transport",
+                expectedSerializedGroupState = MLS_STATE,
+            ),
+        )
+    }
+
+    @Test
+    fun outgoingOutboxRefusalRollsBackTheCandidateState() = runTest {
+        val log = mutableListOf<String>()
+        val transactions = RecordingTransactions(log)
+        val outbox = RecordingAtomicOutbox(log).also {
+            it.refused = MlsAtomicCommitWriteRefusal.OwnerChanged
+        }
+        val coordinator = coordinator(transactions, RecordingAtomicStore(log), outbox)
+
+        assertEquals(
+            MlsAtomicCommitResult.Refused(
+                MlsAtomicCommitRefusal.Write(
+                    MlsAtomicCommitPart.Outbox,
+                    MlsAtomicCommitWriteRefusal.OwnerChanged,
+                ),
+            ),
+            coordinator.commitOutgoing(outgoingRequest(), outgoingRecord()),
+        )
+        assertEquals(1, transactions.writes)
+        assertTrue(log.isEmpty(), "an outbox refusal must roll back the state write")
+    }
+
+    @Test
+    fun outgoingStateRefusalNeverWritesTheOutbox() = runTest {
+        val log = mutableListOf<String>()
+        val transactions = RecordingTransactions(log)
+        val store = RecordingAtomicStore(log).also {
+            it.refusedPart = MlsAtomicCommitPart.GroupState
+        }
+        val outbox = RecordingAtomicOutbox(log)
+        val coordinator = coordinator(transactions, store, outbox)
+
+        assertEquals(
+            MlsAtomicCommitResult.Refused(
+                MlsAtomicCommitRefusal.Write(
+                    MlsAtomicCommitPart.GroupState,
+                    MlsAtomicCommitWriteRefusal.ConstraintViolation,
+                ),
+            ),
+            coordinator.commitOutgoing(outgoingRequest(), outgoingRecord()),
+        )
+        assertTrue(log.isEmpty())
+        assertTrue(outbox.record == null, "the outbox must not be inserted after state refusal")
+    }
+
+    @Test
+    fun outgoingRetryCannotReplaceAnAlreadyBoundNativeStateFence() = runTest {
+        val log = mutableListOf<String>()
+        val existing = outgoingRecord().copy(
+            delivery = outgoingRecord().delivery.copy(
+                mlsEnvelope = MlsOutboxEnvelope(
+                    GROUP_ID,
+                    9L,
+                    MLS_MESSAGE,
+                    MLS_AAD,
+                    "",
+                    byteArrayOf(1, 2) + ByteArray(32) { 1 },
+                ),
+            ),
+        )
+
+        assertEquals(
+            MlsAtomicCommitResult.Refused(
+                MlsAtomicCommitRefusal.Write(
+                    MlsAtomicCommitPart.Outbox,
+                    MlsAtomicCommitWriteRefusal.ConstraintViolation,
+                ),
+            ),
+            coordinator(
+                RecordingTransactions(log),
+                RecordingAtomicStore(log),
+                RecordingAtomicOutbox(log),
+            ).commitOutgoing(outgoingRequest(), existing),
+        )
+        assertTrue(log.isEmpty())
+    }
+
+    @Test
+    fun outgoingCandidateWithAFalsePostFenceIsDiscardedBeforeTheAtomicWrite() = runTest {
+        val exact = withExactEnvelope()
+        val native = RecordingOutgoingAdapter(confirm = true).also {
+            it.candidate = MlsNativeOutgoingCandidate(
+                operationId = "operation-invalid-fence",
+                serializedMessage = exact.copySerializedMessage(),
+                authenticatedData = exact.copyAuthenticatedData(),
+                epoch = exact.epoch,
+                serializedGroupState = exact.copySerializedGroupState(),
+                preStateDigest = ByteArray(32) { 1 },
+                postStateDigest = ByteArray(32) { 9 },
+                contentDigest = ByteArray(32) { 3 },
+            )
+        }
+        val sender = MlsOutgoingMessageSender(
+            native = native,
+            atomicCommit = coordinator(
+                RecordingTransactions(mutableListOf()),
+                RecordingAtomicStore(mutableListOf()),
+                RecordingAtomicOutbox(mutableListOf()),
+            ),
+            remote = FakeMessageRemoteDataSource(),
+            owner = FakeLocalDataOwner("owner-a"),
+            identity = TestOutgoingIdentity,
+        )
+        val plaintext = byteArrayOf(25, 26)
+
+        assertEquals(
+            MlsOutgoingCommitResult.Refused,
+            sender.prepareAndCommit(outgoingRecord(), plaintext, "text"),
+        )
+        assertTrue(plaintext.all { it == 0.toByte() })
+        assertEquals(1, native.prepareCalls)
+        assertEquals(1, native.discardCalls)
+    }
+
+    @Test
+    fun outgoingPreparationCopiesTheCandidateBeforeItsFfiBuffersAreCleared() = runTest {
+        val exact = withExactEnvelope()
+        val candidate = MlsNativeOutgoingCandidate(
+            operationId = "operation-prepare",
+            serializedMessage = exact.copySerializedMessage(),
+            authenticatedData = exact.copyAuthenticatedData(),
+            epoch = exact.epoch,
+            serializedGroupState = exact.copySerializedGroupState(),
+            preStateDigest = ByteArray(32) { 1 },
+            postStateDigest = ByteArray(32) { 8 },
+            contentDigest = ByteArray(32) { 3 },
+        )
+        val native = RecordingOutgoingAdapter(confirm = true).also { it.candidate = candidate }
+        val remote = FakeMessageRemoteDataSource()
+        val sender = MlsOutgoingMessageSender(
+            native = native,
+            atomicCommit = coordinator(
+                RecordingTransactions(mutableListOf()),
+                RecordingAtomicStore(mutableListOf()),
+                RecordingAtomicOutbox(mutableListOf()),
+            ),
+            remote = remote,
+            owner = FakeLocalDataOwner("owner-a"),
+            identity = TestOutgoingIdentity,
+        )
+        val plaintext = byteArrayOf(17, 18)
+
+        val result = sender.prepareAndCommit(outgoingRecord(), plaintext, "text")
+        val committed = assertIs<MlsOutgoingCommitResult.Committed>(result)
+
+        assertTrue(plaintext.all { it == 0.toByte() })
+        assertTrue(candidate.serializedMessage.all { it == 0.toByte() })
+        assertTrue(candidate.authenticatedData.all { it == 0.toByte() })
+        assertTrue(candidate.serializedGroupState.all { it == 0.toByte() })
+        assertTrue(committed.envelope.matches(
+            exact.copyGroupId(),
+            exact.epoch,
+            exact.copySerializedMessage(),
+            exact.copyAuthenticatedData(),
+            expectedTransport = exact.transport,
+            expectedSerializedGroupState = exact.copySerializedGroupState(),
+        ))
+        val tampered = MlsOutboxEnvelope(
+            committed.envelope.copyGroupId(),
+            committed.envelope.epoch,
+            committed.envelope.copySerializedMessage(),
+            committed.envelope.copyAuthenticatedData(),
+            "tampered-transport",
+            committed.envelope.copySerializedGroupState(),
+        )
+        val tamperedFailure = try {
+            sender.submit(CONVERSATION_ID, CLIENT_ID, tampered, "text", null)
+            null
+        } catch (failure: MessagePreparationException) {
+            failure
+        }
+        assertIs<MessagePreparationException>(tamperedFailure)
+        assertIs<MlsOutgoingCommitResult.Committed>(
+            sender.prepareAndCommit(outgoingRecord(committed.envelope), byteArrayOf(19), "text"),
+        )
+        sender.submit(CONVERSATION_ID, CLIENT_ID, committed.envelope, "text", null)
+        assertEquals(exact.transport, remote.sentMlsRequests.single().transport)
+    }
+
+    @Test
+    fun outgoingProviderPendingRetriesTheSameInMemoryCandidateOnlyForTheSameEnvelope() = runTest {
+        val exact = withExactEnvelope()
+        val native = RecordingOutgoingAdapter(confirm = false).also {
+            it.candidate = MlsNativeOutgoingCandidate(
+                operationId = "operation-pending",
+                serializedMessage = exact.copySerializedMessage(),
+                authenticatedData = exact.copyAuthenticatedData(),
+                epoch = exact.epoch,
+                serializedGroupState = exact.copySerializedGroupState(),
+                preStateDigest = ByteArray(32) { 1 },
+                postStateDigest = ByteArray(32) { 8 },
+                contentDigest = ByteArray(32) { 3 },
+            )
+            it.commitResult = false
+        }
+        val sender = MlsOutgoingMessageSender(
+            native = native,
+            atomicCommit = coordinator(
+                RecordingTransactions(mutableListOf()),
+                RecordingAtomicStore(mutableListOf()),
+                RecordingAtomicOutbox(mutableListOf()),
+            ),
+            remote = FakeMessageRemoteDataSource(),
+            owner = FakeLocalDataOwner("owner-a"),
+            identity = TestOutgoingIdentity,
+        )
+
+        val pending = sender.prepareAndCommit(outgoingRecord(), byteArrayOf(8), "text")
+        val pendingEnvelope = assertIs<MlsOutgoingCommitResult.ProviderPending>(pending).envelope
+        val changedState = exact.copySerializedGroupState().also { it[33] = 7 }
+        val changedEnvelope = MlsOutboxEnvelope(
+            exact.copyGroupId(),
+            exact.epoch,
+            exact.copySerializedMessage(),
+            exact.copyAuthenticatedData(),
+            exact.transport,
+            changedState,
+        )
+        val changed = sender.prepareAndCommit(outgoingRecord(changedEnvelope), byteArrayOf(9), "text")
+        assertIs<MlsOutgoingCommitResult.ProviderPending>(changed)
+        native.commitResult = true
+
+        val retried = sender.prepareAndCommit(
+            outgoingRecord(pendingEnvelope),
+            byteArrayOf(9),
+            "text",
+        )
+
+        assertIs<MlsOutgoingCommitResult.Committed>(retried)
+        assertEquals(1, native.confirmCalls)
+    }
+
+    @Test
+    fun outgoingRestartOnlyConfirmsAnExactStatusTwoFence() = runTest {
+        val remote = FakeMessageRemoteDataSource()
+        val native = RecordingOutgoingAdapter(confirm = false)
+        val exactEnvelope = withExactEnvelope()
+        val sender = MlsOutgoingMessageSender(
+            native = native,
+            atomicCommit = coordinator(RecordingTransactions(mutableListOf()), RecordingAtomicStore(mutableListOf())),
+            remote = remote,
+            owner = FakeLocalDataOwner("owner-a"),
+            identity = TestOutgoingIdentity,
+        )
+        val plaintext = byteArrayOf(42, 43)
+
+        val pending = sender.prepareAndCommit(outgoingRecord(exactEnvelope), plaintext, "text")
+
+        assertIs<MlsOutgoingCommitResult.ProviderPending>(pending)
+        assertTrue(plaintext.all { it == 0.toByte() })
+        assertEquals(1, native.confirmCalls)
+        assertTrue(remote.sentMlsRequests.isEmpty())
+
+        native.confirm = true
+        val committed = sender.prepareAndCommit(outgoingRecord(exactEnvelope), byteArrayOf(1), "text")
+        assertIs<MlsOutgoingCommitResult.Committed>(committed)
+        val result = sender.submit(
+            conversationId = CONVERSATION_ID,
+            clientMessageId = CLIENT_ID,
+            envelope = assertIs<MlsOutgoingCommitResult.Committed>(committed).envelope,
+            kind = "text",
+            replyToId = null,
+        )
+        assertEquals(exactEnvelope.transport, remote.sentMlsRequests.single().transport)
+        assertEquals("client-mls", remote.sentClientIds.last())
+        assertEquals("client-mls", result.clientId)
+    }
+
+    @Test
+    fun outgoingRestartRejectsAChangedDurableTransportBeforeTheProviderFence() = runTest {
+        val native = RecordingOutgoingAdapter(confirm = true)
+        val sender = MlsOutgoingMessageSender(
+            native = native,
+            atomicCommit = coordinator(RecordingTransactions(mutableListOf()), RecordingAtomicStore(mutableListOf())),
+            remote = FakeMessageRemoteDataSource(),
+            owner = FakeLocalDataOwner("owner-a"),
+            identity = TestOutgoingIdentity,
+        )
+
+        val exact = withExactEnvelope()
+        val tampered = MlsOutboxEnvelope(
+            exact.copyGroupId(),
+            exact.epoch,
+            exact.copySerializedMessage(),
+            exact.copyAuthenticatedData(),
+            "tampered-transport",
+            exact.copySerializedGroupState(),
+        )
+        val result = sender.prepareAndCommit(
+            outgoingRecord(tampered),
+            byteArrayOf(4),
+            "text",
+        )
+
+        assertIs<MlsOutgoingCommitResult.ProviderPending>(result)
+        assertEquals(0, native.confirmCalls)
+    }
+
+    @Test
+    fun outgoingRetryCannotReplaceAnAlreadyBoundMlsPayload() = runTest {
+        val log = mutableListOf<String>()
+        val transactions = RecordingTransactions(log)
+        val outbox = RecordingAtomicOutbox(log)
+        val firstRequest = outgoingRequest()
+        val existing = outgoingRecord().copy(
+            delivery = outgoingRecord().delivery.copy(
+                mlsEnvelope = MlsOutboxEnvelope(GROUP_ID, 9L, MLS_MESSAGE, MLS_AAD),
+            ),
+        )
+        val different = outgoingRequest(message = byteArrayOf(99))
+
+        assertEquals(
+            MlsAtomicCommitResult.Refused(
+                MlsAtomicCommitRefusal.Write(
+                    MlsAtomicCommitPart.Outbox,
+                    MlsAtomicCommitWriteRefusal.ConstraintViolation,
+                ),
+            ),
+            coordinator(transactions, RecordingAtomicStore(log), outbox).commitOutgoing(different, existing),
+        )
+        assertTrue(log.isEmpty())
+        assertTrue(firstRequest.copySerializedMessage().contentEquals(MLS_MESSAGE))
+    }
+
+    private suspend fun coordinator(
+        transactions: RecordingTransactions,
+        store: MlsAtomicCommitStore,
+        outbox: MlsAtomicOutboxWriter? = null,
+    ): MlsAtomicCommitCoordinator = MlsAtomicCommitCoordinator(
+        groupState = MlsGroupStateStorage(primitive()),
+        transactions = transactions,
+        store = store,
+        outbox = outbox,
+    )
+
+    private fun outgoingRequest(message: ByteArray = MLS_MESSAGE) = MlsAtomicOutgoingRequest(
+        localDeviceId = "device-a",
+        groupId = GROUP_ID,
+        serializedGroupState = MlsSerializedGroupState(MLS_STATE),
+        conversationId = CONVERSATION_ID,
+        clientMessageId = CLIENT_ID,
+        epoch = 9L,
+        serializedMessage = message,
+        authenticatedData = MLS_AAD,
+        transport = "transport",
+    )
+
+    private fun outgoingRecord(envelope: MlsOutboxEnvelope? = null) = OutboxRecord(
+        message = OutgoingMessage(
+            clientId = ClientMessageId(CLIENT_ID),
+            conversationId = ConversationId(CONVERSATION_ID),
+            content = MessageContent.Text("the plaintext stays behind the outbox seal"),
+            createdAt = Instant.fromEpochSeconds(1),
+            status = OutgoingMessageStatus.Sending,
+        ),
+        delivery = Delivery(
+            draft = MessageDraft.Text("the plaintext stays behind the outbox seal"),
+            mlsEnvelope = envelope,
+        ),
+    )
+
+    private fun withExactEnvelope(): MlsOutboxEnvelope {
+        val groupId = CONVERSATION_ID.encodeToByteArray()
+        val context = MlsTransportContext(
+            accountId = UserId("owner-a"),
+            conversationId = ConversationId(CONVERSATION_ID),
+            groupId = groupId,
+            senderDeviceId = "device-a",
+            clientMessageId = CLIENT_ID,
+        )
+        val transportEnvelope = MlsTransportEnvelope(context, MlsProtocolBytes(MLS_MESSAGE))
+        val transport = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(transportEnvelope.encode())
+        return MlsOutboxEnvelope(
+            groupId,
+            9L,
+            MLS_MESSAGE,
+            transportEnvelope.authenticatedData(),
+            transport,
+            MLS_STATE,
+        )
+    }
+
+    private fun request(
+        groupId: ByteArray = byteArrayOf(1, 2, 3),
+        messageGroupId: ByteArray = groupId,
+    ): MlsAtomicCommitRequest {
+        val message = MlsCanonicalMessageRecord(
+            conversationId = "conversation-a",
+            canonicalId = "canonical-1",
+            eventKind = "application",
+            epoch = 4,
+            groupId = messageGroupId,
+            ciphertext = byteArrayOf(7, 8, 9),
+            authenticatedData = byteArrayOf(6),
+        )
+        return MlsAtomicCommitRequest(
+            localDeviceId = "device-a",
+            groupId = groupId,
+            serializedGroupState = MlsSerializedGroupState(byteArrayOf(5, 4, 3)),
+            canonicalMessage = message,
+            dedupeMarker = MlsDedupeMarker(
+                canonicalId = "canonical-1",
+                groupId = groupId,
+                digest = ByteArray(32) { 1 },
+            ),
+        )
+    }
+
+    private companion object {
+        val GROUP_ID = byteArrayOf(1, 2, 3)
+        val MLS_MESSAGE = byteArrayOf(11, 12, 13)
+        val MLS_AAD = byteArrayOf(21, 22)
+        val MLS_STATE = byteArrayOf(1, 2) + ByteArray(32) { 8 }
+        const val CONVERSATION_ID = "conversation-mls"
+        const val CLIENT_ID = "client-mls"
+
+        suspend fun primitive(): MlsStoragePrimitives = MlsStoragePrimitives(
+            records = ProtectedRecordStore(
+                vault = InMemorySecretVault(),
+                crypto = CryptoPlatform(),
+            ),
+            dao = NoopMlsStorageRecordDao,
+            transactions = NoopTransactions,
+            ownerId = { "owner-a" },
+        )
+    }
+}
+
+private class RecordingTransactions(
+    private val log: MutableList<String>,
+) : LocalTransactions {
+    var writes: Int = 0
+
+    override suspend fun <R> write(block: suspend () -> R): R {
+        writes++
+        val before = log.toList()
+        return try {
+            block()
+        } catch (failure: Throwable) {
+            log.clear()
+            log += before
+            throw failure
+        }
+    }
+}
+
+private class RecordingAtomicStore(
+    private val log: MutableList<String>,
+) : MlsAtomicCommitStore {
+    var refusedPart: MlsAtomicCommitPart? = null
+    var receivedGroupAccess: Boolean = false
+    var lookupResult: MlsIncomingDedupeLookup = MlsIncomingDedupeLookup.Missing
+
+    override suspend fun lookupDedupe(request: MlsAtomicCommitRequest): MlsIncomingDedupeLookup = lookupResult
+
+    override suspend fun writeGroupState(
+        access: MlsGroupStateAccess,
+        state: MlsSerializedGroupState,
+    ): MlsAtomicCommitWriteResult {
+        receivedGroupAccess = true
+        return write(MlsAtomicCommitPart.GroupState)
+    }
+
+    override suspend fun writeCanonicalMessage(
+        message: MlsCanonicalMessageRecord,
+    ): MlsAtomicCommitWriteResult = write(MlsAtomicCommitPart.CanonicalMessage)
+
+    override suspend fun writeDedupeMarker(
+        marker: MlsDedupeMarker,
+    ): MlsAtomicCommitWriteResult = write(MlsAtomicCommitPart.DedupeMarker)
+
+    private fun write(part: MlsAtomicCommitPart): MlsAtomicCommitWriteResult {
+        if (refusedPart == part) {
+            return MlsAtomicCommitWriteResult.Refused(
+                if (part == MlsAtomicCommitPart.DedupeMarker) {
+                    MlsAtomicCommitWriteRefusal.AlreadyExists
+                } else {
+                    MlsAtomicCommitWriteRefusal.ConstraintViolation
+                },
+            )
+        }
+        log += when (part) {
+            MlsAtomicCommitPart.GroupState -> "state"
+            MlsAtomicCommitPart.CanonicalMessage -> "message"
+            MlsAtomicCommitPart.DedupeMarker -> "dedupe"
+            MlsAtomicCommitPart.Outbox -> "outbox"
+            MlsAtomicCommitPart.Journal -> "journal"
+        }
+        return MlsAtomicCommitWriteResult.Applied
+    }
+}
+
+private class RecordingAtomicOutbox(
+    private val log: MutableList<String>,
+) : MlsAtomicOutboxWriter {
+    var refused: MlsAtomicCommitWriteRefusal? = null
+    var record: OutboxRecord? = null
+    private var pending: OutboxRecord? = null
+
+    override suspend fun <T> withPreparedAtomicCommit(
+        record: OutboxRecord,
+        block: suspend (MlsPreparedOutboxWrite) -> T,
+    ): T? {
+        pending = record
+        return block(
+            MlsPreparedOutboxWrite(
+                ownerId = "owner-a",
+                generation = 0L,
+                entity = OutboxEntity(
+                    clientId = record.message.clientId.value,
+                    conversationId = record.message.conversationId.value,
+                    createdAtMicros = 1L,
+                    contentJson = "sealed1:opaque",
+                    failureJson = null,
+                    deliveryJson = "",
+                ),
+            ),
+        )
+    }
+
+    override suspend fun writePreparedWithinTransaction(
+        prepared: MlsPreparedOutboxWrite,
+    ): MlsAtomicCommitWriteResult {
+        val refusal = refused
+        if (refusal != null) return MlsAtomicCommitWriteResult.Refused(refusal)
+        record = pending
+        log += "outbox"
+        return MlsAtomicCommitWriteResult.Applied
+    }
+}
+
+private class ConcurrentAtomicStore : MlsAtomicCommitStore {
+    val groupWriteStarted = CompletableDeferred<Unit>()
+    val releaseGroupWrite = CompletableDeferred<Unit>()
+    var groupStateWrites: Int = 0
+    private var committed: Boolean = false
+
+    override suspend fun lookupDedupe(request: MlsAtomicCommitRequest): MlsIncomingDedupeLookup =
+        if (committed) {
+            MlsIncomingDedupeLookup.Existing(request.canonicalMessage)
+        } else {
+            MlsIncomingDedupeLookup.Missing
+        }
+
+    override suspend fun writeGroupState(
+        access: MlsGroupStateAccess,
+        state: MlsSerializedGroupState,
+    ): MlsAtomicCommitWriteResult {
+        groupStateWrites++
+        groupWriteStarted.complete(Unit)
+        releaseGroupWrite.await()
+        return MlsAtomicCommitWriteResult.Applied
+    }
+
+    override suspend fun writeCanonicalMessage(
+        message: MlsCanonicalMessageRecord,
+    ): MlsAtomicCommitWriteResult = MlsAtomicCommitWriteResult.Applied
+
+    override suspend fun writeDedupeMarker(
+        marker: MlsDedupeMarker,
+    ): MlsAtomicCommitWriteResult {
+        committed = true
+        return MlsAtomicCommitWriteResult.Applied
+    }
+}
+
+private class RecordingOutgoingAdapter(
+    var confirm: Boolean,
+) : MlsNativeOutgoingAdapter {
+    override val enabled: Boolean = true
+    var prepareCalls: Int = 0
+    var confirmCalls: Int = 0
+    var commitResult: Boolean = true
+    var discardCalls: Int = 0
+    var candidate: MlsNativeOutgoingCandidate? = null
+
+    override suspend fun prepare(
+        accountId: String,
+        conversationId: String,
+        localDeviceId: String,
+        clientMessageId: String,
+        groupId: ByteArray,
+        plaintext: ByteArray,
+    ): MlsNativeOutgoingCandidate? {
+        prepareCalls++
+        return candidate
+    }
+
+    override suspend fun commit(operationId: String): Boolean = commitResult
+
+    override suspend fun confirmCommitted(groupId: ByteArray, serializedGroupState: ByteArray): Boolean {
+        confirmCalls++
+        return confirm
+    }
+
+    override suspend fun discard(operationId: String): Boolean {
+        discardCalls++
+        return true
+    }
+}
+
+private object TestOutgoingIdentity : DeviceIdentity {
+    override fun deviceInfo(): LocalDeviceInfo = LocalDeviceInfo(
+        deviceId = "device-a",
+        deviceName = "test-device",
+        platform = DevicePlatform.ANDROID,
+    )
+}
+
+private object NoopTransactions : LocalTransactions {
+    override suspend fun <R> write(block: suspend () -> R): R = block()
+}
+
+private object NoopMlsStorageRecordDao : MlsStorageRecordDao {
+    override suspend fun read(ownerId: String, label: String, recordKey: String): MlsStorageRecordEntity? = null
+    override suspend fun readList(ownerId: String, label: String, recordKey: String): List<MlsStorageRecordEntity> = emptyList()
+    override suspend fun nextItemIndex(ownerId: String, label: String, recordKey: String): Long = 0L
+    override suspend fun write(record: MlsStorageRecordEntity) = Unit
+    override suspend fun delete(ownerId: String, label: String, recordKey: String) = Unit
+    override suspend fun deleteListItem(ownerId: String, label: String, recordKey: String, itemIndex: Long) = Unit
+}

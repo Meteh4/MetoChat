@@ -17,6 +17,15 @@ internal fun RetentionRunLogDto.toDomain(): RetentionRunLog = RetentionRunLog(
     tombstonesDeleted = tombstonesDeleted,
     hiddenDeleted = hiddenDeleted,
     storageOrphansDeleted = storageOrphansDeleted,
+    // P06-033: carried through one-to-one. The legacy SQL row count and the Storage-API-confirmed
+    // physical count stay distinct fields all the way to the UI, so nothing downstream can merge them.
+    attachmentsMarkingEnabled = attachmentsMarkingEnabled,
+    attachmentsMarkedEligible = attachmentsMarkedEligible,
+    attachmentsMarkingExamined = attachmentsMarkingExamined,
+    attachmentsMarkingSkipped = attachmentsMarkingSkipped,
+    attachmentsQueuedForWorker = attachmentsQueuedForWorker,
+    attachmentsPhysicallyDeleted = attachmentsPhysicallyDeleted,
+    attachmentsDeletionFailed = attachmentsDeletionFailed,
     status = status,
     errorMessage = errorMessage,
 )

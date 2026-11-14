@@ -1,0 +1,543 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.device
+
+import co.touchlab.kermit.Logger
+import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.common.suspendRunCatching
+import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.query.Columns
+import io.github.jan.supabase.postgrest.query.Order
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
+
+private val log = Logger.withTag("MlsDeviceDirectory")
+
+/** One row of `public.mls_devices` as PostgREST returns it. */
+@Serializable
+internal data class MlsDeviceRowDto(
+    @SerialName("device_id") val deviceId: String,
+    @SerialName("key_version") val keyVersion: Int = 1,
+    @SerialName("ciphersuite") val ciphersuite: String,
+    @SerialName("signing_key_fingerprint") val signingKeyFingerprint: String,
+    @SerialName("lifecycle") val lifecycle: String,
+    @SerialName("user_id") val userId: String,
+)
+
+/** One row of `public.mls_device_key_history` as PostgREST returns it. */
+@Serializable
+internal data class MlsDeviceHistoryRowDto(
+    @SerialName("device_id") val deviceId: String,
+    @SerialName("key_version") val keyVersion: Int,
+    @SerialName("signing_key_fingerprint") val signingKeyFingerprint: String,
+    @SerialName("lifecycle") val lifecycle: String,
+    @SerialName("change_kind") val changeKind: String,
+    @SerialName("recorded_at") val recordedAt: String,
+)
+
+@Serializable
+internal data class MlsKeyPackageRowDto(
+    @SerialName("user_id") val userId: String,
+    @SerialName("device_id") val deviceId: String,
+    @SerialName("key_version") val keyVersion: Int,
+    @SerialName("ciphersuite") val ciphersuite: String,
+    @SerialName("key_package") val keyPackage: String,
+)
+
+internal data class MlsKeyPackageEntry(
+    val accountId: String,
+    val deviceId: String,
+    val keyVersion: Int,
+    val ciphersuite: String,
+    val keyPackage: String,
+)
+
+@Serializable
+internal data class MlsGroupCommitReceiptDto(
+    @SerialName("receipt_id") val receiptId: String,
+    @SerialName("group_id") val groupId: String,
+    @SerialName("epoch") val epoch: Long,
+    @SerialName("commit_hash") val commitHash: String,
+    @SerialName("accepted_at") val acceptedAt: String,
+)
+
+internal data class MlsGroupCommitReceipt(
+    val receiptId: String,
+    val groupId: String,
+    val epoch: Long,
+    val commitHash: String,
+    val acceptedAt: String,
+)
+
+@Serializable
+internal data class MlsGroupCommitEventDto(
+    @SerialName("receipt_id") val receiptId: String,
+    @SerialName("group_id") val groupId: String,
+    @SerialName("epoch") val epoch: Long,
+    @SerialName("commit") val commit: String,
+    @SerialName("commit_hash") val commitHash: String,
+    @SerialName("welcome") val welcome: String,
+    @SerialName("sender_user_id") val senderUserId: String,
+    @SerialName("sender_device_id") val senderDeviceId: String,
+    @SerialName("recipient_device_ids") val recipientDeviceIds: List<String> = emptyList(),
+    @SerialName("accepted_at") val acceptedAt: String,
+)
+
+internal data class MlsGroupCommitEvent(
+    val receiptId: String,
+    val groupId: String,
+    val epoch: Long,
+    val commit: String,
+    val commitHash: String,
+    val welcome: String,
+    val senderAccountId: String,
+    val senderDeviceId: String,
+    val recipientDeviceIds: List<String> = emptyList(),
+    val acceptedAt: String,
+)
+
+/** What the history row says happened, in the vocabulary the server uses. */
+internal enum class KeyChangeKind { Registered, Approved, Revoked, Rotated, Updated }
+
+/**
+ * One entry of a device's published history (P02-015), as the client reads it.
+ *
+ * [fingerprint] is the key the device had **at that point**, not the key it has now — the whole reason the server keeps the table.
+ */
+internal data class DeviceKeyHistoryEntry(
+    val deviceId: String,
+    val keyVersion: Int,
+    val fingerprint: String,
+    val lifecycle: DeviceLifecycle,
+    val kind: KeyChangeKind,
+    val recordedAt: String,
+)
+
+/**
+ * Reads the MLS directory and its history from the server.
+ *
+ * Both reads are **best-effort and non-fatal**: an installation that cannot reach the directory still has a ledger and a session, and crashing a settings screen over a
+ * read it can retry would be worse than showing the last known state. What must never happen is a *wrong* answer, so an unparseable lifecycle is not guessed — the row is
+ * dropped and reported, because a made-up state would become a made-up recipient.
+ */
+internal interface MlsDeviceDirectorySource {
+    suspend fun loadDirectory(accountId: String): AppResult<List<DeviceDirectoryEntry>, String>
+    suspend fun loadHistory(deviceId: String): AppResult<List<DeviceKeyHistoryEntry>, String>
+
+    /** Public, unclaimed KeyPackages for active devices in one conversation. */
+    suspend fun loadKeyPackages(conversationId: String): AppResult<List<MlsKeyPackageEntry>, String> =
+        AppResult.Success(emptyList())
+
+    suspend fun loadOrCreateGroupId(conversationId: String): AppResult<String, String> =
+        AppResult.Failure("MLS group directory unavailable")
+
+    suspend fun acceptGroupCommit(
+        conversationId: String,
+        groupId: String,
+        epoch: Long,
+        commit: String,
+        commitHash: String,
+        welcome: String,
+        senderDeviceId: String,
+        keyPackages: List<String>,
+    ): AppResult<MlsGroupCommitReceipt, String> = AppResult.Failure("MLS commit acceptance unavailable")
+
+    suspend fun loadGroupCommitEvents(
+        conversationId: String,
+        afterEpoch: Long,
+    ): AppResult<List<MlsGroupCommitEvent>, String> = AppResult.Success(emptyList())
+
+    /** Records recipient acknowledgement only after native OpenMLS has joined the exact event. */
+    suspend fun acknowledgeGroupCommit(
+        receiptId: String,
+        groupId: String,
+        epoch: Long,
+        commitHash: String,
+        deviceId: String,
+    ): AppResult<Unit, String> = AppResult.Failure("MLS Welcome acknowledgement unavailable")
+
+    /** The registration RPCs are optional for non-Android targets and fail closed by default. */
+    suspend fun requestChallenge(deviceId: String): AppResult<String, String> =
+        AppResult.Failure("MLS device registration unavailable")
+
+    suspend fun registerDevice(
+        deviceId: String,
+        keyVersion: Int,
+        ciphersuite: String,
+        signingKeyFingerprint: String,
+        leafPublicKey: String,
+        bindingSignature: String,
+        proofSignature: String,
+        challenge: String,
+    ): AppResult<Unit, String> = AppResult.Failure("MLS device registration unavailable")
+
+    suspend fun publishKeyPackage(
+        deviceId: String,
+        keyVersion: Int,
+        ciphersuite: String,
+        keyPackage: String,
+    ): AppResult<Unit, String> = AppResult.Failure("MLS KeyPackage publication unavailable")
+
+    suspend fun claimKeyPackage(
+        deviceId: String,
+        keyVersion: Int,
+        keyPackage: String,
+    ): AppResult<String, String> = AppResult.Failure("MLS KeyPackage claim unavailable")
+}
+
+internal class SupabaseMlsDeviceDirectorySource(
+    private val supabase: SupabaseClient,
+) : MlsDeviceDirectorySource {
+
+    override suspend fun loadDirectory(accountId: String): AppResult<List<DeviceDirectoryEntry>, String> =
+        suspendRunCatching {
+            supabase.postgrest
+                .from("mls_devices")
+                .select(
+                    Columns.list(
+                        "device_id",
+                        "key_version",
+                        "ciphersuite",
+                        "signing_key_fingerprint",
+                        "lifecycle",
+                        "user_id",
+                    ),
+                ) {
+                    filter { eq("user_id", accountId) }
+                }
+                .decodeList<MlsDeviceRowDto>()
+                .mapNotNull(::toDirectoryEntry)
+        }.fold(
+            onSuccess = { AppResult.Success(it) },
+            onFailure = { failure ->
+                log.w(failure) { "mls_devices read failed" }
+                AppResult.Failure(failure.message ?: "mls_devices read failed")
+            },
+        )
+
+    override suspend fun loadHistory(deviceId: String): AppResult<List<DeviceKeyHistoryEntry>, String> =
+        suspendRunCatching {
+            supabase.postgrest
+                .from("mls_device_key_history")
+                .select(
+                    Columns.list(
+                        "device_id",
+                        "key_version",
+                        "signing_key_fingerprint",
+                        "lifecycle",
+                        "change_kind",
+                        "recorded_at",
+                    ),
+                ) {
+                    filter { eq("device_id", deviceId) }
+                    // Ascending: the history reads forwards, and the first entry is what the device looked like when it arrived.
+                    order("id", Order.ASCENDING)
+                }
+                .decodeList<MlsDeviceHistoryRowDto>()
+                .mapNotNull(::toHistoryEntry)
+        }.fold(
+            onSuccess = { AppResult.Success(it) },
+            onFailure = { failure ->
+                log.w(failure) { "mls_device_key_history read failed" }
+                AppResult.Failure(failure.message ?: "mls_device_key_history read failed")
+            },
+        )
+
+    override suspend fun loadKeyPackages(conversationId: String): AppResult<List<MlsKeyPackageEntry>, String> =
+        suspendRunCatching {
+            supabase.postgrest
+                .rpc(
+                    "get_mls_key_packages",
+                    buildJsonObject { put("p_conversation_id", conversationId) },
+                )
+                .decodeList<MlsKeyPackageRowDto>()
+                .mapNotNull { row ->
+                    if (
+                        row.userId.isBlank() || row.deviceId.isBlank() || row.keyPackage.isBlank() ||
+                        row.ciphersuite !in DeviceBindingFormat.SUPPORTED_CIPHERSUITES
+                    ) {
+                        log.w { "invalid MLS KeyPackage row skipped" }
+                        null
+                    } else {
+                        MlsKeyPackageEntry(
+                            accountId = row.userId,
+                            deviceId = row.deviceId,
+                            keyVersion = row.keyVersion,
+                            ciphersuite = row.ciphersuite,
+                            keyPackage = row.keyPackage,
+                        )
+                    }
+                }
+        }.fold(
+            onSuccess = { AppResult.Success(it) },
+            onFailure = { failure ->
+                log.w(failure) { "mls KeyPackage read failed" }
+                AppResult.Failure(failure.message ?: "mls KeyPackage read failed")
+            },
+        )
+
+    override suspend fun loadOrCreateGroupId(conversationId: String): AppResult<String, String> =
+        rpcText(
+            "get_or_create_mls_group",
+            buildJsonObject { put("p_conversation_id", conversationId) },
+        )
+
+    override suspend fun acceptGroupCommit(
+        conversationId: String,
+        groupId: String,
+        epoch: Long,
+        commit: String,
+        commitHash: String,
+        welcome: String,
+        senderDeviceId: String,
+        keyPackages: List<String>,
+    ): AppResult<MlsGroupCommitReceipt, String> =
+        suspendRunCatching {
+            val rows = supabase.postgrest.rpc(
+                "accept_mls_group_commit",
+                buildJsonObject {
+                    put("p_conversation_id", conversationId)
+                    put("p_group_id", groupId)
+                    put("p_epoch", epoch)
+                    put("p_commit", commit)
+                    put("p_commit_hash", commitHash)
+                    put("p_welcome", welcome)
+                    put("p_sender_device_id", senderDeviceId)
+                    put("p_key_packages", buildJsonArray { keyPackages.forEach { add(JsonPrimitive(it)) } })
+                },
+            ).decodeList<MlsGroupCommitReceiptDto>()
+            rows.singleOrNull()?.let { row ->
+                MlsGroupCommitReceipt(
+                    receiptId = row.receiptId,
+                    groupId = row.groupId,
+                    epoch = row.epoch,
+                    commitHash = row.commitHash,
+                    acceptedAt = row.acceptedAt,
+                )
+            } ?: error("accept_mls_group_commit returned no receipt")
+        }.fold(
+            onSuccess = { AppResult.Success(it) },
+            onFailure = { failure ->
+                log.w(failure) { "MLS commit acceptance failed" }
+                AppResult.Failure(failure.message ?: "MLS commit acceptance failed")
+            },
+        )
+
+    override suspend fun loadGroupCommitEvents(
+        conversationId: String,
+        afterEpoch: Long,
+    ): AppResult<List<MlsGroupCommitEvent>, String> =
+        suspendRunCatching {
+            supabase.postgrest.rpc(
+                "get_mls_group_commit_events",
+                buildJsonObject {
+                    put("p_conversation_id", conversationId)
+                    put("p_after_epoch", afterEpoch)
+                },
+            ).decodeList<MlsGroupCommitEventDto>().mapNotNull { row ->
+                if (
+                    row.groupId.isBlank() || row.commit.isBlank() || row.commitHash.length != 64 ||
+                    row.welcome.isBlank() || row.senderDeviceId.isBlank() || row.senderUserId.isBlank() ||
+                    row.receiptId.isBlank()
+                ) {
+                    log.w { "invalid MLS group commit event skipped" }
+                    null
+                } else {
+                    MlsGroupCommitEvent(
+                        receiptId = row.receiptId,
+                        groupId = row.groupId,
+                        epoch = row.epoch,
+                        commit = row.commit,
+                        commitHash = row.commitHash,
+                        welcome = row.welcome,
+                        senderAccountId = row.senderUserId,
+                        senderDeviceId = row.senderDeviceId,
+                        recipientDeviceIds = row.recipientDeviceIds
+                            .filter { it.isNotBlank() }
+                            .distinct(),
+                        acceptedAt = row.acceptedAt,
+                    )
+                }
+            }
+        }.fold(
+            onSuccess = { AppResult.Success(it) },
+            onFailure = { failure ->
+                log.w(failure) { "MLS group commit event read failed" }
+                AppResult.Failure(failure.message ?: "MLS group commit event read failed")
+            },
+        )
+
+    override suspend fun acknowledgeGroupCommit(
+        receiptId: String,
+        groupId: String,
+        epoch: Long,
+        commitHash: String,
+        deviceId: String,
+    ): AppResult<Unit, String> =
+        suspendRunCatching {
+            supabase.postgrest.rpc(
+                "acknowledge_mls_group_commit",
+                buildJsonObject {
+                    put("p_receipt_id", receiptId)
+                    put("p_group_id", groupId)
+                    put("p_epoch", epoch)
+                    put("p_commit_hash", commitHash)
+                    put("p_device_id", deviceId)
+                },
+            )
+        }.fold(
+            onSuccess = { AppResult.Success(Unit) },
+            onFailure = { failure ->
+                log.w(failure) { "MLS Welcome acknowledgement failed" }
+                AppResult.Failure(failure.message ?: "MLS Welcome acknowledgement failed")
+            },
+        )
+
+    override suspend fun requestChallenge(deviceId: String): AppResult<String, String> =
+        rpcText("request_mls_device_challenge", buildJsonObject { put("p_device_id", deviceId) })
+
+    override suspend fun registerDevice(
+        deviceId: String,
+        keyVersion: Int,
+        ciphersuite: String,
+        signingKeyFingerprint: String,
+        leafPublicKey: String,
+        bindingSignature: String,
+        proofSignature: String,
+        challenge: String,
+    ): AppResult<Unit, String> =
+        suspendRunCatching {
+            supabase.postgrest.rpc(
+                "register_mls_device",
+                buildJsonObject {
+                    put("p_device_id", deviceId)
+                    put("p_key_version", keyVersion)
+                    put("p_ciphersuite", ciphersuite)
+                    put("p_signing_key_fingerprint", signingKeyFingerprint)
+                    put("p_leaf_public_key", leafPublicKey)
+                    put("p_binding_signature", bindingSignature)
+                    put("p_proof_signature", proofSignature)
+                    put("p_challenge", challenge)
+                },
+            )
+        }.fold(
+            onSuccess = { AppResult.Success(Unit) },
+            onFailure = { failure -> AppResult.Failure(failure.message ?: "MLS device registration failed") },
+        )
+
+    override suspend fun publishKeyPackage(
+        deviceId: String,
+        keyVersion: Int,
+        ciphersuite: String,
+        keyPackage: String,
+    ): AppResult<Unit, String> =
+        suspendRunCatching {
+            supabase.postgrest.rpc(
+                "publish_mls_key_package",
+                buildJsonObject {
+                    put("p_device_id", deviceId)
+                    put("p_key_version", keyVersion)
+                    put("p_ciphersuite", ciphersuite)
+                    put("p_key_package", keyPackage)
+                },
+            )
+        }.fold(
+            onSuccess = { AppResult.Success(Unit) },
+            onFailure = { failure -> AppResult.Failure(failure.message ?: "MLS KeyPackage publication failed") },
+        )
+
+    override suspend fun claimKeyPackage(
+        deviceId: String,
+        keyVersion: Int,
+        keyPackage: String,
+    ): AppResult<String, String> =
+        rpcText(
+            "claim_mls_key_package",
+            buildJsonObject {
+                put("p_device_id", deviceId)
+                put("p_key_version", keyVersion)
+                put("p_key_package", keyPackage)
+            },
+        )
+
+    private suspend fun rpcText(function: String, parameters: JsonObject): AppResult<String, String> =
+        suspendRunCatching {
+            supabase.postgrest.rpc(function, parameters).decodeAs<JsonElement>()
+        }.fold(
+            onSuccess = { value ->
+                val text = (value as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                if (text == null) AppResult.Failure("$function returned no text") else AppResult.Success(text)
+            },
+            onFailure = { failure -> AppResult.Failure(failure.message ?: "$function failed") },
+        )
+}
+
+/**
+ * Directory row → the client's entry, or `null` when the state is one this build does not understand.
+ *
+ * Dropping is the safe direction: an unknown lifecycle treated as `PendingApproval` would quietly make a device *not* a recipient (fine), but treated as anything
+ * sendable would make an unknown state a sender. Neither guess is worth making, so the row is reported and left out — the directory read is not the authority on whether
+ * the device exists, only on what state it is in.
+ */
+internal fun toDirectoryEntry(row: MlsDeviceRowDto): DeviceDirectoryEntry? {
+    val lifecycle = parseLifecycle(row.lifecycle)
+    if (lifecycle == null) {
+        log.w { "unknown device lifecycle '${row.lifecycle}' for ${row.deviceId}; row skipped" }
+        return null
+    }
+    if (row.ciphersuite !in DeviceBindingFormat.SUPPORTED_CIPHERSUITES) {
+        log.w { "unsupported device ciphersuite '${row.ciphersuite}' for ${row.deviceId}; row skipped" }
+        return null
+    }
+    if (row.signingKeyFingerprint.isBlank() || row.deviceId.isBlank()) {
+        log.w { "incomplete directory row for '${row.deviceId}'; row skipped" }
+        return null
+    }
+    return DeviceDirectoryEntry(
+        binding = DeviceBinding(deviceId = row.deviceId, signingKeyFingerprint = row.signingKeyFingerprint),
+        lifecycle = lifecycle,
+        version = row.keyVersion,
+        ciphersuite = row.ciphersuite,
+    )
+}
+
+internal fun toHistoryEntry(row: MlsDeviceHistoryRowDto): DeviceKeyHistoryEntry? {
+    val lifecycle = parseLifecycle(row.lifecycle) ?: return null
+    val kind = when (row.changeKind) {
+        "registered" -> KeyChangeKind.Registered
+        "approved" -> KeyChangeKind.Approved
+        "revoked" -> KeyChangeKind.Revoked
+        "rotated" -> KeyChangeKind.Rotated
+        "updated" -> KeyChangeKind.Updated
+        else -> {
+            log.w { "unknown change_kind '${row.changeKind}' for ${row.deviceId}; row skipped" }
+            return null
+        }
+    }
+    if (row.signingKeyFingerprint.isBlank()) return null
+    return DeviceKeyHistoryEntry(
+        deviceId = row.deviceId,
+        keyVersion = row.keyVersion,
+        fingerprint = row.signingKeyFingerprint,
+        lifecycle = lifecycle,
+        kind = kind,
+        recordedAt = row.recordedAt,
+    )
+}
+
+internal fun parseLifecycle(value: String): DeviceLifecycle? = when (value) {
+    "pending_approval" -> DeviceLifecycle.PendingApproval
+    "active" -> DeviceLifecycle.Active
+    "revoked" -> DeviceLifecycle.Revoked
+    "replaced" -> DeviceLifecycle.Replaced
+    "legacy_only" -> DeviceLifecycle.LegacyOnly
+    else -> null
+}

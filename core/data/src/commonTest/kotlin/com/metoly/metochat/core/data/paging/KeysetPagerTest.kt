@@ -144,6 +144,7 @@ class KeysetPagerTest {
         keepItemsAheadOfFirstPage: Boolean = false,
         local: PagedLocalSource<Item, TimeKey> = stored,
         beforeFetch: suspend (after: TimeKey?, limit: Int) -> Unit = { _, _ -> },
+        onRemoteItemsRemoved: suspend (List<String>) -> Unit = {},
     ): KeysetPager<Item, TimeKey> = KeysetPager(
         listKey = "items",
         config = PagerConfig(pageSize, maxStoredItems, resetOnGap, revalidateStoredPages, keepItemsAheadOfFirstPage),
@@ -155,6 +156,7 @@ class KeysetPagerTest {
         order = NewestFirst,
         keySerializer = TimeKey.serializer(),
         applicationScope = backgroundScope,
+        onRemoteItemsRemoved = onRemoteItemsRemoved,
     ) { after, limit ->
         cursors += after
         beforeFetch(after, limit)
@@ -497,6 +499,21 @@ class KeysetPagerTest {
 
         assertEquals(listOf("m5", "m4"), shownIds)
         assertTrue(latest.hasMore)
+    }
+
+    @Test
+    fun remoteOmissionsAreReportedAfterReconciliationButCacheTrimmingIsNot() = runTest {
+        serverItems(1, 2, 3)
+        val removed = mutableListOf<String>()
+        val pager = pager(onRemoteItemsRemoved = { removed += it })
+        observe(pager)
+        assertEquals(setOf("m3", "m2"), stored.rows.value.keys)
+
+        server.removeAll { it.id == "m2" }
+        emitChangeAndWait()
+
+        assertEquals(listOf("m2"), removed)
+        assertFalse(stored.rows.value.containsKey("m2"))
     }
 
     @Test

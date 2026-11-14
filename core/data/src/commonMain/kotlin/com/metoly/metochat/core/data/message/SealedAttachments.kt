@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.data.message
 
+import com.metoly.metochat.core.model.media.AttachmentManifest
 import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.ImageAttachment
@@ -28,15 +29,27 @@ import com.metoly.metochat.core.model.message.VideoAttachment
 internal fun MessageContent.withSealedFiles(
     remotePathOf: (localUri: String) -> String?,
     keyOf: (remotePath: String) -> FileKey?,
+    manifestOf: (remotePath: String) -> AttachmentManifest? = { null },
 ): MessageContent {
     // The plaintext size travels with the object (ADR 0048 §2.6): the recipient needs it to tell a
     // complete download from one that was cut on a chunk boundary, and only the two people in the
     // conversation ever see it — it is sealed like the rest of the content.
     fun MediaSource.sealedOrSame(sizeBytes: Long?): MediaSource = when (this) {
         is MediaSource.Local -> remotePathOf(uri)
-            ?.let { path -> MediaSource.Remote(path = path, key = keyOf(path), sizeBytes = sizeBytes) }
+            ?.let { path ->
+                val key = keyOf(path)
+                MediaSource.Remote(
+                    path = path,
+                    key = key,
+                    sizeBytes = sizeBytes,
+                    // The manifest only exists for an object this app sealed (P06-012); a plaintext upload has none.
+                    manifest = if (key == null) null else manifestOf(path),
+                )
+            }
             ?: this
-        is MediaSource.Remote -> keyOf(path)?.let { key -> copy(key = key, sizeBytes = sizeBytes) } ?: this
+        is MediaSource.Remote -> keyOf(path)
+            ?.let { key -> copy(key = key, sizeBytes = sizeBytes, manifest = manifestOf(path) ?: manifest) }
+            ?: this
     }
 
     fun ImageAttachment.sealed(): ImageAttachment = copy(source = source.sealedOrSame(sizeBytes))

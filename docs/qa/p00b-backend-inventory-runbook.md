@@ -164,8 +164,14 @@ timestamp of its own). Read through the owner-connected Supabase connector again
 which meant P00-022b…e and P00-026a…d had to be started from scratch. They are recorded here so the
 owner can **verify and ratify** rather than re-derive.
 
-**These are not owner acceptance. Every OWNER box stays unchecked.** Re-run the query in §2/§4 and
-compare; a changed hash means the definition moved since this observation.
+**Ratified by the owner 2026-11-09.** The owner accepted the values in this section as recorded, which
+lifts the P00-028 blocker **for these values only**. P00-021, P00-022a–e, P00-023a/b and P00-026a–d were
+already checked before this ratification; **P00-024, P00-025 and P00-027 are not covered by it** and stay
+open with no evidence, so any note built on this section must keep those facts Unknown. The original
+banner read: *these are not owner acceptance; every OWNER box stays unchecked* — superseded for this
+section, kept here so the earlier state is not lost. Re-run the §2/§4 queries and compare before relying
+on a hash later: a changed `definition_md5` means the definition moved since the 2026-11-09 13:42 UTC
+observation.
 
 ### P00-022a…e — live function definitions
 
@@ -215,9 +221,29 @@ the owner does not have to re-derive the justification.
 
 ### P00-021 — migration ledger
 
-**77 migrations applied; head `20270118120300` (`retention_storage_safety_guard`).** The local tree has
-78 files; the only unapplied one is `20270118120400_storage_deletion_journal.sql` — consistent with the
-journal being written but never deployed (P00-099/P00-100 still open).
+**77 migrations applied; head `20270118120300` (`retention_storage_safety_guard`).** The local tree had
+78 files when this was read; the only unapplied one was `20270118120400_storage_deletion_journal.sql` —
+consistent with the journal being written but never deployed (P00-099/P00-100 still open).
+
+**Update, later the same day:** the tree now has **82** files and **five** unapplied ones, because P06-002
+added `20270118120500_attachment_object_registry.sql` (additive `public.attachment_objects`), P06-003 added
+`20270118120600_attachment_object_references.sql` (additive `public.attachment_object_references`, created
+**empty**), P06-009 added `20270118120700_attachment_reference_capture.sql` (capture primitives, a
+deferred commit-time guard and a reference-cleanup trigger on `message_attachments`, plus a gate table
+seeded **closed**), and P06-004 added `20270118120800_attachment_registry_backfill.sql` (two additive
+`physical_state` / `physical_checked_at` columns on `attachment_objects`, a batched backfill function
+covering **message attachments only** that deliberately does not call itself, and a read-only status
+function). All four were written under the owner's narrow P06 implementation exception and none has ever
+been executed anywhere; **no backfill has ever been run**, so the registry stays empty. The **production
+ledger above is unchanged** — still 77 applied, head `20270118120300` — because no unapplied file was
+deployed. Stage A of `docs/qa/isolated-test-environment-runbook.md` now expects 82 present and holds all
+five files out of the dry run so it still ends at production's head (AUDIT-073, AUDIT-074, AUDIT-075,
+AUDIT-076).
+
+The four P06 files are **order-dependent**: P06-003's `on delete restrict` foreign key references the table
+P06-002 creates, P06-009's functions and triggers reference both, and P06-004 **alters** P06-002's table
+while **inserting into** P06-003's, so applying a subset fails on unresolved relations. A syntax parse
+cannot detect that; see `docs/qa/sql-static-parse-check.md` §5.
 
 The full ordered ledger was returned by the connector. Filing it verbatim is the owner's P00-021 step,
 because that task requires export into the **private** evidence register, which never enters this

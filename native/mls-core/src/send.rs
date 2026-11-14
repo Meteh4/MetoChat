@@ -1,0 +1,1173 @@
+//! Native OpenMLS outbound application-message preparation.
+//!
+//! This module is deliberately staged. OpenMLS encrypts against an in-memory provider view and
+//! returns the exact TLS-serialized MLS message, authenticated data, epoch, and provider fence
+//! digests. No OpenMLS provider-state mutation is flushed during preparation; only the protected
+//! pre-state fence is recorded. The host must first persist the candidate in the Kotlin atomic
+//! state-plus-outbox boundary and may then call
+//! `commit_application_message` to flush the staged provider writes.
+//!
+//! The Kotlin caller is not wired by this module alone. In particular, this processor must not be
+//! treated as proof that P03-039 is integrated until an owner-bound platform adapter invokes it,
+//! calls `MlsAtomicCommitCoordinator.commitOutgoing`, and supplies the post-`Applied` confirmation
+//! and recovery chain.
+
+use crate::lifecycle::PendingGroupCommit;
+use crate::receive::{
+    fence_marker, group_deletion_tombstone_key, group_is_deleted, receive_fence_key,
+    validate_existing_fence, NativeOpenMlsProvider, StagedMlsStorageBackend,
+};
+use crate::storage::{
+    ForeignMlsStorageBackend, MlsStorageBackend, MlsStorageBackendBridge, MlsStorageProvider,
+};
+use crate::transport_aad::TransportAadContext;
+use openmls::prelude::MlsGroup;
+use openmls_basic_credential::SignatureKeyPair;
+use openmls_traits::OpenMlsProvider as TraitsOpenMlsProvider;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use tls_codec::Serialize as _;
+
+const MAX_IDENTIFIER_BYTES: usize = 128;
+const MAX_GROUP_ID_BYTES: usize = 255;
+const MAX_PLAINTEXT_BYTES: usize = 4 * 1024 * 1024;
+
+/// Ensures application plaintext is cleared on every native error and panic path.
+struct ZeroizingBytes(Vec<u8>);
+
+impl Drop for ZeroizingBytes {
+    fn drop(&mut self) {
+        self.0.fill(0);
+    }
+}
+
+/// Payload-free errors returned by the native outbound operation.
+#[derive(Debug, uniffi::Error)]
+pub enum MlsNativeOutgoingError {
+    InvalidInput,
+    ProviderUnavailable,
+    /// Retained for provider operations whose group-level failure is not safely classifiable.
+    GroupUnavailable,
+    /// The protected deletion tombstone is authoritative; a stale directory cannot reopen it.
+    GroupDeleted,
+    /// The group has no complete OpenMLS provider record set for this GroupId.
+    GroupStateMissing,
+    /// The owner/device credential record was not provisioned in protected storage.
+    CredentialUnavailable,
+    /// The loaded group has no own leaf, so it cannot create an application message.
+    OwnLeafMissing,
+    /// The own leaf's signature public key has no matching protected private key.
+    SigningKeyMissing,
+    /// A join attempted to create a group that already exists locally.
+    GroupAlreadyExists,
+    /// A Welcome or package belongs to another opaque GroupId.
+    WrongGroup,
+    MessageInvalid,
+    OperationUnavailable,
+    InternalFailure,
+}
+
+impl std::fmt::Display for MlsNativeOutgoingError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let code = match self {
+            Self::InvalidInput => "invalid_input",
+            Self::ProviderUnavailable => "provider_unavailable",
+            Self::GroupUnavailable => "group_unavailable",
+            Self::GroupDeleted => "group_deleted",
+            Self::GroupStateMissing => "group_state_missing",
+            Self::CredentialUnavailable => "credential_unavailable",
+            Self::OwnLeafMissing => "own_leaf_missing",
+            Self::SigningKeyMissing => "signing_key_missing",
+            Self::GroupAlreadyExists => "group_already_exists",
+            Self::WrongGroup => "wrong_group",
+            Self::MessageInvalid => "message_invalid",
+            Self::OperationUnavailable => "operation_unavailable",
+            Self::InternalFailure => "internal_failure",
+        };
+        formatter.write_str(code)
+    }
+}
+
+impl std::error::Error for MlsNativeOutgoingError {}
+
+/// Exact candidate returned by the staged outbound OpenMLS operation.
+#[derive(uniffi::Record)]
+pub struct MlsNativeOutgoingResult {
+    pub operation_id: String,
+    pub serialized_message: Vec<u8>,
+    pub authenticated_data: Vec<u8>,
+    /// OpenMLS exposes an unsigned epoch; the FFI uses a Kotlin-compatible signed 64-bit value.
+    pub epoch: i64,
+    /// Authenticated post-operation provider fence checkpoint, not an application plaintext blob.
+    pub serialized_group_state: Vec<u8>,
+    pub pre_state_digest: Vec<u8>,
+    pub post_state_digest: Vec<u8>,
+    pub content_digest: Vec<u8>,
+}
+
+struct StagedOutgoing {
+    storage: StagedMlsStorageBackend,
+    group_id: Vec<u8>,
+    pre_marker: Vec<u8>,
+    post_marker: Vec<u8>,
+}
+
+impl Drop for StagedOutgoing {
+    fn drop(&mut self) {
+        self.group_id.fill(0);
+        self.pre_marker.fill(0);
+        self.post_marker.fill(0);
+    }
+}
+
+/// Owner/device-bound staged OpenMLS outbound processor.
+///
+/// The processor owns one in-memory candidate per operation and serializes operations per opaque
+/// GroupId. Its `commit` method is intentionally separate from preparation so a caller can place
+/// the candidate message and state inside the application transaction before provider writes are
+/// flushed. The application layer still needs a durable outgoing journal before claiming crash
+/// recovery for a provider flush failure.
+#[derive(uniffi::Object)]
+pub struct MlsNativeOutgoingProcessor {
+    backend: Arc<dyn MlsStorageBackendBridge>,
+    bound_device_id: String,
+    pending: Mutex<HashMap<String, StagedOutgoing>>,
+    pending_group_commits: Mutex<HashMap<String, PendingGroupCommit>>,
+    active_groups: Mutex<Vec<Vec<u8>>>,
+    next_operation: AtomicU64,
+    operational_policy: crate::operational_policy::MlsOperationalConfig,
+}
+
+#[uniffi::export]
+impl MlsNativeOutgoingProcessor {
+    /// Creates an outbound processor over the caller's authenticated protected-store bridge.
+    #[uniffi::constructor]
+    pub fn new(
+        backend: Arc<dyn MlsStorageBackendBridge>,
+        bound_device_id: String,
+    ) -> Result<Arc<Self>, MlsNativeOutgoingError> {
+        outgoing_boundary(|| {
+            if !valid_identifier(&bound_device_id) {
+                return Err(MlsNativeOutgoingError::InvalidInput);
+            }
+            Ok(Arc::new(Self {
+                backend,
+                bound_device_id,
+                pending: Mutex::new(HashMap::new()),
+                pending_group_commits: Mutex::new(HashMap::new()),
+                active_groups: Mutex::new(Vec::new()),
+                next_operation: AtomicU64::new(1),
+                operational_policy: crate::operational_policy::MlsOperationalConfig::approved(),
+            }))
+        })
+    }
+
+    /// Provisions the owner/device-bound credential, signing-key record, and one public
+    /// KeyPackage. The returned framed bytes contain public registration material and a
+    /// challenge-bound possession proof; private material remains in the protected provider.
+    pub fn provision_device(
+        &self,
+        account_id: String,
+        device_id: String,
+        key_version: i64,
+        challenge: String,
+    ) -> Result<Vec<u8>, MlsNativeOutgoingError> {
+        let key_version =
+            u32::try_from(key_version).map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
+        crate::lifecycle::provision_device(
+            self.backend.clone(),
+            &self.bound_device_id,
+            &account_id,
+            &device_id,
+            key_version,
+            &challenge,
+        )
+    }
+
+    /// Creates or loads the exact GroupId-bound OpenMLS group and, when supplied, prepares a
+    /// membership commit. Provider state for a membership mutation is not flushed until
+    /// [Self::commit_group] receives the exact DS epoch and commit hash.
+    pub fn ensure_group(
+        &self,
+        account_id: String,
+        device_id: String,
+        group_id: Vec<u8>,
+        member_key_packages: Vec<u8>,
+    ) -> Result<Vec<u8>, MlsNativeOutgoingError> {
+        let member_key_packages = ZeroizingBytes(member_key_packages);
+        let mut claimed_group = false;
+        let result = outgoing_boundary(|| {
+            if !valid_identifier(&self.bound_device_id)
+                || !valid_identifier(&account_id)
+                || !valid_identifier(&device_id)
+                || self.bound_device_id != device_id
+                || group_id.is_empty()
+                || group_id.len() > MAX_GROUP_ID_BYTES
+            {
+                return Err(MlsNativeOutgoingError::InvalidInput);
+            }
+            {
+                let mut active = self
+                    .active_groups
+                    .lock()
+                    .map_err(|_| MlsNativeOutgoingError::InternalFailure)?;
+                if active.iter().any(|active_group| active_group == &group_id) {
+                    return Err(MlsNativeOutgoingError::OperationUnavailable);
+                }
+                active.push(group_id.clone());
+                claimed_group = true;
+            }
+            let mut prepared = crate::lifecycle::prepare_group(
+                self.backend.clone(),
+                &self.bound_device_id,
+                &account_id,
+                &device_id,
+                &group_id,
+                &member_key_packages.0,
+            )?;
+            let operation_id = if prepared.pending.is_some() {
+                format!(
+                    "{}-{}",
+                    self.bound_device_id,
+                    self.next_operation.fetch_add(1, Ordering::Relaxed)
+                )
+            } else {
+                String::new()
+            };
+            let encoded = crate::lifecycle::encode_group_result(
+                prepared.kind,
+                prepared.epoch,
+                &operation_id,
+                &prepared.commit,
+                &prepared.commit_hash,
+                &prepared.welcomes,
+                &[],
+                &prepared.selected_key_packages,
+            )?;
+            if let Some(pending) = prepared.pending.take() {
+                self.pending_group_commits
+                    .lock()
+                    .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
+                    .insert(operation_id.clone(), pending);
+            } else {
+                self.release_group(&group_id);
+                claimed_group = false;
+            }
+            Ok(encoded)
+        });
+        if result.is_err() && claimed_group {
+            self.release_group(&group_id);
+        }
+        result
+    }
+
+    /// Commits one membership mutation only after the caller has checked the DS's exact receipt.
+    pub fn commit_group(
+        &self,
+        operation_id: String,
+        accepted_epoch: i64,
+        accepted_commit_hash: Vec<u8>,
+    ) -> Result<(), MlsNativeOutgoingError> {
+        if operation_id.as_bytes().is_empty() || operation_id.as_bytes().len() > 256 {
+            return Err(MlsNativeOutgoingError::InvalidInput);
+        }
+        let accepted_epoch =
+            u64::try_from(accepted_epoch).map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
+        let pending = self
+            .pending_group_commits
+            .lock()
+            .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
+            .remove(&operation_id)
+            .ok_or(MlsNativeOutgoingError::OperationUnavailable)?;
+        let group_id = pending.group_id.clone();
+        let mut pending = Some(pending);
+        let result = outgoing_boundary(|| {
+            let pending_ref = pending
+                .as_mut()
+                .ok_or(MlsNativeOutgoingError::OperationUnavailable)?;
+            crate::lifecycle::commit_group_pending(
+                pending_ref,
+                accepted_epoch,
+                &accepted_commit_hash,
+            )
+        });
+        if result.is_ok() {
+            // The merged provider state is now durable; dropping the staged group releases the
+            // pending operation and the group reservation.
+            drop(pending.take());
+            self.release_group(&group_id);
+        } else if let Some(pending) = pending.take() {
+            // Keep the exact staged group available for an idempotent retry after a transient
+            // protected-store refusal. The receipt hash is never replaced with a new commit.
+            if let Ok(mut pending_groups) = self.pending_group_commits.lock() {
+                pending_groups.insert(operation_id, pending);
+            }
+        }
+        result
+    }
+
+    /// Drops a membership mutation that was not accepted by the Delivery Service.
+    pub fn discard_group(&self, operation_id: String) -> Result<(), MlsNativeOutgoingError> {
+        if operation_id.as_bytes().is_empty() || operation_id.as_bytes().len() > 256 {
+            return Err(MlsNativeOutgoingError::InvalidInput);
+        }
+        let pending = self
+            .pending_group_commits
+            .lock()
+            .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
+            .remove(&operation_id)
+            .ok_or(MlsNativeOutgoingError::OperationUnavailable)?;
+        self.release_group(&pending.group_id);
+        drop(pending);
+        Ok(())
+    }
+
+    /// Reads the current durable OpenMLS epoch for lifecycle catch-up. A missing group is returned
+    /// as a typed refusal so the caller can try only Welcome events that target this device.
+    pub fn group_epoch(
+        &self,
+        account_id: String,
+        device_id: String,
+        group_id: Vec<u8>,
+    ) -> Result<i64, MlsNativeOutgoingError> {
+        outgoing_boundary(|| {
+            if !valid_identifier(&self.bound_device_id)
+                || !valid_identifier(&account_id)
+                || !valid_identifier(&device_id)
+                || self.bound_device_id != device_id
+                || group_id.is_empty()
+                || group_id.len() > MAX_GROUP_ID_BYTES
+            {
+                return Err(MlsNativeOutgoingError::InvalidInput);
+            }
+            let host = Arc::new(ForeignMlsStorageBackend::new(self.backend.clone()));
+            if group_is_deleted(host.as_ref(), &group_deletion_tombstone_key(&group_id))
+                .map_err(map_receive_error)?
+            {
+                return Err(MlsNativeOutgoingError::GroupDeleted);
+            }
+            let provider = NativeOpenMlsProvider {
+                crypto: openmls_rust_crypto::RustCrypto::default(),
+                storage: MlsStorageProvider::new(ForeignMlsStorageBackend::new(
+                    self.backend.clone(),
+                )),
+            };
+            let group = MlsGroup::load(
+                provider.storage(),
+                &openmls::prelude::GroupId::from_slice(&group_id),
+            )
+            .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?
+            .ok_or(MlsNativeOutgoingError::GroupStateMissing)?;
+            i64::try_from(group.epoch().as_u64()).map_err(|_| MlsNativeOutgoingError::InvalidInput)
+        })
+    }
+
+    /// Processes an accepted Commit against an already-initialized local group. This is distinct
+    /// from Welcome processing: existing members must use OpenMLS `process_message`/staged-commit
+    /// recovery and must never consume a KeyPackage or treat a Welcome as their state transition.
+    pub fn process_existing_group_commit(
+        &self,
+        account_id: String,
+        device_id: String,
+        group_id: Vec<u8>,
+        accepted_epoch: i64,
+        accepted_commit: Vec<u8>,
+        accepted_commit_hash: Vec<u8>,
+        expected_sender_account_id: String,
+        expected_sender_device_id: String,
+    ) -> Result<Vec<u8>, MlsNativeOutgoingError> {
+        let accepted_epoch =
+            u64::try_from(accepted_epoch).map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
+        crate::lifecycle::process_existing_group_commit(
+            self.backend.clone(),
+            &self.bound_device_id,
+            &account_id,
+            &device_id,
+            &group_id,
+            accepted_epoch,
+            &accepted_commit,
+            &accepted_commit_hash,
+            &expected_sender_account_id,
+            &expected_sender_device_id,
+        )
+    }
+
+    /// Processes an approved Welcome only after the caller has matched its exact DS commit
+    /// receipt. The commit bytes are passed as well so native code can bind the receipt hash to the
+    /// Welcome's resulting epoch instead of trusting a caller-provided boolean.
+    pub fn join_group(
+        &self,
+        account_id: String,
+        device_id: String,
+        group_id: Vec<u8>,
+        welcome: Vec<u8>,
+        ratchet_tree: Vec<u8>,
+        accepted_epoch: i64,
+        accepted_commit: Vec<u8>,
+        accepted_commit_hash: Vec<u8>,
+        expected_sender_account_id: String,
+        expected_sender_device_id: String,
+    ) -> Result<Vec<u8>, MlsNativeOutgoingError> {
+        let accepted_epoch =
+            u64::try_from(accepted_epoch).map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
+        crate::lifecycle::join_group(
+            self.backend.clone(),
+            &self.bound_device_id,
+            &account_id,
+            &device_id,
+            &group_id,
+            &welcome,
+            &ratchet_tree,
+            accepted_epoch,
+            &accepted_commit,
+            &accepted_commit_hash,
+            &expected_sender_account_id,
+            &expected_sender_device_id,
+        )
+    }
+
+    /// Stages one application message without flushing provider state.
+    pub fn prepare_application_message(
+        &self,
+        account_id: String,
+        conversation_id: String,
+        local_device_id: String,
+        client_message_id: String,
+        group_id: Vec<u8>,
+        plaintext: Vec<u8>,
+    ) -> Result<MlsNativeOutgoingResult, MlsNativeOutgoingError> {
+        // Wrap before even input validation: rejected/duplicate-group calls must zero plaintext
+        // too, not only the OpenMLS path that reaches prepare_inner.
+        let plaintext = ZeroizingBytes(plaintext);
+        let mut claimed_group = false;
+        let result = outgoing_boundary(|| {
+            validate_prepare_input(
+                &self.bound_device_id,
+                &account_id,
+                &conversation_id,
+                &local_device_id,
+                &client_message_id,
+                &group_id,
+                &plaintext.0,
+            )?;
+            let mut active_groups = self
+                .active_groups
+                .lock()
+                .map_err(|_| MlsNativeOutgoingError::InternalFailure)?;
+            if active_groups.iter().any(|active| active == &group_id) {
+                return Err(MlsNativeOutgoingError::OperationUnavailable);
+            }
+            active_groups.push(group_id.clone());
+            claimed_group = true;
+            self.prepare_inner(
+                account_id,
+                conversation_id,
+                local_device_id,
+                client_message_id,
+                group_id.clone(),
+                plaintext,
+            )
+        });
+        if result.is_err() && claimed_group {
+            if let Ok(mut active) = self.active_groups.lock() {
+                active.retain(|group| group != &group_id);
+            }
+        }
+        result
+    }
+
+    /// Flushes one staged provider operation after the application boundary has returned Applied.
+    pub fn commit_application_message(
+        &self,
+        operation_id: String,
+    ) -> Result<(), MlsNativeOutgoingError> {
+        let staged = self
+            .pending
+            .lock()
+            .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
+            .remove(&operation_id)
+            .ok_or(MlsNativeOutgoingError::OperationUnavailable)?;
+        let group_id = staged.group_id.clone();
+        let result = outgoing_boundary(|| self.commit_staged(&staged));
+        if result.is_ok() {
+            self.release_group(&group_id);
+        } else {
+            self.restore_pending(operation_id, staged);
+        }
+        result
+    }
+
+    /// Confirms the exact post-state fence after a process restart.
+    ///
+    /// The outbox carries the native post-fence marker returned by preparation. A matching status-2
+    /// marker is written only after the staged provider flush completes, so this check can authorize
+    /// the exact already-serialized transport without preparing a second ratchet message. A missing,
+    /// in-progress, or mismatched marker is a pending provider operation, not permission to send.
+    pub fn confirm_application_message(
+        &self,
+        group_id: Vec<u8>,
+        serialized_group_state: Vec<u8>,
+    ) -> Result<bool, MlsNativeOutgoingError> {
+        // The marker is not an application payload, but it is still a temporary authenticated
+        // provider value. Clear both FFI-owned buffers on invalid input, callback failure, and the
+        // normal status-2 comparison path.
+        let group_id = ZeroizingBytes(group_id);
+        let serialized_group_state = ZeroizingBytes(serialized_group_state);
+        outgoing_boundary(|| {
+            if group_id.0.is_empty()
+                || group_id.0.len() > MAX_GROUP_ID_BYTES
+                || serialized_group_state.0.len() != 2 + 32
+                || serialized_group_state.0[0] != 1
+                || serialized_group_state.0[1] != 2
+            {
+                return Err(MlsNativeOutgoingError::InvalidInput);
+            }
+            let host = ForeignMlsStorageBackend::new(self.backend.clone());
+            if group_is_deleted(&host, &group_deletion_tombstone_key(&group_id.0))
+                .map_err(map_receive_error)?
+            {
+                return Err(MlsNativeOutgoingError::GroupUnavailable);
+            }
+            let mut current = host
+                .read(
+                    crate::receive::RECEIVE_FENCE_LABEL,
+                    &receive_fence_key(&group_id.0),
+                )
+                .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?;
+            let matches = current.as_deref() == Some(serialized_group_state.0.as_slice());
+            if let Some(marker) = current.as_mut() {
+                marker.fill(0);
+            }
+            Ok(matches)
+        })
+    }
+
+    /// Discards a candidate whose application transaction was refused before provider flush.
+    pub fn discard_application_message(
+        &self,
+        operation_id: String,
+    ) -> Result<(), MlsNativeOutgoingError> {
+        let staged = self
+            .pending
+            .lock()
+            .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
+            .remove(&operation_id)
+            .ok_or(MlsNativeOutgoingError::OperationUnavailable)?;
+        let group_id = staged.group_id.clone();
+        let result = outgoing_boundary(|| {
+            if group_is_deleted(
+                staged.storage.host(),
+                &group_deletion_tombstone_key(&staged.group_id),
+            )
+            .map_err(map_receive_error)?
+            {
+                return Err(MlsNativeOutgoingError::GroupUnavailable);
+            }
+            staged
+                .storage
+                .host()
+                .write(
+                    crate::receive::RECEIVE_FENCE_LABEL,
+                    &receive_fence_key(&staged.group_id),
+                    staged.pre_marker.clone(),
+                )
+                .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)
+        });
+        if result.is_ok() {
+            self.release_group(&group_id);
+        } else {
+            self.restore_pending(operation_id, staged);
+        }
+        result
+    }
+}
+
+impl MlsNativeOutgoingProcessor {
+    fn prepare_inner(
+        &self,
+        account_id: String,
+        conversation_id: String,
+        local_device_id: String,
+        client_message_id: String,
+        group_id: Vec<u8>,
+        plaintext: ZeroizingBytes,
+    ) -> Result<MlsNativeOutgoingResult, MlsNativeOutgoingError> {
+        let host = Arc::new(ForeignMlsStorageBackend::new(self.backend.clone()));
+        if group_is_deleted(host.as_ref(), &group_deletion_tombstone_key(&group_id))
+            .map_err(map_receive_error)?
+        {
+            return Err(MlsNativeOutgoingError::GroupDeleted);
+        }
+        let fence_key = receive_fence_key(&group_id);
+        let existing_fence =
+            validate_existing_fence(host.as_ref(), &fence_key).map_err(map_receive_error)?;
+        let staged = StagedMlsStorageBackend::new(host.clone());
+        let provider = NativeOpenMlsProvider {
+            crypto: openmls_rust_crypto::RustCrypto::default(),
+            storage: MlsStorageProvider::new(staged.clone()),
+        };
+        let openmls_group_id = openmls::prelude::GroupId::from_slice(&group_id);
+        let mut group = match MlsGroup::load(provider.storage(), &openmls_group_id) {
+            Ok(Some(group)) => group,
+            Ok(None) => return Err(MlsNativeOutgoingError::GroupStateMissing),
+            Err(_) => return Err(MlsNativeOutgoingError::ProviderUnavailable),
+        };
+        if group.past_epoch_deletion_policy()
+            != self.operational_policy.past_epoch_deletion_policy()
+        {
+            return Err(MlsNativeOutgoingError::ProviderUnavailable);
+        }
+        let loaded_state_digest = staged.state_digest();
+        if let Some((_, expected_digest)) = existing_fence.as_ref() {
+            if expected_digest != &loaded_state_digest {
+                return Err(MlsNativeOutgoingError::ProviderUnavailable);
+            }
+        }
+
+        let authenticated_data = TransportAadContext {
+            account_id: &account_id,
+            conversation_id: &conversation_id,
+            group_id: &group_id,
+            sender_device_id: &local_device_id,
+            client_message_id: &client_message_id,
+        }
+        .authenticated_data()
+        .map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
+        group.set_aad(authenticated_data.clone());
+        let (signature_key, signature_algorithm) = {
+            let own_leaf = group
+                .own_leaf_node()
+                .ok_or(MlsNativeOutgoingError::OwnLeafMissing)?;
+            (
+                own_leaf.signature_key().as_slice().to_vec(),
+                group.ciphersuite().signature_algorithm(),
+            )
+        };
+        let signer =
+            SignatureKeyPair::read(provider.storage(), &signature_key, signature_algorithm)
+                .ok_or(MlsNativeOutgoingError::SigningKeyMissing)?;
+        let created = group.create_message(&provider, &signer, plaintext.0.as_slice());
+        // The serialized MLS message is the durable candidate; the application plaintext is not.
+        let message = created
+            .map_err(|_| MlsNativeOutgoingError::MessageInvalid)?
+            .tls_serialize_detached()
+            .map_err(|_| MlsNativeOutgoingError::MessageInvalid)?;
+        let pre_digest = loaded_state_digest;
+        let post_digest = staged.state_digest();
+        if pre_digest == post_digest {
+            return Err(MlsNativeOutgoingError::ProviderUnavailable);
+        }
+        let pre_marker = fence_marker(0, &pre_digest);
+        let post_marker = fence_marker(2, &post_digest);
+        host.write(
+            crate::receive::RECEIVE_FENCE_LABEL,
+            &fence_key,
+            pre_marker.clone(),
+        )
+        .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?;
+
+        let epoch = i64::try_from(group.epoch().as_u64())
+            .map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
+        let operation_id = format!(
+            "{}-{}",
+            self.bound_device_id,
+            self.next_operation.fetch_add(1, Ordering::Relaxed)
+        );
+        self.pending
+            .lock()
+            .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
+            .insert(
+                operation_id.clone(),
+                StagedOutgoing {
+                    storage: staged,
+                    group_id,
+                    pre_marker: pre_marker.clone(),
+                    post_marker: post_marker.clone(),
+                },
+            );
+
+        let content_digest = Sha256::digest(&message).to_vec();
+        Ok(MlsNativeOutgoingResult {
+            operation_id,
+            serialized_message: message,
+            authenticated_data,
+            epoch,
+            serialized_group_state: post_marker,
+            pre_state_digest: pre_digest,
+            post_state_digest: post_digest,
+            content_digest,
+        })
+    }
+
+    fn commit_staged(&self, staged: &StagedOutgoing) -> Result<(), MlsNativeOutgoingError> {
+        if group_is_deleted(
+            staged.storage.host(),
+            &group_deletion_tombstone_key(&staged.group_id),
+        )
+        .map_err(map_receive_error)?
+        {
+            return Err(MlsNativeOutgoingError::GroupDeleted);
+        }
+        let fence_key = receive_fence_key(&staged.group_id);
+        staged
+            .storage
+            .host()
+            .write(
+                crate::receive::RECEIVE_FENCE_LABEL,
+                &fence_key,
+                fence_marker(1, &staged.storage.post_digest()),
+            )
+            .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?;
+        staged
+            .storage
+            .flush()
+            .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?;
+        staged
+            .storage
+            .host()
+            .write(
+                crate::receive::RECEIVE_FENCE_LABEL,
+                &fence_key,
+                staged.post_marker.clone(),
+            )
+            .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?;
+        let mut confirmed = staged
+            .storage
+            .host()
+            .read(crate::receive::RECEIVE_FENCE_LABEL, &fence_key)
+            .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?;
+        let matches = confirmed.as_deref() == Some(staged.post_marker.as_slice());
+        if let Some(marker) = confirmed.as_mut() {
+            marker.fill(0);
+        }
+        if !matches {
+            return Err(MlsNativeOutgoingError::ProviderUnavailable);
+        }
+        Ok(())
+    }
+
+    fn restore_pending(&self, operation_id: String, staged: StagedOutgoing) {
+        if let Ok(mut pending) = self.pending.lock() {
+            pending.insert(operation_id, staged);
+        }
+    }
+
+    fn release_group(&self, group_id: &[u8]) {
+        if let Ok(mut active) = self.active_groups.lock() {
+            active.retain(|active_group| active_group != group_id);
+        }
+    }
+}
+
+fn validate_prepare_input(
+    bound_device_id: &str,
+    account_id: &str,
+    conversation_id: &str,
+    local_device_id: &str,
+    client_message_id: &str,
+    group_id: &[u8],
+    plaintext: &[u8],
+) -> Result<(), MlsNativeOutgoingError> {
+    if !valid_identifier(bound_device_id)
+        || !valid_identifier(account_id)
+        || !valid_identifier(conversation_id)
+        || !valid_identifier(local_device_id)
+        || !valid_identifier(client_message_id)
+        || bound_device_id != local_device_id
+        || group_id.is_empty()
+        || group_id.len() > MAX_GROUP_ID_BYTES
+        || plaintext.is_empty()
+        || plaintext.len() > MAX_PLAINTEXT_BYTES
+    {
+        return Err(MlsNativeOutgoingError::InvalidInput);
+    }
+    Ok(())
+}
+
+fn valid_identifier(value: &str) -> bool {
+    !value.is_empty() && value.as_bytes().len() <= MAX_IDENTIFIER_BYTES
+}
+
+fn map_receive_error(error: crate::receive::MlsNativeReceiveError) -> MlsNativeOutgoingError {
+    match error {
+        crate::receive::MlsNativeReceiveError::InvalidInput => MlsNativeOutgoingError::InvalidInput,
+        crate::receive::MlsNativeReceiveError::ProviderUnavailable => {
+            MlsNativeOutgoingError::ProviderUnavailable
+        }
+        crate::receive::MlsNativeReceiveError::GroupUnavailable => {
+            MlsNativeOutgoingError::GroupUnavailable
+        }
+        crate::receive::MlsNativeReceiveError::MessageInvalid
+        | crate::receive::MlsNativeReceiveError::UnsupportedContent => {
+            MlsNativeOutgoingError::MessageInvalid
+        }
+        crate::receive::MlsNativeReceiveError::OperationUnavailable => {
+            MlsNativeOutgoingError::OperationUnavailable
+        }
+        crate::receive::MlsNativeReceiveError::InternalFailure => {
+            MlsNativeOutgoingError::InternalFailure
+        }
+    }
+}
+
+fn outgoing_boundary<T>(
+    operation: impl FnOnce() -> Result<T, MlsNativeOutgoingError>,
+) -> Result<T, MlsNativeOutgoingError> {
+    match catch_unwind(AssertUnwindSafe(operation)) {
+        Ok(result) => result,
+        Err(_) => Err(MlsNativeOutgoingError::InternalFailure),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::operational_policy::MlsOperationalConfig;
+    use crate::receive::RECEIVE_FENCE_LABEL;
+    use crate::storage::MlsStorageBridgeError;
+    use openmls::prelude::*;
+    use openmls_rust_crypto::RustCrypto;
+    use std::collections::BTreeMap;
+    use tls_codec::Deserialize as _;
+
+    #[derive(Debug, Default)]
+    struct MemoryBridge {
+        singletons: Mutex<BTreeMap<(Vec<u8>, Vec<u8>), Vec<u8>>>,
+        lists: Mutex<BTreeMap<(Vec<u8>, Vec<u8>), Vec<Vec<u8>>>>,
+    }
+
+    impl MlsStorageBackendBridge for MemoryBridge {
+        fn read(
+            &self,
+            label: Vec<u8>,
+            key: Vec<u8>,
+        ) -> Result<Option<Vec<u8>>, MlsStorageBridgeError> {
+            Ok(self
+                .singletons
+                .lock()
+                .map_err(|_| MlsStorageBridgeError::Unavailable)?
+                .get(&(label, key))
+                .cloned())
+        }
+
+        fn read_list(
+            &self,
+            label: Vec<u8>,
+            key: Vec<u8>,
+        ) -> Result<Vec<Vec<u8>>, MlsStorageBridgeError> {
+            Ok(self
+                .lists
+                .lock()
+                .map_err(|_| MlsStorageBridgeError::Unavailable)?
+                .get(&(label, key))
+                .cloned()
+                .unwrap_or_default())
+        }
+
+        fn write(
+            &self,
+            label: Vec<u8>,
+            key: Vec<u8>,
+            value: Vec<u8>,
+        ) -> Result<(), MlsStorageBridgeError> {
+            self.lists
+                .lock()
+                .map_err(|_| MlsStorageBridgeError::Unavailable)?
+                .remove(&(label.clone(), key.clone()));
+            self.singletons
+                .lock()
+                .map_err(|_| MlsStorageBridgeError::Unavailable)?
+                .insert((label, key), value);
+            Ok(())
+        }
+
+        fn append(
+            &self,
+            label: Vec<u8>,
+            key: Vec<u8>,
+            value: Vec<u8>,
+        ) -> Result<(), MlsStorageBridgeError> {
+            self.singletons
+                .lock()
+                .map_err(|_| MlsStorageBridgeError::Unavailable)?
+                .remove(&(label.clone(), key.clone()));
+            self.lists
+                .lock()
+                .map_err(|_| MlsStorageBridgeError::Unavailable)?
+                .entry((label, key))
+                .or_default()
+                .push(value);
+            Ok(())
+        }
+
+        fn delete(&self, label: Vec<u8>, key: Vec<u8>) -> Result<(), MlsStorageBridgeError> {
+            self.singletons
+                .lock()
+                .map_err(|_| MlsStorageBridgeError::Unavailable)?
+                .remove(&(label.clone(), key.clone()));
+            self.lists
+                .lock()
+                .map_err(|_| MlsStorageBridgeError::Unavailable)?
+                .remove(&(label, key));
+            Ok(())
+        }
+
+        fn delete_list(
+            &self,
+            label: Vec<u8>,
+            key: Vec<u8>,
+            value: Vec<u8>,
+        ) -> Result<(), MlsStorageBridgeError> {
+            let mut lists = self
+                .lists
+                .lock()
+                .map_err(|_| MlsStorageBridgeError::Unavailable)?;
+            if let Some(items) = lists.get_mut(&(label, key)) {
+                if let Some(index) = items.iter().position(|item| item == &value) {
+                    items.remove(index);
+                }
+            }
+            Ok(())
+        }
+    }
+
+    fn seeded_group(bridge: &Arc<MemoryBridge>) -> Vec<u8> {
+        let suite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
+        let provider = NativeOpenMlsProvider {
+            crypto: RustCrypto::default(),
+            storage: MlsStorageProvider::new(ForeignMlsStorageBackend::new(bridge.clone())),
+        };
+        let signing_key = SignatureKeyPair::new(suite.signature_algorithm()).expect("signing key");
+        signing_key
+            .store(provider.storage())
+            .expect("store signing key");
+        let credential = CredentialWithKey {
+            credential: BasicCredential::new(b"account-a-device-a".to_vec()).into(),
+            signature_key: signing_key.public().into(),
+        };
+        let group = MlsGroup::new(
+            &provider,
+            &signing_key,
+            &MlsOperationalConfig::approved().create_group_config(),
+            credential,
+        )
+        .expect("create group");
+        group.group_id().as_slice().to_vec()
+    }
+
+    #[test]
+    fn outbound_input_requires_the_bound_device_and_bounded_identifiers() {
+        assert!(validate_prepare_input(
+            "device-a",
+            "account-a",
+            "conversation-a",
+            "device-a",
+            "client-a",
+            &[1, 2, 3],
+            b"hello",
+        )
+        .is_ok());
+        assert!(matches!(
+            validate_prepare_input(
+                "device-a",
+                "account-a",
+                "conversation-a",
+                "device-b",
+                "client-a",
+                &[1, 2, 3],
+                b"hello",
+            ),
+            Err(MlsNativeOutgoingError::InvalidInput)
+        ));
+        assert!(matches!(
+            validate_prepare_input(
+                "device-a",
+                "account-a",
+                "conversation-a",
+                "device-a",
+                "client-a",
+                &[],
+                b"hello",
+            ),
+            Err(MlsNativeOutgoingError::InvalidInput)
+        ));
+        assert!(matches!(
+            validate_prepare_input(
+                "device-a",
+                "account-a",
+                "conversation-a",
+                "device-a",
+                "client-a",
+                &[1, 2, 3],
+                &[],
+            ),
+            Err(MlsNativeOutgoingError::InvalidInput)
+        ));
+    }
+
+    #[test]
+    fn staged_openmls_prepare_returns_exact_wire_aad_epoch_and_candidate_digests() {
+        let bridge = Arc::new(MemoryBridge::default());
+        let group_id = seeded_group(&bridge);
+        let processor = MlsNativeOutgoingProcessor::new(bridge, "device-a".to_owned())
+            .expect("valid processor");
+        let result = processor
+            .prepare_application_message(
+                "account-a".to_owned(),
+                "conversation-a".to_owned(),
+                "device-a".to_owned(),
+                "client-a".to_owned(),
+                group_id.clone(),
+                b"authenticated plaintext".to_vec(),
+            )
+            .expect("stage outbound message");
+        let expected_aad = TransportAadContext {
+            account_id: "account-a",
+            conversation_id: "conversation-a",
+            group_id: &group_id,
+            sender_device_id: "device-a",
+            client_message_id: "client-a",
+        }
+        .authenticated_data()
+        .expect("valid context");
+
+        assert!(!result.operation_id.is_empty());
+        assert!(!result.serialized_message.is_empty());
+        assert_eq!(result.authenticated_data, expected_aad);
+        assert_eq!(result.epoch, 0);
+        assert_eq!(result.pre_state_digest.len(), 32);
+        assert_eq!(result.post_state_digest.len(), 32);
+        assert_ne!(result.pre_state_digest, result.post_state_digest);
+        assert_eq!(
+            result.content_digest,
+            Sha256::digest(&result.serialized_message).to_vec()
+        );
+        MlsMessageIn::tls_deserialize_exact(&result.serialized_message)
+            .expect("candidate must be a complete serialized MLS message");
+
+        processor
+            .discard_application_message(result.operation_id)
+            .expect("discard must restore the pre-operation fence");
+    }
+
+    #[test]
+    fn committed_candidate_writes_the_post_fence_before_restart_confirmation() {
+        let bridge = Arc::new(MemoryBridge::default());
+        let group_id = seeded_group(&bridge);
+        let processor = MlsNativeOutgoingProcessor::new(bridge.clone(), "device-a".to_owned())
+            .expect("valid processor");
+        let result = processor
+            .prepare_application_message(
+                "account-a".to_owned(),
+                "conversation-a".to_owned(),
+                "device-a".to_owned(),
+                "client-b".to_owned(),
+                group_id.clone(),
+                b"commit me".to_vec(),
+            )
+            .expect("stage outbound message");
+        let post_marker = result.serialized_group_state.clone();
+        processor
+            .commit_application_message(result.operation_id)
+            .expect("flush staged candidate");
+
+        assert_eq!(
+            bridge
+                .read(RECEIVE_FENCE_LABEL.to_vec(), receive_fence_key(&group_id))
+                .expect("read post fence")
+                .as_deref(),
+            Some(post_marker.as_slice()),
+        );
+        assert!(processor
+            .confirm_application_message(group_id, post_marker)
+            .expect("confirm committed candidate"));
+    }
+
+    #[test]
+    fn restart_confirmation_requires_the_exact_committed_status_two_fence() {
+        let bridge = Arc::new(MemoryBridge::default());
+        let processor = MlsNativeOutgoingProcessor::new(bridge.clone(), "device-a".to_owned())
+            .expect("valid processor");
+        let group_id = vec![1, 2, 3];
+        let committed = fence_marker(2, &[7; 32]);
+        bridge
+            .write(
+                RECEIVE_FENCE_LABEL.to_vec(),
+                receive_fence_key(&group_id),
+                committed.clone(),
+            )
+            .expect("write committed fence");
+
+        assert!(processor
+            .confirm_application_message(group_id.clone(), committed.clone())
+            .expect("confirmation read"));
+
+        let in_progress = fence_marker(1, &[7; 32]);
+        bridge
+            .write(
+                RECEIVE_FENCE_LABEL.to_vec(),
+                receive_fence_key(&group_id),
+                in_progress,
+            )
+            .expect("write in-progress fence");
+        assert!(!processor
+            .confirm_application_message(group_id.clone(), committed.clone())
+            .expect("in-progress confirmation read"));
+
+        bridge
+            .write(
+                RECEIVE_FENCE_LABEL.to_vec(),
+                receive_fence_key(&group_id),
+                fence_marker(2, &[8; 32]),
+            )
+            .expect("write different committed fence");
+        assert!(!processor
+            .confirm_application_message(group_id, committed)
+            .expect("mismatched confirmation read"));
+    }
+
+    #[test]
+    fn restart_confirmation_rejects_a_deleted_group() {
+        let bridge = Arc::new(MemoryBridge::default());
+        let processor = MlsNativeOutgoingProcessor::new(bridge.clone(), "device-a".to_owned())
+            .expect("valid processor");
+        let group_id = vec![4, 5, 6];
+        let committed = fence_marker(2, &[9; 32]);
+        bridge
+            .write(
+                RECEIVE_FENCE_LABEL.to_vec(),
+                receive_fence_key(&group_id),
+                committed.clone(),
+            )
+            .expect("write committed fence");
+        bridge
+            .write(
+                crate::receive::GROUP_DELETION_TOMBSTONE_LABEL.to_vec(),
+                group_deletion_tombstone_key(&group_id),
+                vec![1, 1],
+            )
+            .expect("write deletion tombstone");
+
+        assert!(matches!(
+            processor.confirm_application_message(group_id, committed),
+            Err(MlsNativeOutgoingError::GroupUnavailable)
+        ));
+    }
+
+    #[test]
+    fn operation_ids_are_not_a_substitute_for_the_exact_wire_payload() {
+        let context = TransportAadContext {
+            account_id: "account-a",
+            conversation_id: "conversation-a",
+            group_id: &[1, 2, 3],
+            sender_device_id: "device-a",
+            client_message_id: "client-a",
+        };
+        let aad = context.authenticated_data().expect("valid context");
+        assert!(!aad.is_empty());
+        assert_ne!(aad, b"device-a-1");
+    }
+}

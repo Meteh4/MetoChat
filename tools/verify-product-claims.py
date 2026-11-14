@@ -59,6 +59,13 @@ NEGATION = re.compile(
     re.IGNORECASE,
 )
 
+# Sentence-scoped negation: the prefix form above is anchored to the end of the slice it is given, which is
+# what makes it safe behind a match. Inside a sentence there is text on both sides, so the anchor would never
+# hold; this form is unanchored and is only used by rules that ask for it explicitly.
+NEGATION_ANY = re.compile(
+    r"\b(?:not|no|never|without|cannot|can't|isn't|aren't|doesn't|don't|hasn't|haven't)\b", re.IGNORECASE
+)
+
 # Words that make an erasure statement about FILES rather than about the account row.
 FILE_NOUN = re.compile(
     r"\b(?:file|files|photo|photos|picture|pictures|image|images|video|videos|"
@@ -77,12 +84,17 @@ class Rule:
         *,
         negatable: bool = True,
         requires_file_noun: bool = False,
+        negation_scope: str = "prefix",
     ) -> None:
         self.identifier = identifier
         self.regex = re.compile(pattern, re.IGNORECASE)
         self.reason = reason
         self.negatable = negatable
         self.requires_file_noun = requires_file_noun
+        # "prefix" looks behind the match (the original behaviour). "sentence" also accepts a negation
+        # inside the sentence, which is how the media-FS claim is actually negated: "deleting epoch
+        # secrets does not erase media access".
+        self.negation_scope = negation_scope
 
 
 RULES: tuple[Rule, ...] = (
@@ -208,6 +220,66 @@ RULES += (
     ),
 )
 
+RULES += (
+    Rule(
+        "media-fs",
+        r"\b(?:delet\w+|rotat\w+|destro\w+|purg\w+|expir\w+)[^.]{0,60}\b(?:epoch|key)s?\b"
+        r"[^.]{0,60}\b(?:erases?|removes?|deletes?|wipes?|revokes?)\b[^.]{0,40}"
+        r"\b(?:media|attachments?|photos?|videos?|documents?|files?)\b"
+        r"|\b(?:media|attachments?|photos?|files?)\b[^.]{0,40}\bforward[- ]secret\b",
+        "ADR 0078 §3: attachment keys are random per object, not epoch-derived, so deleting past-epoch "
+        "secrets does not remove media access (P06-065, docs/security/media-forward-secrecy.md). The negated "
+        "form is the required one.",
+        negation_scope="sentence",
+    ),
+    # P06-018: avatars are public profile metadata and group photos are server-readable objects in a private
+    # bucket. Neither is end-to-end encrypted, so user-facing copy may not pair either with an encryption word.
+    # The negated form is legitimate and expected ("your profile photo is not end-to-end encrypted"), which is why
+    # these rules are negatable.
+    Rule(
+        "avatar-secret",
+        r"\b(?:avatars?|profile (?:photos?|pictures?|images?))\b[^.]{0,40}"
+        r"\b(?:encrypt\w*|end[- ]to[- ]end|e2ee|secret)\b"
+        r"|\b(?:encrypt\w*|end[- ]to[- ]end|e2ee|secret)\b[^.]{0,40}"
+        r"\b(?:avatars?|profile (?:photos?|pictures?|images?))\b",
+        "Avatars live in a public bucket and are deliberately visible; they are not E2EE content "
+        "(P06-018, docs/security/message-kind-security-matrix.md §1).",
+        negation_scope="sentence",
+    ),
+    Rule(
+        "group-photo-secret",
+        r"\bgroup (?:photos?|pictures?|images?)\b[^.]{0,40}"
+        r"\b(?:encrypt\w*|end[- ]to[- ]end|e2ee|secret)\b"
+        r"|\b(?:encrypt\w*|end[- ]to[- ]end|e2ee|secret)\b[^.]{0,40}"
+        r"\bgroup (?:photos?|pictures?|images?)\b",
+        "Group photos are uploaded as plain JPEG into the private, participant-scoped chat-media bucket: access "
+        "controlled, but server-readable (P06-018).",
+        negation_scope="sentence",
+    ),
+    Rule(
+        "avatar-secret-tr",
+        r"\b(?:avatar|profil foto(?:\w+)?)\b[^.]{0,40}\b(?:şifreli|şifrele\w*|uçtan uca|gizli)\b"
+        r"|\b(?:şifreli|şifrele\w*|uçtan uca|gizli)\b[^.]{0,40}\b(?:avatar|profil foto(?:\w+)?)\b",
+        "Avatars are public profile metadata, not E2EE content (P06-018).",
+        negatable=False,
+    ),
+    Rule(
+        "group-photo-secret-tr",
+        r"\b(?:grup fotoğraf\w*|grup resmi)\b[^.]{0,40}\b(?:şifreli|şifrele\w*|uçtan uca|gizli)\b"
+        r"|\b(?:şifreli|şifrele\w*|uçtan uca|gizli)\b[^.]{0,40}\b(?:grup fotoğraf\w*|grup resmi)\b",
+        "Group photos are plain JPEG in a private bucket, not E2EE content (P06-018).",
+        negatable=False,
+    ),
+    Rule(
+        "media-fs-tr",
+        r"\b(?:anahtar|dönem|epoch)\w*\s+(?:sil\w*|yenile\w*)[^.]{0,60}\b(?:medya\w*|ek(?:ler)?\b|foto\w*|dosya\w*)"
+        r"[^.]{0,40}\b(?:erişim\w*|okunamaz|açılamaz)\b",
+        "ADR 0078 §3: deleting epoch secrets does not remove media access (P06-065). State the conjunction: "
+        "local record deletion plus the remote object lifecycle.",
+        negatable=False,
+    ),
+)
+
 STRING_GLOBS = ("**/src/**/res/values*/strings.xml", "**/src/**/composeResources/values*/strings.xml")
 IGNORED_PARTS = ("/build/", "/node_modules/", "/.git/")
 
@@ -225,6 +297,10 @@ def check_text(text: str, origin: str) -> list[str]:
         for match in rule.regex.finditer(text):
             prefix = text[max(0, match.start() - 60) : match.start()]
             if rule.negatable and NEGATION.search(prefix):
+                continue
+            if rule.negation_scope == "sentence" and NEGATION_ANY.search(
+                sentence_around(text, match.start(), match.end())
+            ):
                 continue
             if rule.identifier.endswith("-tr") and TR_NEGATION_AFTER.match(text[match.end() :]):
                 continue
@@ -281,6 +357,8 @@ def scan(root: Path) -> list[str]:
     if readme.is_file():
         text = strip_markdown_code(readme.read_text(encoding="utf-8"))
         findings.extend(check_text(text, "README.md"))
+
+    findings.extend(check_media_fs_statement(root))
     return findings
 
 
@@ -297,6 +375,21 @@ def check_mandatory_disclosure(root: Path) -> list[str]:
         return [
             f"README.md: 'Security status' must state that the encryption has NOT been "
             f"independently audited ({POLICY} §6a)"
+        ]
+    return []
+
+
+def check_media_fs_statement(root: Path) -> list[str]:
+    """P06-065: the media-FS asymmetry may be revisited by rewriting the decision, never by deleting it."""
+    adr = root / "docs" / "adr" / "0078-mls-operational-policy.md"
+    if not adr.is_file():
+        return []
+    text = adr.read_text(encoding="utf-8")
+    if not re.search(r"does not forward-secure attachments", text, re.IGNORECASE):
+        return [
+            "docs/adr/0078-mls-operational-policy.md: §3 must keep its asymmetry statement "
+            "('Deleting past-epoch secrets does not forward-secure attachments'); if the decision changed, "
+            "rewrite the decision rather than removing the disclosure (P06-065)"
         ]
     return []
 

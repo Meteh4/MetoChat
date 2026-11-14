@@ -1,0 +1,731 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.e2ee
+
+import co.touchlab.kermit.Logger
+import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.data.device.DeviceBindingFormat
+import com.metoly.metochat.core.data.device.DeviceLifecycle
+import com.metoly.metochat.core.data.device.MlsDeviceDirectorySource
+import com.metoly.metochat.core.data.device.MlsGroupCommitEvent
+import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.user.DeviceIdentity
+import kotlin.io.encoding.Base64
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
+
+/**
+ * Owner/device lifecycle gate used by the production outgoing route.
+ *
+ * Native OpenMLS is the only place that creates credentials, KeyPackages, groups, and commits.
+ * This coordinator only transports public material across the DS boundary and insists on the
+ * returned exact epoch/hash receipt before asking native code to merge a membership mutation.
+ */
+internal class MlsDeviceLifecycleCoordinator(
+    private val source: MlsDeviceDirectorySource,
+    private val native: MlsNativeOutgoingAdapter,
+    private val owner: LocalDataOwner,
+    private val identity: DeviceIdentity,
+    private val acknowledgements: MlsWelcomeAcknowledgementStore,
+    private val ioDispatcher: CoroutineDispatcher,
+) : MlsOutgoingLifecycle, MlsIncomingLifecycle {
+
+    private val log = Logger.withTag("MlsLifecycle")
+    private val transportBase64 = Base64.Default
+    private val groupIdBase64 = Base64.Default
+    /** Serializes catch-up, Welcome recovery, and owner-side membership preparation. */
+    private val lifecycleMutex = Mutex()
+
+    private suspend fun <T> withLifecycleLock(block: suspend () -> T): T {
+        lifecycleMutex.lock()
+        return try {
+            block()
+        } finally {
+            lifecycleMutex.unlock()
+        }
+    }
+
+    /** Kept until native commit succeeds; a DS acceptance is never followed by discard. */
+    private var acceptedPending: AcceptedPending? = null
+
+    private data class AcceptedPending(
+        val accountId: String,
+        val deviceId: String,
+        val operationId: String,
+        val epoch: Long,
+        val commitHash: ByteArray,
+    ) {
+        fun clear() = commitHash.fill(0)
+    }
+
+    override suspend fun ensureConversation(conversationId: String): Boolean = withContext(ioDispatcher) {
+        withLifecycleLock {
+        val accountId = owner.userId.value?.takeIf { it.isNotBlank() } ?: return@withLifecycleLock false
+        val deviceId = runCatching { identity.deviceInfo().deviceId }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: return@withLifecycleLock false
+
+        // A native join may already be durable while the previous process died before the DS ack
+        // RPC returned. Retry that exact receipt before creating or advancing any new membership
+        // state; never replay the Welcome to recover an acknowledgement.
+        if (!retryPendingAcknowledgements()) return@withLifecycleLock false
+
+        val accepted = acceptedPending
+        if (accepted != null) {
+            if (accepted.accountId != accountId || accepted.deviceId != deviceId) {
+                // The native processor is owner/device-bound; an acceptance from a previous
+                // identity can no longer be committed and must not survive the transition.
+                accepted.clear()
+                acceptedPending = null
+                return@withLifecycleLock false
+            }
+            val committed = native.commitGroup(
+                operationId = accepted.operationId,
+                acceptedEpoch = accepted.epoch,
+                acceptedCommitHash = accepted.commitHash.copyOf(),
+            )
+            if (!committed) return@withLifecycleLock false
+            accepted.clear()
+            acceptedPending = null
+        }
+
+        // Outbound preparation must catch up the same durable event stream as inbound decryption.
+        // Otherwise a different device's accepted membership Commit can leave this sender on an
+        // older tree even though its mailbox contains no new KeyPackages.
+        if (!synchronizeAcceptedEventsLocked(conversationId)) return@withLifecycleLock false
+
+        val entries = when (val result = source.loadDirectory(accountId)) {
+            is AppResult.Success -> result.data
+            is AppResult.Failure -> {
+                log.w { "[MLS-DIAG] lifecycle directory unavailable" }
+                return@withLifecycleLock false
+            }
+        }
+        val own = entries
+            .filter { it.binding.deviceId == deviceId }
+            .maxByOrNull { it.version }
+        val keyVersion = own?.version ?: 1
+        val challenge = when (val result = source.requestChallenge(deviceId)) {
+            is AppResult.Success -> result.data
+            is AppResult.Failure -> {
+                log.w { "[MLS-DIAG] lifecycle challenge unavailable" }
+                return@withLifecycleLock false
+            }
+        }
+        val material = try {
+            native.provisionDevice(accountId, deviceId, keyVersion.toLong(), challenge)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            null
+        } ?: return@withLifecycleLock false
+
+        try {
+            val fingerprint = material.fingerprint.decodeToString().takeIf { it.isNotBlank() }
+                ?: return@withLifecycleLock false
+            if (own != null && own.binding.signingKeyFingerprint != fingerprint) {
+                // A native vault reset or key mismatch is a new credential, not an opportunity to
+                // overwrite an approved row. Rotation needs a separate owner decision.
+                log.e { "[MLS-DIAG] native credential does not match directory fingerprint" }
+                return@withLifecycleLock false
+            }
+            if (own == null) {
+                val registered = source.registerDevice(
+                    deviceId = deviceId,
+                    keyVersion = keyVersion,
+                    ciphersuite = DeviceBindingFormat.SUPPORTED_CIPHERSUITES.single(),
+                    signingKeyFingerprint = fingerprint,
+                    leafPublicKey = transportBase64.encode(material.publicKey),
+                    bindingSignature = transportBase64.encode(material.bindingSignature),
+                    proofSignature = transportBase64.encode(material.proofSignature),
+                    challenge = challenge,
+                )
+                if (registered is AppResult.Failure) {
+                    log.w { "[MLS-DIAG] native credential registration refused" }
+                    return@withLifecycleLock false
+                }
+            }
+            val published = source.publishKeyPackage(
+                deviceId = deviceId,
+                keyVersion = keyVersion,
+                ciphersuite = DeviceBindingFormat.SUPPORTED_CIPHERSUITES.single(),
+                keyPackage = transportBase64.encode(material.keyPackage),
+            )
+            if (published is AppResult.Failure) {
+                log.w { "[MLS-DIAG] KeyPackage publication refused" }
+                return@withLifecycleLock false
+            }
+            // Authentication/registration never activates a device. An owner-approved pairing or
+            // recovery transition must be observed before this installation may send.
+            if (own?.lifecycle != DeviceLifecycle.Active) {
+                log.i { "[MLS-DIAG] device is not active; MLS send remains blocked" }
+                return@withLifecycleLock false
+            }
+
+            val groupIdText = when (val result = source.loadOrCreateGroupId(conversationId)) {
+                is AppResult.Success -> result.data.takeIf { it.isNotBlank() }
+                is AppResult.Failure -> null
+            } ?: return@withLifecycleLock false
+            val groupId = try {
+                groupIdBase64.decode(groupIdText)
+            } catch (_: IllegalArgumentException) {
+                log.e { "[MLS-DIAG] DS returned malformed opaque GroupId" }
+                return@withLifecycleLock false
+            }
+            if (groupId.isEmpty() || groupId.size > 255) {
+                groupId.fill(0)
+                return@withLifecycleLock false
+            }
+
+            val packageRows = when (val result = source.loadKeyPackages(conversationId)) {
+                is AppResult.Success -> result.data
+                is AppResult.Failure -> {
+                    groupId.fill(0)
+                    log.w { "[MLS-DIAG] KeyPackage mailbox unavailable" }
+                    return@withLifecycleLock false
+                }
+            }
+            // Native validates the packages and returns the exact encodings represented by the
+            // commit. The DS claim RPC must receive only that returned subset; sending every mailbox
+            // row would consume packages that were already present in the local tree.
+            val packageBytes = mutableListOf<ByteArray>()
+            packageRows
+                // Every approved installation is an MLS leaf, including another device of the
+                // sender's account. Exclude only this installation; native signature/binding
+                // validation remains authoritative for every selected package.
+                .filter { it.deviceId != deviceId }
+                .distinctBy { it.accountId to it.deviceId }
+                .forEach { row ->
+                    try {
+                        packageBytes += transportBase64.decode(row.keyPackage)
+                    } catch (_: IllegalArgumentException) {
+                        log.w { "[MLS-DIAG] malformed mailbox KeyPackage skipped" }
+                    }
+                }
+            val group = try {
+                native.ensureGroup(
+                    accountId = accountId,
+                    deviceId = deviceId,
+                    groupId = groupId,
+                    memberKeyPackages = packageBytes,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                null
+            } finally {
+                packageBytes.forEach { it.fill(0) }
+                groupId.fill(0)
+            } ?: return@withLifecycleLock false
+
+            try {
+                // No membership mutation means the owner-only group is already locally durable.
+                if (group.operationId.isBlank()) {
+                    return@withLifecycleLock group.commit.isEmpty() && group.welcomes.isEmpty()
+                }
+                if (
+                    group.commit.isEmpty() ||
+                    group.commitHash.size != 32 ||
+                    group.welcomes.size != 1 ||
+                    group.selectedKeyPackages.size > 64
+                ) {
+                    native.discardGroup(group.operationId)
+                    return@withLifecycleLock false
+                }
+                val selectedPackageStrings = group.selectedKeyPackages.map { packageBytes ->
+                    transportBase64.encode(packageBytes)
+                }
+                val localHash = group.commitHash.copyOf()
+                val receipt = when (
+                    val result = source.acceptGroupCommit(
+                        conversationId = conversationId,
+                        groupId = groupIdText,
+                        epoch = group.epoch,
+                        commit = transportBase64.encode(group.commit),
+                        commitHash = localHash.toLowerHex(),
+                        welcome = transportBase64.encode(group.welcomes.single()),
+                        senderDeviceId = deviceId,
+                        keyPackages = selectedPackageStrings,
+                    )
+                ) {
+                    is AppResult.Success -> result.data
+                    is AppResult.Failure -> {
+                        native.discardGroup(group.operationId)
+                        localHash.fill(0)
+                        return@withLifecycleLock false
+                    }
+                }
+                if (
+                    receipt.groupId != groupIdText ||
+                    receipt.epoch != group.epoch ||
+                    !receipt.commitHash.equals(localHash.toLowerHex(), ignoreCase = true)
+                ) {
+                    // The response cannot authorize this local pending commit. It is unsafe to
+                    // retain a local-only capability: a later retry must obtain a fresh exact DS
+                    // receipt before native merge, never commit on this mismatched response.
+                    native.discardGroup(group.operationId)
+                    localHash.fill(0)
+                    log.e { "[MLS-DIAG] DS receipt did not match the staged native commit" }
+                    return@withLifecycleLock false
+                }
+                val committed = native.commitGroup(
+                    operationId = group.operationId,
+                    acceptedEpoch = receipt.epoch,
+                    acceptedCommitHash = localHash.copyOf(),
+                )
+                if (!committed) {
+                    acceptedPending = AcceptedPending(accountId, deviceId, group.operationId, group.epoch, localHash)
+                    return@withLifecycleLock false
+                }
+                localHash.fill(0)
+                true
+            } finally {
+                group.clear()
+            }
+        } finally {
+            material.clear()
+        }
+        }
+    }
+
+    /** Applies one already accepted DS event on a recipient device. */
+    suspend fun joinAcceptedEvent(
+        conversationId: String,
+        event: MlsGroupCommitEvent,
+        ratchetTree: ByteArray = ByteArray(0),
+    ): Boolean = withLifecycleLock {
+        joinAcceptedEventInternal(conversationId, event, ratchetTree)
+    }
+
+    private suspend fun joinAcceptedEventInternal(
+        conversationId: String,
+        event: MlsGroupCommitEvent,
+        ratchetTree: ByteArray,
+    ): Boolean = withContext(ioDispatcher) {
+        val accountId = owner.userId.value?.takeIf { it.isNotBlank() } ?: return@withContext false
+        val deviceId = runCatching { identity.deviceInfo().deviceId }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: return@withContext false
+        val groupIdText = when (val result = source.loadOrCreateGroupId(conversationId)) {
+            is AppResult.Success -> result.data
+            is AppResult.Failure -> return@withContext false
+        }
+        if (
+            groupIdText != event.groupId ||
+            event.receiptId.isBlank() ||
+            event.senderAccountId.isBlank() ||
+            event.senderDeviceId.isBlank() ||
+            event.epoch < 1
+        ) return@withContext false
+
+        val targetedToThisDevice = event.recipientDeviceIds.isEmpty() ||
+            event.recipientDeviceIds.contains(deviceId)
+        val groupIdForEpoch = runCatching { groupIdBase64.decode(groupIdText) }.getOrNull()
+            ?: return@withContext false
+        val localEpoch = when (val epoch = native.currentGroupEpoch(accountId, deviceId, groupIdForEpoch.copyOf())) {
+            is MlsNativeGroupEpoch.Present -> epoch.value
+            MlsNativeGroupEpoch.Missing -> null
+            MlsNativeGroupEpoch.Unavailable -> {
+                groupIdForEpoch.fill(0)
+                return@withContext false
+            }
+        }
+        groupIdForEpoch.fill(0)
+        // A Welcome for another device must not be staged or handed to native when this installation
+        // has no local group. If the group exists, the same Commit still has to advance this member.
+        if (localEpoch == null && !targetedToThisDevice) return@withContext true
+
+        val expectedAcknowledgement = MlsWelcomeAcknowledgement(
+            conversationId = conversationId,
+            receiptId = event.receiptId,
+            groupId = event.groupId,
+            epoch = event.epoch,
+            commitHash = event.commitHash.lowercase(),
+            deviceId = deviceId,
+        )
+        when (val pending = acknowledgements.pending()) {
+            MlsWelcomeAcknowledgementPending.Unavailable -> return@withContext false
+            is MlsWelcomeAcknowledgementPending.Available -> {
+                val matching = pending.entries
+                    .firstOrNull { targetedToThisDevice && it.sameReceipt(expectedAcknowledgement) }
+                if (matching?.joined == true) {
+                    // The exact Welcome was already joined and only its server receipt remained.
+                    // Retry the idempotent acknowledgement, never native join again.
+                    return@withContext acknowledgeWelcome(matching)
+                }
+                // Do not hide an acknowledgement failure behind an unrelated join. Staged rows
+                // are deliberately not acked here: their native join may have been interrupted,
+                // and this very event is the recovery attempt.
+                var allAcknowledged = true
+                pending.entries
+                    .filter { it.joined }
+                    .forEach { entry ->
+                        if (!acknowledgeWelcome(entry)) allAcknowledged = false
+                    }
+                if (!allAcknowledged) return@withContext false
+            }
+        }
+
+        // Only a Welcome recipient acknowledges this event. Existing members still process the
+        // authenticated Commit, but they are not in recipient_device_ids and must not manufacture a
+        // recipient acknowledgement for the sender's accepted membership mutation.
+        if (targetedToThisDevice) {
+            // Stage the exact receipt before native consumes the Welcome. If the process dies after
+            // provider flush but before promotion, catch-up can safely rerun native's idempotent
+            // join; an unpromoted row is never sent to the DS acknowledgement RPC.
+            when (acknowledgements.enqueue(expectedAcknowledgement)) {
+                MlsWelcomeAcknowledgementMutation.Applied,
+                MlsWelcomeAcknowledgementMutation.AlreadyExists -> Unit
+                MlsWelcomeAcknowledgementMutation.Conflict,
+                MlsWelcomeAcknowledgementMutation.InvalidInput,
+                MlsWelcomeAcknowledgementMutation.Unavailable -> return@withContext false
+            }
+        }
+
+        // The Welcome consumes a local KeyPackageBundle. Recreate/publish the next public package
+        // only when this event targets the installation; existing members must instead process the
+        // authenticated Commit against their current group state, and a non-target device must not
+        // manufacture a package merely to probe an unrelated Welcome.
+        if (targetedToThisDevice && localEpoch == null && !ensureLocalKeyPackage(accountId, deviceId)) {
+            return@withContext false
+        }
+
+        val groupId = runCatching { groupIdBase64.decode(groupIdText) }.getOrNull()
+            ?: return@withContext false
+        val commit = runCatching { transportBase64.decode(event.commit) }.getOrNull() ?: run {
+            groupId.fill(0)
+            return@withContext false
+        }
+        val commitHash = event.commitHash.hexToBytes()?.takeIf { it.size == 32 } ?: run {
+            groupId.fill(0)
+            commit.fill(0)
+            return@withContext false
+        }
+        // The durable epoch preflight chooses the protocol operation. A missing local group may
+        // consume the Welcome only when this device was selected; an initialized group must never
+        // receive a Welcome-shaped call, because its transition is the authenticated Commit path.
+        val welcome = if (localEpoch == null) {
+            runCatching { transportBase64.decode(event.welcome) }.getOrNull() ?: run {
+                groupId.fill(0)
+                commit.fill(0)
+                commitHash.fill(0)
+                return@withContext false
+            }
+        } else {
+            ByteArray(0)
+        }
+        val joinedLifecycle = try {
+            if (localEpoch == null) {
+                native.joinGroup(
+                    accountId = accountId,
+                    deviceId = deviceId,
+                    groupId = groupId,
+                    welcome = welcome,
+                    ratchetTree = ratchetTree,
+                    acceptedEpoch = event.epoch,
+                    acceptedCommit = commit,
+                    acceptedCommitHash = commitHash,
+                    expectedSenderAccountId = event.senderAccountId,
+                    expectedSenderDeviceId = event.senderDeviceId,
+                )
+            } else {
+                native.processExistingGroupCommit(
+                    accountId = accountId,
+                    deviceId = deviceId,
+                    groupId = groupId,
+                    acceptedEpoch = event.epoch,
+                    acceptedCommit = commit,
+                    acceptedCommitHash = commitHash,
+                    expectedSenderAccountId = event.senderAccountId,
+                    expectedSenderDeviceId = event.senderDeviceId,
+                )
+            }
+        } finally {
+            groupId.fill(0)
+            welcome.fill(0)
+            commit.fill(0)
+            commitHash.fill(0)
+            ratchetTree.fill(0)
+        }
+        val joined = joinedLifecycle?.let { lifecycleResult ->
+            try {
+                lifecycleResult.kind == MlsNativeGroupLifecycle.Kind.Joined &&
+                    bindingMatchesSender(
+                        binding = lifecycleResult.senderBinding,
+                        accountId = event.senderAccountId,
+                        deviceId = event.senderDeviceId,
+                    )
+            } finally {
+                lifecycleResult.clear()
+            }
+        } == true
+        // A device with no local group already skipped an event projected to another recipient
+        // above. Once native was invoked, however, any refusal is fatal: existing members must not
+        // release application plaintext against a stale epoch just because the Commit was not a
+        // Welcome targeted at this installation.
+        if (!joined) return@withContext false
+        if (!targetedToThisDevice) return@withContext true
+
+        // Native state is now durable. Promote the staged receipt before the network call so a
+        // process death at either boundary is recoverable without replaying the Welcome.
+        val joinedReceipt = expectedAcknowledgement.copy(joined = true)
+        when (acknowledgements.markJoined(expectedAcknowledgement)) {
+            MlsWelcomeAcknowledgementMutation.Applied,
+            MlsWelcomeAcknowledgementMutation.AlreadyExists -> acknowledgeWelcome(joinedReceipt)
+            MlsWelcomeAcknowledgementMutation.Conflict,
+            MlsWelcomeAcknowledgementMutation.InvalidInput,
+            MlsWelcomeAcknowledgementMutation.Unavailable -> {
+                log.w { "[MLS-DIAG] joined Welcome could not be promoted for DS acknowledgement" }
+                false
+            }
+        }
+    }
+
+    /**
+     * Replays only DS events after the durable native epoch. This is invoked before an incoming
+     * application message is released, so a recipient cannot decrypt against a stale tree. Native
+     * verifies each Commit signature and confirmation tag; the SQL recipient projection only lets
+     * a device skip Welcome events that were intended for another installation.
+     */
+    override suspend fun synchronizeAcceptedEvents(conversationId: String): Boolean =
+        withContext(ioDispatcher) {
+            withLifecycleLock {
+                synchronizeAcceptedEventsLocked(conversationId)
+            }
+        }
+
+    private suspend fun synchronizeAcceptedEventsLocked(conversationId: String): Boolean {
+            val accountId = owner.userId.value?.takeIf { it.isNotBlank() } ?: return false
+            val deviceId = runCatching { identity.deviceInfo().deviceId }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: return false
+            val groupIdText = when (val result = source.loadOrCreateGroupId(conversationId)) {
+                is AppResult.Success -> result.data
+                is AppResult.Failure -> return false
+            }
+            if (!retryPendingAcknowledgements()) return false
+            val pending = when (val result = acknowledgements.pending()) {
+                MlsWelcomeAcknowledgementPending.Unavailable -> return false
+                is MlsWelcomeAcknowledgementPending.Available -> result.entries
+            }
+            val stagedForConversation = pending.filter {
+                !it.joined && it.conversationId == conversationId
+            }
+            if (stagedForConversation.isNotEmpty()) {
+                val allEvents = when (val result = source.loadGroupCommitEvents(conversationId, 0L)) {
+                    is AppResult.Success -> result.data
+                    is AppResult.Failure -> return false
+                }
+                for (staged in stagedForConversation) {
+                    val event = allEvents.firstOrNull { it.receiptId == staged.receiptId }
+                        ?: return false
+                    if (!joinAcceptedEventInternal(conversationId, event, ByteArray(0))) return false
+                }
+            }
+            val groupId = runCatching { groupIdBase64.decode(groupIdText) }.getOrNull()
+                ?: return false
+            val afterEpoch = when (val epoch = native.currentGroupEpoch(accountId, deviceId, groupId.copyOf())) {
+                is MlsNativeGroupEpoch.Present -> epoch.value
+                MlsNativeGroupEpoch.Missing -> 0L
+                MlsNativeGroupEpoch.Unavailable -> {
+                    groupId.fill(0)
+                    return false
+                }
+            }
+            groupId.fill(0)
+            val events = when (val result = source.loadGroupCommitEvents(conversationId, afterEpoch)) {
+                is AppResult.Success -> result.data.sortedBy { it.epoch }
+                is AppResult.Failure -> return false
+            }
+            for (event in events) {
+                if (!joinAcceptedEventInternal(conversationId, event, ByteArray(0))) return false
+            }
+            return true
+        }
+
+    private suspend fun ensureLocalKeyPackage(accountId: String, deviceId: String): Boolean {
+        val entries = when (val result = source.loadDirectory(accountId)) {
+            is AppResult.Success -> result.data
+            is AppResult.Failure -> return false
+        }
+        val own = entries
+            .filter { it.binding.deviceId == deviceId }
+            .maxByOrNull { it.version }
+            ?.takeIf { it.lifecycle == DeviceLifecycle.Active }
+            ?: return false
+        val challenge = when (val result = source.requestChallenge(deviceId)) {
+            is AppResult.Success -> result.data
+            is AppResult.Failure -> return false
+        }
+        val material = try {
+            native.provisionDevice(accountId, deviceId, own.version.toLong(), challenge)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            null
+        } ?: return false
+        return try {
+            val fingerprint = material.fingerprint.decodeToString().takeIf { it.isNotBlank() }
+                ?: return false
+            if (own.binding.signingKeyFingerprint != fingerprint) return false
+            when (
+                source.publishKeyPackage(
+                    deviceId = deviceId,
+                    keyVersion = own.version,
+                    ciphersuite = DeviceBindingFormat.SUPPORTED_CIPHERSUITES.single(),
+                    keyPackage = transportBase64.encode(material.keyPackage),
+                )
+            ) {
+                is AppResult.Success -> true
+                is AppResult.Failure -> false
+            }
+        } finally {
+            material.clear()
+        }
+    }
+
+    private suspend fun retryPendingAcknowledgements(): Boolean {
+        return when (val pending = acknowledgements.pending()) {
+            MlsWelcomeAcknowledgementPending.Unavailable -> {
+                log.w { "[MLS-DIAG] durable Welcome acknowledgement queue unavailable" }
+                false
+            }
+            is MlsWelcomeAcknowledgementPending.Available -> {
+                var allAcknowledged = true
+                pending.entries
+                    .filter { it.joined }
+                    .forEach { entry ->
+                        if (!acknowledgeWelcome(entry)) allAcknowledged = false
+                    }
+                allAcknowledged
+            }
+        }
+    }
+
+    private suspend fun acknowledgeWelcome(entry: MlsWelcomeAcknowledgement): Boolean {
+        return when (
+            val result = source.acknowledgeGroupCommit(
+                receiptId = entry.receiptId,
+                groupId = entry.groupId,
+                epoch = entry.epoch,
+                commitHash = entry.commitHash.lowercase(),
+                deviceId = entry.deviceId,
+            )
+        ) {
+            is AppResult.Success -> {
+                when (acknowledgements.delete(entry)) {
+                    MlsWelcomeAcknowledgementMutation.Applied,
+                    MlsWelcomeAcknowledgementMutation.AlreadyExists -> Unit
+                    else -> log.w { "[MLS-DIAG] server ack succeeded; local ack cleanup will retry" }
+                }
+                true
+            }
+            is AppResult.Failure -> {
+                log.w { "[MLS-DIAG] DS Welcome acknowledgement remains pending" }
+                false
+            }
+        }
+    }
+}
+
+internal interface MlsOutgoingLifecycle {
+    suspend fun ensureConversation(conversationId: String): Boolean
+}
+
+internal interface MlsIncomingLifecycle {
+    suspend fun synchronizeAcceptedEvents(conversationId: String): Boolean
+}
+
+internal object UnavailableMlsOutgoingLifecycle : MlsOutgoingLifecycle {
+    override suspend fun ensureConversation(conversationId: String): Boolean = false
+}
+
+internal object UnavailableMlsIncomingLifecycle : MlsIncomingLifecycle {
+    override suspend fun synchronizeAcceptedEvents(conversationId: String): Boolean = false
+}
+
+/**
+ * Validates the authenticated BasicCredential identity emitted by native for a Welcome sender.
+ * The binding is the native `device_binding` projection: label, version, framed account/device,
+ * key version, ciphersuite, and fingerprint. Only the account/device fields are compared with the
+ * DS event here; the remaining fields are still structurally required so a truncated identity can
+ * never be treated as a sender proof.
+ */
+private fun bindingMatchesSender(binding: ByteArray, accountId: String, deviceId: String): Boolean {
+    val label = "metochat.device-binding".encodeToByteArray()
+    val ciphersuite = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519".encodeToByteArray()
+    var offset = 0
+
+    fun take(count: Int): ByteArray? {
+        if (count < 0 || count > binding.size - offset) return null
+        return binding.copyOfRange(offset, offset + count).also { offset += count }
+    }
+
+    fun readInt(): Int? {
+        val bytes = take(4) ?: return null
+        return try {
+            ((bytes[0].toInt() and 0xff) shl 24) or
+                ((bytes[1].toInt() and 0xff) shl 16) or
+                ((bytes[2].toInt() and 0xff) shl 8) or
+                (bytes[3].toInt() and 0xff)
+        } finally {
+            bytes.fill(0)
+        }
+    }
+
+    if (!binding.copyOfRangeOrNull(0, label.size).contentEquals(label)) return false
+    offset = label.size
+    if (readInt() != 1) return false
+    val account = take(readInt() ?: return false) ?: return false
+    val device = take(readInt() ?: return false) ?: run {
+        account.fill(0)
+        return false
+    }
+    val keyVersion = readInt()
+    val suiteLength = readInt()
+    val suite = suiteLength?.let { take(it) }
+    val fingerprintLength = readInt()
+    val fingerprint = fingerprintLength?.let { take(it) }
+    val matches = keyVersion != null && keyVersion >= 1 &&
+        suite != null && suite.contentEquals(ciphersuite) &&
+        fingerprint != null && fingerprint.isNotEmpty() &&
+        account.contentEquals(accountId.encodeToByteArray()) &&
+        device.contentEquals(deviceId.encodeToByteArray()) &&
+        offset == binding.size
+    account.fill(0)
+    device.fill(0)
+    suite?.fill(0)
+    fingerprint?.fill(0)
+    return matches
+}
+
+private fun ByteArray.copyOfRangeOrNull(fromIndex: Int, toIndex: Int): ByteArray =
+    if (fromIndex < 0 || toIndex < fromIndex || toIndex > size) ByteArray(0) else copyOfRange(fromIndex, toIndex)
+
+private fun ByteArray.toLowerHex(): String = buildString(size * 2) {
+    for (value in this@toLowerHex) {
+        append(((value.toInt() ushr 4) and 0x0f).toString(16))
+        append((value.toInt() and 0x0f).toString(16))
+    }
+}
+
+private fun String.hexToBytes(): ByteArray? {
+    if (length == 0 || length % 2 != 0 || length > 128) return null
+    return runCatching {
+        ByteArray(length / 2) { index ->
+            val high = digit(this[index * 2])
+            val low = digit(this[index * 2 + 1])
+            ((high shl 4) or low).toByte()
+        }
+    }.getOrNull()
+}
+
+private fun digit(value: Char): Int = when (value) {
+    in '0'..'9' -> value - '0'
+    in 'a'..'f' -> value - 'a' + 10
+    in 'A'..'F' -> value - 'A' + 10
+    else -> error("invalid hex")
+}

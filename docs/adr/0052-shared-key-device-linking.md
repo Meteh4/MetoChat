@@ -1,6 +1,7 @@
 # ADR 0052: Shared-key QR device linking for E2EE history
 
 - **Status:** Accepted; implementation in progress, not validated on staging or real devices
+- **Proposed replacement:** [ADR 0065](0065-identity-trust-and-recovery-separation.md) (Proposed, 2026-11-12). **Not in force.** This ADR remains the accepted model until the owner approves that one.
 - **Date:** 2026-10-28
 - **Supersedes:** The per-device fan-out direction in ADR 0051; does not supersede the E2EE primitive and limitations documented by ADR 0048.
 - **Review:** [Four-perspective multi-device review](../reviews/2026-10-27-e2ee-multi-device-review.md)

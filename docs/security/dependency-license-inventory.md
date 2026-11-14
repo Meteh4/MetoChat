@@ -92,12 +92,94 @@ line inside a multi-line table value. `tomllib` gives the correct answer. Depend
 here must be parsed, not grepped — the same class of error that made a bare-word feature check
 false-positive in the host-spike runbook.
 
+### 2.1b. Owner-reported host lockfile: exact-version manifest review (2026-11-09)
+
+The owner supplied an `awk` extract of package names and versions from the P00-083 host-spike
+`Cargo.lock`. The agent compared the following against the upstream **tagged Cargo manifests**;
+this is not verification of downloaded crate bytes, lockfile checksums, source fields, build features,
+or a license-compatibility opinion. The lockfile can list optional, target-specific or otherwise
+inactive packages: presence alone does **not** prove a crate was compiled, shipped, or enabled.
+The actual feature graph remains the owner-held P00-083 evidence.
+
+**Owner verification, 2026-11-09 (P00-116):** the owner ran locked `cargo metadata` for the host
+spike and shared name/version/license/source classification for every package in the tables below.
+The 19 resolved package-version rows (including both `syn` versions) all report crates.io, and
+all license declarations match the exact upstream tagged manifests; the owner accepted this
+bounded comparison. `openmls_sqlite_storage` and `openmls_libcrux_crypto` did not appear in the
+resolved metadata and therefore have no pinned host-spike version to compare. This does not
+independently verify crate bytes or checksums, actual product linkage, all transitive licenses,
+distribution notices or legal compatibility. The Android spike feature-graph observation below
+is separate from this host metadata listing.
+
+| Crates / resolved versions reported | Manifest license | Exact tagged source inspected |
+| --- | --- | --- |
+| `openmls` 0.9.2; `openmls_traits`, `openmls_rust_crypto`, `openmls_basic_credential`, `openmls_memory_storage` 0.6.0; `openmls_serialization_helpers` 0.1.0 | MIT | [OpenMLS v0.9.2](https://github.com/openmls/openmls/tree/v0.9.2) — each crate manifest |
+| `tls_codec` 0.5.0 | Apache-2.0 OR MIT | [tls_codec/v0.5.0](https://github.com/RustCrypto/formats/blob/tls_codec/v0.5.0/tls_codec/Cargo.toml) |
+| `zeroize` 1.9.1 | Apache-2.0 OR MIT | [zeroize-v1.9.1](https://github.com/RustCrypto/utils/blob/zeroize-v1.9.1/zeroize/Cargo.toml) |
+| `rayon` 1.12.0 | MIT OR Apache-2.0 | [v1.12.0 workspace](https://github.com/rayon-rs/rayon/blob/v1.12.0/Cargo.toml) (`license.workspace = true`) |
+| `serde` 1.0.229 | MIT OR Apache-2.0 | [v1.0.229](https://github.com/serde-rs/serde/blob/v1.0.229/serde/Cargo.toml) |
+| `serde_bytes` 0.11.19 | MIT OR Apache-2.0 | [0.11.19](https://github.com/serde-rs/bytes/blob/0.11.19/Cargo.toml) |
+| `thiserror` 2.0.21 | MIT OR Apache-2.0 | [2.0.21](https://github.com/dtolnay/thiserror/blob/2.0.21/Cargo.toml) |
+| `log` 0.4.35 | MIT OR Apache-2.0 | [v0.4.35](https://github.com/rust-lang/log/blob/v0.4.35/Cargo.toml) |
+
+#### Android spike feature-graph observation (owner output, 2026-11-09)
+
+The owner ran `cargo tree --locked --target aarch64-linux-android -e features -i` for
+`ml-kem` and `ml-dsa` in the host spike. Unlike name-only lockfile presence, this is evidence
+of paths in the **resolved Android spike feature graph**; the Android build log also reports
+compiling both. It is not proof that the trivial final binary retains or executes these crates,
+that a PQ ciphersuite is enabled/selected, or that the eventual product uses this graph.
+
+- `ml-kem` 0.3.4 is reached through `hpke-rs-rust-crypto` 0.7.0, whose `default` and
+  `experimental` features are requested by `openmls_rust_crypto` 0.6.0. Its `hazmat` feature
+  is reached via `x-wing` 0.1.1 and the same HPKE provider.
+- `ml-dsa` 0.1.2 with its default features is reached through both `openmls_basic_credential`
+  0.6.0 and `openmls_rust_crypto` 0.6.0. The owner output shows `alloc`, `getrandom`, `pkcs8`
+  and `rand_core` on that package.
+
+The agent checked the [OpenMLS v0.9.2 provider manifest](https://github.com/openmls/openmls/blob/v0.9.2/openmls_rust_crypto/Cargo.toml)
+and [credential manifest](https://github.com/openmls/openmls/blob/v0.9.2/basic_credential/Cargo.toml):
+they declare these dependencies, and the provider explicitly enables HPKE `experimental`.
+That dependency feature must not be confused with an OpenMLS feature or with a negotiated
+ciphersuite. The classical-only owner decision remains unchanged; dependency license
+and any future distribution review must account for the actual graph rather than assume its absence.
+
+#### Build-host support crates in the reported lockfile
+
+The following exact-version manifest declarations were additionally read from upstream tags.
+`serde_derive` and `thiserror-impl` declare `proc-macro = true`; `syn`, `quote` and `proc-macro2`
+are support libraries, not themselves asserted to be proc-macro crates. The lockfile extract does
+not show which feature graph actually activates each package or which `syn` version belongs to
+which macro; that attribution must come from the owner-held feature graph.
+
+| Package and reported version | Declared license | Exact source inspected |
+| --- | --- | --- |
+| `serde_derive` 1.0.229 | MIT OR Apache-2.0 | [v1.0.229](https://github.com/serde-rs/serde/blob/v1.0.229/serde_derive/Cargo.toml) |
+| `thiserror-impl` 2.0.21 | MIT OR Apache-2.0 | [2.0.21](https://github.com/dtolnay/thiserror/blob/2.0.21/impl/Cargo.toml) |
+| `syn` 2.0.119 and 3.0.10 | MIT OR Apache-2.0 | [2.0.119](https://github.com/dtolnay/syn/blob/2.0.119/Cargo.toml), [3.0.10](https://github.com/dtolnay/syn/blob/3.0.10/Cargo.toml) |
+| `quote` 1.0.47 | MIT OR Apache-2.0 | [1.0.47](https://github.com/dtolnay/quote/blob/1.0.47/Cargo.toml) |
+| `proc-macro2` 1.0.107 | MIT OR Apache-2.0 | [1.0.107](https://github.com/dtolnay/proc-macro2/blob/1.0.107/Cargo.toml) |
+
+These are manifest declarations, not independently verified package checksums, distribution
+notices, legal compatibility findings or proof of actual linkage. The full transitive dependency
+review remains open; P00-116 is complete only for its specified resolved-version scope.
+
+`openmls_sqlite_storage` and `openmls_libcrux_crypto` are **not listed** in the supplied name/version
+extract; their exact candidate manifests at the [OpenMLS v0.9.2 tag](https://github.com/openmls/openmls/tree/v0.9.2)
+declare MIT, but that does not establish their use in the spike or the product. The extract contains
+other `libcrux-*`, ML-KEM and ML-DSA package names; because a lockfile is not an active-feature graph,
+this is **not** evidence of a selected provider, enabled post-quantum suite, or shipped dependency.
+Likewise `syn` appears at both 2.0.119 and 3.0.10; the extract alone cannot identify which version is
+used by each proc macro. Build-host versus runtime attribution and all transitive licenses remain
+separate work for the actual selected build and distribution notice. The owner subsequently supplied and accepted the bounded exact-version metadata comparison above;
+P00-116 does not close those remaining distribution and transitive-license questions.
+
 ### 2.2. Binding and build tooling (not yet added)
 
 | Tool | License observed | Source | Notes |
 | --- | --- | --- | --- |
 | `mozilla/uniffi-rs` | MPL-2.0 | https://github.com/mozilla/uniffi-rs | **Selected** (P00-079), newest tag observed `v0.32.2`; no GitHub latest-release object, so tags are the source. File-level copyleft; notice obligations still depend on P00-011/P00-012. |
-| `java-native-access/jna` | `Apache-2.0 OR LGPL-2.1-or-later` (LICENSE header; GitHub license API reports NOASSERTION for the dual license) | https://github.com/java-native-access/jna/blob/master/LICENSE | UniFFI's Kotlin path uses JNA. The owner may choose Apache-2.0; record the choice at the pinned version. |
+| `java-native-access/jna` | `Apache-2.0 OR LGPL-2.1-or-later` (LICENSE header; Apache-2.0 elected) | https://github.com/java-native-access/jna/blob/5.19.1/LICENSE | UniFFI-generated Android Kotlin binding; pin `5.19.1` and consume the Android AAR so AGP packages JNA's Android `jnidispatch` binaries. Apache-2.0 elected per ADR 0076. Android runtime/ABI packaging still requires owner validation. |
 | `bbqsrc/cargo-ndk` | Apache-2.0 | https://github.com/bbqsrc/cargo-ndk | **Selected** (P00-079), `v4.1.2` released 2025-08-09. Owner-run cross-compilation only; no CI (P00-056/P00-057). |
 | Rust toolchain / Apple targets | Per-component; verify at pin | Upstream project pages | Rust `1.91.0` pinned from the OpenMLS `v0.9.2` workspace MSRV; Xcode/Apple SDK terms apply. |
 
@@ -129,7 +211,7 @@ The owner selected platform-vault protection: platform-protected wrapping keys p
 - P00-053: **decided 2026-11-08** — OpenMLS 0.9.2 (MIT) for groups and DMs; the sender-chain Option B scope was retired by roadmap task P00-070.
 - P00-075: **decided 2026-11-08** under owner delegation — MTI ciphersuite `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` (`0x0001`), `BasicCredential` + Ed25519, `PURE_CIPHERTEXT_WIRE_FORMAT_POLICY`, 256-byte padding buckets. Only `fork-resolution` is enabled; `crypto-debug`, `content-debug`, `unchecked-conversions`, `test-utils`, and all draft features are excluded. Because Cargo features are additive across the graph, the allowlist must be re-asserted against the resolved lockfile at P00-083.
 - P00-078: **decided 2026-11-08** under owner delegation — a project-owned `StorageProvider<1>` over the P01 vault-backed store, sharing the Room transaction domain. `openmls_sqlite_storage` 0.3.0 is **not** a production dependency (plaintext values, `rusqlite` `bundled`, second transaction domain); its custom-`Codec` path was also rejected because the codec is static/global and is applied to SQL key columns. It may be used only in the owner's disposable feasibility spike.
-- P00-079: **decided 2026-11-08** under owner delegation — UniFFI `v0.32.2` (MPL-2.0), JNA with **Apache-2.0 elected**, `cargo-ndk` `v4.1.2` (Apache-2.0), Rust `1.91.0` pinned. Boundary rules and rejected alternatives are in ADR 0076. Nothing is added to the build yet.
+- P00-079: **decided 2026-11-08** under owner delegation — UniFFI `v0.32.2` (MPL-2.0), JNA with **Apache-2.0 elected**, `cargo-ndk` `v4.1.2` (Apache-2.0), Rust `1.91.0` pinned. Boundary rules and rejected alternatives are in ADR 0076. The Android source set in `core:crypto:mls-bindings` declares JNA 5.19.1's AAR for the generated UniFFI binding; this is an unvalidated isolation/integration change, not evidence of a successful Android build or native load.
 - P00-011/P00-012 are decided (AGPL-3.0-or-later, holder `Meteh4`), but the complete distribution notice/SBOM for shipped artifacts is still outstanding.
 - P00-040…P00-047 and P00-083/P00-084: owner manual mobile/vault/FFI feasibility before integration. The candidate is now known (OpenMLS 0.9.2), but no build has been performed by the agent.
 

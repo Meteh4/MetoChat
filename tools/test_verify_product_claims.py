@@ -34,6 +34,11 @@ class ProhibitedClaimTest(unittest.TestCase):
         ("file-erasure", "Your uploaded photos are permanently deleted."),
         ("file-erasure", "We permanently delete your files."),
         ("backup-parity", "Encrypted backups, like WhatsApp."),
+        ("avatar-secret", "Your profile photo is end-to-end encrypted."),
+        ("avatar-secret", "Avatars stay secret."),
+        ("group-photo-secret", "The group photo is end-to-end encrypted."),
+        ("avatar-secret-tr", "Profil fotoğrafınız uçtan uca şifreli."),
+        ("group-photo-secret-tr", "Grup fotoğrafı uçtan uca şifreli."),
     )
 
     def test_each_prohibited_phrasing_is_detected(self):
@@ -72,6 +77,17 @@ class RequiredDisclosureTest(unittest.TestCase):
     def test_file_erasure_in_same_sentence_as_account_is_still_caught(self):
         text = "This permanently deletes your account and all uploaded photos."
         self.assertIn("file-erasure", ids(lint.check_text(text, "probe")))
+
+    def test_avatar_and_group_photo_disclosures_are_not_flagged(self):
+        # The negation is the required statement: these classes are NOT E2EE and the product must say so.
+        for text in (
+            "Your profile photo is not end-to-end encrypted.",
+            "Avatars are public; they are not encrypted.",
+            "The group photo is not end-to-end encrypted.",
+            "Grup fotoğrafı uçtan uca şifreli değildir.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(lint.check_text(text, "probe"), [])
 
     def test_negation_window_does_not_cross_sentence_boundary(self):
         text = "This is not a toy. Our encryption is independently audited."

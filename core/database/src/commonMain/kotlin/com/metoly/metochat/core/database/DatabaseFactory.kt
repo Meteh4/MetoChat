@@ -22,16 +22,21 @@ internal expect fun metoDatabaseBuilder(path: String): RoomDatabase.Builder<Meto
  * The database is mostly a cache, but the outbox holds messages that exist nowhere else, so every
  * schema change comes with a migration in [MetoDatabaseMigrations] (PROJECT_RULES §8.8).
  *
- * Only a downgrade may recreate the database. An upgrade never falls back to a destructive path:
- * a missing or failing migration must fail loudly (in development, and in a migration test) instead
- * of silently deleting the rows a user cannot get back — a queued message, or a sticker whose only
- * copy is the local file (ADR 0012). Downgrades are the one case we cannot migrate honestly: a
- * newer schema may hold data this build has no column for.
+ * **No destructive fallback, in either direction** (P01-036). A missing migration fails loudly in development and in a migration test, and a **downgrade** — a
+ * database written by a newer build — now fails the same way instead of recreating the file. The rows a downgrade would have deleted are the ones a user cannot get
+ * back: a queued message, a sticker whose only copy is the local file (ADR 0012), and, since P01-015/P01-016, drafts and outbox payloads that exist nowhere else.
+ *
+ * What a downgrade sees today is an exception on the first query — visible, and not silent data loss, but not yet a screen. **P01-037** turns it into a typed
+ * `LocalDatabaseState.Incompatible` that the app can show and offer recovery from; until that lands, this file deliberately prefers a crash to a wipe.
  */
 internal fun createMetoDatabase(): MetoDatabase =
     metoDatabaseBuilder((FileKit.databasesDir / MetoDatabase.FILE_NAME).path)
         .setDriver(BundledSQLiteDriver())
+        .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
+        // Room callbacks configure the opened connection. Keep one connection until a dedicated
+        // per-connection driver hook exists, so secure_delete cannot silently be absent on a writer.
+        .setSingleConnectionPool()
         .setQueryCoroutineContext(Dispatchers.IO)
         .addMigrations(*MetoDatabaseMigrations.ALL)
-        .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
+        .addCallback(MlsStorageSqliteSecurityCallback)
         .build()

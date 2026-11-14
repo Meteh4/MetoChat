@@ -31,6 +31,8 @@ public data class MessageDto(
     @SerialName("signature") val signature: String? = null,
     /** Membership epoch of a group ciphertext (ADR 0057); null for direct and plaintext rows. */
     @SerialName("group_epoch") val groupEpoch: Int? = null,
+    /** Base64url encoded MlsTransportEnvelope for a serialized OpenMLS application message. */
+    @SerialName("mls_transport") val mlsTransport: String? = null,
     @SerialName("latitude") val latitude: Double? = null,
     @SerialName("longitude") val longitude: Double? = null,
     @SerialName("location_label") val locationLabel: String? = null,

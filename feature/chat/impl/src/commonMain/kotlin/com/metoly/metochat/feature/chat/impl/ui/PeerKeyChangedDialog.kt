@@ -14,6 +14,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_key_changed_lat
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_key_changed_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_report_mismatch
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_scan
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_comparison_open
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -30,6 +31,7 @@ internal fun PeerKeyChangedDialog(
     onMismatch: () -> Unit,
     canScan: Boolean,
     onScan: () -> Unit,
+    onOpenMlsComparisons: () -> Unit = {},
 ) {
     val peerNumber = rememberPeerNumber(newSafetyNumber)
     val confirm = {
@@ -59,6 +61,10 @@ internal fun PeerKeyChangedDialog(
                 text = stringResource(Res.string.chat_e2ee_verify_scan),
                 onClick = onScan,
             ) else null,
+            MetoDialogAction(
+                text = stringResource(Res.string.chat_mls_comparison_open),
+                onClick = onOpenMlsComparisons,
+            ),
         ),
     ) {
         MetoSectionCaption(title = stringResource(Res.string.chat_e2ee_key_changed_caption))

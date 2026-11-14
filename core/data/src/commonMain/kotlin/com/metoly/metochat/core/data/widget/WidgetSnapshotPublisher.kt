@@ -9,6 +9,7 @@ import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.data.conversation.toDomain
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.local.RestartableWork
 import com.metoly.metochat.core.database.entity.ConversationEntity
 import com.metoly.metochat.core.database.entity.MessageEntity
 import com.metoly.metochat.core.domain.auth.repository.SessionRepository
@@ -84,16 +85,22 @@ internal class WidgetSnapshotPublisher(
     private val signedOutJson = WidgetSnapshotJson.encodeToString(WidgetSnapshot.serializer(), WidgetSnapshot.SignedOut)
 
     init {
-        widgetInput()
-            .transformLatest { input ->
-                // Never debounce revocation of a snapshot owned by a different account.
-                if (input is WidgetInput.Data) delay(WRITE_DEBOUNCE_MILLIS)
-                emit(input)
-            }
-            .distinctUntilChanged()
-            .onEach { input -> publishWithRetry(input) }
-            .launchIn(applicationScope)
+        // P01-028: registered as restartable work rather than launched and forgotten. An erase cancels the collector so nothing publishes while the previous owner's
+        // data is being deleted, and `restartAll()` starts it again for the next owner — the alternative, a cancel nobody undoes, is a widget that stops for good after
+        // one account switch.
+        owner.work.trackRestartable(RestartableWork { collect(applicationScope) })
     }
+
+    /** Starts the collector and answers its job, so the owner registry can cancel and restart it (P01-028). */
+    private fun collect(applicationScope: CoroutineScope) = widgetInput()
+        .transformLatest { input ->
+            // Never debounce revocation of a snapshot owned by a different account.
+            if (input is WidgetInput.Data) delay(WRITE_DEBOUNCE_MILLIS)
+            emit(input)
+        }
+        .distinctUntilChanged()
+        .onEach { input -> publishWithRetry(input) }
+        .launchIn(applicationScope)
 
     /** Re-attempts a failed write a few times; cancellation is never swallowed (R-* / Y5). */
     private suspend fun publishWithRetry(input: WidgetInput) {

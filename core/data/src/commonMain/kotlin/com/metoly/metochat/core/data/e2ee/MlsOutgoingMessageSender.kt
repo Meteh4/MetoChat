@@ -1,0 +1,886 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.e2ee
+
+import co.touchlab.kermit.Logger
+import com.metoly.metochat.core.crypto.MlsProtocolBytes
+import com.metoly.metochat.core.crypto.MlsTransportContext
+import com.metoly.metochat.core.crypto.MlsTransportEnvelope
+import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.message.MessagePreparationException
+import com.metoly.metochat.core.data.message.MlsOutboxEnvelope
+import com.metoly.metochat.core.data.message.OutboxRecord
+import com.metoly.metochat.core.model.message.MessageError
+import com.metoly.metochat.core.data.user.DeviceIdentity
+import com.metoly.metochat.core.network.message.MessageRemoteDataSource
+import com.metoly.metochat.core.network.message.dto.MessageDto
+import com.metoly.metochat.core.network.message.dto.SendMlsMessageRequestDto
+import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.user.UserId
+import kotlin.io.encoding.Base64
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+private fun String.mlsDiagId(): String = if (length <= 12) this else take(12)
+
+/** Copy-owning result from the native staged outbound operation. */
+internal class MlsNativeOutgoingCandidate(
+    val operationId: String,
+    serializedMessage: ByteArray,
+    authenticatedData: ByteArray,
+    val epoch: Long,
+    serializedGroupState: ByteArray,
+    preStateDigest: ByteArray,
+    postStateDigest: ByteArray,
+    contentDigest: ByteArray,
+) {
+    val serializedMessage: ByteArray = serializedMessage.copyOf()
+    val authenticatedData: ByteArray = authenticatedData.copyOf()
+    val serializedGroupState: ByteArray = serializedGroupState.copyOf()
+    val preStateDigest: ByteArray = preStateDigest.copyOf()
+    val postStateDigest: ByteArray = postStateDigest.copyOf()
+    val contentDigest: ByteArray = contentDigest.copyOf()
+
+    /** Clears detached native buffers once the durable envelope owns the copies. */
+    fun clear() {
+        serializedMessage.fill(0)
+        authenticatedData.fill(0)
+        serializedGroupState.fill(0)
+        preStateDigest.fill(0)
+        postStateDigest.fill(0)
+        contentDigest.fill(0)
+    }
+}
+
+/**
+ * Platform boundary for the owner/device-bound UniFFI outbound processor.
+ *
+ * The adapter owns the generated object and its callback lifetime. The common sender never receives
+ * an OpenMLS type or a storage bridge; it sees only copied bytes and typed lifecycle operations.
+ */
+internal sealed interface MlsNativeGroupEpoch {
+    data class Present(val value: Long) : MlsNativeGroupEpoch
+    data object Missing : MlsNativeGroupEpoch
+    data object Unavailable : MlsNativeGroupEpoch
+}
+
+internal interface MlsNativeOutgoingAdapter {
+    /** True only on a target that has the approved native outbound processor installed. */
+    val enabled: Boolean
+
+    suspend fun prepare(
+        accountId: String,
+        conversationId: String,
+        localDeviceId: String,
+        clientMessageId: String,
+        groupId: ByteArray,
+        plaintext: ByteArray,
+    ): MlsNativeOutgoingCandidate?
+
+    suspend fun commit(operationId: String): Boolean
+
+    /** Confirms the exact native post-state fence after a process restart. */
+    suspend fun confirmCommitted(groupId: ByteArray, serializedGroupState: ByteArray): Boolean
+
+    /** Discards a candidate that never crossed the local atomic commit gate. */
+    suspend fun discard(operationId: String): Boolean
+
+    /** Provisions the device credential and single-use public KeyPackage through native storage. */
+    suspend fun provisionDevice(
+        accountId: String,
+        deviceId: String,
+        keyVersion: Long,
+        challenge: String,
+    ): MlsNativeDeviceProvisioning? = null
+
+    /** Creates/loads a GroupId-bound group and optionally adds approved public KeyPackages. */
+    suspend fun ensureGroup(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+        memberKeyPackages: List<ByteArray>,
+    ): MlsNativeGroupLifecycle? = null
+
+    /** Commits a pending membership mutation only after the exact DS receipt was persisted. */
+    suspend fun commitGroup(
+        operationId: String,
+        acceptedEpoch: Long,
+        acceptedCommitHash: ByteArray,
+    ): Boolean = false
+
+    /** Discards an unaccepted membership mutation without flushing its staged provider writes. */
+    suspend fun discardGroup(operationId: String): Boolean = false
+
+    /** Returns the durable native epoch, distinguishing a missing group from a provider failure. */
+    suspend fun currentGroupEpoch(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+    ): MlsNativeGroupEpoch = MlsNativeGroupEpoch.Unavailable
+
+    /** Processes an accepted Commit against an already-initialized local group. */
+    suspend fun processExistingGroupCommit(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+        acceptedEpoch: Long,
+        acceptedCommit: ByteArray,
+        acceptedCommitHash: ByteArray,
+        expectedSenderAccountId: String,
+        expectedSenderDeviceId: String,
+    ): MlsNativeGroupLifecycle? = null
+
+    /** Joins a Welcome after its exact DS commit receipt/hash and authenticated sender binding are checked. */
+    suspend fun joinGroup(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+        welcome: ByteArray,
+        ratchetTree: ByteArray = ByteArray(0),
+        acceptedEpoch: Long,
+        acceptedCommit: ByteArray,
+        acceptedCommitHash: ByteArray,
+        expectedSenderAccountId: String,
+        expectedSenderDeviceId: String,
+    ): MlsNativeGroupLifecycle? = null
+}
+
+/** Targets without the native OpenMLS producer fail closed; no legacy ciphertext fallback is exposed here. */
+internal object UnavailableMlsNativeOutgoingAdapter : MlsNativeOutgoingAdapter {
+    override val enabled: Boolean = false
+
+    override suspend fun prepare(
+        accountId: String,
+        conversationId: String,
+        localDeviceId: String,
+        clientMessageId: String,
+        groupId: ByteArray,
+        plaintext: ByteArray,
+    ): MlsNativeOutgoingCandidate? = null
+
+    override suspend fun commit(operationId: String): Boolean = false
+
+    override suspend fun confirmCommitted(groupId: ByteArray, serializedGroupState: ByteArray): Boolean = false
+
+    override suspend fun discard(operationId: String): Boolean = false
+
+    override suspend fun commitGroup(
+        operationId: String,
+        acceptedEpoch: Long,
+        acceptedCommitHash: ByteArray,
+    ): Boolean = false
+
+    override suspend fun discardGroup(operationId: String): Boolean = false
+
+    override suspend fun joinGroup(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+        welcome: ByteArray,
+        ratchetTree: ByteArray,
+        acceptedEpoch: Long,
+        acceptedCommit: ByteArray,
+        acceptedCommitHash: ByteArray,
+        expectedSenderAccountId: String,
+        expectedSenderDeviceId: String,
+    ): MlsNativeGroupLifecycle? = null
+}
+
+internal sealed interface MlsOutgoingCommitResult {
+    /** The provider candidate is committed and it is now legal to submit the exact transport. */
+    data class Committed(val envelope: MlsOutboxEnvelope) : MlsOutgoingCommitResult
+
+    /** The local outbox/state row is durable, but the provider flush needs a retry before network. */
+    data class ProviderPending(val envelope: MlsOutboxEnvelope) : MlsOutgoingCommitResult
+
+    /** Preparation, AAD binding, or the local atomic write was refused. */
+    data object Refused : MlsOutgoingCommitResult
+}
+
+/**
+ * Common outbound MLS coordinator.
+ *
+ * The order is deliberately visible in this class:
+ *
+ * 1. native preparation returns the exact wire bytes/AAD/epoch and candidate fence;
+ * 2. [MlsAtomicCommitCoordinator.commitOutgoing] seals/inserts the outbox and candidate fence in
+ *    one Room transaction;
+ * 3. only after [MlsAtomicCommitResult.Applied] does the native candidate flush;
+ * 4. the caller may submit the network transport only after that flush succeeds.
+ *
+ * A provider failure after the local write leaves the exact envelope durable and returns
+ * [MlsOutgoingCommitResult.ProviderPending]; it is never submitted as a legacy ciphertext or as
+ * plaintext. Cross-process recovery of that pending provider operation remains a separate evidence
+ * gate until the native recovery API is added.
+ */
+internal class MlsOutgoingMessageSender(
+    private val native: MlsNativeOutgoingAdapter,
+    private val atomicCommit: MlsAtomicCommitCoordinator,
+    private val remote: MessageRemoteDataSource,
+    private val owner: LocalDataOwner,
+    private val identity: DeviceIdentity,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /** Production Android supplies the owner/device provisioning and GroupId bootstrap gate. */
+    private val lifecycle: MlsOutgoingLifecycle? = null,
+) {
+    val enabled: Boolean get() = native.enabled
+
+    private val mutex = Mutex()
+    private val pending = mutableMapOf<String, PendingProviderCommit>()
+    /**
+     * An in-memory capability issued only after the exact native status-2 fence was observed. It is
+     * intentionally not durable: after process death [prepareAndCommit] must reconstruct the exact
+     * route and ask the owner-bound native provider again before a network RPC is possible.
+     */
+    private val ready = mutableMapOf<String, SubmissionAuthorization>()
+    private val base64 = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
+    private val log = Logger.withTag("MlsOutgoing")
+
+    /**
+     * Prepares and commits one new MLS application message. [plaintext] is consumed and cleared by
+     * this method; it must contain the sealed application envelope, not a legacy ciphertext tuple.
+     */
+    suspend fun prepareAndCommit(
+        record: OutboxRecord,
+        plaintext: ByteArray,
+        kind: String,
+        replyToId: String? = null,
+    ): MlsOutgoingCommitResult {
+        try {
+            return mutex.withLock {
+        if (kind.isBlank()) {
+            plaintext.fill(0)
+            return@withLock MlsOutgoingCommitResult.Refused
+        }
+        val accountId = owner.userId.value?.takeIf { it.isNotBlank() }
+            ?: run {
+                plaintext.fill(0)
+                return@withLock MlsOutgoingCommitResult.Refused
+            }
+        val conversationId = record.message.conversationId.value
+        val clientMessageId = record.message.clientId.value
+        val localDeviceId = try {
+            withContext(ioDispatcher) { identity.deviceInfo().deviceId }
+        } catch (cancelled: CancellationException) {
+            plaintext.fill(0)
+            throw cancelled
+        } catch (error: Throwable) {
+            log.e(error) {
+                "[MLS-DIAG] device identity lookup failed conversation=${conversationId.mlsDiagId()} " +
+                    "client=${clientMessageId.mlsDiagId()}"
+            }
+            plaintext.fill(0)
+            return@withLock MlsOutgoingCommitResult.Refused
+        }
+        log.i {
+            "[MLS-DIAG] prepareAndCommit start conversation=${conversationId.mlsDiagId()} " +
+                "client=${clientMessageId.mlsDiagId()} device=${localDeviceId.mlsDiagId()} " +
+                "kind=$kind plaintextBytes=${plaintext.size}"
+        }
+        val groupId = conversationId.encodeToByteArray()
+        var candidateForCleanup: MlsNativeOutgoingCandidate? = null
+        var candidateNeedsDiscard = false
+        try {
+            val existing = record.delivery.mlsEnvelope
+            if (existing != null) {
+                // A durable row is not enough to authorize a retry. Reconstruct the transport
+                // projection from the row's immutable route and compare it byte-for-byte before
+                // consulting the provider fence. This rejects old/partial rows and prevents a
+                // server response for a reused client id from being paired with different bytes.
+                if (!matchesExactTransport(
+                        existing = existing,
+                        accountId = accountId,
+                        conversationId = conversationId,
+                        localDeviceId = localDeviceId,
+                        clientMessageId = clientMessageId,
+                        groupId = groupId,
+                    )
+                ) {
+                    // A previously issued in-memory capability must not survive a route change.
+                    ready.remove(clientMessageId)
+                    // Never reinterpret an unprovable MLS row as plaintext, direct ciphertext, or
+                    // sender-key data. Keep the exact sealed row pending for explicit recovery.
+                    return@withLock MlsOutgoingCommitResult.ProviderPending(existing)
+                }
+                if (!hasValidPostFence(existing)) {
+                    ready.remove(clientMessageId)
+                    // Empty/legacy/foreign state markers cannot prove a provider commit, even if a
+                    // row happens to contain a transport-looking string.
+                    return@withLock MlsOutgoingCommitResult.ProviderPending(existing)
+                }
+                val waiting = pending[clientMessageId]
+                if (waiting != null && !sameEnvelope(waiting.envelope, existing)) {
+                    ready.remove(clientMessageId)
+                    // The in-memory staged operation is bound to the exact envelope that was
+                    // sealed with it. Do not flush that operation for a row that was replaced or
+                    // decoded from a different client-id attempt while this process was alive.
+                    return@withLock MlsOutgoingCommitResult.ProviderPending(existing)
+                }
+                if (waiting != null &&
+                    (waiting.kind != kind || waiting.replyToId != replyToId)
+                ) {
+                    ready.remove(clientMessageId)
+                    // The opaque message may not be paired with a different RPC kind or quote under
+                    // the same id. Keep the exact durable MLS row; fail closed instead of asking the
+                    // server to apply a newly shaped request to it.
+                    return@withLock MlsOutgoingCommitResult.Refused
+                }
+                if (waiting == null) {
+                    // A process restart cannot retain the in-memory native operation. Only the
+                    // exact native post-state fence may authorize the network retry; an outbox row
+                    // by itself is never proof that provider state was flushed.
+                    val storedGroupId = existing.copyGroupId()
+                    val storedState = existing.copySerializedGroupState()
+                    val confirmed = try {
+                        try {
+                            native.confirmCommitted(storedGroupId, storedState)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Throwable) {
+                            false
+                        }
+                    } finally {
+                        storedGroupId.fill(0)
+                        storedState.fill(0)
+                    }
+                    return@withLock if (confirmed) {
+                        rememberReady(clientMessageId, existing, kind, replyToId)
+                        MlsOutgoingCommitResult.Committed(existing)
+                    } else {
+                        ready.remove(clientMessageId)
+                        MlsOutgoingCommitResult.ProviderPending(existing)
+                    }
+                }
+                return@withLock flushPending(clientMessageId, waiting)
+            }
+
+            // A new native candidate supersedes no prior authorization. Clear a stale capability
+            // before preparation so submit() can never use an old envelope for this client id.
+            ready.remove(clientMessageId)
+            if (lifecycle != null && !lifecycle.ensureConversation(conversationId)) {
+                log.e {
+                    "[MLS-DIAG] lifecycle gate refused conversation=${conversationId.mlsDiagId()} " +
+                        "client=${clientMessageId.mlsDiagId()}"
+                }
+                return@withLock MlsOutgoingCommitResult.Refused
+            }
+            val nativeGroupId = groupId.copyOf()
+            val nativePlaintext = plaintext.copyOf()
+            val candidate = (try {
+                native.prepare(
+                    accountId = accountId,
+                    conversationId = conversationId,
+                    localDeviceId = localDeviceId,
+                    clientMessageId = clientMessageId,
+                    groupId = nativeGroupId,
+                    plaintext = nativePlaintext,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } finally {
+                nativeGroupId.fill(0)
+                nativePlaintext.fill(0)
+            }) ?: run {
+                log.e {
+                    "[MLS-DIAG] native.prepare returned null conversation=${conversationId.mlsDiagId()} " +
+                        "client=${clientMessageId.mlsDiagId()}"
+                }
+                return@withLock MlsOutgoingCommitResult.Refused
+            }
+            candidateForCleanup = candidate
+            candidateNeedsDiscard = true
+            if (!candidateHasExactPostFence(candidate)) {
+                log.e {
+                    "[MLS-DIAG] native candidate failed post-fence validation " +
+                        "operation=${candidate.operationId.mlsDiagId()} epoch=${candidate.epoch} " +
+                        "messageBytes=${candidate.serializedMessage.size} aadBytes=${candidate.authenticatedData.size} " +
+                        "stateBytes=${candidate.serializedGroupState.size}"
+                }
+                if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
+                return@withLock MlsOutgoingCommitResult.Refused
+            }
+
+            val transport = try {
+                val exact = exactTransport(
+                    accountId = accountId,
+                    conversationId = conversationId,
+                    localDeviceId = localDeviceId,
+                    clientMessageId = clientMessageId,
+                    groupId = groupId,
+                    serializedMessage = candidate.serializedMessage,
+                ) ?: run {
+                    if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
+                    return@withLock MlsOutgoingCommitResult.Refused
+                }
+                try {
+                    if (!candidate.authenticatedData.contentEquals(exact.authenticatedData)) {
+                        log.e {
+                            "[MLS-DIAG] native AAD mismatch operation=${candidate.operationId.mlsDiagId()} " +
+                                "conversation=${conversationId.mlsDiagId()} client=${clientMessageId.mlsDiagId()}"
+                        }
+                        if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
+                        return@withLock MlsOutgoingCommitResult.Refused
+                    }
+                    exact.transport
+                } finally {
+                    exact.authenticatedData.fill(0)
+                }
+            } catch (cancelled: CancellationException) {
+                if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
+                throw cancelled
+            } catch (error: Throwable) {
+                log.e(error) {
+                    "[MLS-DIAG] transport construction failed operation=${candidate.operationId.mlsDiagId()} " +
+                        "conversation=${conversationId.mlsDiagId()} client=${clientMessageId.mlsDiagId()}"
+                }
+                if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
+                return@withLock MlsOutgoingCommitResult.Refused
+            }
+            val request = MlsAtomicOutgoingRequest(
+                localDeviceId = localDeviceId,
+                groupId = groupId,
+                serializedGroupState = MlsSerializedGroupState(candidate.serializedGroupState),
+                conversationId = conversationId,
+                clientMessageId = clientMessageId,
+                epoch = candidate.epoch,
+                serializedMessage = candidate.serializedMessage,
+                authenticatedData = candidate.authenticatedData,
+                transport = transport,
+            )
+            val envelope = MlsOutboxEnvelope(
+                groupId,
+                candidate.epoch,
+                candidate.serializedMessage,
+                candidate.authenticatedData,
+                transport,
+                candidate.serializedGroupState,
+            )
+            // Once native preparation has produced the candidate, finish the local commit and the
+            // provider fence as one cancellation-resistant handoff. Otherwise cancellation after
+            // the Room transaction but before the pending map update could leave a durable envelope
+            // paired with an in-memory native operation that no retry can name.
+            val commitResult = try {
+                withContext(NonCancellable) {
+                    try {
+                        atomicCommit.commitOutgoing(request, record)
+                    } catch (cancelled: CancellationException) {
+                        if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
+                        throw cancelled
+                    } catch (_: Throwable) {
+                        // A database/vault refusal is before the provider flush. Do not leave the
+                        // native group reservation or the staged candidate alive when the local
+                        // boundary throws.
+                        if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
+                        MlsAtomicCommitResult.Refused(MlsAtomicCommitRefusal.InvalidInput)
+                    }
+                }
+            } finally {
+                request.clear()
+            }
+            val outgoingResult = withContext(NonCancellable) {
+                when (commitResult) {
+                    MlsAtomicCommitResult.Applied -> {
+                        log.i {
+                            "[MLS-DIAG] Kotlin atomic outgoing commit applied " +
+                                "operation=${candidate.operationId.mlsDiagId()} client=${clientMessageId.mlsDiagId()}"
+                        }
+                        val waiting = PendingProviderCommit(
+                            operationId = candidate.operationId,
+                            envelope = envelope,
+                            kind = kind,
+                            replyToId = replyToId,
+                        )
+                        pending[clientMessageId] = waiting
+                        // The staged candidate is now owned by the pending map. If cancellation or
+                        // a provider refusal follows, retry must use this operation, not prepare a
+                        // second MLS message.
+                        candidateNeedsDiscard = false
+                        flushPending(clientMessageId, waiting)
+                    }
+                    is MlsAtomicCommitResult.Refused -> {
+                        log.e {
+                            "[MLS-DIAG] Kotlin atomic outgoing commit refused " +
+                                "operation=${candidate.operationId.mlsDiagId()} client=${clientMessageId.mlsDiagId()} " +
+                                "reason=${commitResult.reason}"
+                        }
+                        if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
+                        MlsOutgoingCommitResult.Refused
+                    }
+                    is MlsAtomicCommitResult.Replayed -> {
+                        log.w {
+                            "[MLS-DIAG] Kotlin atomic outgoing commit replayed " +
+                                "operation=${candidate.operationId.mlsDiagId()} client=${clientMessageId.mlsDiagId()}"
+                        }
+                        if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
+                        MlsOutgoingCommitResult.Refused
+                    }
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            outgoingResult
+        } finally {
+            if (candidateNeedsDiscard) {
+                // Covers constructor/serialization/provider exceptions that occur after native
+                // preparation but before the operation reached the pending map. Discard is itself
+                // cancellation-resistant and fail-closed; the common candidate is still cleared
+                // below even when native cleanup is unavailable.
+                candidateForCleanup?.let { discardCandidate(it.operationId) }
+            }
+            candidateForCleanup?.clear()
+            groupId.fill(0)
+        }
+            }
+        } finally {
+            // This outer cleanup also covers cancellation while waiting for the sender mutex, before
+            // the inner owner/group scope has allocated its cleanup variables.
+            expectedPlaintextClear(plaintext)
+        }
+    }
+
+    private fun hasValidPostFence(envelope: MlsOutboxEnvelope): Boolean {
+        val state = envelope.copySerializedGroupState()
+        return try {
+            envelope.epoch >= 0L &&
+                state.size == 34 &&
+                state[0] == 1.toByte() &&
+                state[1] == 2.toByte()
+        } finally {
+            state.fill(0)
+        }
+    }
+
+    private fun candidateHasExactPostFence(candidate: MlsNativeOutgoingCandidate): Boolean {
+        val markerDigest = if (candidate.serializedGroupState.size == 34) {
+            candidate.serializedGroupState.copyOfRange(2, 34)
+        } else {
+            ByteArray(0)
+        }
+        return try {
+            candidate.operationId.isNotBlank() &&
+                candidate.epoch >= 0L &&
+                candidate.serializedMessage.isNotEmpty() &&
+                candidate.authenticatedData.isNotEmpty() &&
+                candidate.preStateDigest.size == 32 &&
+                candidate.postStateDigest.size == 32 &&
+                !candidate.preStateDigest.contentEquals(candidate.postStateDigest) &&
+                candidate.contentDigest.size == 32 &&
+                candidate.serializedGroupState.size == 34 &&
+                candidate.serializedGroupState[0] == 1.toByte() &&
+                candidate.serializedGroupState[1] == 2.toByte() &&
+                markerDigest.contentEquals(candidate.postStateDigest)
+        } finally {
+            markerDigest.fill(0)
+        }
+    }
+
+    private fun rememberReady(
+        clientMessageId: String,
+        envelope: MlsOutboxEnvelope,
+        kind: String,
+        replyToId: String?,
+    ) {
+        ready[clientMessageId] = SubmissionAuthorization(
+            envelope = envelope,
+            kind = kind,
+            replyToId = replyToId,
+        )
+    }
+
+    /** Compares the in-memory staged candidate with the durable row before flushing the candidate. */
+    private fun sameEnvelope(first: MlsOutboxEnvelope, second: MlsOutboxEnvelope): Boolean {
+        val groupId = first.copyGroupId()
+        val message = first.copySerializedMessage()
+        val authenticatedData = first.copyAuthenticatedData()
+        val serializedGroupState = first.copySerializedGroupState()
+        return try {
+            second.matches(
+                expectedGroupId = groupId,
+                expectedEpoch = first.epoch,
+                expectedMessage = message,
+                expectedAuthenticatedData = authenticatedData,
+                expectedTransport = first.transport,
+                expectedSerializedGroupState = serializedGroupState,
+            )
+        } finally {
+            groupId.fill(0)
+            message.fill(0)
+            authenticatedData.fill(0)
+            serializedGroupState.fill(0)
+        }
+    }
+
+    /**
+     * Rebuilds and compares the complete durable route projection before a retry can ask native
+     * code to confirm its provider fence. Every byte-array copy in this check is temporary and is
+     * cleared even when transport construction or a comparison refuses.
+     */
+    private fun matchesExactTransport(
+        existing: MlsOutboxEnvelope,
+        accountId: String,
+        conversationId: String,
+        localDeviceId: String,
+        clientMessageId: String,
+        groupId: ByteArray,
+    ): Boolean {
+        val serializedMessage = existing.copySerializedMessage()
+        val storedGroupId = existing.copyGroupId()
+        val storedAuthenticatedData = existing.copyAuthenticatedData()
+        var exact: ExactTransport? = null
+        return try {
+            exact = exactTransport(
+                accountId = accountId,
+                conversationId = conversationId,
+                localDeviceId = localDeviceId,
+                clientMessageId = clientMessageId,
+                groupId = groupId,
+                serializedMessage = serializedMessage,
+            )
+            exact != null &&
+                storedGroupId.contentEquals(groupId) &&
+                storedAuthenticatedData.contentEquals(exact.authenticatedData) &&
+                existing.transport == exact.transport
+        } finally {
+            serializedMessage.fill(0)
+            storedGroupId.fill(0)
+            storedAuthenticatedData.fill(0)
+            exact?.authenticatedData?.fill(0)
+        }
+    }
+
+    /**
+     * Rebuilds the one canonical transport representation. The native AAD and the durable network
+     * string must both be derived from this same projection; callers never invent a second encoding.
+     */
+    private fun exactTransport(
+        accountId: String,
+        conversationId: String,
+        localDeviceId: String,
+        clientMessageId: String,
+        groupId: ByteArray,
+        serializedMessage: ByteArray,
+    ): ExactTransport? = try {
+        val context = MlsTransportContext(
+            accountId = UserId(accountId),
+            conversationId = ConversationId(conversationId),
+            groupId = groupId,
+            senderDeviceId = localDeviceId,
+            clientMessageId = clientMessageId,
+        )
+        val envelope = MlsTransportEnvelope(
+            context = context,
+            message = MlsProtocolBytes(serializedMessage),
+        )
+        ExactTransport(
+            transport = base64.encode(envelope.encode()),
+            authenticatedData = envelope.authenticatedData(),
+        )
+    } catch (_: Throwable) {
+        null
+    }
+
+    /** Best-effort cleanup that remains available while the caller is being cancelled. */
+    private suspend fun discardCandidate(operationId: String): Boolean {
+        return try {
+            withContext(NonCancellable) {
+                native.discard(operationId)
+            }
+        } catch (_: Throwable) {
+            // A failed discard leaves only the native pre-fence and the provider's own refusal
+            // evidence. It must not be turned into a plaintext or legacy retry.
+            false
+        }
+    }
+
+    private data class ExactTransport(
+        val transport: String,
+        val authenticatedData: ByteArray,
+    )
+
+    /**
+     * Submits one exact, already-fenced envelope.
+     *
+     * This method deliberately does not accept a bare envelope as authority. The capability is
+     * issued by [prepareAndCommit] only after native commit/status-2 confirmation, is bound to the
+     * RPC kind/quote as well as the transport, and is rechecked against the owner-bound native fence
+     * immediately before the opaque RPC. A caller that bypasses the preparation result therefore
+     * cannot turn a durable MLS row into a network send.
+     */
+    suspend fun submit(
+        conversationId: String,
+        clientMessageId: String,
+        envelope: MlsOutboxEnvelope,
+        kind: String,
+        replyToId: String?,
+    ): MessageDto = mutex.withLock {
+        val authorization = ready[clientMessageId]
+            ?: throw MessagePreparationException(MessageError.ConfirmationUnknown)
+        if (authorization.kind != kind || authorization.replyToId != replyToId ||
+            !sameEnvelope(authorization.envelope, envelope)
+        ) {
+            ready.remove(clientMessageId)
+            throw MessagePreparationException(MessageError.ConfirmationUnknown)
+        }
+
+        val accountId = owner.userId.value?.takeIf { it.isNotBlank() }
+            ?: run {
+                ready.remove(clientMessageId)
+                throw MessagePreparationException(MessageError.ConfirmationUnknown)
+            }
+        val localDeviceId = try {
+            withContext(ioDispatcher) { identity.deviceInfo().deviceId }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            ready.remove(clientMessageId)
+            throw MessagePreparationException(MessageError.ConfirmationUnknown)
+        }
+        val groupId = conversationId.encodeToByteArray()
+        val exactRoute = try {
+            matchesExactTransport(
+                existing = envelope,
+                accountId = accountId,
+                conversationId = conversationId,
+                localDeviceId = localDeviceId,
+                clientMessageId = clientMessageId,
+                groupId = groupId,
+            )
+        } finally {
+            groupId.fill(0)
+        }
+        if (!exactRoute) {
+            ready.remove(clientMessageId)
+            throw MessagePreparationException(MessageError.ConfirmationUnknown)
+        }
+
+        val storedGroupId = envelope.copyGroupId()
+        val storedState = envelope.copySerializedGroupState()
+        val providerConfirmed = try {
+            try {
+                native.confirmCommitted(storedGroupId, storedState)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                false
+            }
+        } finally {
+            storedGroupId.fill(0)
+            storedState.fill(0)
+        }
+        if (!providerConfirmed) {
+            log.e {
+                "[MLS-DIAG] provider confirmation failed before network submit " +
+                    "conversation=${conversationId.mlsDiagId()} client=${clientMessageId.mlsDiagId()}"
+            }
+            ready.remove(clientMessageId)
+            throw MessagePreparationException(MessageError.ConfirmationUnknown)
+        }
+        currentCoroutineContext().ensureActive()
+
+        log.i {
+            "[MLS-DIAG] sending opaque MLS transport conversation=${conversationId.mlsDiagId()} " +
+                "client=${clientMessageId.mlsDiagId()} kind=$kind transportChars=${envelope.transport.length}"
+        }
+        val result = remote.sendMlsMessage(
+            conversationId = conversationId,
+            clientId = clientMessageId,
+            request = SendMlsMessageRequestDto(
+                transport = envelope.transport,
+                kind = kind,
+                replyToId = replyToId,
+            ),
+        )
+        log.i {
+            "[MLS-DIAG] opaque MLS transport RPC returned conversation=${conversationId.mlsDiagId()} " +
+                "client=${clientMessageId.mlsDiagId()} rowId=${result.id.mlsDiagId()}"
+        }
+        // If cancellation arrives after the RPC has returned, remove the one-shot capability without
+        // allowing cleanup cancellation to make a successful network call look pending forever.
+        withContext(NonCancellable) {
+            ready.remove(clientMessageId)
+        }
+        result
+    }
+
+    private suspend fun flushPending(
+        clientMessageId: String,
+        waiting: PendingProviderCommit,
+    ): MlsOutgoingCommitResult {
+        log.i {
+            "[MLS-DIAG] flushing native provider operation=${waiting.operationId.mlsDiagId()} " +
+                "client=${clientMessageId.mlsDiagId()}"
+        }
+        return try {
+            if (native.commit(waiting.operationId)) {
+                log.i { "[MLS-DIAG] native provider commit returned true client=${clientMessageId.mlsDiagId()}" }
+                pending.remove(clientMessageId)
+                rememberReady(clientMessageId, waiting.envelope, waiting.kind, waiting.replyToId)
+                MlsOutgoingCommitResult.Committed(waiting.envelope)
+            } else if (confirmPending(waiting.envelope)) {
+                log.w { "[MLS-DIAG] native provider commit returned false, but confirm succeeded client=${clientMessageId.mlsDiagId()}" }
+                pending.remove(clientMessageId)
+                rememberReady(clientMessageId, waiting.envelope, waiting.kind, waiting.replyToId)
+                MlsOutgoingCommitResult.Committed(waiting.envelope)
+            } else {
+                log.e { "[MLS-DIAG] native provider commit and confirm both failed client=${clientMessageId.mlsDiagId()}" }
+                MlsOutgoingCommitResult.ProviderPending(waiting.envelope)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            log.e(error) {
+                "[MLS-DIAG] native provider flush threw client=${clientMessageId.mlsDiagId()}"
+            }
+            if (confirmPending(waiting.envelope)) {
+                log.w { "[MLS-DIAG] confirm recovered a provider flush exception client=${clientMessageId.mlsDiagId()}" }
+                pending.remove(clientMessageId)
+                rememberReady(clientMessageId, waiting.envelope, waiting.kind, waiting.replyToId)
+                MlsOutgoingCommitResult.Committed(waiting.envelope)
+            } else {
+                log.e { "[MLS-DIAG] provider flush exception was not confirmed client=${clientMessageId.mlsDiagId()}" }
+                MlsOutgoingCommitResult.ProviderPending(waiting.envelope)
+            }
+        }
+    }
+
+    /** A successful native flush may race cancellation/adapter cleanup; the durable status-2 fence wins. */
+    private suspend fun confirmPending(envelope: MlsOutboxEnvelope): Boolean {
+        val groupId = envelope.copyGroupId()
+        val serializedGroupState = envelope.copySerializedGroupState()
+        return try {
+            try {
+                native.confirmCommitted(groupId, serializedGroupState)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                false
+            }
+        } finally {
+            groupId.fill(0)
+            serializedGroupState.fill(0)
+        }
+    }
+
+    private fun expectedPlaintextClear(plaintext: ByteArray) {
+        plaintext.fill(0)
+    }
+
+    private data class PendingProviderCommit(
+        val operationId: String,
+        val envelope: MlsOutboxEnvelope,
+        val kind: String,
+        val replyToId: String?,
+    )
+
+    private data class SubmissionAuthorization(
+        val envelope: MlsOutboxEnvelope,
+        val kind: String,
+        val replyToId: String?,
+    )
+}
