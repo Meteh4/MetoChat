@@ -11301,3 +11301,10 @@ Owner commands from `<repo>` (Java/JAVA_HOME and the normal Gradle/Kotlin toolch
 Expected: the focused assembler test and Android production compilation complete successfully. Report the first concrete compiler/test failure if blocked. This sandbox still has no Java runtime, so no Kotlin validation is claimed here.
 
 Follow-up hardening in the same source-only boundary also evicts the ephemeral own-echo content when a change row is deleted, changes sender/encryption state, or carries a different MLS transport. It explicitly clears the cache on account switch/sign-out and compares cache values safely when a caller supplies an equivalent map instance. This prevents a deleted or conflicting server row from reusing a previous in-memory plaintext overlay.
+
+
+### P03-039 — live Android outbound closure (2026-11-09)
+
+The owner subsequently exercised the complete Android outbound route on a connected synthetic group after the one-time exact-binding Supabase test activation. The message completed without the prior lifecycle/provider block, and the owner-run backend verification confirmed a durable MLS transport envelope with populated authenticated routing metadata. The captured evidence was redacted and recorded no plaintext, ciphertext, keys, GroupIds, or provider values.
+
+This closes P03-039 for the current Android outbound route. The Supabase activation was an operator test override, not the production owner-approved pairing/recovery flow. P03-064/P03-065 interruption procedures, iOS MLS receive/provider integration, remaining P03 interoperability/Welcome/FS/PCS procedures, and M03 approval remain separate open work.
