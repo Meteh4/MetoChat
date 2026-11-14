@@ -1228,6 +1228,9 @@ internal class OfflineFirstMessageRepository(
      * after every refresh of its newest page). Large backlogs continue with the next refresh.
      */
     private suspend fun syncChanges(conversationId: String) {
+        val currentStore = owner.userId.value?.let { userId ->
+            store(userId, ConversationId(conversationId))
+        } ?: return
         val cursorKey = CHANGES_CURSOR_PREFIX + conversationId
         val cursor = metadata.get(cursorKey)?.let { runCatching { Instant.parse(it) }.getOrNull() }
         // Without a cursor everything stored was just fetched: only changes from now on matter.
@@ -1237,9 +1240,9 @@ internal class OfflineFirstMessageRepository(
             // Native receive owns its own durable journal transaction. Process rows before opening
             // the ordinary message-cache transaction below; nested Room transactions would obscure
             // the required journal/provider/application ordering.
-            val incomingRows = processChangedMessages(store, changes.messages)
+            val incomingRows = processChangedMessages(currentStore, changes.messages)
             transactions.write {
-                applyChanges(store, changes, incomingRows)
+                applyChanges(currentStore, changes, incomingRows)
                 metadata.put(MetadataEntity(name = cursorKey, value = changes.nextSince.toString()))
             }
             if (!changes.hasMore) return
@@ -1267,7 +1270,7 @@ internal class OfflineFirstMessageRepository(
     }
 
     private fun reconcileConfirmedMlsEcho(store: ConversationStore, row: MessageDto) {
-        val remembered = store.confirmedMlsContent.value[row.id] ?: return
+        val remembered = store.confirmedMlsContent.value[MessageId(row.id)] ?: return
         if (row.senderId != store.userId || row.deletedAt != null || !row.isEncrypted || row.mlsTransport != remembered.transport) {
             store.confirmedMlsContent.update { it - MessageId(row.id) }
         }
