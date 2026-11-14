@@ -7,6 +7,86 @@ sitting. No box is checked here, and no production change is implied.
 
 ---
 
+## Current operating update — 2026-11-09, extended with the P00-117 and P00-062 closures (supersedes conflicting historical text below)
+
+The remainder of this briefing is the earlier P00-110 snapshot. Its counts, environment
+instructions, inventory statuses and priorities are historical; consult the roadmap task lines and
+this update rather than treating them as current instructions. In particular:
+
+- **Validation environment:** the owner chose production-only validation and marked the separate
+  environment requirement P00-055 N/A. Prior dev-first sequencing is superseded, not passed.
+  Every destructive action requires its own approval after explaining the target, consequences and
+  recovery limits; backend deployment requires separate explicit approval. The owner performs the
+  applicable manual checks. Production-first is not a waiver of test evidence.
+- **Room history:** P00-107 is owner-approved N/A for the chosen release scope; supporting an old
+  installation requiring the missing `15.json` is out of scope. No historical migration test was
+  passed and no schema file was fabricated. P00-108 was separately decided and `23.json` removed.
+- **Inventory:** P00-021 and P00-022a–e are recorded, with source-comparison limits in the roadmap;
+  P00-023a/b and P00-026a–d were accepted as described there. The agent is authorized to record
+  separately identified read-only backend inventory results; this is not a delegation of deployment,
+  tests or phase decisions. Do not generalize the status of these tasks to P00-024/025/027/028.
+- **Retention:** P00-038 records the owner's production guard deployment; live definition inspection
+  is not runtime verification. P00-033/034/039/087/088 remain open. The last recorded retention run
+  at 2026-11-09 03:00 UTC predates the guard and is not post-guard evidence.
+- **Erasure:** INC-002 remains open: `delete_account`, `reconcile_user_data_export_jobs` and
+  `purge_expired_link_previews` retain direct SQL Storage deletion paths. The proposed P06-001 ADR
+  is not an implemented registry or worker. The interim journal was not deployed, preserves only
+  object identity and does not physically erase blobs. Owner prioritizes the permanent fix over
+  deploying that journal. P00-092 requires physical backend reconciliation; catalog counts alone
+  cannot show which bytes survived or were erased.
+- **Feasibility/license:** P00-083 is owner-attested host-only. P00-116 is complete for its bounded
+  exact resolved-version declaration check: owner supplied locked Cargo metadata and accepted its
+  comparison to tagged manifests (§2.1b of the dependency inventory). Package checksums, the full
+  transitive distribution review and license compatibility are not established by this result.
+- **Client build guard (P00-117, closed 2026-11-09):** the owner re-ran the detached worktree at
+  `510789c` after freeing disk space: 17 synthetic key-guard cases PASS and `:androidApp:assembleDebug`
+  completed (`BUILD SUCCESSFUL in 16m 5s`), artifact SHA-256 `33c8c8ff…f3ad9`, built with invented
+  credentials and never installed. Header/payload **shape** checks never authenticate a JWT signature
+  or prove a publishable-looking string is genuine, the real project key and backend authentication are
+  unverified, runtime is untested, and the negative configuration-time rejection was last owner-observed
+  at `fc1b6cf` (the `check(...)` wiring is unchanged at `510789c` by diff). AUDIT-069 separately records
+  that the earlier disk exhaustion left stale `build-logic` outputs which masqueraded as a missing
+  convention plugin; only regenerable outputs were deleted.
+- **Client credential inspection (P00-062, closed 2026-11-09):** the owner rebuilt at `4728f7f` with the
+  real `local.properties` and scanned the debug APK by hash (`a4e1f07c…915a`; 1,813 entries all read, 0
+  errors, 25 dex). The single `sb_secret_` hit is upstream supabase-kt 3.8.0's `checkIsNewApiKey` format
+  constant (`SupabaseClient.kt:89`), verified against the downloaded tag archive; the single `AIza…` hit
+  is byte-identical to the configured `FIREBASE_API_KEY` and the only such token; `service_role` does not
+  appear in the artifact. Limits: debug artifact only, so nothing is established about release or
+  installed builds; pattern scanning is not an exhaustive credential review; the publishable and Firebase
+  keys are embedded by design. No credential value was shared or recorded.
+- **Census for the gate:** P00 now counts **124 tasks, 94 done, 28 applicable remaining** (total across
+  the roadmap: 797/101/694), and the remaining P00 items are overwhelmingly owner actions or owner
+  decisions. The assessment below is unchanged by these two closures: containment of the three erasure
+  paths, runtime retention tests, physical blob reconciliation and the open decisions are still the
+  blocking evidence families, and implementation count is not gate evidence.
+- **Decision:** M00 and P00-065 remain owner decisions, not agent approvals. P01 requires M00;
+  P06 lists M00 containment among its prerequisites, while the permanent P06 work is needed for the
+  erasure lifecycle. This circularity is visible for the owner to resolve; this update neither
+  amends the gate nor claims that containment, execution tests or physical erasure have passed.
+
+**Owner sequencing decision (2026-11-09):** When offered a narrow exception to begin P06
+implementation before resolving M00, the owner chose to preserve the existing prerequisites and
+review M00 first. This is a sequencing decision, **not** an M00 GO or NO-GO and not approval for a
+deployment or destructive action. Continue gathering applicable evidence and present the outstanding
+gate items for owner review; do not start P06 implementation under an inferred exception.
+
+**Owner sequencing update (2026-11-09):** Owner chose to leave M00/P00-065
+undecided and continue gathering applicable evidence, rather than record NO-GO now.
+Existing prerequisites remain unchanged; deferred checks stay open. This does not
+authorize implementation exceptions, deployment, destructive actions or a gate GO.
+
+**P00-092 method correction (2026-11-09):** the previously proposed project S3-endpoint diff
+is not established as independent of the catalog. Upstream Storage source routes S3 listing to a
+database listing; the deployed version is not established by this observation. Stop the historical
+procedure and seek a documented independent method as described in the P00-092 runbook. A matching
+or empty listing is not proof that orphaned bytes are absent, and P00-092 remains open.
+
+For the current production-focused preservation procedure, see
+`docs/qa/production-retention-preservation-procedure.md`; it is not authorization to execute it.
+
+---
+
 ## 1. Why this exists
 
 P00 has **122 tasks: 70 done, 52 open**. Of the 52 open, **51 are owner actions**. The only open

@@ -1,0 +1,12 @@
+{
+  "name": "metochat-p02-directory-tests",
+  "private": true,
+  "type": "module",
+  "description": "Local execution of the P02 device-directory migrations against real Postgres (PGlite).",
+  "scripts": {
+    "test": "node device-directory.test.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.4.4"
+  }
+}

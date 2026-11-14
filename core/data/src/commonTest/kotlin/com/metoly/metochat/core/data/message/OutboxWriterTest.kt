@@ -1,0 +1,160 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.message
+
+import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.data.e2ee.MlsAtomicCommitWriteResult
+import com.metoly.metochat.core.data.e2ee.OutboxOpen
+import com.metoly.metochat.core.data.e2ee.OutboxPayloadProtector
+import com.metoly.metochat.core.data.e2ee.ProtectedRecordStore
+import com.metoly.metochat.core.data.e2ee.RecordTestVault
+import com.metoly.metochat.core.data.e2ee.VaultForTest
+import com.metoly.metochat.core.data.e2ee.WrappingKeyVault
+import com.metoly.metochat.core.data.fake.FakeOutboxDao
+import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.local.LocalJson
+import com.metoly.metochat.core.data.local.LocalOwnerState
+import com.metoly.metochat.core.database.entity.OutboxEntity
+import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageDraft
+import com.metoly.metochat.core.model.message.OutgoingMessage
+import com.metoly.metochat.core.model.message.OutgoingMessageStatus
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.time.Instant
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.serialization.decodeFromString
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+
+/**
+ * P01-027: queued local work carries the owner generation it was written under, and work from a store that has since been erased is rejected.
+ *
+ * A user-id comparison cannot carry this: A → sign out → A again publishes the same id while the database, the vault and the files are new, so a queued operation
+ * captured before the erase would still match. The generation is what changes at that moment.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class OutboxWriterTest {
+
+    @Test
+    fun workQueuedUnderTheCurrentGenerationRuns() = runTest {
+        val outbox = FakeOutboxDao()
+        outbox.rows.value = mapOf(CLIENT_ID to row())
+        val owner = TestOwner()
+        // An eager drain: the writer's loop is running before the work is queued, so "it ran" is not a question about the scheduler.
+        val writer = OutboxWriter(outbox, owner, protector(), CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+
+        writer.remove(OWNER, ClientMessageId(CLIENT_ID))
+        advanceUntilIdle()
+
+        assertTrue(outbox.rows.value.isEmpty(), "work queued by the current owner did not run: ${outbox.rows.value.keys}")
+    }
+
+    @Test
+    fun workQueuedBeforeAnEraseIsRejectedEvenForTheSameAccount() = runTest {
+        val outbox = FakeOutboxDao()
+        outbox.rows.value = mapOf(CLIENT_ID to row())
+        val owner = TestOwner()
+        val writer = OutboxWriter(outbox, owner, protector(), backgroundScope)
+        runCurrent()
+
+        // Queued while the store belongs to generation 0, then the store is erased and rebuilt for the same account. Its id is unchanged; its data is not.
+        writer.remove(OWNER, ClientMessageId(CLIENT_ID))
+        owner.advanceGeneration()
+        advanceUntilIdle()
+
+        assertEquals(
+            setOf(CLIENT_ID),
+            outbox.rows.value.keys,
+            "a queued operation from a store that was erased wrote into the new one",
+        )
+    }
+
+    @Test
+    fun atomicPreparationSealsTheExactMlsEnvelopeBeforeTheOuterTransactionInsertsIt() = runTest {
+        val outbox = FakeOutboxDao()
+        val owner = TestOwner()
+        val protector = protector()
+        val writer = OutboxWriter(outbox, owner, protector, backgroundScope)
+        runCurrent()
+        val record = OutboxRecord(
+            message = OutgoingMessage(
+                clientId = ClientMessageId("mls-client"),
+                conversationId = ConversationId("mls-conversation"),
+                content = MessageContent.Text("secret MLS draft"),
+                createdAt = Instant.fromEpochSeconds(1),
+                status = OutgoingMessageStatus.Sending,
+            ),
+            delivery = Delivery(
+                draft = MessageDraft.Text("secret MLS draft"),
+                mlsEnvelope = MlsOutboxEnvelope(
+                    byteArrayOf(1, 2, 3),
+                    4L,
+                    byteArrayOf(9, 8, 7),
+                    byteArrayOf(6),
+                ),
+            ),
+        )
+
+        val result = assertNotNull(
+            writer.withPreparedAtomicCommit(record) { prepared ->
+                assertTrue(outbox.rows.value.isEmpty(), "preparation must not make a row durable")
+                assertTrue(prepared.entity.contentJson.startsWith("sealed1:"))
+                assertTrue(!prepared.entity.contentJson.contains("secret MLS draft"))
+                writer.writePreparedWithinTransaction(prepared)
+            },
+        )
+        assertEquals(MlsAtomicCommitWriteResult.Applied, result)
+        val stored = assertNotNull(outbox.rows.value["mls-client"])
+        val opened = assertIs<OutboxOpen.Sealed>(protector.open(OWNER, "mls-client", stored.contentJson))
+        val envelope = assertNotNull(
+            LocalJson.decodeFromString<Delivery>(opened.payload.deliveryJson).mlsEnvelope,
+        )
+        assertTrue(envelope.matches(byteArrayOf(1, 2, 3), 4L, byteArrayOf(9, 8, 7), byteArrayOf(6)))
+    }
+
+    private fun row() = OutboxEntity(
+        clientId = CLIENT_ID,
+        conversationId = "conversation-1",
+        createdAtMicros = 1L,
+        contentJson = "{}",
+        failureJson = null,
+        deliveryJson = "{}",
+    )
+
+    private fun protector(): OutboxPayloadProtector {
+        val store = RecordTestVault.store()
+        return OutboxPayloadProtector(ProtectedRecordStore(WrappingKeyVault(VaultForTest(store), store), CryptoPlatform()))
+    }
+
+    /** An owner whose generation the test can advance, standing in for the erase in [com.metoly.metochat.core.data.local.SessionLocalDataOwner]. */
+    private class TestOwner(
+        override val userId: StateFlow<String?> = MutableStateFlow<String?>(OWNER).asStateFlow(),
+    ) : LocalDataOwner {
+        private val generationFlow = MutableStateFlow(0L)
+
+        override val state: StateFlow<LocalOwnerState> = MutableStateFlow<LocalOwnerState>(LocalOwnerState.Active(OWNER)).asStateFlow()
+
+        override val generation: StateFlow<Long> = generationFlow.asStateFlow()
+
+        fun advanceGeneration() {
+            generationFlow.value += 1
+        }
+    }
+
+    private companion object {
+        const val OWNER = "user-1"
+        const val CLIENT_ID = "client-1"
+    }
+}

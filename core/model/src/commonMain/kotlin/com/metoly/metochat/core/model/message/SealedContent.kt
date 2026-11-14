@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.model.message
 
+import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaSource
 import kotlinx.serialization.Serializable
@@ -111,7 +112,7 @@ public object SealedContent {
      * anything that names a different conversation or client id is [Opened.Refused].
      */
     public fun open(plaintext: ByteArray, context: Context): Opened {
-        if (plaintext.isEmpty() || plaintext[0] != VERSION_BOUND) return openLegacy(plaintext)
+        if (plaintext.isEmpty() || plaintext[0] != VERSION_BOUND) return openLegacy(plaintext, context)
 
         val bound = runCatching {
             json.decodeFromString(
@@ -129,14 +130,36 @@ public object SealedContent {
         if (context.clientId != null && bound.clientId != null && bound.clientId != context.clientId) {
             return Opened.Refused("sealed for another message")
         }
-        return Opened.Content(bound.content, bound.replyTo)
+        return checked(Opened.Content(bound.content, bound.replyTo), context)
+    }
+
+    /**
+     * [opened] once every file it names was checked against the conversation it is being opened **for** (P06-014).
+     *
+     * A v2 attachment manifest carries the conversation it was sealed for inside its own tag, so a manifest copied out of
+     * another conversation is still a perfectly valid manifest — of that other conversation. The downloader cannot notice:
+     * the object, the key and the digest all belong together. What an open does know is which conversation it is opening
+     * for, which is exactly what the manifest has to agree with.
+     *
+     * The check sits here, in the one function every reader goes through — the chat, the media viewer, the gallery, search,
+     * starred messages, the notification preview and the export — rather than at each of them, because a check that each
+     * caller has to remember is one a new caller forgets. A version one manifest makes no claim about a conversation and is
+     * not refused: it is not evidence of anything being wrong, only of a message older than the binding.
+     */
+    private fun checked(opened: Opened.Content, context: Context): Opened {
+        val outside = opened.content.manifestsSealedOutside(ConversationId(context.conversationId))
+        return if (outside.isEmpty()) {
+            opened
+        } else {
+            Opened.Refused("a file of this message was sealed for another conversation")
+        }
     }
 
     /**
      * The content inside a payload of an earlier version, or raw text from a build that sealed the
      * text alone.
      */
-    private fun openLegacy(plaintext: ByteArray): Opened {
+    private fun openLegacy(plaintext: ByteArray, context: Context): Opened {
         if (plaintext.firstOrNull() != VERSION_CONTENT) {
             return Opened.RawText(plaintext.decodeToString())
         }
@@ -146,7 +169,7 @@ public object SealedContent {
                 plaintext.decodeToString(startIndex = 1),
             )
         }.getOrNull() ?: return Opened.Refused("the envelope could not be read")
-        return Opened.Content(content)
+        return checked(Opened.Content(content), context)
     }
 
     /** Version 2: the bound message, its content, and an optional encrypted quote snapshot. */

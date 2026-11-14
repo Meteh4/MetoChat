@@ -10,8 +10,10 @@ import dev.whyoleg.cryptography.algorithms.AES
 import dev.whyoleg.cryptography.algorithms.EC
 import dev.whyoleg.cryptography.algorithms.ECDH
 import dev.whyoleg.cryptography.algorithms.HKDF
+import dev.whyoleg.cryptography.algorithms.HMAC
 import dev.whyoleg.cryptography.algorithms.PBKDF2
 import dev.whyoleg.cryptography.algorithms.SHA256
+import dev.whyoleg.cryptography.operations.HashFunction
 import dev.whyoleg.cryptography.random.CryptographyRandom
 
 /**
@@ -38,6 +40,7 @@ internal object CryptoPrimitives {
     private val provider: CryptographyProvider = CryptographyProvider.Default
     private val ecdh = provider.get(ECDH)
     private val hkdfAlgorithm = provider.get(HKDF)
+    private val hmacAlgorithm = provider.get(HMAC)
     private val pbkdf2Algorithm = provider.get(PBKDF2)
     private val aesGcm = provider.get(AES.GCM)
 
@@ -104,4 +107,25 @@ internal object CryptoPrimitives {
     fun randomBytes(size: Int): ByteArray = CryptographyRandom.nextBytes(size)
 
     fun sha256(bytes: ByteArray): ByteArray = provider.get(SHA256).hasher().hashBlocking(bytes)
+
+    /** A running SHA-256 over a stream of writes, for digests that must not hold the file in memory. */
+    fun sha256Stream(): HashFunction = provider.get(SHA256).hasher().createHashFunction()
+
+    /**
+     * HMAC-SHA256 (RFC 2104) under a raw key, delegated to the platform provider like every other primitive here.
+     *
+     * The attachment manifest's final tag is the only caller: it binds a manifest to the file key that sealed the object, so a
+     * server that edits a chunk count, a size or an object path cannot produce a manifest that verifies. GCM tags alone cannot do
+     * this job — they authenticate chunks, and the manifest is the thing that says how many chunks there should be.
+     */
+    fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray =
+        hmacAlgorithm.keyDecoder(SHA256).decodeFromByteArrayBlocking(HMAC.Key.Format.RAW, key)
+            .signatureGenerator()
+            .generateSignatureBlocking(data)
+
+    /** Constant-time verification of an HMAC-SHA256 tag: `false` for any mismatch, never an exception. */
+    fun hmacSha256Verifies(key: ByteArray, data: ByteArray, tag: ByteArray): Boolean =
+        hmacAlgorithm.keyDecoder(SHA256).decodeFromByteArrayBlocking(HMAC.Key.Format.RAW, key)
+            .signatureVerifier()
+            .tryVerifySignatureBlocking(data, tag)
 }

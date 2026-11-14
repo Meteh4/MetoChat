@@ -25,6 +25,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.setSingletonImageLoaderFactory
 import com.metoly.metochat.app.AppViewModel
+import com.metoly.metochat.app.LocalBlockedScreen
 import com.metoly.metochat.app.RootState
 import com.metoly.metochat.app.darkThemeOverride
 import com.metoly.metochat.core.designsystem.component.LocalMetoToastState
@@ -42,6 +43,7 @@ import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropStat
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.designsystem.theme.MetoThemeTransitionHost
 import com.metoly.metochat.core.designsystem.theme.rememberDeviceSystemDarkTheme
+import com.metoly.metochat.core.data.local.LocalBlockedState
 import com.metoly.metochat.core.domain.media.repository.MediaFileRepository
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.domain.notification.DesktopNotificationService
@@ -89,12 +91,32 @@ fun App() {
             onStopOrDispose { appViewModel.onForegroundChanged(isInForeground = false) }
         }
         AutomaticNotificationPermission(uiState.root)
+        // P01-037: the one gate in front of everything. A block is decided by data, not by navigation, so it sits above the root graph and cannot be dismissed into.
+        val blockedState = koinInject<LocalBlockedState>()
+        val blocked by blockedState.reason.collectAsStateWithLifecycle()
+        var retryingBlock by remember { mutableStateOf(false) }
+        val retryScope = rememberCoroutineScope()
         AppToastLayer {
             AppNotificationLayer(appViewModel) {
-                Crossfade(targetState = uiState.root, label = "RootState") { root ->
-                    when (root) {
-                        RootState.Loading -> MetoLoadingScreen()
-                        RootState.Auth, RootState.Main -> RootNavigation(root = root, appViewModel = appViewModel)
+                val block = blocked
+                if (block != null) {
+                    LocalBlockedScreen(
+                        reason = block,
+                        retrying = retryingBlock,
+                        onRetry = {
+                            retryingBlock = true
+                            retryScope.launch {
+                                blockedState.retry()
+                                retryingBlock = false
+                            }
+                        },
+                    )
+                } else {
+                    Crossfade(targetState = uiState.root, label = "RootState") { root ->
+                        when (root) {
+                            RootState.Loading -> MetoLoadingScreen()
+                            RootState.Auth, RootState.Main -> RootNavigation(root = root, appViewModel = appViewModel)
+                        }
                     }
                 }
             }

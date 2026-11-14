@@ -1,0 +1,1098 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 23,
+    "identityHash": "dfcc50f13bef58ee1bd28e95f3435868",
+    "entities": [
+      {
+        "tableName": "conversations",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `last_activity_micros` INTEGER NOT NULL, `peer_id` TEXT, `peer_username` TEXT, `peer_display_name` TEXT, `peer_avatar_url` TEXT, `peer_last_read_micros` INTEGER, `unread_count` INTEGER NOT NULL, `last_message_id` TEXT, `last_message_sender_id` TEXT, `last_message_kind` TEXT, `last_message_text` TEXT, `last_message_ciphertext` TEXT, `last_message_nonce` TEXT, `last_message_sender_key_id` TEXT, `last_message_client_id` TEXT, `last_message_signature` TEXT, `last_message_group_epoch` INTEGER, `last_message_is_encrypted` INTEGER NOT NULL DEFAULT 0, `last_message_sent_micros` INTEGER, `last_message_attachment_count` INTEGER NOT NULL, `last_message_file_name` TEXT, `last_message_duration_ms` INTEGER, `last_message_mentions_me` INTEGER NOT NULL DEFAULT 0, `kind` TEXT NOT NULL DEFAULT 'direct', `title` TEXT, `current_user_role` TEXT, `participants_json` TEXT, `group_photo_path` TEXT, `muted_until_micros` INTEGER, `pinned_at_micros` INTEGER, `archived_at_micros` INTEGER, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastActivityMicros",
+            "columnName": "last_activity_micros",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "peerId",
+            "columnName": "peer_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "peerUsername",
+            "columnName": "peer_username",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "peerDisplayName",
+            "columnName": "peer_display_name",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "peerAvatarUrl",
+            "columnName": "peer_avatar_url",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "peerLastReadMicros",
+            "columnName": "peer_last_read_micros",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "unreadCount",
+            "columnName": "unread_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastMessageId",
+            "columnName": "last_message_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lastMessageSenderId",
+            "columnName": "last_message_sender_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lastMessageKind",
+            "columnName": "last_message_kind",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lastMessageText",
+            "columnName": "last_message_text",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lastMessageCiphertext",
+            "columnName": "last_message_ciphertext",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lastMessageNonce",
+            "columnName": "last_message_nonce",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lastMessageSenderKeyId",
+            "columnName": "last_message_sender_key_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lastMessageClientId",
+            "columnName": "last_message_client_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lastMessageSignature",
+            "columnName": "last_message_signature",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lastMessageGroupEpoch",
+            "columnName": "last_message_group_epoch",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "lastMessageIsEncrypted",
+            "columnName": "last_message_is_encrypted",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "lastMessageSentMicros",
+            "columnName": "last_message_sent_micros",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "lastMessageAttachmentCount",
+            "columnName": "last_message_attachment_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastMessageFileName",
+            "columnName": "last_message_file_name",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lastMessageDurationMillis",
+            "columnName": "last_message_duration_ms",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "lastMessageMentionsMe",
+            "columnName": "last_message_mentions_me",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "kind",
+            "columnName": "kind",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'direct'"
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "currentUserRole",
+            "columnName": "current_user_role",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "participantsJson",
+            "columnName": "participants_json",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "groupPhotoPath",
+            "columnName": "group_photo_path",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "mutedUntilMicros",
+            "columnName": "muted_until_micros",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "pinnedAtMicros",
+            "columnName": "pinned_at_micros",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "archivedAtMicros",
+            "columnName": "archived_at_micros",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_conversations_last_activity_micros_id",
+            "unique": false,
+            "columnNames": [
+              "last_activity_micros",
+              "id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_conversations_last_activity_micros_id` ON `${TABLE_NAME}` (`last_activity_micros`, `id`)"
+          }
+        ]
+      },
+      {
+        "tableName": "messages",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `conversation_id` TEXT NOT NULL, `sender_id` TEXT NOT NULL, `client_id` TEXT NOT NULL, `sent_at_micros` INTEGER NOT NULL, `content_json` TEXT NOT NULL, `reply_json` TEXT, `edited_at_micros` INTEGER, `reactions_json` TEXT, `is_starred` INTEGER NOT NULL DEFAULT 0, `mentions_json` TEXT, `link_preview_json` TEXT, `ciphertext` TEXT, `nonce` TEXT, `sender_key_id` TEXT, `is_encrypted` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "conversationId",
+            "columnName": "conversation_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "senderId",
+            "columnName": "sender_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "clientId",
+            "columnName": "client_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sentAtMicros",
+            "columnName": "sent_at_micros",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "contentJson",
+            "columnName": "content_json",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "replyJson",
+            "columnName": "reply_json",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "editedAtMicros",
+            "columnName": "edited_at_micros",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "reactionsJson",
+            "columnName": "reactions_json",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "isStarred",
+            "columnName": "is_starred",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "mentionsJson",
+            "columnName": "mentions_json",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "linkPreviewJson",
+            "columnName": "link_preview_json",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "ciphertext",
+            "columnName": "ciphertext",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "nonce",
+            "columnName": "nonce",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "senderKeyId",
+            "columnName": "sender_key_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "isEncrypted",
+            "columnName": "is_encrypted",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_messages_conversation_id_sent_at_micros_id",
+            "unique": false,
+            "columnNames": [
+              "conversation_id",
+              "sent_at_micros",
+              "id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_messages_conversation_id_sent_at_micros_id` ON `${TABLE_NAME}` (`conversation_id`, `sent_at_micros`, `id`)"
+          }
+        ]
+      },
+      {
+        "tableName": "outbox",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`client_id` TEXT NOT NULL, `conversation_id` TEXT NOT NULL, `created_at_micros` INTEGER NOT NULL, `content_json` TEXT NOT NULL, `failure_json` TEXT, `delivery_json` TEXT NOT NULL, PRIMARY KEY(`client_id`))",
+        "fields": [
+          {
+            "fieldPath": "clientId",
+            "columnName": "client_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "conversationId",
+            "columnName": "conversation_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtMicros",
+            "columnName": "created_at_micros",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "contentJson",
+            "columnName": "content_json",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "failureJson",
+            "columnName": "failure_json",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "deliveryJson",
+            "columnName": "delivery_json",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "client_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_outbox_conversation_id_created_at_micros",
+            "unique": false,
+            "columnNames": [
+              "conversation_id",
+              "created_at_micros"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_outbox_conversation_id_created_at_micros` ON `${TABLE_NAME}` (`conversation_id`, `created_at_micros`)"
+          }
+        ]
+      },
+      {
+        "tableName": "friends",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`user_id` TEXT NOT NULL, `sort_key` TEXT NOT NULL, `username` TEXT NOT NULL, `display_name` TEXT, `avatar_url` TEXT, PRIMARY KEY(`user_id`))",
+        "fields": [
+          {
+            "fieldPath": "userId",
+            "columnName": "user_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sortKey",
+            "columnName": "sort_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "username",
+            "columnName": "username",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "displayName",
+            "columnName": "display_name",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "avatarUrl",
+            "columnName": "avatar_url",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "user_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_friends_sort_key_user_id",
+            "unique": false,
+            "columnNames": [
+              "sort_key",
+              "user_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_friends_sort_key_user_id` ON `${TABLE_NAME}` (`sort_key`, `user_id`)"
+          }
+        ]
+      },
+      {
+        "tableName": "friend_requests",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `sent_at_micros` INTEGER NOT NULL, `requester_id` TEXT NOT NULL, `requester_username` TEXT NOT NULL, `requester_display_name` TEXT, `requester_avatar_url` TEXT, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sentAtMicros",
+            "columnName": "sent_at_micros",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "requesterId",
+            "columnName": "requester_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "requesterUsername",
+            "columnName": "requester_username",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "requesterDisplayName",
+            "columnName": "requester_display_name",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "requesterAvatarUrl",
+            "columnName": "requester_avatar_url",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_friend_requests_sent_at_micros_id",
+            "unique": false,
+            "columnNames": [
+              "sent_at_micros",
+              "id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_friend_requests_sent_at_micros_id` ON `${TABLE_NAME}` (`sent_at_micros`, `id`)"
+          }
+        ]
+      },
+      {
+        "tableName": "profiles",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `username` TEXT NOT NULL, `display_name` TEXT, `avatar_url` TEXT, `first_name` TEXT, `last_name` TEXT, `bio` TEXT, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "username",
+            "columnName": "username",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "displayName",
+            "columnName": "display_name",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "avatarUrl",
+            "columnName": "avatar_url",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "firstName",
+            "columnName": "first_name",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lastName",
+            "columnName": "last_name",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "bio",
+            "columnName": "bio",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        }
+      },
+      {
+        "tableName": "paging_state",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`list_key` TEXT NOT NULL, `end_reached` INTEGER NOT NULL, `anchor_json` TEXT, PRIMARY KEY(`list_key`))",
+        "fields": [
+          {
+            "fieldPath": "listKey",
+            "columnName": "list_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "endReached",
+            "columnName": "end_reached",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "anchorJson",
+            "columnName": "anchor_json",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "list_key"
+          ]
+        }
+      },
+      {
+        "tableName": "pending_reads",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`conversation_id` TEXT NOT NULL, `last_message_id` TEXT NOT NULL, PRIMARY KEY(`conversation_id`))",
+        "fields": [
+          {
+            "fieldPath": "conversationId",
+            "columnName": "conversation_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastMessageId",
+            "columnName": "last_message_id",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "conversation_id"
+          ]
+        }
+      },
+      {
+        "tableName": "metadata",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`name` TEXT NOT NULL, `value` TEXT NOT NULL, PRIMARY KEY(`name`))",
+        "fields": [
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "value",
+            "columnName": "value",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "name"
+          ]
+        }
+      },
+      {
+        "tableName": "sticker_packs",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `created_at_millis` INTEGER NOT NULL, `updated_at_millis` INTEGER NOT NULL DEFAULT 0, `is_deleted` INTEGER NOT NULL DEFAULT 0, `backup_pending` INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtMillis",
+            "columnName": "created_at_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtMillis",
+            "columnName": "updated_at_millis",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "isDeleted",
+            "columnName": "is_deleted",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "backupPending",
+            "columnName": "backup_pending",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "1"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        }
+      },
+      {
+        "tableName": "sticker_pack_items",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `pack_id` TEXT NOT NULL, `name` TEXT NOT NULL, `uri` TEXT NOT NULL, `mime_type` TEXT NOT NULL, `size_bytes` INTEGER NOT NULL, `position` INTEGER NOT NULL, `updated_at_millis` INTEGER NOT NULL DEFAULT 0, `is_deleted` INTEGER NOT NULL DEFAULT 0, `backup_pending` INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(`id`), FOREIGN KEY(`pack_id`) REFERENCES `sticker_packs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "packId",
+            "columnName": "pack_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "uri",
+            "columnName": "uri",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mimeType",
+            "columnName": "mime_type",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sizeBytes",
+            "columnName": "size_bytes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "position",
+            "columnName": "position",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtMillis",
+            "columnName": "updated_at_millis",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "isDeleted",
+            "columnName": "is_deleted",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "backupPending",
+            "columnName": "backup_pending",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "1"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_sticker_pack_items_pack_id",
+            "unique": false,
+            "columnNames": [
+              "pack_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_sticker_pack_items_pack_id` ON `${TABLE_NAME}` (`pack_id`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "sticker_packs",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "pack_id"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "sticker_recent_uses",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`key` TEXT NOT NULL, `pack_id` TEXT, `sticker_id` TEXT, `bundled_id` TEXT, `used_at_millis` INTEGER NOT NULL, PRIMARY KEY(`key`))",
+        "fields": [
+          {
+            "fieldPath": "key",
+            "columnName": "key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "packId",
+            "columnName": "pack_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "stickerId",
+            "columnName": "sticker_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "bundledId",
+            "columnName": "bundled_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "usedAtMillis",
+            "columnName": "used_at_millis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "key"
+          ]
+        }
+      },
+      {
+        "tableName": "media_files",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`path` TEXT NOT NULL, `local_path` TEXT NOT NULL, `file_name` TEXT NOT NULL, `kind` TEXT NOT NULL, `mime_type` TEXT, `size_bytes` INTEGER NOT NULL, `downloaded_at_micros` INTEGER NOT NULL, `saved_to_device` INTEGER NOT NULL, PRIMARY KEY(`path`))",
+        "fields": [
+          {
+            "fieldPath": "path",
+            "columnName": "path",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "localPath",
+            "columnName": "local_path",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fileName",
+            "columnName": "file_name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "kind",
+            "columnName": "kind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mimeType",
+            "columnName": "mime_type",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "sizeBytes",
+            "columnName": "size_bytes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "downloadedAtMicros",
+            "columnName": "downloaded_at_micros",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "savedToDevice",
+            "columnName": "saved_to_device",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "path"
+          ]
+        }
+      },
+      {
+        "tableName": "mls_storage_records",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`owner_id` TEXT NOT NULL, `label` TEXT NOT NULL, `record_key` TEXT NOT NULL, `item_index` INTEGER NOT NULL, `schema_generation` INTEGER NOT NULL, `ciphertext` BLOB NOT NULL, PRIMARY KEY(`owner_id`, `label`, `record_key`, `item_index`))",
+        "fields": [
+          {
+            "fieldPath": "ownerId",
+            "columnName": "owner_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "label",
+            "columnName": "label",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "recordKey",
+            "columnName": "record_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "itemIndex",
+            "columnName": "item_index",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "schemaGeneration",
+            "columnName": "schema_generation",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ciphertext",
+            "columnName": "ciphertext",
+            "affinity": "BLOB",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "owner_id",
+            "label",
+            "record_key",
+            "item_index"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_mls_storage_records_owner_id_label_record_key",
+            "unique": false,
+            "columnNames": [
+              "owner_id",
+              "label",
+              "record_key"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_mls_storage_records_owner_id_label_record_key` ON `${TABLE_NAME}` (`owner_id`, `label`, `record_key`)"
+          }
+        ]
+      },
+      {
+        "tableName": "mls_incoming_events",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`owner_id` TEXT NOT NULL, `group_id` BLOB NOT NULL, `canonical_id` TEXT NOT NULL, `conversation_id` TEXT NOT NULL, `event_kind` TEXT NOT NULL, `epoch` INTEGER NOT NULL, `ciphertext` BLOB NOT NULL, `authenticated_data` BLOB NOT NULL, PRIMARY KEY(`owner_id`, `group_id`, `canonical_id`))",
+        "fields": [
+          {
+            "fieldPath": "ownerId",
+            "columnName": "owner_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "groupId",
+            "columnName": "group_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "canonicalId",
+            "columnName": "canonical_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "conversationId",
+            "columnName": "conversation_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "eventKind",
+            "columnName": "event_kind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "epoch",
+            "columnName": "epoch",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ciphertext",
+            "columnName": "ciphertext",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "authenticatedData",
+            "columnName": "authenticated_data",
+            "affinity": "BLOB",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "owner_id",
+            "group_id",
+            "canonical_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_mls_incoming_events_owner_id_conversation_id",
+            "unique": false,
+            "columnNames": [
+              "owner_id",
+              "conversation_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_mls_incoming_events_owner_id_conversation_id` ON `${TABLE_NAME}` (`owner_id`, `conversation_id`)"
+          },
+          {
+            "name": "index_mls_incoming_events_owner_id_canonical_id",
+            "unique": false,
+            "columnNames": [
+              "owner_id",
+              "canonical_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_mls_incoming_events_owner_id_canonical_id` ON `${TABLE_NAME}` (`owner_id`, `canonical_id`)"
+          }
+        ]
+      },
+      {
+        "tableName": "mls_dedupe_markers",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`owner_id` TEXT NOT NULL, `group_id` BLOB NOT NULL, `canonical_id` TEXT NOT NULL, `content_digest` BLOB NOT NULL, PRIMARY KEY(`owner_id`, `group_id`, `canonical_id`))",
+        "fields": [
+          {
+            "fieldPath": "ownerId",
+            "columnName": "owner_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "groupId",
+            "columnName": "group_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "canonicalId",
+            "columnName": "canonical_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "contentDigest",
+            "columnName": "content_digest",
+            "affinity": "BLOB",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "owner_id",
+            "group_id",
+            "canonical_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_mls_dedupe_markers_owner_id_canonical_id",
+            "unique": false,
+            "columnNames": [
+              "owner_id",
+              "canonical_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_mls_dedupe_markers_owner_id_canonical_id` ON `${TABLE_NAME}` (`owner_id`, `canonical_id`)"
+          }
+        ]
+      },
+      {
+        "tableName": "composer_drafts",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`conversation_id` TEXT NOT NULL, `text` TEXT NOT NULL, `reply_json` TEXT, `updated_at_micros` INTEGER NOT NULL, PRIMARY KEY(`conversation_id`))",
+        "fields": [
+          {
+            "fieldPath": "conversationId",
+            "columnName": "conversation_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "text",
+            "columnName": "text",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "replyJson",
+            "columnName": "reply_json",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "updatedAtMicros",
+            "columnName": "updated_at_micros",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "conversation_id"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'dfcc50f13bef58ee1bd28e95f3435868')"
+    ]
+  }
+}

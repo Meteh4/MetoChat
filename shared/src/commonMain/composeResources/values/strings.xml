@@ -14,4 +14,9 @@
     <string name="share_as_document">Send files as documents</string>
     <string name="share_text">Shared text</string>
     <string name="share_text_too_long">Text must be at most %1$d characters.</string>
+    <string name="local_blocked_title">This device&apos;s data cannot be opened</string>
+    <string name="local_blocked_incompatible">Your history is still on this device and nothing was deleted. This copy of the app is older than the one that wrote your data (version %1$d, this build supports %2$d). Update the app to continue.</string>
+    <string name="local_blocked_unreadable">The local database could not be read, so nothing was deleted and nothing was replaced. Whatever you do next is your decision, not the app&apos;s.</string>
+    <string name="local_blocked_erase_unfinished">Signing out did not finish. Some of the previous account&apos;s data may still be on this device, so nothing was handed over. Try again to finish it.</string>
+    <string name="local_blocked_retry">Try again</string>
 </resources>

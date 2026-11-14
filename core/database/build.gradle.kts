@@ -16,9 +16,14 @@ kotlin {
             // DAOs and entities are part of this module's API (used by core:data).
             api(libs.androidx.room3.runtime)
             implementation(libs.androidx.sqlite.bundled)
+            // Room's Callback exposes the common SQLiteConnection; the async extension is the
+            // portable way to execute per-connection PRAGMA statements on every KMP target.
+            implementation(libs.androidx.sqlite.async)
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.koin.core)
+            // The schema probe logs why the file did not open (P01-037); a corrupt database should leave a trace before any screen exists.
+            implementation(libs.kermit)
             // Platform directory for the database file (Android, iOS and Desktop).
             implementation(libs.filekit.core)
         }

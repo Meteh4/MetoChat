@@ -39,6 +39,9 @@ internal fun RemoteFailure.toMessageError(): MessageError = when (this) {
         -> MessageError.ConversationNotFound
         RemoteErrorCodes.MESSAGE_ACTION_NOT_ALLOWED -> MessageError.ActionNotAllowed
         RemoteErrorCodes.MESSAGE_NOT_FOUND -> MessageError.MessageNotFound
+        // P06-010: the commit boundary refused an attachment. Typed rather than generic, because the
+        // sender has an action: nothing was sent, and a held path needs a fresh reservation.
+        RemoteErrorCodes.ATTACHMENT_NOT_COMMITTABLE -> MessageError.AttachmentNotReady
         RemoteErrorCodes.USER_BLOCKED -> MessageError.Blocked
         // The client validates messages before sending, and re-uploads missing files once
         // (MC009), so a rejection here is unexpected.

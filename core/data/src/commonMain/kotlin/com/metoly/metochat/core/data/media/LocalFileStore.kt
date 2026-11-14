@@ -20,6 +20,16 @@ internal interface LocalFileStore {
 
     fun exists(uri: String): Boolean
 
+    /**
+     * Files under [directory], each with the time it was last written (epoch milliseconds).
+     *
+     * A file whose time cannot be read is **left out** rather than reported with a guess: the caller here is a retention
+     * sweep, and a sweep that deletes what it cannot date is how a cache becomes data loss. A missing directory is empty,
+     * not an error — a cache may not exist yet. With [recursive], the whole tree below [directory] is read; without it,
+     * one level.
+     */
+    suspend fun entries(directory: String, recursive: Boolean = false): List<LocalFileEntry>
+
     /** Path of [name] inside [directory]. */
     fun child(directory: String, name: String): String
 
@@ -45,6 +55,10 @@ internal interface LocalFileStore {
      * discarded. Inside [outboxRoot], which is persistent (not a cache): messages waiting for a
      * connection survive app restarts and the system clearing caches.
      */
+    /**
+     * `outbox/<clientId>`, the pre-P01-020 shape. Sends no longer use it: a work directory is `<outboxRoot>/<owner>/<clientId>`
+     * ([ScratchFiles.directoryFor]), because a directory that names only the client id is one an owner switch can inherit.
+     */
     fun outboxDirectory(clientId: String): String
 
     /** Parent of every [outboxDirectory]. */
@@ -69,3 +83,6 @@ internal interface LocalFileStore {
     /** Session-scoped cache directory of downloaded DSAR `.zip` data exports (ADR 0037). */
     fun exportsDirectory(): String
 }
+
+/** One file under a directory: its path, and when it was last written in epoch milliseconds (P06-017). */
+internal data class LocalFileEntry(val path: String, val modifiedAtMillis: Long)

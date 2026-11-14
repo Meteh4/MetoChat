@@ -11,6 +11,10 @@ import com.metoly.metochat.core.database.dao.ConversationDao
 import com.metoly.metochat.core.database.dao.FriendDao
 import com.metoly.metochat.core.database.dao.FriendRequestDao
 import com.metoly.metochat.core.database.dao.MediaFileDao
+import com.metoly.metochat.core.database.dao.MlsCommitJournalDao
+import com.metoly.metochat.core.database.dao.MlsDedupeMarkerDao
+import com.metoly.metochat.core.database.dao.MlsIncomingEventDao
+import com.metoly.metochat.core.database.dao.MlsStorageRecordDao
 import com.metoly.metochat.core.database.dao.MessageDao
 import com.metoly.metochat.core.database.dao.MetadataDao
 import com.metoly.metochat.core.database.dao.OutboxDao
@@ -23,6 +27,10 @@ import com.metoly.metochat.core.database.entity.ConversationEntity
 import com.metoly.metochat.core.database.entity.FriendEntity
 import com.metoly.metochat.core.database.entity.FriendRequestEntity
 import com.metoly.metochat.core.database.entity.MediaFileEntity
+import com.metoly.metochat.core.database.entity.MlsCommitJournalEntity
+import com.metoly.metochat.core.database.entity.MlsDedupeMarkerEntity
+import com.metoly.metochat.core.database.entity.MlsIncomingEventEntity
+import com.metoly.metochat.core.database.entity.MlsStorageRecordEntity
 import com.metoly.metochat.core.database.entity.MessageEntity
 import com.metoly.metochat.core.database.entity.MetadataEntity
 import com.metoly.metochat.core.database.entity.OutboxEntity
@@ -57,6 +65,10 @@ import com.metoly.metochat.core.database.entity.StickerRecentUseEntity
         StickerPackItemEntity::class,
         StickerRecentUseEntity::class,
         MediaFileEntity::class,
+        MlsStorageRecordEntity::class,
+        MlsIncomingEventEntity::class,
+        MlsDedupeMarkerEntity::class,
+        MlsCommitJournalEntity::class,
         ComposerDraftEntity::class,
     ],
     version = MetoDatabase.VERSION,
@@ -87,10 +99,18 @@ public abstract class MetoDatabase : RoomDatabase() {
 
     public abstract fun mediaFileDao(): MediaFileDao
 
+    public abstract fun mlsStorageRecordDao(): MlsStorageRecordDao
+
+    public abstract fun mlsIncomingEventDao(): MlsIncomingEventDao
+
+    public abstract fun mlsDedupeMarkerDao(): MlsDedupeMarkerDao
+
+    public abstract fun mlsCommitJournalDao(): MlsCommitJournalDao
+
     public abstract fun composerDraftDao(): ComposerDraftDao
 
     internal companion object {
-        const val VERSION: Int = 21
+        const val VERSION: Int = 24
         const val FILE_NAME: String = "metochat.db"
     }
 }

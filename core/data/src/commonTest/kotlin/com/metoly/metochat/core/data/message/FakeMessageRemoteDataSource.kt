@@ -24,6 +24,7 @@ import com.metoly.metochat.core.network.message.dto.ReplyPreviewDto
 import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendGroupEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
+import com.metoly.metochat.core.network.message.dto.SendMlsMessageRequestDto
 import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
@@ -48,6 +49,7 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
     val sentClientIds = mutableListOf<String>()
     val sentRequests = mutableListOf<SendMessageRequestDto>()
     val sentDirectRequests = mutableListOf<SendEncryptedMessageRequestDto>()
+    val sentMlsRequests = mutableListOf<SendMlsMessageRequestDto>()
     var fetchCount = 0
     var fetchError: Throwable? = null
     var sendError: Throwable? = null
@@ -122,6 +124,30 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
 
     /** Group sends the fake accepted, in order, so a test can inspect epoch/signature transport. */
     val sentGroupRequests = mutableListOf<SendGroupEncryptedMessageRequestDto>()
+
+    override suspend fun sendMlsMessage(
+        conversationId: String,
+        clientId: String,
+        request: SendMlsMessageRequestDto,
+    ): MessageDto {
+        sendGate?.await()
+        sendError?.let { throw it }
+        sentClientIds += clientId
+        sentMlsRequests += request
+        stored.firstOrNull { it.clientId == clientId }?.let { return it }
+        checkReply(conversationId, request.replyToId)
+        return MessageDto(
+            id = uuid(stored.size + 1),
+            conversationId = conversationId,
+            senderId = ME,
+            clientId = clientId,
+            kind = request.kind,
+            mlsTransport = request.transport,
+            isEncrypted = true,
+            replyToId = request.replyToId,
+            createdAt = Instant.fromEpochSeconds(clock++),
+        ).also { stored += it }
+    }
 
     override suspend fun sendGroupEncryptedMessage(
         conversationId: String,

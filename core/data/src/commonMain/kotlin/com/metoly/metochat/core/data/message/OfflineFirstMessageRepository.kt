@@ -11,13 +11,22 @@ import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
 import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
+import com.metoly.metochat.core.data.e2ee.MlsOutgoingCommitResult
+import com.metoly.metochat.core.data.e2ee.MlsOutgoingMessageSender
+import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmission
+import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmissionUnavailable
+import com.metoly.metochat.core.data.e2ee.MessageMetadataProtector
 import com.metoly.metochat.core.data.e2ee.GroupSendMode
 import com.metoly.metochat.core.data.e2ee.GroupMessageSeal
 import com.metoly.metochat.core.data.e2ee.GroupPollBallot
 import com.metoly.metochat.core.data.connectivity.awaitOnline
 import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.local.RestartableWork
 import com.metoly.metochat.core.data.local.toEpochMicros
 import com.metoly.metochat.core.data.media.LocalFileStore
+import com.metoly.metochat.core.data.media.ScratchDisposition
+import com.metoly.metochat.core.data.media.ScratchFiles
+import com.metoly.metochat.core.data.media.ScratchOutcome
 import com.metoly.metochat.core.data.paging.KeysetPager
 import com.metoly.metochat.core.data.paging.NewestFirst
 import com.metoly.metochat.core.data.paging.PagedLocalSource
@@ -69,12 +78,14 @@ import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.crypto.EncryptedMessage
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
+import com.metoly.metochat.core.data.media.ciphertextSha256
 import com.metoly.metochat.core.data.media.EncryptedFiles
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
 import com.metoly.metochat.core.network.message.MessageRemoteDataSource
 import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendGroupEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.MessageChangesDto
+import com.metoly.metochat.core.network.message.dto.MessageDto
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -160,6 +171,7 @@ internal class OfflineFirstMessageRepository(
     private val metadata: MetadataDao,
     private val transactions: LocalTransactions,
     private val outbox: OutboxWriter,
+    private val metadataProtector: MessageMetadataProtector,
     private val owner: LocalDataOwner,
     private val network: NetworkMonitor,
     private val applicationScope: CoroutineScope,
@@ -168,6 +180,12 @@ internal class OfflineFirstMessageRepository(
     private val groupSession: GroupMessageCipherSession? = null,
     /** Server rollout switch for groups (ADR 0057); `null` keeps every group on its legacy path. */
     private val groupGate: GroupEncryptionGate? = null,
+    /** Explicit Ready admission consumed before any incoming group plaintext is released. */
+    private val mlsReceiveAdmission: MlsReceiveAdmission = MlsReceiveAdmissionUnavailable,
+    /** Real message-page/change-sync caller for serialized OpenMLS application rows. */
+    private val mlsIncomingProcessor: MlsIncomingMessageProcessor = UnavailableMlsIncomingMessageProcessor,
+    /** Android's owner-bound MLS producer; unavailable targets keep their explicit legacy boundary. */
+    private val mlsOutgoing: MlsOutgoingMessageSender? = null,
     private val newClientId: () -> String = { Uuid.random().toString() },
     private val cryptoDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : MessageRepository {
@@ -209,7 +227,12 @@ internal class OfflineFirstMessageRepository(
             applicationScope = applicationScope,
             onRefreshed = { syncChanges(conversationId.value) },
         ) { before, limit ->
-            remote.fetchMessages(conversationId.value, before?.toMessageCursor(), limit).map { it.toDomain().toEntity() }
+            val fetched = processIncomingMessages(
+                remote.fetchMessages(conversationId.value, before?.toMessageCursor(), limit),
+            )
+            val entities = mutableListOf<MessageEntity>()
+            for (message in fetched) entities += sealRow(message.toEntity())
+            entities
         }
     }
 
@@ -258,13 +281,25 @@ internal class OfflineFirstMessageRepository(
     private val recentReactionsVersion = MutableStateFlow(0)
 
     init {
-        applicationScope.launch {
+        // P01-028: registered rather than launched and forgotten — an erase cancels the watcher so no outbox resume runs against a store being deleted, and
+        // `restartAll()` starts it again for the next owner, where its first collection re-reads the owner and resumes that account's queue.
+        owner.work.trackRestartable(RestartableWork { watchOwner(applicationScope) })
+    }
+
+    /** Collects the owner and keeps the per-user stores and the resumed outbox in step with it (P01-028). */
+    private fun watchOwner(applicationScope: CoroutineScope) = applicationScope.launch {
             var resumedFor: String? = null
             owner.userId.collect { userId ->
                 // Nothing of a previous user survives a sign-out or an account switch.
                 val dropped = stores.getAndUpdate { current -> current.filterValues { it.userId == userId } }
                     .values.filter { it.userId != userId }
-                for (store in dropped) store.jobs.value.values.forEach { it.cancel() }
+                for (store in dropped) {
+                    val jobs = store.jobs.value
+                    jobs.values.forEach { it.cancel() }
+                    if (jobs.isNotEmpty()) applicationScope.launch { discardScratch(store.userId, jobs.keys) }
+                }
+                // The retry window is bounded even when nobody comes back for the message (P01-022).
+                applicationScope.launch { sweepOrphanedScratch() }
                 if (userId != resumedFor) {
                     unfurlCache.clear()
                     attemptedUnfurlMessageIds.value = emptySet()
@@ -278,7 +313,6 @@ internal class OfflineFirstMessageRepository(
                 }
             }
         }
-    }
 
     override fun observeMessages(conversationId: ConversationId): Flow<AppResult<MessageTimeline, MessageError>> =
         owner.userId.flatMapLatest { userId ->
@@ -595,6 +629,14 @@ internal class OfflineFirstMessageRepository(
     override suspend fun openGroupContent(message: Message): MessageContent? = openGroupMessage(message)?.content
 
     override suspend fun openGroupMessage(message: Message): SealedContent.Opened.Content? {
+        // This is the deployed incoming ciphertext release path. A native provider reader may be
+        // unavailable or recovery may still be running; in either case the ciphertext stays sealed
+        // and the UI receives no plaintext. Manual construction without an admission is also
+        // fail-closed through MlsReceiveAdmissionUnavailable.
+        return mlsReceiveAdmission.withReadyReceive { openGroupMessageWithoutRecoveryGate(message) }
+    }
+
+    private suspend fun openGroupMessageWithoutRecoveryGate(message: Message): SealedContent.Opened.Content? {
         val session = groupSession ?: return null
         val content = message.content as? MessageContent.Encrypted ?: return null
         val epoch = content.groupEpoch ?: return null
@@ -682,7 +724,7 @@ internal class OfflineFirstMessageRepository(
         store.jobs.value[clientId]?.cancel()
         store.outgoing.update { current -> current.filterNot { it.clientId == clientId } }
         outbox.remove(store.userId, clientId)
-        applicationScope.launch { cleanUp(clientId, delivery) }
+        applicationScope.launch { cleanUp(store.userId, clientId, delivery) }
     }
 
     override suspend fun editMessage(messageId: MessageId, text: String?): EmptyResult<MessageError> =
@@ -831,7 +873,7 @@ internal class OfflineFirstMessageRepository(
                     mentions = emptyList(),
                     linkPreview = null,
                 )
-                messages.upsert(listOf(deleted.toEntity()))
+                messages.upsert(listOf(sealRow(deleted.toEntity())))
             }
             if (paths.isNotEmpty()) {
                 // Best effort: an orphaned file is invisible (no message references it anymore).
@@ -852,7 +894,9 @@ internal class OfflineFirstMessageRepository(
         val viewerId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
         val before = messages.get(messageId.value)
-        val previewed = before?.toDomain()?.withReaction(UserId(viewerId), emoji)?.toEntity()
+        val previewed = before?.let { row ->
+            row.toDomain().withReaction(UserId(viewerId), emoji).toEntity().keepingMetadataOf(row)
+        }
         if (previewed != null) messages.upsert(listOf(previewed))
         suspendRunCatching { remote.setReaction(messageId.value, emoji).toDomain() }
             .onSuccess { updated ->
@@ -922,7 +966,9 @@ internal class OfflineFirstMessageRepository(
         if (stored?.content is MessageContent.Encrypted) {
             return voteEncryptedPoll(conversationId, stored, optionIds)
         }
-        val previewed = before?.toDomain()?.withVotes(optionIds)?.toEntity()
+        val previewed = before?.let { row ->
+            row.toDomain().withVotes(optionIds)?.toEntity()?.keepingMetadataOf(row)
+        }
         if (previewed != null) messages.upsert(listOf(previewed))
         suspendRunCatching { remote.votePoll(messageId.value, optionIds) }.onFailure { error ->
             log.w(error) { "Voting on a poll failed" }
@@ -1015,7 +1061,8 @@ internal class OfflineFirstMessageRepository(
         transactions.write { if (messages.get(original.id) == preview) messages.upsert(listOf(original)) }
     }
 
-    override suspend fun storedMessage(messageId: MessageId): Message? = messages.get(messageId.value)?.toDomain()
+    override suspend fun storedMessage(messageId: MessageId): Message? =
+        messages.get(messageId.value)?.let { row -> openRow(row).toDomain() }
 
     /** A server-side copy cannot encrypt for the target; callers must re-send from this device. */
     override suspend fun forwardMessage(sourceMessageId: MessageId, targetConversationId: ConversationId): EmptyResult<MessageError> =
@@ -1025,7 +1072,7 @@ internal class OfflineFirstMessageRepository(
         if (owner.userId.value == null) return AppResult.Failure(MessageError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
         return suspendRunCatching {
-            remote.fetchStarredMessages(before?.toString(), STARRED_PAGE_SIZE).map { it.toDomain() }
+            processIncomingMessages(remote.fetchStarredMessages(before?.toString(), STARRED_PAGE_SIZE))
         }.fold(
             onSuccess = { AppResult.Success(it) },
             onFailure = { error ->
@@ -1052,7 +1099,7 @@ internal class OfflineFirstMessageRepository(
             val rows = remote.searchMessages(conversationId.value, term, after?.toCursorDto(), SEARCH_PAGE_SIZE + 1)
             val page = rows.take(SEARCH_PAGE_SIZE)
             SearchPage(
-                items = page.map { it.toDomain() },
+                items = processIncomingMessages(page),
                 nextCursor = page.lastOrNull()?.let { MessageCursor(sentAt = it.createdAt, messageId = MessageId(it.id)) },
                 hasMore = rows.size > page.size,
             )
@@ -1103,11 +1150,58 @@ internal class OfflineFirstMessageRepository(
     }
 
     /**
+     * The columns beside a sealed row's ciphertext are sealed too (P01-018): the quote's text and the resolved link title are content, and they used to sit in the
+     * clear in the same row. Only `is_encrypted` rows are touched — a plaintext conversation is stored as the user typed it, which the cache policy states as a
+     * product choice.
+     */
+    private suspend fun sealRow(entity: MessageEntity): MessageEntity {
+        val userId = owner.userId.value ?: return entity
+        return metadataProtector.sealEntity(userId, entity)
+    }
+
+    private suspend fun openRow(entity: MessageEntity): MessageEntity {
+        val userId = owner.userId.value ?: return entity
+        return metadataProtector.openEntity(userId, entity)
+    }
+
+    /**
+     * Keeps the sealed metadata columns of [before] on a row that only changes its reactions, votes or deleted state.
+     *
+     * Those paths decode the row, change one field and write it back; without this the quote and the preview would be dropped on a reaction, because the decoded
+     * row has no plaintext quote to re-encode.
+     */
+    private fun MessageEntity.keepingMetadataOf(before: MessageEntity): MessageEntity = copy(
+        replyJson = before.replyJson,
+        linkPreviewJson = before.linkPreviewJson,
+    )
+
+    /**
+     * Routes every server-delivered row through the serialized-MLS caller before it is persisted.
+     * Realtime is a change signal rather than a message payload, so this is the common boundary for
+     * page refreshes and `get_message_changes` catch-up alike.
+     */
+    private suspend fun processIncomingMessages(rows: List<MessageDto>): List<Message> {
+        val processed = ArrayList<Message>(rows.size)
+        for (row in rows) {
+            // A page refresh can replay a row whose native receive was already committed. Supply
+            // the locally released copy so the replay/refusal path cannot overwrite it with the
+            // server's intentionally opaque MLS placeholder.
+            val existing = if (row.mlsTransport.isNullOrBlank()) {
+                null
+            } else {
+                messages.get(row.id)?.let { openRow(it).toDomain() }
+            }
+            processed += mlsIncomingProcessor.process(row, existing)
+        }
+        return processed
+    }
+
+    /**
      * Replaces the stored copy of [message]. A message that is not on the device is left alone:
      * storing it could create a gap in the stored timeline; it arrives with its page.
      */
     private suspend fun storeIfPresent(message: Message) {
-        val entity = message.toEntity()
+        val entity = sealRow(message.toEntity())
         transactions.write {
             if (messages.storedIds(listOf(entity.id)).isNotEmpty()) messages.upsert(listOf(entity))
         }
@@ -1124,8 +1218,12 @@ internal class OfflineFirstMessageRepository(
         var since = (cursor ?: clock.now()) - CHANGES_OVERLAP
         repeat(MAX_CHANGE_PAGES_PER_SYNC) {
             val changes = remote.fetchChanges(conversationId, since, CHANGES_PAGE_SIZE)
+            // Native receive owns its own durable journal transaction. Process rows before opening
+            // the ordinary message-cache transaction below; nested Room transactions would obscure
+            // the required journal/provider/application ordering.
+            val incomingRows = processChangedMessages(changes.messages)
             transactions.write {
-                applyChanges(conversationId, changes)
+                applyChanges(conversationId, changes, incomingRows)
                 metadata.put(MetadataEntity(name = cursorKey, value = changes.nextSince.toString()))
             }
             if (!changes.hasMore) return
@@ -1134,11 +1232,28 @@ internal class OfflineFirstMessageRepository(
         }
     }
 
-    private suspend fun applyChanges(conversationId: String, changes: MessageChangesDto) {
+    private suspend fun processChangedMessages(changes: List<MessageDto>): List<MessageEntity> {
+        val rows = mutableListOf<MessageEntity>()
+        for (change in changes) {
+            val existing = if (change.mlsTransport.isNullOrBlank()) {
+                null
+            } else {
+                messages.get(change.id)?.let { openRow(it).toDomain() }
+            }
+            val processed = mlsIncomingProcessor.process(change, existing)
+            rows += sealRow(processed.toEntity())
+        }
+        return rows
+    }
+
+    private suspend fun applyChanges(
+        conversationId: String,
+        changes: MessageChangesDto,
+        rows: List<MessageEntity>,
+    ) {
         changes.clearedAt?.let { clearedAt -> messages.deleteSentUpTo(conversationId, clearedAt.toEpochMicros()) }
         for (chunk in changes.removedIds.chunked(MAX_IDS_PER_STATEMENT)) messages.delete(chunk)
-        if (changes.messages.isEmpty()) return
-        val rows = changes.messages.map { it.toDomain().toEntity() }
+        if (rows.isEmpty()) return
         val stored = HashSet<String>()
         for (chunk in rows.chunked(MAX_IDS_PER_STATEMENT)) stored += messages.storedIds(chunk.map { it.id })
         // Messages not on the device are fetched whole when their page is loaded.
@@ -1190,7 +1305,7 @@ internal class OfflineFirstMessageRepository(
                     val next = HashMap<String, Pair<MessageEntity, Message>>(event.list.items.size)
                     val items = event.list.items.map { row ->
                         val cached = known[row.id]?.takeIf { (entity, _) -> entity == row }?.second
-                        (cached ?: row.toDomain()).also { next[row.id] = row to it }
+                        (cached ?: openRow(row).toDomain()).also { next[row.id] = row to it }
                     }
                     known = next
                     emit(PagerEvent.Loaded(PagedList(items, event.list.hasMore, event.list.isLoaded)))
@@ -1232,6 +1347,9 @@ internal class OfflineFirstMessageRepository(
 
     private suspend fun runDelivery(store: ConversationStore, clientId: ClientMessageId) {
         val initial = store.deliveries.value[clientId] ?: return
+        // An MLS envelope is resumed by the dedicated MLS transport branch in commit(). It is never
+        // reinterpreted as a direct or sender-key ciphertext, and its exact Base64url bytes remain
+        // inside the protected outbox while provider/network confirmation is pending.
         if ((initial.encryptedForPeerKey != null || initial.encryptedSenderKeyId != null) &&
             initial.sealedContent == null
         ) {
@@ -1266,7 +1384,7 @@ internal class OfflineFirstMessageRepository(
         // plaintext fallback. Offline drafts wait for connectivity instead of failing immediately.
         val directSealed = e2ee.isEndToEnd(store.conversationId)
         val groupMode = when {
-            initial.sealedGroupIntent || initial.sealedContent?.groupEpoch != null -> GroupSendMode.SealedGroup
+            initial.mlsEnvelope != null || initial.sealedGroupIntent || initial.sealedContent?.groupEpoch != null -> GroupSendMode.SealedGroup
             directSealed || groupGate == null -> GroupSendMode.Direct
             else -> {
                 network.awaitOnline()
@@ -1274,7 +1392,10 @@ internal class OfflineFirstMessageRepository(
             }
         }
         val groupSealed = groupMode == GroupSendMode.SealedGroup
-        if ((!directSealed && !groupSealed) || (groupSealed && groupSession == null)) {
+        val mlsEnabled = mlsOutgoing?.enabled == true
+        if ((!directSealed && !groupSealed) ||
+            (groupSealed && groupSession == null && !mlsEnabled)
+        ) {
             // Without a pinned direct key or an enabled group session, fail before Storage sees
             // even one plaintext byte. First-use pins need not be identity-verified.
             fail(store, clientId, MessageError.EncryptionFailed)
@@ -1336,7 +1457,7 @@ internal class OfflineFirstMessageRepository(
     private suspend fun prepare(store: ConversationStore, clientId: ClientMessageId, draft: MessageDraft): DeliveryPlan? {
         val folder = "${store.conversationId.value}/${store.userId}/${clientId.value}"
         var reported = -SEND_PROGRESS_STEP_PERCENT
-        val plan = preparer.prepare(draft, remoteFolder = folder, workDirectory = files.outboxDirectory(clientId.value)) { progress ->
+        val plan = preparer.prepare(draft, remoteFolder = folder, workDirectory = scratchDirectory(store.userId, clientId)) { progress ->
             val percent = (progress * PERCENT).toInt().coerceIn(0, PERCENT)
             if (percent != reported && (percent == PERCENT || percent - reported >= SEND_PROGRESS_STEP_PERCENT)) {
                 reported = percent
@@ -1366,7 +1487,7 @@ internal class OfflineFirstMessageRepository(
     ) {
         val delivery = store.deliveries.value[clientId] ?: return
         if (sealed) rememberFileKeys(store, clientId, plan)
-        val keys = store.deliveries.value[clientId]?.mediaKeys.orEmpty()
+        val keys = store.deliveries.value[clientId]?.mediaKeys.orEmpty().toMutableMap()
         val uploaded = delivery.uploadedPaths
         val pending = plan.uploads.filterNot { it.remotePath in uploaded }
 
@@ -1395,19 +1516,42 @@ internal class OfflineFirstMessageRepository(
         uploadPermits.withPermit {
             for (file in pending) {
                 if (!files.exists(file.localUri)) throw MessagePreparationException(MessageError.FileUnreadable)
-                val fileKey = keys[file.remotePath].takeIf { sealed }
+                var fileKey = keys[file.remotePath].takeIf { sealed }
                 // Sealing adds a tag per chunk: a file that fits the limit can still be too large
                 // for the bucket once sealed. Refused here, before the file is sealed and uploaded,
                 // rather than by Storage after the whole object has crossed the network.
                 if (fileKey != null && crypto.sealedFileSize(file.sizeBytes, fileKey) > MessageLimits.MAX_SEALED_FILE_BYTES) {
                     throw MessagePreparationException(MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES))
                 }
-                // Sealing on every attempt is free of surprises: the chunk nonces are derived from
-                // the key, so the same key always produces the same object.
-                val source = if (fileKey == null) null else sealFile(clientId, file, fileKey)
+                // **A file key seals exactly one pass.** The chunk nonce is the key's prefix plus the chunk index, and the
+                // provider refuses to encrypt twice under a nonce it has already used — measured, not assumed: sealing the same
+                // file twice with one key throws `EncryptionFailed` (`aFileKeySealsOnePassAndASecondEncryptionIsRefused`).
+                //
+                // The old comment here said sealing on every attempt was "free of surprises because the nonces are derived from
+                // the key". That is exactly backwards: it is *because* they are derived that the second pass is refused. So a
+                // retry reuses the scratch a completed pass left behind — sealing writes a `.sealing` file and moves it into
+                // place only when the last chunk is out, so a scratch that exists is a complete object — and when the previous
+                // pass was interrupted, the key it used is spent and a fresh one is written to the delivery before it seals.
+                val scratch = sealedScratchPath(store.userId, clientId, file)
+                val existingScratch = if (fileKey == null) null else scratch.takeIf { files.exists(it) }
+                if (fileKey != null && existingScratch == null && files.exists("$scratch$SEALING_SUFFIX")) {
+                    val fresh = crypto.newFileKey()
+                    fileKey = fresh
+                    keys[file.remotePath] = fresh
+                    store.updateDelivery(clientId) { it.copy(mediaKeys = it.mediaKeys + (file.remotePath to fresh)) }
+                    if (!persistDurably(store, clientId)) throw MessagePreparationException(MessageError.Unknown)
+                }
+                val effectiveKey = fileKey
+                // Sealing also yields the digest of the ciphertext it wrote, which is the manifest's `cipher_sha256` (P06-012).
+                val sealedFile = when {
+                    effectiveKey == null -> null
+                    existingScratch != null -> SealedScratch(existingScratch, ciphertextSha256(crypto, files, existingScratch))
+                    else -> sealFile(store.userId, clientId, file, effectiveKey)
+                }
+                val source = sealedFile?.path
                 val localPath = source ?: file.localUri
-                val sizeBytes = if (fileKey == null) file.sizeBytes else crypto.sealedFileSize(file.sizeBytes, fileKey)
-                val contentType = if (fileKey == null) file.contentType else SEALED_CONTENT_TYPE
+                val sizeBytes = if (effectiveKey == null) file.sizeBytes else crypto.sealedFileSize(file.sizeBytes, effectiveKey)
+                val contentType = if (effectiveKey == null) file.contentType else SEALED_CONTENT_TYPE
                 val before = done
                 withNetworkRetry {
                     // Reopened on every attempt: an interrupted upload starts the file again.
@@ -1416,7 +1560,32 @@ internal class OfflineFirstMessageRepository(
                     }
                 }
                 done += sizeBytes
-                store.updateDelivery(clientId) { it.copy(uploadedPaths = it.uploadedPaths + file.remotePath) }
+                // The manifest is computed from the key and the plaintext size, both known before the upload, plus the digest taken
+                // while sealing. It is persisted in the same write as the uploaded path: a manifest that lags its object would let a
+                // retry commit a message whose recipient cannot verify it.
+                val manifest = if (sealedFile == null || effectiveKey == null) {
+                    null
+                } else {
+                    crypto.buildAttachmentManifest(
+                        fileKey = effectiveKey,
+                        objectPath = file.remotePath,
+                        plainSizeBytes = file.sizeBytes,
+                        cipherSha256 = sealedFile.cipherSha256,
+                        // P06-014: the object is authenticated against the conversation it was sealed for, so the same bytes offered
+                        // to another conversation are refused on the manifest's own word rather than on a coincidence of keys.
+                        context = store.conversationId.value,
+                    )
+                }
+                store.updateDelivery(clientId) { delivery ->
+                    delivery.copy(
+                        uploadedPaths = delivery.uploadedPaths + file.remotePath,
+                        mediaManifests = if (manifest == null) {
+                            delivery.mediaManifests
+                        } else {
+                            delivery.mediaManifests + (file.remotePath to manifest)
+                        },
+                    )
+                }
                 persist(store, clientId)
                 // The ciphertext scratch copy has done its job; the plain file stays until the
                 // message is stored (the outgoing bubble shows it).
@@ -1440,20 +1609,35 @@ internal class OfflineFirstMessageRepository(
         if (!persistDurably(store, clientId)) throw MessagePreparationException(MessageError.Unknown)
     }
 
-    /** Seals [file] into the message's work directory and returns the scratch path. */
+    /** A sealed scratch file and the SHA-256 of its bytes: what the upload sends and what the manifest commits to. */
+    private class SealedScratch(val path: String, val cipherSha256: String)
+
+    /** Where the sealed copy of [file] lives inside the message's work directory. */
+    private fun sealedScratchPath(ownerId: String, clientId: ClientMessageId, file: PendingUpload): String = files.child(
+        scratchDirectory(ownerId, clientId),
+        "${file.remotePath.substringAfterLast('/')}$SEALED_SUFFIX",
+    )
+
+    /**
+     * Seals [file] into the message's work directory and returns the scratch path and the ciphertext digest.
+     *
+     * The bytes are sealed under a temporary name and moved into place only once the last chunk is written, so a scratch file that
+     * exists is a **complete** object. That is what lets a retry upload the previous pass's bytes instead of sealing again — which it
+     * must, because a key seals one pass and the second encryption is refused.
+     */
     private suspend fun sealFile(
+        ownerId: String,
         clientId: ClientMessageId,
         file: PendingUpload,
         fileKey: FileKey,
-    ): String {
-        val scratch = files.child(
-            files.outboxDirectory(clientId.value),
-            "${file.remotePath.substringAfterLast('/')}$SEALED_SUFFIX",
-        )
-        files.open(file.localUri).buffered().use { source ->
-            files.create(scratch).use { sink -> EncryptedFiles.seal(crypto, fileKey, source, sink) }
+    ): SealedScratch {
+        val scratch = sealedScratchPath(ownerId, clientId, file)
+        val sealing = "$scratch$SEALING_SUFFIX"
+        val result = files.open(file.localUri).buffered().use { source ->
+            files.create(sealing).use { sink -> EncryptedFiles.seal(crypto, fileKey, source, sink) }
         }
-        return scratch
+        files.move(sealing, scratch)
+        return SealedScratch(path = scratch, cipherSha256 = result.cipherSha256)
     }
 
     /**
@@ -1470,9 +1654,11 @@ internal class OfflineFirstMessageRepository(
         keys: Map<String, FileKey>,
     ) {
         val remotePathOf = plan.uploads.associate { it.localUri to it.remotePath }
+        val manifests = store.deliveries.value[clientId]?.mediaManifests.orEmpty()
         val content = plan.content.withSealedFiles(
             remotePathOf = remotePathOf::get,
             keyOf = keys::get,
+            manifestOf = manifests::get,
         )
         if (content == plan.content) return
         store.updateDelivery(clientId) { delivery ->
@@ -1501,13 +1687,20 @@ internal class OfflineFirstMessageRepository(
                     return
                 }
                 val groupMode = when {
-                    recorded.sealedGroupIntent || attemptedSeal?.groupEpoch != null -> GroupSendMode.SealedGroup
+                    recorded.mlsEnvelope != null || recorded.sealedGroupIntent || attemptedSeal?.groupEpoch != null -> GroupSendMode.SealedGroup
                     e2eeState.isE2ee || groupGate == null -> GroupSendMode.Direct
                     else -> groupGate.sendMode(store.conversationId.value)
                 }
                 val groupSealed = groupMode == GroupSendMode.SealedGroup
+                val useMls = recorded.mlsEnvelope != null || (groupSealed && mlsOutgoing?.enabled == true)
+                log.i {
+                    "[MLS-DIAG] outgoing route conversation=${store.conversationId.value.take(12)} " +
+                        "client=${clientId.value.take(12)} groupMode=$groupMode groupSealed=$groupSealed " +
+                        "mlsEnabled=${mlsOutgoing?.enabled == true} hasMlsEnvelope=${recorded.mlsEnvelope != null} " +
+                        "useMls=$useMls"
+                }
                 if ((!e2eeState.isE2ee && !groupSealed) ||
-                    (groupSealed && groupSession == null) ||
+                    (groupSealed && groupSession == null && !useMls) ||
                     (groupSealed && plan.uploads.any { it.remotePath !in recorded.mediaKeys })
                 ) {
                     // The flag may have changed while files uploaded. Never attach plaintext
@@ -1526,7 +1719,88 @@ internal class OfflineFirstMessageRepository(
                     if (!store.updateDelivery(clientId) { it.copy(committing = true) }) return
                     persist(store, clientId)
                 }
-                if (e2eeState.isE2ee) {
+                if (useMls) {
+                    val sender = mlsOutgoing ?: run {
+                        fail(store, clientId, MessageError.EncryptionFailed)
+                        return
+                    }
+                    val prior = store.deliveries.value[clientId] ?: return
+                    val plaintext = if (prior.mlsEnvelope == null) {
+                        val contentToSeal = when (val content = plan.content) {
+                            is MessageContent.Poll -> content.copy(poll = content.poll.copy(votesAvailable = false))
+                            else -> content
+                        }
+                        runCatching {
+                            SealedContent.encode(
+                                contentToSeal,
+                                SealedContent.Context(
+                                    conversationId = store.conversationId.value,
+                                    clientId = clientId.value,
+                                ),
+                                prior.replyTo,
+                            )
+                        }.getOrElse {
+                            fail(store, clientId, MessageError.EncryptionFailed)
+                            return
+                        }
+                    } else {
+                        ByteArray(0)
+                    }
+                    val outgoing = store.outgoing.value.firstOrNull { it.clientId == clientId } ?: return
+                    when (
+                        val committed = sender.prepareAndCommit(
+                            record = OutboxRecord(
+                                message = outgoing.copy(content = plan.content),
+                                delivery = prior,
+                            ),
+                            plaintext = plaintext,
+                            kind = plan.request.kind,
+                            replyToId = prior.replyTo?.messageId?.value,
+                        )
+                    ) {
+                        is MlsOutgoingCommitResult.Committed -> {
+                            if (!store.updateDelivery(clientId) {
+                                    it.copy(
+                                        committing = true,
+                                        sealedGroupIntent = true,
+                                        mlsEnvelope = committed.envelope,
+                                    )
+                                }
+                            ) return
+                            // commitOutgoing already inserted the sealed envelope in the same
+                            // transaction as the candidate state. Do not enqueue a second ordinary
+                            // outbox write before the network call; the in-memory copy is only the
+                            // retry view and the durable row is already authoritative.
+                            sender.submit(
+                                conversationId = store.conversationId.value,
+                                clientMessageId = clientId.value,
+                                envelope = committed.envelope,
+                                kind = plan.request.kind,
+                                replyToId = prior.replyTo?.messageId?.value,
+                            )
+                        }
+                        is MlsOutgoingCommitResult.ProviderPending -> {
+                            // Keep the exact envelope protected in the outbox, but do not submit it
+                            // until the same native candidate flush is confirmed.
+                            if (!store.updateDelivery(clientId) {
+                                    it.copy(
+                                        committing = true,
+                                        sealedGroupIntent = true,
+                                        mlsEnvelope = committed.envelope,
+                                    )
+                                }
+                            ) return
+                            // commitOutgoing already made the exact envelope durable with the
+                            // candidate state. Keep it pending without a second queue write while
+                            // the provider fence is unresolved.
+                            return
+                        }
+                        MlsOutgoingCommitResult.Refused -> {
+                            fail(store, clientId, MessageError.EncryptionFailed)
+                            return
+                        }
+                    }
+                } else if (e2eeState.isE2ee) {
                     val peerKey = e2eeState.peerKey
                     if (!e2ee.matchesPinnedDirectoryKey(store.conversationId, peerKey)) {
                         fail(store, clientId, MessageError.VerificationRequired)
@@ -1679,7 +1953,7 @@ internal class OfflineFirstMessageRepository(
             } else {
                 withReply
             }
-            store.pager.insert(listOf(mergedLocal.toEntity()))
+            store.pager.insert(listOf(sealRow(mergedLocal.toEntity())))
             store.outgoing.update { current -> current.filterNot { it.clientId == clientId } }
             store.deliveries.update { it - clientId }
             outbox.remove(store.userId, clientId)
@@ -1689,7 +1963,7 @@ internal class OfflineFirstMessageRepository(
                 optimisticFallback = outgoingPreview,
             )
         }
-        withContext(NonCancellable) { deleteScratchFiles(clientId, plan) }
+        withContext(NonCancellable) { deleteScratchFiles(store.userId, clientId, plan) }
     }
 
     /**
@@ -1732,7 +2006,7 @@ internal class OfflineFirstMessageRepository(
                             val fresh = messages.get(message.id.value)?.toDomain() ?: return@write
                             val canReplace = fresh.linkPreview == null || fresh.linkPreview == optimisticFallback
                             if (fresh.content == message.content && canReplace) {
-                                messages.upsert(listOf(fresh.copy(linkPreview = resolved).toEntity()))
+                                messages.upsert(listOf(sealRow(fresh.copy(linkPreview = resolved).toEntity())))
                             }
                         }
                     }
@@ -1747,7 +2021,7 @@ internal class OfflineFirstMessageRepository(
      * Runs [block] once the device is online, again after every network failure (with backoff,
      * waiting for the connection each time). Other failures are thrown.
      */
-    private suspend inline fun <T> withNetworkRetry(block: () -> T): T {
+    private suspend inline fun <T> withNetworkRetry(block: suspend () -> T): T {
         var attempt = 0
         while (true) {
             network.awaitOnline()
@@ -1768,6 +2042,9 @@ internal class OfflineFirstMessageRepository(
         store.updateDelivery(clientId) { it.copy(committing = false) }
         store.updateOutgoing(clientId) { it.copy(status = OutgoingMessageStatus.Failed(error)) }
         persist(store, clientId)
+        if (ScratchFiles.decide(ScratchOutcome.Failed(retryable = isRetryableAfterFailure(error))) == ScratchDisposition.Delete) {
+            applicationScope.launch { discardScratch(store.userId, listOf(clientId)) }
+        }
     }
 
     /** A synchronous outbox barrier before sending direct ciphertext under a particular key. */
@@ -1785,9 +2062,9 @@ internal class OfflineFirstMessageRepository(
     }
 
     /** Removes what a discarded message left behind. Best effort: failures are only logged. */
-    private suspend fun cleanUp(clientId: ClientMessageId, delivery: Delivery) {
-        delivery.plan?.let { deleteScratchFiles(clientId, it) } ?: run {
-            files.delete(files.outboxDirectory(clientId.value))
+    private suspend fun cleanUp(ownerId: String, clientId: ClientMessageId, delivery: Delivery) {
+        delivery.plan?.let { deleteScratchFiles(ownerId, clientId, it) } ?: run {
+            files.delete(scratchDirectory(ownerId, clientId))
             (delivery.draft as? MessageDraft.VoiceNote)?.let { files.delete(it.recording.file.uri) }
         }
         if (delivery.uploadedPaths.isNotEmpty()) {
@@ -1796,10 +2073,49 @@ internal class OfflineFirstMessageRepository(
         }
     }
 
-    private suspend fun deleteScratchFiles(clientId: ClientMessageId, plan: DeliveryPlan) {
-        for (path in plan.scratchFiles + files.outboxDirectory(clientId.value)) {
+    private suspend fun deleteScratchFiles(ownerId: String, clientId: ClientMessageId, plan: DeliveryPlan) {
+        for (path in plan.scratchFiles + scratchDirectory(ownerId, clientId)) {
             suspendRunCatching { files.delete(path) }.onFailure { log.w(it) { "Deleting a temporary file failed" } }
         }
+    }
+
+    /** The work directory of [clientId], bound to the owner that created it (P01-020). */
+    private fun scratchDirectory(ownerId: String, clientId: ClientMessageId): String =
+        ScratchFiles.directoryFor(files.outboxRoot(), ownerId, clientId.value)
+
+    /** Deletes the work directories of [clientIds] for [ownerId]; used when a job is cancelled rather than discarded (P01-021). */
+    private suspend fun discardScratch(ownerId: String, clientIds: Collection<ClientMessageId>) {
+        for (clientId in clientIds) {
+            suspendRunCatching { files.delete(scratchDirectory(ownerId, clientId)) }
+                .onFailure { log.w(it) { "Deleting the work directory of a cancelled send failed" } }
+        }
+    }
+
+    /**
+     * Deletes work directories that no live delivery claims and that are older than the retry window (P01-022).
+     *
+     * A failed send keeps its scratch on purpose: the sealed object in it is what makes the retry cheap instead of a second transcode. This is the other
+     * half of that decision — a directory nobody retried and nobody discarded does not get to hold plaintext for ever.
+     */
+    private suspend fun sweepOrphanedScratch() {
+        val ownerId = owner.userId.value ?: return
+        val claimed = stores.value.values.flatMapTo(mutableSetOf<String>()) { store -> store.deliveries.value.keys.map { it.value } }
+        val ownerDirectory = ScratchFiles.ownerDirectory(files.outboxRoot(), ownerId)
+        val entries = suspendRunCatching { files.entries(ownerDirectory, recursive = true) }.getOrNull() ?: return
+        val stale = ScratchFiles.staleDirectories(ownerDirectory, entries, claimed, clock.now().toEpochMilliseconds())
+        for (path in stale) {
+            suspendRunCatching { files.delete(path) }.onFailure { log.w(it) { "Deleting an orphaned work directory failed" } }
+        }
+        if (stale.isNotEmpty()) log.i { "Deleted ${stale.size} orphaned work ${if (stale.size == 1) "directory" else "directories"}" }
+    }
+
+    /**
+     * Errors a retry can change without the user doing anything: the network, the session, or something we could not classify. Everything else is a
+     * decision — too large, unreadable, the key changed mid-send — and keeping its plaintext would only hold on to a message that cannot go.
+     */
+    private fun isRetryableAfterFailure(error: MessageError): Boolean = when (error) {
+        MessageError.Network, MessageError.SessionExpired, MessageError.Unknown -> true
+        else -> false
     }
 
     /** Updates the delivery of [clientId]; `false` when there is none (discarded or delivered). */
@@ -1865,6 +2181,9 @@ internal class OfflineFirstMessageRepository(
 
         /** Suffix of the ciphertext copy of a file while it is being uploaded. */
         private const val SEALED_SUFFIX: String = ".sealed"
+
+        /** Suffix of the scratch while it is being written; its presence means a sealing pass was interrupted. */
+        private const val SEALING_SUFFIX: String = ".sealing"
 
         /** `delete_messages_for_me` takes at most this many ids per call. */
         private const val MAX_IDS_PER_DELETE = 100

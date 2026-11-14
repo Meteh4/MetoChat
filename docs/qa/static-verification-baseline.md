@@ -29,7 +29,9 @@ Exit codes measured directly, not through a pipe (see §5 on that measurement tr
 | `python3 scripts/verify-compose-resources.py` | 0 | 1379 XML values; no iOS bundle checked |
 | `python3 tools/design-system-reuse-check.py` | 0 | No new Material widgets; 25 files of known debt |
 | `python3 tools/verify-storage-erasure.py` | 0 | Ratchet holds: 3 known-unsafe baselined, no new offender |
-| `python3 tools/verify-product-claims.py` | 0 | 15 rules, 12 locales + README, §6a disclosure present |
+| `python3 tools/verify-product-claims.py` | 0 | **21 rules** (P06-018 added four), 12 locales + README, §6a disclosure present |
+| `python3 tools/verify-manifest-limits.py` | 0 | **P06-012/P06-021**: spec limit table recomputed from the Kotlin constants; `MAX_CHUNK_COUNT` = 800 **in the spec and in `AttachmentManifestLimits`**, and the manifest must *enforce* the bound it declares |
+| `python3 tools/verify-kotlin-io-imports.py` | 0 | **AUDIT-171**: every ambiguous kotlinx-io extension call (`buffered`, `readByteArray`, `readString`, `writeString`) has its import, in files that already use kotlinx-io. Exists because a missing one is reported by the compiler as a candidate mismatch against `java.io`, which points at the wrong thing. |
 | `python3 tools/verify-migration-schemas.py` | 0 | **P00-109**: 13 migrations / 29 columns agree; 5 skipped, 2 blocked (§4a) |
 | `bash scripts/verify-chat-encryption-ui.sh` | 0 | **Repaired under P00-105** (§3) |
 | `bash scripts/verify-rich-push.sh` | 0 | ADR 0050 wiring/trust-boundary structure |
@@ -191,9 +193,12 @@ for f in scripts/verify-chat-encryption-ui.sh scripts/verify-rich-push.sh script
 done
 python3 -m unittest discover -s tools -p 'test_*.py'
 python3 -m unittest discover -s scripts/tests -p 'test_*.py'
-# Expected to fail until the owner exports Room schemas (§4):
 python3 tools/verify-room-schemas.py
 ```
+
+The last line is **expected to fail until the owner exports the Room schemas** described in §4. The block
+has no comments on purpose: interactive zsh treats a pasted `#` as an argument, not a comment, so the
+command aborts (see AUDIT-080).
 
 `--ios`/`--bundle` variants of the resource check additionally need an Xcode build and are **not**
 covered by this baseline.

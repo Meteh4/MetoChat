@@ -10,6 +10,7 @@ import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.conversation.SealedPreviewOpener
 import com.metoly.metochat.core.data.conversation.toDomain
 import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.local.RestartableWork
 import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesRepository
 import com.metoly.metochat.core.domain.notification.PushMessaging
 import com.metoly.metochat.core.domain.notification.repository.InAppNotificationCenter
@@ -69,7 +70,7 @@ internal class RealtimeInAppNotificationCenter(
 
     private val activeConversationId = MutableStateFlow<ConversationId?>(null)
     private val currentPreferences = MutableStateFlow(NotificationPreferences.Default)
-    private val announcements = MutableSharedFlow<InAppNotification>(
+    private val announcements = MutableSharedFlow<OwnedAnnouncement>(
         extraBufferCapacity = ANNOUNCEMENT_BUFFER,
         // A banner nobody collects (no UI: a background service process) is not worth waiting for.
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -81,7 +82,13 @@ internal class RealtimeInAppNotificationCenter(
                 if (result is AppResult.Success) currentPreferences.value = result.data
             }
         }
-        applicationScope.launch {
+        // P01-028: the owner-driven half is registered, not launched and forgotten — an erase stops it before the previous account's data is deleted and
+        // `restartAll()` starts it again for the next owner.
+        owner.work.trackRestartable(RestartableWork { watchAnnouncements(applicationScope) })
+    }
+
+    /** Watches the owner, the foreground state and the subscribers, and listens for announcements for the current account (P01-028). */
+    private fun watchAnnouncements(applicationScope: CoroutineScope) = applicationScope.launch {
             combine(
                 owner.userId,
                 liveUpdates.isAppInForeground,
@@ -108,9 +115,11 @@ internal class RealtimeInAppNotificationCenter(
                     listen(signedInUserId)
                 }
         }
-    }
 
-    override fun observeNotifications(): Flow<InAppNotification> = announcements.asSharedFlow()
+    // P01-031: an announcement is delivered only to the account it was decided for, compared at collection time, so the previous account's pending work
+    // cannot be drawn over the next person's chat list.
+    override fun observeNotifications(): Flow<InAppNotification> =
+        announcements.asSharedFlow().forCurrentOwner { owner.userId.value }
 
     override fun setActiveConversation(conversationId: ConversationId?) {
         activeConversationId.value = conversationId
@@ -141,7 +150,10 @@ internal class RealtimeInAppNotificationCenter(
             preferences = currentPreferences.value,
             now = clock.now(),
         )
-        announcements.forEach { announcement -> this.announcements.emit(announcement) }
+        // The fetch that produced these may have outlived the session it was started for; emitting them would put the previous account's message in the
+        // buffer under the next account's session (P01-031).
+        if (owner.userId.value != userId) return
+        announcements.forEach { announcement -> this.announcements.emit(OwnedAnnouncement(userId, announcement)) }
     }
 
     private companion object {

@@ -17,9 +17,19 @@ import kotlinx.serialization.Serializable
  * screen opened, while the JVM build silently got away with it. Every DTO decoded from Supabase
  * must live here in `core:network`, be public and annotated (R-DC-1, R-DC-5).
  *
- * `finished_at` and `error_message` are null while a run is in progress; the three counters are
- * `NOT NULL DEFAULT 0` in the table but get defaults here too so an older server that omits them
- * cannot fail the decode of a whole page (R-DC-6).
+ * `finished_at` and `error_message` are null while a run is in progress; every counter is
+ * `NOT NULL DEFAULT 0` in the table but gets a default here too so an older server that omits it
+ * cannot fail the decode of a whole page (R-DC-6). That matters for the P06-033 columns: rows written
+ * before `20270118121600` simply do not have them, and they must decode as 0/false, not as an error.
+ *
+ * P06-033 — reading the two deletion-ish counters correctly, because conflating them is the defect
+ * this schema change exists to end:
+ *  - [storageOrphansDeleted] is a **legacy SQL row count** from the removed direct
+ *    `delete from storage.objects` sweep. It has been permanently 0 since the
+ *    `20270118120300` containment, and even when it was not, a catalog row disappearing never proved
+ *    an object was erased. It must not be presented as deletion success.
+ *  - [attachmentsPhysicallyDeleted] is the only field that may ever mean physical erasure, and only
+ *    from a confirmed Supabase Storage API result (P06-024). It is 0 until a worker exists.
  */
 @Serializable
 public data class RetentionRunLogDto(
@@ -31,6 +41,15 @@ public data class RetentionRunLogDto(
     @SerialName("tombstones_deleted") val tombstonesDeleted: Int = 0,
     @SerialName("hidden_deleted") val hiddenDeleted: Int = 0,
     @SerialName("storage_orphans_deleted") val storageOrphansDeleted: Int = 0,
+    // P06-033: the attachment lifecycle counters, kept separate so no UI has to guess which number
+    // means what. Marking is not erasure, and examined is not marked.
+    @SerialName("attachments_marking_enabled") val attachmentsMarkingEnabled: Boolean = false,
+    @SerialName("attachments_marked_eligible") val attachmentsMarkedEligible: Int = 0,
+    @SerialName("attachments_marking_examined") val attachmentsMarkingExamined: Int = 0,
+    @SerialName("attachments_marking_skipped") val attachmentsMarkingSkipped: Int = 0,
+    @SerialName("attachments_queued_for_worker") val attachmentsQueuedForWorker: Int = 0,
+    @SerialName("attachments_physically_deleted") val attachmentsPhysicallyDeleted: Int = 0,
+    @SerialName("attachments_deletion_failed") val attachmentsDeletionFailed: Int = 0,
     @SerialName("status") val status: String,
     @SerialName("error_message") val errorMessage: String? = null,
 )

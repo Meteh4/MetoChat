@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -68,7 +69,7 @@ class CreateChatViewModelTest {
         )
         val effects = mutableListOf<CreateChatEffect>()
         backgroundScope.launch { viewModel.state.collect {} }
-        backgroundScope.launch { viewModel.effects.collect { effects += it } }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.effects.collect { effects += it } }
         return viewModel to effects
     }
 

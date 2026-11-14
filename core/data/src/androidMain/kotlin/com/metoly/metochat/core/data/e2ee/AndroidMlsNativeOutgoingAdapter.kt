@@ -1,0 +1,557 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.e2ee
+
+import co.touchlab.kermit.Logger
+import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.user.DeviceIdentity
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import uniffi.metochat_mls_core.MlsNativeOutgoingException
+import uniffi.metochat_mls_core.MlsNativeOutgoingResult
+
+private fun String.diagId(): String = if (length <= 12) this else take(12)
+
+private fun Throwable.mlsDiagnostic(): String =
+    javaClass.name.substringAfterLast('.') + (message?.takeIf { it.isNotBlank() }?.let { ": ${it.take(160)}" } ?: "")
+
+/**
+ * Android owner-bound adapter for the staged UniFFI OpenMLS outbound processor.
+ *
+ * It mirrors the receive adapter's lifecycle: one callback/processor is bound to one authenticated
+ * owner generation and installation, every byte field is copied before the generated result is cleared, and a
+ * candidate is discarded only when the Kotlin atomic commit gate refuses it. Native provider writes
+ * are never replaced with an in-memory, file, or legacy-ciphertext fallback.
+ */
+internal class AndroidMlsNativeOutgoingAdapter(
+    private val factory: AndroidMlsProviderStateReaderFactory,
+    private val owner: LocalDataOwner,
+    private val identity: DeviceIdentity,
+    private val ioDispatcher: CoroutineDispatcher,
+) : MlsNativeOutgoingAdapter {
+
+    override val enabled: Boolean = true
+
+    private val log = Logger.withTag("MlsOutgoingAndroid")
+    private var processor: BoundProcessor? = null
+    private val preparedOperations = mutableMapOf<String, BoundProcessor>()
+    private val lifecycleOperations = mutableMapOf<String, BoundProcessor>()
+    private val operationMutex = Mutex()
+
+    override suspend fun prepare(
+        accountId: String,
+        conversationId: String,
+        localDeviceId: String,
+        clientMessageId: String,
+        groupId: ByteArray,
+        plaintext: ByteArray,
+    ): MlsNativeOutgoingCandidate? = withContext(ioDispatcher) {
+        operationMutex.withLock {
+            log.i {
+                "[MLS-DIAG] prepare start account=${accountId.diagId()} conversation=${conversationId.diagId()} " +
+                    "client=${clientMessageId.diagId()} device=${localDeviceId.diagId()} " +
+                    "groupBytes=${groupId.size} plaintextBytes=${plaintext.size}"
+            }
+            val ownerId = owner.userId.value ?: run {
+                log.e { "[MLS-DIAG] prepare refused: no authenticated owner" }
+                return@withLock null
+            }
+            if (ownerId != accountId || localDeviceId.isBlank()) {
+                log.e {
+                    "[MLS-DIAG] prepare refused: owner/device binding mismatch " +
+                        "owner=${ownerId.diagId()} account=${accountId.diagId()} deviceBlank=${localDeviceId.isBlank()}"
+                }
+                return@withLock null
+            }
+            val bound = processorFor(ownerId, localDeviceId) ?: run {
+                log.e {
+                    "[MLS-DIAG] prepare refused: native outgoing processor unavailable " +
+                        "owner=${ownerId.diagId()} device=${localDeviceId.diagId()}"
+                }
+                return@withLock null
+            }
+            if (!isCurrentBinding(bound)) {
+                log.e { "[MLS-DIAG] prepare refused: native processor binding became stale" }
+                return@withLock null
+            }
+
+            var nativeResult: MlsNativeOutgoingResult? = null
+            val nativeGroupId = groupId.copyOf()
+            val nativePlaintext = plaintext.copyOf()
+            try {
+                val result = bound.processor.prepareApplicationMessage(
+                    accountId,
+                    conversationId,
+                    localDeviceId,
+                    clientMessageId,
+                    nativeGroupId,
+                    nativePlaintext,
+                ).also { nativeResult = it }
+                // UniFFI record fields are mutable JVM arrays. Detach explicitly at the FFI
+                // boundary, before the generated result is wiped in finally; the candidate also
+                // owns its own defensive copies for callers outside this adapter.
+                val candidate = MlsNativeOutgoingCandidate(
+                    operationId = result.operationId,
+                    serializedMessage = result.serializedMessage.copyOf(),
+                    authenticatedData = result.authenticatedData.copyOf(),
+                    epoch = result.epoch,
+                    serializedGroupState = result.serializedGroupState.copyOf(),
+                    preStateDigest = result.preStateDigest.copyOf(),
+                    postStateDigest = result.postStateDigest.copyOf(),
+                    contentDigest = result.contentDigest.copyOf(),
+                )
+                preparedOperations[candidate.operationId] = bound
+                log.i {
+                    "[MLS-DIAG] native prepare succeeded operation=${candidate.operationId.diagId()} " +
+                        "epoch=${candidate.epoch} messageBytes=${candidate.serializedMessage.size} " +
+                        "aadBytes=${candidate.authenticatedData.size} stateBytes=${candidate.serializedGroupState.size}"
+                }
+                candidate
+            } catch (cancelled: CancellationException) {
+                log.w(cancelled) { "[MLS-DIAG] native prepare cancelled" }
+                nativeResult?.let { result ->
+                    try {
+                        bound.processor.discardApplicationMessage(result.operationId)
+                    } catch (_: Throwable) {
+                        // Preserve cancellation; the durable pre-fence remains the recovery source
+                        // of truth if the best-effort native discard cannot run.
+                    }
+                }
+                throw cancelled
+            } catch (error: Throwable) {
+                log.e(error) {
+                    "[MLS-DIAG] native prepare failed error=${error.mlsDiagnostic()} " +
+                        "account=${accountId.diagId()} conversation=${conversationId.diagId()} " +
+                        "client=${clientMessageId.diagId()}"
+                }
+                nativeResult?.let { result ->
+                    try {
+                        bound.processor.discardApplicationMessage(result.operationId)
+                    } catch (discardError: Throwable) {
+                        log.w(discardError) {
+                            "[MLS-DIAG] discard after failed native prepare also failed " +
+                                "operation=${result.operationId.diagId()} error=${discardError.mlsDiagnostic()}"
+                        }
+                    }
+                }
+                null
+            } finally {
+                nativeResult?.let { result ->
+                    result.serializedMessage.fill(0)
+                    result.authenticatedData.fill(0)
+                    result.serializedGroupState.fill(0)
+                    result.preStateDigest.fill(0)
+                    result.postStateDigest.fill(0)
+                    result.contentDigest.fill(0)
+                }
+                nativePlaintext.fill(0)
+                nativeGroupId.fill(0)
+                plaintext.fill(0)
+                groupId.fill(0)
+            }
+        }
+    }
+
+    override suspend fun provisionDevice(
+        accountId: String,
+        deviceId: String,
+        keyVersion: Long,
+        challenge: String,
+    ): MlsNativeDeviceProvisioning? = withContext(ioDispatcher) {
+        operationMutex.withLock {
+            val ownerId = owner.userId.value ?: return@withLock null
+            if (ownerId != accountId || deviceId.isBlank()) return@withLock null
+            val bound = processorFor(ownerId, deviceId) ?: return@withLock null
+            if (!isCurrentBinding(bound)) return@withLock null
+            var nativeBytes: ByteArray? = null
+            try {
+                val result = bound.processor
+                    .provisionDevice(accountId, deviceId, keyVersion, challenge)
+                    .also { nativeBytes = it }
+                MlsNativeLifecycleCodec.parseProvisioning(result)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                log.e(error) { "[MLS-DIAG] device credential provisioning failed" }
+                null
+            } finally {
+                nativeBytes?.fill(0)
+            }
+        }
+    }
+
+    override suspend fun ensureGroup(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+        memberKeyPackages: List<ByteArray>,
+    ): MlsNativeGroupLifecycle? = withContext(ioDispatcher) {
+        operationMutex.withLock {
+            val ownerId = owner.userId.value ?: return@withLock null
+            if (ownerId != accountId || deviceId.isBlank()) return@withLock null
+            val bound = processorFor(ownerId, deviceId) ?: return@withLock null
+            if (!isCurrentBinding(bound)) return@withLock null
+            val nativeGroupId = groupId.copyOf()
+            val encodedPackages = try {
+                MlsNativeLifecycleCodec.encodeKeyPackages(memberKeyPackages)
+            } catch (_: IllegalArgumentException) {
+                nativeGroupId.fill(0)
+                return@withLock null
+            }
+            var nativeResult: ByteArray? = null
+            try {
+                val result = bound.processor
+                    .ensureGroup(accountId, deviceId, nativeGroupId, encodedPackages)
+                    .also { nativeResult = it }
+                val parsed = MlsNativeLifecycleCodec.parseGroupLifecycle(result)
+                if (parsed != null && parsed.operationId.isNotBlank()) {
+                    lifecycleOperations[parsed.operationId] = bound
+                }
+                parsed
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                log.e(error) { "[MLS-DIAG] native group lifecycle failed" }
+                null
+            } finally {
+                nativeResult?.fill(0)
+                encodedPackages.fill(0)
+                nativeGroupId.fill(0)
+                memberKeyPackages.forEach { it.fill(0) }
+            }
+        }
+    }
+
+    override suspend fun commitGroup(
+        operationId: String,
+        acceptedEpoch: Long,
+        acceptedCommitHash: ByteArray,
+    ): Boolean = withContext(ioDispatcher) {
+        operationMutex.withLock {
+            val bound = lifecycleOperations[operationId] ?: return@withLock false
+            if (!isCurrentBinding(bound) || acceptedCommitHash.size != 32) return@withLock false
+            val nativeHash = acceptedCommitHash.copyOf()
+            try {
+                bound.processor.commitGroup(operationId, acceptedEpoch, nativeHash)
+                lifecycleOperations.remove(operationId)
+                true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                log.e(error) { "[MLS-DIAG] native group commit failed" }
+                false
+            } finally {
+                nativeHash.fill(0)
+                acceptedCommitHash.fill(0)
+            }
+        }
+    }
+
+    override suspend fun discardGroup(operationId: String): Boolean = withContext(ioDispatcher) {
+        operationMutex.withLock {
+            val bound = lifecycleOperations[operationId] ?: return@withLock false
+            if (!isCurrentBinding(bound)) return@withLock false
+            try {
+                bound.processor.discardGroup(operationId)
+                lifecycleOperations.remove(operationId)
+                true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                log.e(error) { "[MLS-DIAG] native group discard failed" }
+                false
+            }
+        }
+    }
+
+    override suspend fun currentGroupEpoch(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+    ): MlsNativeGroupEpoch = withContext(ioDispatcher) {
+        operationMutex.withLock {
+            val ownerId = owner.userId.value ?: return@withLock MlsNativeGroupEpoch.Unavailable
+            if (ownerId != accountId || deviceId.isBlank()) return@withLock MlsNativeGroupEpoch.Unavailable
+            val bound = processorFor(ownerId, deviceId)
+                ?: return@withLock MlsNativeGroupEpoch.Unavailable
+            if (!isCurrentBinding(bound)) return@withLock MlsNativeGroupEpoch.Unavailable
+            val nativeGroupId = groupId.copyOf()
+            try {
+                MlsNativeGroupEpoch.Present(bound.processor.groupEpoch(accountId, deviceId, nativeGroupId))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: MlsNativeOutgoingException.GroupStateMissing) {
+                MlsNativeGroupEpoch.Missing
+            } catch (error: Throwable) {
+                log.w(error) { "[MLS-DIAG] native group epoch lookup failed" }
+                MlsNativeGroupEpoch.Unavailable
+            } finally {
+                nativeGroupId.fill(0)
+                groupId.fill(0)
+            }
+        }
+    }
+
+    override suspend fun processExistingGroupCommit(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+        acceptedEpoch: Long,
+        acceptedCommit: ByteArray,
+        acceptedCommitHash: ByteArray,
+        expectedSenderAccountId: String,
+        expectedSenderDeviceId: String,
+    ): MlsNativeGroupLifecycle? = withContext(ioDispatcher) {
+        operationMutex.withLock {
+            val ownerId = owner.userId.value ?: return@withLock null
+            if (ownerId != accountId || deviceId.isBlank() || acceptedCommitHash.size != 32) return@withLock null
+            val bound = processorFor(ownerId, deviceId) ?: return@withLock null
+            if (!isCurrentBinding(bound)) return@withLock null
+            val nativeGroupId = groupId.copyOf()
+            val nativeCommit = acceptedCommit.copyOf()
+            val nativeHash = acceptedCommitHash.copyOf()
+            var nativeResult: ByteArray? = null
+            try {
+                val result = bound.processor
+                    .processExistingGroupCommit(
+                        accountId,
+                        deviceId,
+                        nativeGroupId,
+                        acceptedEpoch,
+                        nativeCommit,
+                        nativeHash,
+                        expectedSenderAccountId,
+                        expectedSenderDeviceId,
+                    )
+                    .also { nativeResult = it }
+                MlsNativeLifecycleCodec.parseGroupLifecycle(result)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                log.e(error) { "[MLS-DIAG] native existing-group commit failed" }
+                null
+            } finally {
+                nativeResult?.fill(0)
+                nativeHash.fill(0)
+                nativeCommit.fill(0)
+                nativeGroupId.fill(0)
+                acceptedCommitHash.fill(0)
+                acceptedCommit.fill(0)
+                groupId.fill(0)
+            }
+        }
+    }
+
+    override suspend fun joinGroup(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+        welcome: ByteArray,
+        ratchetTree: ByteArray,
+        acceptedEpoch: Long,
+        acceptedCommit: ByteArray,
+        acceptedCommitHash: ByteArray,
+        expectedSenderAccountId: String,
+        expectedSenderDeviceId: String,
+    ): MlsNativeGroupLifecycle? = withContext(ioDispatcher) {
+        operationMutex.withLock {
+            val ownerId = owner.userId.value ?: return@withLock null
+            if (ownerId != accountId || deviceId.isBlank() || acceptedCommitHash.size != 32) return@withLock null
+            val bound = processorFor(ownerId, deviceId) ?: return@withLock null
+            if (!isCurrentBinding(bound)) return@withLock null
+            val nativeGroupId = groupId.copyOf()
+            val nativeWelcome = welcome.copyOf()
+            val nativeTree = ratchetTree.copyOf()
+            val nativeCommit = acceptedCommit.copyOf()
+            val nativeHash = acceptedCommitHash.copyOf()
+            var nativeResult: ByteArray? = null
+            try {
+                val result = bound.processor
+                    .joinGroup(
+                        accountId,
+                        deviceId,
+                        nativeGroupId,
+                        nativeWelcome,
+                        nativeTree,
+                        acceptedEpoch,
+                        nativeCommit,
+                        nativeHash,
+                        expectedSenderAccountId,
+                        expectedSenderDeviceId,
+                    )
+                    .also { nativeResult = it }
+                MlsNativeLifecycleCodec.parseGroupLifecycle(result)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                log.e(error) { "[MLS-DIAG] native Welcome join failed" }
+                null
+            } finally {
+                nativeResult?.fill(0)
+                nativeHash.fill(0)
+                nativeCommit.fill(0)
+                nativeTree.fill(0)
+                nativeWelcome.fill(0)
+                nativeGroupId.fill(0)
+                acceptedCommitHash.fill(0)
+                acceptedCommit.fill(0)
+                ratchetTree.fill(0)
+                welcome.fill(0)
+                groupId.fill(0)
+            }
+        }
+    }
+
+    override suspend fun commit(operationId: String): Boolean = withContext(ioDispatcher) {
+        operationMutex.withLock {
+            log.i { "[MLS-DIAG] commit start operation=${operationId.diagId()}" }
+            val bound = preparedOperations[operationId] ?: run {
+                log.e { "[MLS-DIAG] commit refused: operation is not prepared" }
+                return@withLock false
+            }
+            if (!isCurrentBinding(bound)) {
+                log.e { "[MLS-DIAG] commit refused: native processor binding became stale" }
+                return@withLock false
+            }
+            try {
+                bound.processor.commitApplicationMessage(operationId)
+                preparedOperations.remove(operationId)
+                log.i { "[MLS-DIAG] native commit succeeded operation=${operationId.diagId()}" }
+                true
+            } catch (cancelled: CancellationException) {
+                log.w(cancelled) { "[MLS-DIAG] native commit cancelled operation=${operationId.diagId()}" }
+                throw cancelled
+            } catch (error: Throwable) {
+                // Native commit retains its staged candidate after a host flush refusal so the
+                // caller can retry the exact operation instead of preparing a second MLS message.
+                log.e(error) {
+                    "[MLS-DIAG] native commit failed operation=${operationId.diagId()} " +
+                        "error=${error.mlsDiagnostic()}"
+                }
+                false
+            }
+        }
+    }
+
+    override suspend fun confirmCommitted(
+        groupId: ByteArray,
+        serializedGroupState: ByteArray,
+    ): Boolean = withContext(ioDispatcher) {
+        operationMutex.withLock {
+            log.i {
+                "[MLS-DIAG] confirm start groupBytes=${groupId.size} stateBytes=${serializedGroupState.size}"
+            }
+            val ownerId = owner.userId.value ?: run {
+                log.e { "[MLS-DIAG] confirm refused: no authenticated owner" }
+                return@withLock false
+            }
+            val generation = owner.generation.value
+            val deviceId = runCatching { identity.deviceInfo().deviceId }.getOrNull() ?: run {
+                log.e { "[MLS-DIAG] confirm refused: device identity unavailable" }
+                return@withLock false
+            }
+            val bound = processor?.takeIf {
+                it.ownerId == ownerId && it.deviceId == deviceId && it.generation == generation
+            } ?: run {
+                processor = null
+                preparedOperations.clear()
+                factory.openNativeOutgoingProcessor(ownerId, deviceId)?.let {
+                    BoundProcessor(ownerId, generation, deviceId, it).also { next -> processor = next }
+                }
+            } ?: run {
+                log.e { "[MLS-DIAG] confirm refused: native outgoing processor unavailable" }
+                return@withLock false
+            }
+            if (!isCurrentBinding(bound)) {
+                log.e { "[MLS-DIAG] confirm refused: native processor binding became stale" }
+                return@withLock false
+            }
+            val nativeGroupId = groupId.copyOf()
+            val nativeState = serializedGroupState.copyOf()
+            try {
+                val confirmed = bound.processor.confirmApplicationMessage(nativeGroupId, nativeState)
+                log.i { "[MLS-DIAG] native confirm returned confirmed=$confirmed" }
+                confirmed
+            } catch (cancelled: CancellationException) {
+                log.w(cancelled) { "[MLS-DIAG] native confirm cancelled" }
+                throw cancelled
+            } catch (error: Throwable) {
+                log.e(error) { "[MLS-DIAG] native confirm failed error=${error.mlsDiagnostic()}" }
+                false
+            } finally {
+                nativeGroupId.fill(0)
+                nativeState.fill(0)
+            }
+        }
+    }
+
+    override suspend fun discard(operationId: String): Boolean = withContext(ioDispatcher) {
+        operationMutex.withLock {
+            log.i { "[MLS-DIAG] discard start operation=${operationId.diagId()}" }
+            val bound = preparedOperations[operationId] ?: run {
+                log.w { "[MLS-DIAG] discard refused: operation is not prepared" }
+                return@withLock false
+            }
+            if (!isCurrentBinding(bound)) {
+                log.w { "[MLS-DIAG] discard refused: native processor binding became stale" }
+                return@withLock false
+            }
+            try {
+                bound.processor.discardApplicationMessage(operationId)
+                preparedOperations.remove(operationId)
+                log.i { "[MLS-DIAG] native discard succeeded operation=${operationId.diagId()}" }
+                true
+            } catch (cancelled: CancellationException) {
+                log.w(cancelled) { "[MLS-DIAG] native discard cancelled operation=${operationId.diagId()}" }
+                throw cancelled
+            } catch (error: Throwable) {
+                log.e(error) {
+                    "[MLS-DIAG] native discard failed operation=${operationId.diagId()} " +
+                        "error=${error.mlsDiagnostic()}"
+                }
+                false
+            }
+        }
+    }
+
+    private fun processorFor(ownerId: String, localDeviceId: String): BoundProcessor? {
+        val generation = owner.generation.value
+        val current = processor
+        if (current != null &&
+            current.ownerId == ownerId &&
+            current.deviceId == localDeviceId &&
+            current.generation == generation
+        ) return current
+        processor = null
+        preparedOperations.clear()
+        lifecycleOperations.clear()
+        log.i {
+            "[MLS-DIAG] opening native outgoing processor owner=${ownerId.diagId()} " +
+                "device=${localDeviceId.diagId()} generation=$generation"
+        }
+        val nativeProcessor = factory.openNativeOutgoingProcessor(ownerId, localDeviceId) ?: run {
+            log.e { "[MLS-DIAG] native outgoing processor construction returned null" }
+            return null
+        }
+        return BoundProcessor(ownerId, generation, localDeviceId, nativeProcessor).also { next ->
+            processor = next
+            log.i { "[MLS-DIAG] native outgoing processor ready" }
+        }
+    }
+
+    private fun isCurrentBinding(bound: BoundProcessor): Boolean =
+        processor === bound &&
+            owner.userId.value == bound.ownerId &&
+            owner.generation.value == bound.generation &&
+            runCatching { identity.deviceInfo().deviceId == bound.deviceId }.getOrDefault(false)
+
+    private data class BoundProcessor(
+        val ownerId: String,
+        val generation: Long,
+        val deviceId: String,
+        val processor: uniffi.metochat_mls_core.MlsNativeOutgoingProcessor,
+    )
+}

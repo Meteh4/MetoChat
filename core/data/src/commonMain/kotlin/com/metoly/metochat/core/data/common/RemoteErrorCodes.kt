@@ -78,6 +78,17 @@ internal object RemoteErrorCodes {
     /** `retention_run`: pg_cron not installed / retention job not available. */
     const val RETENTION_NOT_AVAILABLE: String = "MC031"
 
+    /**
+     * P06-010: the attachment commit boundary refused the message. One code for every reason:
+     * the object is unregistered, already on a deletion path, never confirmed as uploaded, or the
+     * reference that published it is missing. The user obligation is the same in all of them —
+     * nothing was sent — and the reason stays in the message text, never in a second code.
+     *
+     * Deployed in `20270118123200_attachment_guard_error_codes.sql` and `20270118123500_held_path_error_code.sql`.
+     * Measured reachability: `docs/qa/p06-010-guard-raise-matrix.md`.
+     */
+    const val ATTACHMENT_NOT_COMMITTABLE: String = "MC032"
+
     const val NOT_AUTHENTICATED: String = "MC401"
 
     // E2EE (ADR 0048). Raised by the encrypted-message and key-directory RPCs.
@@ -126,4 +137,35 @@ internal object RemoteErrorCodes {
 
     /** An E2EE RPC was called without a session (EE401). */
     const val E2EE_NOT_AUTHENTICATED: String = "EE401"
+
+    // P02 device directory (`20270118123800`/`20270118123900`). EE010…EE013 are the legacy
+    // key-backup and device-link codes, so these start at EE015; nothing here reuses a number a
+    // shipped client already maps.
+
+    /** `request_mls_device_challenge`: the device id is not a canonical lowercase UUID v4 (EE015). */
+    const val MLS_DEVICE_ID_INVALID: String = "EE015"
+
+    /** `register_mls_device`: no challenge was issued for this account, device and value (EE016). */
+    const val MLS_CHALLENGE_UNKNOWN: String = "EE016"
+
+    /** `register_mls_device`: the challenge was already consumed (EE017). */
+    const val MLS_CHALLENGE_CONSUMED: String = "EE017"
+
+    /** `register_mls_device`: the challenge expired before it was used (EE018). */
+    const val MLS_CHALLENGE_EXPIRED: String = "EE018"
+
+    /** `register_mls_device`: no possession proof was presented (EE019). */
+    const val MLS_PROOF_MISSING: String = "EE019"
+
+    /** `register_mls_device`: the ciphersuite is not ADR 0064's selection (EE020). */
+    const val MLS_CIPHERSUITE_UNSUPPORTED: String = "EE020"
+
+    /** `register_mls_device`: this account/device/key-version identity already exists (EE021). */
+    const val MLS_DEVICE_IDENTITY_CONFLICT: String = "EE021"
+
+    /** `revoke_mls_device`: the caller has no pending or active row for that device and version (EE022). */
+    const val MLS_DEVICE_NOT_FOUND: String = "EE022"
+
+    /** `mls_device_key_history` is append-only: any UPDATE is refused (EE023). */
+    const val MLS_KEY_HISTORY_APPEND_ONLY: String = "EE023"
 }

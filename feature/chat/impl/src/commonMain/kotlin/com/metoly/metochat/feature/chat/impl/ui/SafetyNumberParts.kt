@@ -15,6 +15,7 @@ import androidx.compose.ui.text.style.TextAlign
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_safety_number_a11y
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_safety_number_a11y
 import org.jetbrains.compose.resources.stringResource
 
 /** How many characters of a safety number are read together, as the number is shown. */
@@ -28,9 +29,12 @@ internal const val SAFETY_NUMBER_GROUP: Int = 4
  * look the same whether they opened it from the menu or because the peer's key changed.
  */
 @Composable
-internal fun SafetyNumberBlock(safetyNumber: String) {
-    val grouped = safetyNumber.groupedForReading()
-    val spoken = stringResource(Res.string.chat_e2ee_safety_number_a11y, grouped)
+internal fun SafetyNumberBlock(safetyNumber: String, groupSize: Int = SAFETY_NUMBER_GROUP) {
+    val grouped = safetyNumber.groupedForReading(groupSize)
+    val spoken = stringResource(
+        if (groupSize == 5) Res.string.chat_mls_safety_number_a11y else Res.string.chat_e2ee_safety_number_a11y,
+        grouped,
+    )
     Surface(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -41,8 +45,8 @@ internal fun SafetyNumberBlock(safetyNumber: String) {
             text = grouped,
             style = MaterialTheme.typography.titleMedium,
             textAlign = TextAlign.Center,
-            // Read in fours instead of as one long token: a screen reader spells a 32-character
-            // string letter by letter, which is not how anybody compares it.
+            // Keep the spoken grouping aligned with the displayed protocol-specific width; a long
+            // token announced character by character is hard to compare accurately.
             modifier = Modifier
                 .semantics { contentDescription = spoken }
                 .padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.md),
@@ -51,8 +55,8 @@ internal fun SafetyNumberBlock(safetyNumber: String) {
 }
 
 /**
- * [this] safety number as the user reads it: groups of four separated by a space, so the same
+ * [this] safety number as the user reads it: fixed-width groups separated by spaces, so the same
  * string on both screens can be compared group by group instead of character by character.
  */
-internal fun String.groupedForReading(): String =
-    filter { it.isLetterOrDigit() }.uppercase().chunked(SAFETY_NUMBER_GROUP).joinToString(" ")
+internal fun String.groupedForReading(groupSize: Int = SAFETY_NUMBER_GROUP): String =
+    filter { it.isLetterOrDigit() }.uppercase().chunked(groupSize).joinToString(" ")

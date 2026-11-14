@@ -2,7 +2,10 @@
 
 package com.metoly.metochat.core.data.e2ee
 
+import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.crypto.CryptoKeyStore
+import com.metoly.metochat.core.crypto.KeyStoreRead
+import com.metoly.metochat.core.crypto.StatefulCryptoKeyStore
 import com.metoly.metochat.core.domain.group.GroupMemberKeyPins
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -18,16 +21,24 @@ internal class PersistentGroupMemberKeyPins(
 
     private val mutex = Mutex()
 
+    private val log = Logger.withTag("GroupMemberKeyPins")
+
     override suspend fun pinnedKey(groupId: String, memberId: String): String? {
         val name = entryName(groupId, memberId) ?: return null
-        return keyStore.read(name)?.takeIf { it.validKey() }
+        return readState(name).valueOrNull()?.takeIf { it.validKey() }
     }
 
     override suspend fun pinFirstSeen(groupId: String, memberId: String, key: String): Boolean {
         val name = entryName(groupId, memberId) ?: return false
         if (!key.validKey()) return false
         return mutex.withLock {
-            when (val existing = keyStore.read(name)?.takeIf { it.validKey() }) {
+            val state = readState(name)
+            if (state is KeyStoreRead.Unreadable) {
+                // A pin this device cannot open is not an absent one: pinning here would accept a key sight-unseen.
+                log.w { "Not pinning a group member key while the vault is unreadable (${state.reason}): $name" }
+                return@withLock false
+            }
+            when (val existing = state.valueOrNull()?.takeIf { it.validKey() }) {
                 null -> {
                     keyStore.write(name, key)
                     true
@@ -42,8 +53,27 @@ internal class PersistentGroupMemberKeyPins(
     override suspend fun replace(groupId: String, memberId: String, key: String) {
         val name = entryName(groupId, memberId) ?: return
         if (!key.validKey()) return
-        mutex.withLock { keyStore.write(name, key) }
+        mutex.withLock {
+            val state = readState(name)
+            if (state is KeyStoreRead.Unreadable) {
+                log.w { "Not replacing a group member key while the vault is unreadable (${state.reason}): $name" }
+                return@withLock
+            }
+            keyStore.write(name, key)
+        }
     }
+
+    /** The state-aware read, or the plain one when the store cannot answer with a state. */
+    private suspend fun readState(name: String): KeyStoreRead {
+        val store = keyStore
+        return if (store is StatefulCryptoKeyStore) {
+            store.readState(name)
+        } else {
+            store.read(name)?.let { KeyStoreRead.Value(it) } ?: KeyStoreRead.Absent
+        }
+    }
+
+    private fun KeyStoreRead.valueOrNull(): String? = (this as? KeyStoreRead.Value)?.value
 
     private companion object {
         const val MAX_ID_LENGTH = 128
