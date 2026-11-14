@@ -93,11 +93,29 @@ grep -q 'fun `commitApplicationMessage`' "$binding_file" || fail "generated bind
 grep -q 'fun `deletePastEpochSecrets`' "$binding_file" || fail "generated binding omitted MlsNativeReceiveProcessor.deletePastEpochSecrets"
 grep -q 'fun `deleteGroupState`' "$binding_file" || fail "generated binding omitted MlsNativeReceiveProcessor.deleteGroupState"
 grep -q 'fun `discardApplicationMessage`' "$binding_file" || fail "generated binding omitted MlsNativeReceiveProcessor.discardApplicationMessage"
+
+# The receive and outgoing processors intentionally share method names. Check the methods inside
+# the generated outgoing class rather than a repository-wide grep, which would let the receive
+# processor satisfy this audit while the outgoing FFI surface was absent.
+binding_class_has_method() {
+  local class_name="$1"
+  local method_name="$2"
+  awk -v class_name="$class_name" -v method_name="$method_name" '
+    $0 ~ "^open class " class_name ":" { in_class = 1; next }
+    in_class && $0 ~ "^open class " { exit found ? 0 : 1 }
+    in_class && index($0, "fun `" method_name "`") > 0 { found = 1 }
+    END { exit found ? 0 : 1 }
+  ' "$binding_file"
+}
+
 grep -q 'class MlsNativeOutgoingResult' "$binding_file" || fail "generated binding omitted MlsNativeOutgoingResult"
 grep -q 'class MlsNativeOutgoingProcessor' "$binding_file" || fail "generated binding omitted MlsNativeOutgoingProcessor"
-grep -q 'fun `prepareApplicationMessage`' "$binding_file" || fail "generated binding omitted MlsNativeOutgoingProcessor.prepareApplicationMessage"
-grep -q 'fun `commitApplicationMessage`' "$binding_file" || fail "generated binding omitted MlsNativeOutgoingProcessor.commitApplicationMessage"
-grep -q 'fun `discardApplicationMessage`' "$binding_file" || fail "generated binding omitted MlsNativeOutgoingProcessor.discardApplicationMessage"
+binding_class_has_method MlsNativeOutgoingProcessor prepareApplicationMessage \
+  || fail "generated outgoing binding omitted prepareApplicationMessage"
+binding_class_has_method MlsNativeOutgoingProcessor commitApplicationMessage \
+  || fail "generated outgoing binding omitted commitApplicationMessage"
+binding_class_has_method MlsNativeOutgoingProcessor discardApplicationMessage \
+  || fail "generated outgoing binding omitted discardApplicationMessage"
 
 printf '\nPASS: Rust validation and Kotlin binding generation completed.\n'
 printf 'Review generated bindings in: %s/bindings/kotlin\n' "$SCRIPT_DIR"
