@@ -80,6 +80,7 @@ internal interface MlsNativeOutgoingAdapter {
         conversationId: String,
         localDeviceId: String,
         clientMessageId: String,
+        /** The exact opaque GroupId returned by the lifecycle bootstrap; never a conversation UUID. */
         groupId: ByteArray,
         plaintext: ByteArray,
     ): MlsNativeOutgoingCandidate?
@@ -228,7 +229,7 @@ internal class MlsOutgoingMessageSender(
     private val identity: DeviceIdentity,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
     /** Production Android supplies the owner/device provisioning and GroupId bootstrap gate. */
-    private val lifecycle: MlsOutgoingLifecycle? = null,
+    private val lifecycle: MlsOutgoingLifecycle = UnavailableMlsOutgoingLifecycle,
 ) {
     val enabled: Boolean get() = native.enabled
 
@@ -284,11 +285,31 @@ internal class MlsOutgoingMessageSender(
                 "client=${clientMessageId.mlsDiagId()} device=${localDeviceId.mlsDiagId()} " +
                 "kind=$kind plaintextBytes=${plaintext.size}"
         }
-        val groupId = conversationId.encodeToByteArray()
+        val existing = record.delivery.mlsEnvelope
+        val groupId = try {
+            lifecycle.ensureConversation(conversationId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            log.e(error) {
+                "[MLS-DIAG] lifecycle bootstrap threw conversation=${conversationId.mlsDiagId()} " +
+                    "client=${clientMessageId.mlsDiagId()}"
+            }
+            null
+        } ?: run {
+            // A durable row remains an opaque MLS retry candidate, but without the exact
+            // lifecycle GroupId there is no safe native or transport route to use. In particular,
+            // never fall back to the 36-byte conversation UUID representation.
+            ready.remove(clientMessageId)
+            return@withLock if (existing != null) {
+                MlsOutgoingCommitResult.ProviderPending(existing)
+            } else {
+                MlsOutgoingCommitResult.Refused
+            }
+        }
         var candidateForCleanup: MlsNativeOutgoingCandidate? = null
         var candidateNeedsDiscard = false
         try {
-            val existing = record.delivery.mlsEnvelope
             if (existing != null) {
                 // A durable row is not enough to authorize a retry. Reconstruct the transport
                 // projection from the row's immutable route and compare it byte-for-byte before
@@ -364,13 +385,6 @@ internal class MlsOutgoingMessageSender(
             // A new native candidate supersedes no prior authorization. Clear a stale capability
             // before preparation so submit() can never use an old envelope for this client id.
             ready.remove(clientMessageId)
-            if (lifecycle != null && !lifecycle.ensureConversation(conversationId)) {
-                log.e {
-                    "[MLS-DIAG] lifecycle gate refused conversation=${conversationId.mlsDiagId()} " +
-                        "client=${clientMessageId.mlsDiagId()}"
-                }
-                return@withLock MlsOutgoingCommitResult.Refused
-            }
             val nativeGroupId = groupId.copyOf()
             val nativePlaintext = plaintext.copyOf()
             val candidate = (try {
@@ -741,7 +755,10 @@ internal class MlsOutgoingMessageSender(
             ready.remove(clientMessageId)
             throw MessagePreparationException(MessageError.ConfirmationUnknown)
         }
-        val groupId = conversationId.encodeToByteArray()
+        // The durable envelope is the authoritative route after preparation. Reusing the
+        // conversation UUID here would rebuild a different 36-byte identifier and invalidate the
+        // native GroupId/AAD binding on the submit path.
+        val groupId = envelope.copyGroupId()
         val exactRoute = try {
             matchesExactTransport(
                 existing = envelope,

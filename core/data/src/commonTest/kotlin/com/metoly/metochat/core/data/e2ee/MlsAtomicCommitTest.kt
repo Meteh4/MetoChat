@@ -53,12 +53,37 @@ class MlsAtomicCommitTest {
             remote = FakeMessageRemoteDataSource(),
             owner = FakeLocalDataOwner("owner-a"),
             identity = TestOutgoingIdentity,
+            lifecycle = RecordingOutgoingLifecycle(CONVERSATION_ID.encodeToByteArray()),
         )
         val plaintext = byteArrayOf(31, 32)
 
         assertEquals(
             MlsOutgoingCommitResult.Refused,
             sender.prepareAndCommit(outgoingRecord(), plaintext, "  "),
+        )
+        assertTrue(plaintext.all { it == 0.toByte() })
+        assertEquals(0, native.prepareCalls)
+    }
+
+    @Test
+    fun outgoingRefusesWithoutAnOpaqueLifecycleGroupIdInsteadOfUsingTheConversationUuid() = runTest {
+        val native = RecordingOutgoingAdapter(confirm = true)
+        val sender = MlsOutgoingMessageSender(
+            native = native,
+            atomicCommit = coordinator(
+                RecordingTransactions(mutableListOf()),
+                RecordingAtomicStore(mutableListOf()),
+                RecordingAtomicOutbox(mutableListOf()),
+            ),
+            remote = FakeMessageRemoteDataSource(),
+            owner = FakeLocalDataOwner("owner-a"),
+            identity = TestOutgoingIdentity,
+        )
+        val plaintext = byteArrayOf(33, 34)
+
+        assertEquals(
+            MlsOutgoingCommitResult.Refused,
+            sender.prepareAndCommit(outgoingRecord(), plaintext, "text"),
         )
         assertTrue(plaintext.all { it == 0.toByte() })
         assertEquals(0, native.prepareCalls)
@@ -465,6 +490,7 @@ class MlsAtomicCommitTest {
             remote = FakeMessageRemoteDataSource(),
             owner = FakeLocalDataOwner("owner-a"),
             identity = TestOutgoingIdentity,
+            lifecycle = RecordingOutgoingLifecycle(CONVERSATION_ID.encodeToByteArray()),
         )
         val plaintext = byteArrayOf(25, 26)
 
@@ -502,6 +528,7 @@ class MlsAtomicCommitTest {
             remote = remote,
             owner = FakeLocalDataOwner("owner-a"),
             identity = TestOutgoingIdentity,
+            lifecycle = RecordingOutgoingLifecycle(CONVERSATION_ID.encodeToByteArray()),
         )
         val plaintext = byteArrayOf(17, 18)
 
@@ -543,6 +570,91 @@ class MlsAtomicCommitTest {
     }
 
     @Test
+    fun outgoingBindsNativeTransportAndAadToTheLifecycleOpaqueGroupId() = runTest {
+        val opaqueGroupId = OPAQUE_GROUP_ID.copyOf()
+        val exact = withExactEnvelope(opaqueGroupId)
+        val native = RecordingOutgoingAdapter(confirm = true).also {
+            it.candidate = MlsNativeOutgoingCandidate(
+                operationId = "operation-opaque-group",
+                serializedMessage = exact.copySerializedMessage(),
+                authenticatedData = exact.copyAuthenticatedData(),
+                epoch = exact.epoch,
+                serializedGroupState = exact.copySerializedGroupState(),
+                preStateDigest = ByteArray(32) { 1 },
+                postStateDigest = ByteArray(32) { 8 },
+                contentDigest = ByteArray(32) { 3 },
+            )
+        }
+        val lifecycle = RecordingOutgoingLifecycle(opaqueGroupId)
+        val remote = FakeMessageRemoteDataSource()
+        val sender = MlsOutgoingMessageSender(
+            native = native,
+            atomicCommit = coordinator(
+                RecordingTransactions(mutableListOf()),
+                RecordingAtomicStore(mutableListOf()),
+                RecordingAtomicOutbox(mutableListOf()),
+            ),
+            remote = remote,
+            owner = FakeLocalDataOwner("owner-a"),
+            identity = TestOutgoingIdentity,
+            lifecycle = lifecycle,
+        )
+
+        val committed = assertIs<MlsOutgoingCommitResult.Committed>(
+            sender.prepareAndCommit(outgoingRecord(), byteArrayOf(17, 18), "text"),
+        )
+        val preparedGroupId = assertNotNull(native.preparedGroupId)
+        assertEquals(16, preparedGroupId.size)
+        assertTrue(preparedGroupId.contentEquals(opaqueGroupId))
+        assertEquals(1, lifecycle.calls)
+        assertTrue(committed.envelope.copyGroupId().contentEquals(opaqueGroupId))
+
+        val encoded = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
+            .decode(committed.envelope.transport)
+        val parsed = MlsTransportEnvelope.parse(
+            encoded = encoded,
+            authenticatedAccountId = UserId("owner-a"),
+            expectedConversationId = ConversationId(CONVERSATION_ID),
+        )
+        val parsedGroupId = parsed.context.copyGroupId()
+        val parsedAad = parsed.context.authenticatedData()
+        assertTrue(parsedGroupId.contentEquals(opaqueGroupId))
+        assertTrue(parsedAad.contentEquals(committed.envelope.copyAuthenticatedData()))
+        parsedGroupId.fill(0)
+        parsedAad.fill(0)
+        encoded.fill(0)
+
+        sender.submit(CONVERSATION_ID, CLIENT_ID, committed.envelope, "text", null)
+        assertEquals(exact.transport, remote.sentMlsRequests.single().transport)
+        assertTrue(native.confirmedGroupIds.single().contentEquals(opaqueGroupId))
+    }
+
+    @Test
+    fun outgoingRestartConfirmsTheSameOpaqueGroupIdStoredByTheDurableEnvelope() = runTest {
+        val exact = withExactEnvelope(OPAQUE_GROUP_ID)
+        val native = RecordingOutgoingAdapter(confirm = true)
+        val lifecycle = RecordingOutgoingLifecycle(OPAQUE_GROUP_ID)
+        val sender = MlsOutgoingMessageSender(
+            native = native,
+            atomicCommit = coordinator(
+                RecordingTransactions(mutableListOf()),
+                RecordingAtomicStore(mutableListOf()),
+            ),
+            remote = FakeMessageRemoteDataSource(),
+            owner = FakeLocalDataOwner("owner-a"),
+            identity = TestOutgoingIdentity,
+            lifecycle = lifecycle,
+        )
+
+        val result = sender.prepareAndCommit(outgoingRecord(exact), byteArrayOf(19), "text")
+
+        assertIs<MlsOutgoingCommitResult.Committed>(result)
+        assertEquals(1, lifecycle.calls)
+        assertEquals(1, native.confirmCalls)
+        assertTrue(native.confirmedGroupIds.single().contentEquals(OPAQUE_GROUP_ID))
+    }
+
+    @Test
     fun outgoingProviderPendingRetriesTheSameInMemoryCandidateOnlyForTheSameEnvelope() = runTest {
         val exact = withExactEnvelope()
         val native = RecordingOutgoingAdapter(confirm = false).also {
@@ -568,6 +680,7 @@ class MlsAtomicCommitTest {
             remote = FakeMessageRemoteDataSource(),
             owner = FakeLocalDataOwner("owner-a"),
             identity = TestOutgoingIdentity,
+            lifecycle = RecordingOutgoingLifecycle(CONVERSATION_ID.encodeToByteArray()),
         )
 
         val pending = sender.prepareAndCommit(outgoingRecord(), byteArrayOf(8), "text")
@@ -606,6 +719,7 @@ class MlsAtomicCommitTest {
             remote = remote,
             owner = FakeLocalDataOwner("owner-a"),
             identity = TestOutgoingIdentity,
+            lifecycle = RecordingOutgoingLifecycle(CONVERSATION_ID.encodeToByteArray()),
         )
         val plaintext = byteArrayOf(42, 43)
 
@@ -640,6 +754,7 @@ class MlsAtomicCommitTest {
             remote = FakeMessageRemoteDataSource(),
             owner = FakeLocalDataOwner("owner-a"),
             identity = TestOutgoingIdentity,
+            lifecycle = RecordingOutgoingLifecycle(CONVERSATION_ID.encodeToByteArray()),
         )
 
         val exact = withExactEnvelope()
@@ -724,8 +839,7 @@ class MlsAtomicCommitTest {
         ),
     )
 
-    private fun withExactEnvelope(): MlsOutboxEnvelope {
-        val groupId = CONVERSATION_ID.encodeToByteArray()
+    private fun withExactEnvelope(groupId: ByteArray = CONVERSATION_ID.encodeToByteArray()): MlsOutboxEnvelope {
         val context = MlsTransportContext(
             accountId = UserId("owner-a"),
             conversationId = ConversationId(CONVERSATION_ID),
@@ -776,6 +890,12 @@ class MlsAtomicCommitTest {
         val MLS_MESSAGE = byteArrayOf(11, 12, 13)
         val MLS_AAD = byteArrayOf(21, 22)
         val MLS_STATE = byteArrayOf(1, 2) + ByteArray(32) { 8 }
+        val OPAQUE_GROUP_ID = byteArrayOf(
+            0xB4.toByte(), 0x9E.toByte(), 0xBA.toByte(), 0xB6.toByte(),
+            0x32.toByte(), 0x76.toByte(), 0x4E.toByte(), 0xA2.toByte(),
+            0x2A.toByte(), 0xE6.toByte(), 0x31.toByte(), 0xAC.toByte(),
+            0x6A.toByte(), 0xCE.toByte(), 0x9E.toByte(), 0xF3.toByte(),
+        )
         const val CONVERSATION_ID = "conversation-mls"
         const val CLIENT_ID = "client-mls"
 
@@ -929,6 +1049,17 @@ private class ConcurrentAtomicStore : MlsAtomicCommitStore {
     }
 }
 
+private class RecordingOutgoingLifecycle(
+    private val groupId: ByteArray,
+) : MlsOutgoingLifecycle {
+    var calls: Int = 0
+
+    override suspend fun ensureConversation(conversationId: String): ByteArray? {
+        calls++
+        return groupId.copyOf()
+    }
+}
+
 private class RecordingOutgoingAdapter(
     var confirm: Boolean,
 ) : MlsNativeOutgoingAdapter {
@@ -938,6 +1069,8 @@ private class RecordingOutgoingAdapter(
     var commitResult: Boolean = true
     var discardCalls: Int = 0
     var candidate: MlsNativeOutgoingCandidate? = null
+    var preparedGroupId: ByteArray? = null
+    val confirmedGroupIds = mutableListOf<ByteArray>()
 
     override suspend fun prepare(
         accountId: String,
@@ -948,6 +1081,7 @@ private class RecordingOutgoingAdapter(
         plaintext: ByteArray,
     ): MlsNativeOutgoingCandidate? {
         prepareCalls++
+        preparedGroupId = groupId.copyOf()
         return candidate
     }
 
@@ -955,6 +1089,7 @@ private class RecordingOutgoingAdapter(
 
     override suspend fun confirmCommitted(groupId: ByteArray, serializedGroupState: ByteArray): Boolean {
         confirmCalls++
+        confirmedGroupIds += groupId.copyOf()
         return confirm
     }
 

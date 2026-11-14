@@ -60,18 +60,18 @@ internal class MlsDeviceLifecycleCoordinator(
         fun clear() = commitHash.fill(0)
     }
 
-    override suspend fun ensureConversation(conversationId: String): Boolean = withContext(ioDispatcher) {
+    override suspend fun ensureConversation(conversationId: String): ByteArray? = withContext(ioDispatcher) {
         withLifecycleLock {
-        val accountId = owner.userId.value?.takeIf { it.isNotBlank() } ?: return@withLifecycleLock false
+        val accountId = owner.userId.value?.takeIf { it.isNotBlank() } ?: return@withLifecycleLock null
         val deviceId = runCatching { identity.deviceInfo().deviceId }
             .getOrNull()
             ?.takeIf { it.isNotBlank() }
-            ?: return@withLifecycleLock false
+            ?: return@withLifecycleLock null
 
         // A native join may already be durable while the previous process died before the DS ack
         // RPC returned. Retry that exact receipt before creating or advancing any new membership
         // state; never replay the Welcome to recover an acknowledgement.
-        if (!retryPendingAcknowledgements()) return@withLifecycleLock false
+        if (!retryPendingAcknowledgements()) return@withLifecycleLock null
 
         val accepted = acceptedPending
         if (accepted != null) {
@@ -80,14 +80,14 @@ internal class MlsDeviceLifecycleCoordinator(
                 // identity can no longer be committed and must not survive the transition.
                 accepted.clear()
                 acceptedPending = null
-                return@withLifecycleLock false
+                return@withLifecycleLock null
             }
             val committed = native.commitGroup(
                 operationId = accepted.operationId,
                 acceptedEpoch = accepted.epoch,
                 acceptedCommitHash = accepted.commitHash.copyOf(),
             )
-            if (!committed) return@withLifecycleLock false
+            if (!committed) return@withLifecycleLock null
             accepted.clear()
             acceptedPending = null
         }
@@ -95,13 +95,13 @@ internal class MlsDeviceLifecycleCoordinator(
         // Outbound preparation must catch up the same durable event stream as inbound decryption.
         // Otherwise a different device's accepted membership Commit can leave this sender on an
         // older tree even though its mailbox contains no new KeyPackages.
-        if (!synchronizeAcceptedEventsLocked(conversationId)) return@withLifecycleLock false
+        if (!synchronizeAcceptedEventsLocked(conversationId)) return@withLifecycleLock null
 
         val entries = when (val result = source.loadDirectory(accountId)) {
             is AppResult.Success -> result.data
             is AppResult.Failure -> {
                 log.w { "[MLS-DIAG] lifecycle directory unavailable" }
-                return@withLifecycleLock false
+                return@withLifecycleLock null
             }
         }
         val own = entries
@@ -112,7 +112,7 @@ internal class MlsDeviceLifecycleCoordinator(
             is AppResult.Success -> result.data
             is AppResult.Failure -> {
                 log.w { "[MLS-DIAG] lifecycle challenge unavailable" }
-                return@withLifecycleLock false
+                return@withLifecycleLock null
             }
         }
         val material = try {
@@ -121,16 +121,16 @@ internal class MlsDeviceLifecycleCoordinator(
             throw cancelled
         } catch (_: Throwable) {
             null
-        } ?: return@withLifecycleLock false
+        } ?: return@withLifecycleLock null
 
         try {
             val fingerprint = material.fingerprint.decodeToString().takeIf { it.isNotBlank() }
-                ?: return@withLifecycleLock false
+                ?: return@withLifecycleLock null
             if (own != null && own.binding.signingKeyFingerprint != fingerprint) {
                 // A native vault reset or key mismatch is a new credential, not an opportunity to
                 // overwrite an approved row. Rotation needs a separate owner decision.
                 log.e { "[MLS-DIAG] native credential does not match directory fingerprint" }
-                return@withLifecycleLock false
+                return@withLifecycleLock null
             }
             if (own == null) {
                 val registered = source.registerDevice(
@@ -145,7 +145,7 @@ internal class MlsDeviceLifecycleCoordinator(
                 )
                 if (registered is AppResult.Failure) {
                     log.w { "[MLS-DIAG] native credential registration refused" }
-                    return@withLifecycleLock false
+                    return@withLifecycleLock null
                 }
             }
             val published = source.publishKeyPackage(
@@ -156,37 +156,42 @@ internal class MlsDeviceLifecycleCoordinator(
             )
             if (published is AppResult.Failure) {
                 log.w { "[MLS-DIAG] KeyPackage publication refused" }
-                return@withLifecycleLock false
+                return@withLifecycleLock null
             }
             // Authentication/registration never activates a device. An owner-approved pairing or
             // recovery transition must be observed before this installation may send.
             if (own?.lifecycle != DeviceLifecycle.Active) {
                 log.i { "[MLS-DIAG] device is not active; MLS send remains blocked" }
-                return@withLifecycleLock false
+                return@withLifecycleLock null
             }
 
             val groupIdText = when (val result = source.loadOrCreateGroupId(conversationId)) {
                 is AppResult.Success -> result.data.takeIf { it.isNotBlank() }
                 is AppResult.Failure -> null
-            } ?: return@withLifecycleLock false
+            } ?: return@withLifecycleLock null
             val groupId = try {
                 groupIdBase64.decode(groupIdText)
             } catch (_: IllegalArgumentException) {
                 log.e { "[MLS-DIAG] DS returned malformed opaque GroupId" }
-                return@withLifecycleLock false
+                return@withLifecycleLock null
             }
             if (groupId.isEmpty() || groupId.size > 255) {
                 groupId.fill(0)
-                return@withLifecycleLock false
+                return@withLifecycleLock null
             }
 
-            val packageRows = when (val result = source.loadKeyPackages(conversationId)) {
-                is AppResult.Success -> result.data
-                is AppResult.Failure -> {
-                    groupId.fill(0)
-                    log.w { "[MLS-DIAG] KeyPackage mailbox unavailable" }
-                    return@withLifecycleLock false
+            val packageRows = try {
+                when (val result = source.loadKeyPackages(conversationId)) {
+                    is AppResult.Success -> result.data
+                    is AppResult.Failure -> {
+                        groupId.fill(0)
+                        log.w { "[MLS-DIAG] KeyPackage mailbox unavailable" }
+                        return@withLifecycleLock null
+                    }
                 }
+            } catch (error: Throwable) {
+                groupId.fill(0)
+                throw error
             }
             // Native validates the packages and returns the exact encodings represented by the
             // commit. The DS claim RPC must receive only that returned subset; sending every mailbox
@@ -213,18 +218,25 @@ internal class MlsDeviceLifecycleCoordinator(
                     memberKeyPackages = packageBytes,
                 )
             } catch (cancelled: CancellationException) {
+                groupId.fill(0)
                 throw cancelled
             } catch (_: Throwable) {
                 null
             } finally {
                 packageBytes.forEach { it.fill(0) }
+            } ?: run {
                 groupId.fill(0)
-            } ?: return@withLifecycleLock false
+                return@withLifecycleLock null
+            }
 
             try {
                 // No membership mutation means the owner-only group is already locally durable.
                 if (group.operationId.isBlank()) {
-                    return@withLifecycleLock group.commit.isEmpty() && group.welcomes.isEmpty()
+                    return@withLifecycleLock if (group.commit.isEmpty() && group.welcomes.isEmpty()) {
+                        groupId.copyOf()
+                    } else {
+                        null
+                    }
                 }
                 if (
                     group.commit.isEmpty() ||
@@ -233,7 +245,7 @@ internal class MlsDeviceLifecycleCoordinator(
                     group.selectedKeyPackages.size > 64
                 ) {
                     native.discardGroup(group.operationId)
-                    return@withLifecycleLock false
+                    return@withLifecycleLock null
                 }
                 val selectedPackageStrings = group.selectedKeyPackages.map { packageBytes ->
                     transportBase64.encode(packageBytes)
@@ -255,7 +267,7 @@ internal class MlsDeviceLifecycleCoordinator(
                     is AppResult.Failure -> {
                         native.discardGroup(group.operationId)
                         localHash.fill(0)
-                        return@withLifecycleLock false
+                        return@withLifecycleLock null
                     }
                 }
                 if (
@@ -269,7 +281,7 @@ internal class MlsDeviceLifecycleCoordinator(
                     native.discardGroup(group.operationId)
                     localHash.fill(0)
                     log.e { "[MLS-DIAG] DS receipt did not match the staged native commit" }
-                    return@withLifecycleLock false
+                    return@withLifecycleLock null
                 }
                 val committed = native.commitGroup(
                     operationId = group.operationId,
@@ -278,12 +290,13 @@ internal class MlsDeviceLifecycleCoordinator(
                 )
                 if (!committed) {
                     acceptedPending = AcceptedPending(accountId, deviceId, group.operationId, group.epoch, localHash)
-                    return@withLifecycleLock false
+                    return@withLifecycleLock null
                 }
                 localHash.fill(0)
-                true
+                groupId.copyOf()
             } finally {
                 group.clear()
+                groupId.fill(0)
             }
         } finally {
             material.clear()
@@ -632,7 +645,11 @@ internal class MlsDeviceLifecycleCoordinator(
 }
 
 internal interface MlsOutgoingLifecycle {
-    suspend fun ensureConversation(conversationId: String): Boolean
+    /**
+     * Ensures native state for the conversation and returns the exact server-issued opaque GroupId
+     * used for that bootstrap. The caller owns and must clear the returned byte array.
+     */
+    suspend fun ensureConversation(conversationId: String): ByteArray?
 }
 
 internal interface MlsIncomingLifecycle {
@@ -640,7 +657,7 @@ internal interface MlsIncomingLifecycle {
 }
 
 internal object UnavailableMlsOutgoingLifecycle : MlsOutgoingLifecycle {
-    override suspend fun ensureConversation(conversationId: String): Boolean = false
+    override suspend fun ensureConversation(conversationId: String): ByteArray? = null
 }
 
 internal object UnavailableMlsIncomingLifecycle : MlsIncomingLifecycle {
