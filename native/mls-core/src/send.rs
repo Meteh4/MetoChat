@@ -237,7 +237,7 @@ impl MlsNativeOutgoingProcessor {
         local_device_id: String,
         client_message_id: String,
         group_id: Vec<u8>,
-        plaintext: Vec<u8>,
+        mut plaintext: Vec<u8>,
     ) -> Result<MlsNativeOutgoingResult, MlsNativeOutgoingError> {
         let host = Arc::new(ForeignMlsStorageBackend::new(self.backend.clone()));
         if group_is_deleted(host.as_ref(), &group_deletion_tombstone_key(&group_id))
