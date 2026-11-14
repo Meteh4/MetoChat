@@ -14,7 +14,7 @@
 
 use crate::receive::{
     fence_marker, group_deletion_tombstone_key, group_is_deleted, receive_fence_key,
-    validate_existing_fence, NativeOpenMlsProvider, StagedMlsStorageBackend,
+    validate_existing_fence, NativeOpenMlsProvider, StagedMlsStorageBackend, RECEIVE_FENCE_LABEL,
 };
 use crate::storage::{
     ForeignMlsStorageBackend, MlsStorageBackend, MlsStorageBackendBridge, MlsStorageProvider,
