@@ -16,7 +16,9 @@ use crate::receive::{
     fence_marker, group_deletion_tombstone_key, group_is_deleted, receive_fence_key,
     validate_existing_fence, NativeOpenMlsProvider, StagedMlsStorageBackend,
 };
-use crate::storage::{ForeignMlsStorageBackend, MlsStorageBackendBridge, MlsStorageProvider};
+use crate::storage::{
+    ForeignMlsStorageBackend, MlsStorageBackend, MlsStorageBackendBridge, MlsStorageProvider,
+};
 use crate::transport_aad::TransportAadContext;
 use openmls::prelude::MlsGroup;
 use openmls_basic_credential::SignatureKeyPair;
