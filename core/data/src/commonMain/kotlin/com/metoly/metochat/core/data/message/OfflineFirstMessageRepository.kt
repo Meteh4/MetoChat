@@ -1265,7 +1265,7 @@ internal class OfflineFirstMessageRepository(
 
     private fun reconcileConfirmedMlsEcho(store: ConversationStore, row: MessageDto) {
         val remembered = store.confirmedMlsContent.value[row.id] ?: return
-        if (row.senderId != store.userId || !row.isEncrypted || row.mlsTransport != remembered.transport) {
+        if (row.senderId != store.userId || row.deletedAt != null || !row.isEncrypted || row.mlsTransport != remembered.transport) {
             store.confirmedMlsContent.update { it - MessageId(row.id) }
         }
     }
