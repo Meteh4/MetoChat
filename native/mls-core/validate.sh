@@ -102,9 +102,12 @@ binding_class_has_method() {
   local method_name="$2"
   awk -v class_name="$class_name" -v method_name="$method_name" '
     $0 ~ "^open class " class_name ":" { in_class = 1; next }
-    in_class && $0 ~ "^open class " { exit found ? 0 : 1 }
+    in_class && $0 ~ "^open class " { exit }
     in_class && index($0, "fun `" method_name "`") > 0 { found = 1 }
-    END { exit found ? 0 : 1 }
+    END {
+      if (found) exit 0
+      exit 1
+    }
   ' "$binding_file"
 }
 
