@@ -1693,6 +1693,12 @@ internal class OfflineFirstMessageRepository(
                 }
                 val groupSealed = groupMode == GroupSendMode.SealedGroup
                 val useMls = recorded.mlsEnvelope != null || (groupSealed && mlsOutgoing?.enabled == true)
+                log.i {
+                    "[MLS-DIAG] outgoing route conversation=${store.conversationId.value.take(12)} " +
+                        "client=${clientId.value.take(12)} groupMode=$groupMode groupSealed=$groupSealed " +
+                        "mlsEnabled=${mlsOutgoing?.enabled == true} hasMlsEnvelope=${recorded.mlsEnvelope != null} " +
+                        "useMls=$useMls"
+                }
                 if ((!e2eeState.isE2ee && !groupSealed) ||
                     (groupSealed && groupSession == null && !useMls) ||
                     (groupSealed && plan.uploads.any { it.remotePath !in recorded.mediaKeys })

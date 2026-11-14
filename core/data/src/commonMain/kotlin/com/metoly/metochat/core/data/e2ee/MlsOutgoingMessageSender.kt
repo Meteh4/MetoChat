@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.data.e2ee
 
+import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.crypto.MlsProtocolBytes
 import com.metoly.metochat.core.crypto.MlsTransportContext
 import com.metoly.metochat.core.crypto.MlsTransportEnvelope
@@ -26,6 +27,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+private fun String.mlsDiagId(): String = if (length <= 12) this else take(12)
 
 /** Copy-owning result from the native staged outbound operation. */
 internal class MlsNativeOutgoingCandidate(
@@ -150,6 +153,7 @@ internal class MlsOutgoingMessageSender(
      */
     private val ready = mutableMapOf<String, SubmissionAuthorization>()
     private val base64 = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
+    private val log = Logger.withTag("MlsOutgoing")
 
     /**
      * Prepares and commits one new MLS application message. [plaintext] is consumed and cleared by
@@ -179,9 +183,18 @@ internal class MlsOutgoingMessageSender(
         } catch (cancelled: CancellationException) {
             plaintext.fill(0)
             throw cancelled
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            log.e(error) {
+                "[MLS-DIAG] device identity lookup failed conversation=${conversationId.mlsDiagId()} " +
+                    "client=${clientMessageId.mlsDiagId()}"
+            }
             plaintext.fill(0)
             return@withLock MlsOutgoingCommitResult.Refused
+        }
+        log.i {
+            "[MLS-DIAG] prepareAndCommit start conversation=${conversationId.mlsDiagId()} " +
+                "client=${clientMessageId.mlsDiagId()} device=${localDeviceId.mlsDiagId()} " +
+                "kind=$kind plaintextBytes=${plaintext.size}"
         }
         val groupId = conversationId.encodeToByteArray()
         var candidateForCleanup: MlsNativeOutgoingCandidate? = null
@@ -279,10 +292,22 @@ internal class MlsOutgoingMessageSender(
             } finally {
                 nativeGroupId.fill(0)
                 nativePlaintext.fill(0)
-            }) ?: return@withLock MlsOutgoingCommitResult.Refused
+            }) ?: run {
+                log.e {
+                    "[MLS-DIAG] native.prepare returned null conversation=${conversationId.mlsDiagId()} " +
+                        "client=${clientMessageId.mlsDiagId()}"
+                }
+                return@withLock MlsOutgoingCommitResult.Refused
+            }
             candidateForCleanup = candidate
             candidateNeedsDiscard = true
             if (!candidateHasExactPostFence(candidate)) {
+                log.e {
+                    "[MLS-DIAG] native candidate failed post-fence validation " +
+                        "operation=${candidate.operationId.mlsDiagId()} epoch=${candidate.epoch} " +
+                        "messageBytes=${candidate.serializedMessage.size} aadBytes=${candidate.authenticatedData.size} " +
+                        "stateBytes=${candidate.serializedGroupState.size}"
+                }
                 if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
                 return@withLock MlsOutgoingCommitResult.Refused
             }
@@ -301,6 +326,10 @@ internal class MlsOutgoingMessageSender(
                 }
                 try {
                     if (!candidate.authenticatedData.contentEquals(exact.authenticatedData)) {
+                        log.e {
+                            "[MLS-DIAG] native AAD mismatch operation=${candidate.operationId.mlsDiagId()} " +
+                                "conversation=${conversationId.mlsDiagId()} client=${clientMessageId.mlsDiagId()}"
+                        }
                         if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
                         return@withLock MlsOutgoingCommitResult.Refused
                     }
@@ -311,7 +340,11 @@ internal class MlsOutgoingMessageSender(
             } catch (cancelled: CancellationException) {
                 if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
                 throw cancelled
-            } catch (_: Throwable) {
+            } catch (error: Throwable) {
+                log.e(error) {
+                    "[MLS-DIAG] transport construction failed operation=${candidate.operationId.mlsDiagId()} " +
+                        "conversation=${conversationId.mlsDiagId()} client=${clientMessageId.mlsDiagId()}"
+                }
                 if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
                 return@withLock MlsOutgoingCommitResult.Refused
             }
@@ -359,6 +392,10 @@ internal class MlsOutgoingMessageSender(
             val outgoingResult = withContext(NonCancellable) {
                 when (commitResult) {
                     MlsAtomicCommitResult.Applied -> {
+                        log.i {
+                            "[MLS-DIAG] Kotlin atomic outgoing commit applied " +
+                                "operation=${candidate.operationId.mlsDiagId()} client=${clientMessageId.mlsDiagId()}"
+                        }
                         val waiting = PendingProviderCommit(
                             operationId = candidate.operationId,
                             envelope = envelope,
@@ -372,9 +409,20 @@ internal class MlsOutgoingMessageSender(
                         candidateNeedsDiscard = false
                         flushPending(clientMessageId, waiting)
                     }
-                    is MlsAtomicCommitResult.Refused,
-                    is MlsAtomicCommitResult.Replayed,
-                    -> {
+                    is MlsAtomicCommitResult.Refused -> {
+                        log.e {
+                            "[MLS-DIAG] Kotlin atomic outgoing commit refused " +
+                                "operation=${candidate.operationId.mlsDiagId()} client=${clientMessageId.mlsDiagId()} " +
+                                "reason=${commitResult.reason}"
+                        }
+                        if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
+                        MlsOutgoingCommitResult.Refused
+                    }
+                    is MlsAtomicCommitResult.Replayed -> {
+                        log.w {
+                            "[MLS-DIAG] Kotlin atomic outgoing commit replayed " +
+                                "operation=${candidate.operationId.mlsDiagId()} client=${clientMessageId.mlsDiagId()}"
+                        }
                         if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
                         MlsOutgoingCommitResult.Refused
                     }
@@ -631,11 +679,19 @@ internal class MlsOutgoingMessageSender(
             storedState.fill(0)
         }
         if (!providerConfirmed) {
+            log.e {
+                "[MLS-DIAG] provider confirmation failed before network submit " +
+                    "conversation=${conversationId.mlsDiagId()} client=${clientMessageId.mlsDiagId()}"
+            }
             ready.remove(clientMessageId)
             throw MessagePreparationException(MessageError.ConfirmationUnknown)
         }
         currentCoroutineContext().ensureActive()
 
+        log.i {
+            "[MLS-DIAG] sending opaque MLS transport conversation=${conversationId.mlsDiagId()} " +
+                "client=${clientMessageId.mlsDiagId()} kind=$kind transportChars=${envelope.transport.length}"
+        }
         val result = remote.sendMlsMessage(
             conversationId = conversationId,
             clientId = clientMessageId,
@@ -645,6 +701,10 @@ internal class MlsOutgoingMessageSender(
                 replyToId = replyToId,
             ),
         )
+        log.i {
+            "[MLS-DIAG] opaque MLS transport RPC returned conversation=${conversationId.mlsDiagId()} " +
+                "client=${clientMessageId.mlsDiagId()} rowId=${result.id.mlsDiagId()}"
+        }
         // If cancellation arrives after the RPC has returned, remove the one-shot capability without
         // allowing cleanup cancellation to make a successful network call look pending forever.
         withContext(NonCancellable) {
@@ -657,26 +717,38 @@ internal class MlsOutgoingMessageSender(
         clientMessageId: String,
         waiting: PendingProviderCommit,
     ): MlsOutgoingCommitResult {
+        log.i {
+            "[MLS-DIAG] flushing native provider operation=${waiting.operationId.mlsDiagId()} " +
+                "client=${clientMessageId.mlsDiagId()}"
+        }
         return try {
             if (native.commit(waiting.operationId)) {
+                log.i { "[MLS-DIAG] native provider commit returned true client=${clientMessageId.mlsDiagId()}" }
                 pending.remove(clientMessageId)
                 rememberReady(clientMessageId, waiting.envelope, waiting.kind, waiting.replyToId)
                 MlsOutgoingCommitResult.Committed(waiting.envelope)
             } else if (confirmPending(waiting.envelope)) {
+                log.w { "[MLS-DIAG] native provider commit returned false, but confirm succeeded client=${clientMessageId.mlsDiagId()}" }
                 pending.remove(clientMessageId)
                 rememberReady(clientMessageId, waiting.envelope, waiting.kind, waiting.replyToId)
                 MlsOutgoingCommitResult.Committed(waiting.envelope)
             } else {
+                log.e { "[MLS-DIAG] native provider commit and confirm both failed client=${clientMessageId.mlsDiagId()}" }
                 MlsOutgoingCommitResult.ProviderPending(waiting.envelope)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            log.e(error) {
+                "[MLS-DIAG] native provider flush threw client=${clientMessageId.mlsDiagId()}"
+            }
             if (confirmPending(waiting.envelope)) {
+                log.w { "[MLS-DIAG] confirm recovered a provider flush exception client=${clientMessageId.mlsDiagId()}" }
                 pending.remove(clientMessageId)
                 rememberReady(clientMessageId, waiting.envelope, waiting.kind, waiting.replyToId)
                 MlsOutgoingCommitResult.Committed(waiting.envelope)
             } else {
+                log.e { "[MLS-DIAG] provider flush exception was not confirmed client=${clientMessageId.mlsDiagId()}" }
                 MlsOutgoingCommitResult.ProviderPending(waiting.envelope)
             }
         }

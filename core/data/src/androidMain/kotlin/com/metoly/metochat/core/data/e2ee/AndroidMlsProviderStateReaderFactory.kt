@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.data.e2ee
 
+import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.crypto.AndroidMlsCoreRuntime
 import com.metoly.metochat.core.crypto.MlsCoreInitializationResult
 import kotlinx.coroutines.CancellationException
@@ -21,6 +22,9 @@ private const val PROVIDER_STORAGE_VERSION: Byte = 1
 
 private fun providerFenceKey(groupId: ByteArray): ByteArray =
     groupId + byteArrayOf(0, PROVIDER_STORAGE_VERSION)
+
+private fun Throwable.providerDiagnostic(): String =
+    javaClass.name.substringAfterLast('.') + (message?.takeIf { it.isNotBlank() }?.let { ": ${it.take(160)}" } ?: "")
 
 private fun scopedStorageKey(deviceId: String, key: ByteArray): ByteArray {
     val device = deviceId.encodeToByteArray()
@@ -54,6 +58,8 @@ internal class AndroidMlsProviderStateReaderFactory(
     private val ownerId: () -> String?,
     private val ioDispatcher: CoroutineDispatcher,
 ) : MlsProviderStateReaderFactory {
+
+    private val log = Logger.withTag("MlsProviderFactory")
 
     override suspend fun open(ownerId: String, localDeviceId: String): MlsProviderStateReader? {
         if (ownerId.isBlank() || localDeviceId.isBlank() || this.ownerId() != ownerId) return null
@@ -118,11 +124,32 @@ internal class AndroidMlsProviderStateReaderFactory(
         ownerId: String,
         localDeviceId: String,
     ): MlsNativeOutgoingProcessor? {
-        if (AndroidMlsCoreRuntime.initialize() !is MlsCoreInitializationResult.Ready) return null
+        if (ownerId.isBlank() || localDeviceId.isBlank() || this.ownerId() != ownerId) {
+            log.e {
+                "[MLS-DIAG] outgoing processor refused before native construction: " +
+                    "ownerBlank=${ownerId.isBlank()} deviceBlank=${localDeviceId.isBlank()} " +
+                    "ownerBindingMatches=${this.ownerId() == ownerId}"
+            }
+            return null
+        }
+        val initialization = AndroidMlsCoreRuntime.initialize()
+        if (initialization !is MlsCoreInitializationResult.Ready) {
+            log.e { "[MLS-DIAG] Android MLS core initialization failed: $initialization" }
+            return null
+        }
+        log.i { "[MLS-DIAG] Android MLS core ready abi=${initialization.abiVersion}; opening outgoing processor" }
         return try {
-            val backend = openStorageBackend(ownerId, localDeviceId) ?: return null
+            val backend = openStorageBackend(ownerId, localDeviceId) ?: run {
+                log.e { "[MLS-DIAG] outgoing processor refused: storage backend unavailable" }
+                return null
+            }
             MlsNativeOutgoingProcessor(backend, localDeviceId)
-        } catch (_: Throwable) {
+                .also { log.i { "[MLS-DIAG] native outgoing processor constructed" } }
+        } catch (error: Throwable) {
+            log.e(error) {
+                "[MLS-DIAG] native outgoing processor construction failed " +
+                    "error=${error.providerDiagnostic()}"
+            }
             null
         }
     }
