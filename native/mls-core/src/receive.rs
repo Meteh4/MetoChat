@@ -437,30 +437,53 @@ impl MlsNativeReceiveProcessor {
         group_id: Vec<u8>,
         serialized_message: Vec<u8>,
     ) -> Result<MlsNativeReceiveResult, MlsNativeReceiveError> {
+        crate::native_mls_diag("receive.prepare.begin");
         let host = Arc::new(ForeignMlsStorageBackend::new(self.backend.clone()));
         let deletion_key = group_deletion_tombstone_key(&group_id);
+        crate::native_mls_diag("receive.group-deletion.read.begin");
         if group_is_deleted(host.as_ref(), &deletion_key)? {
+            crate::native_mls_diag("receive.group-deletion.present");
             return Err(MlsNativeReceiveError::GroupUnavailable);
         }
+        crate::native_mls_diag("receive.group-deletion.absent");
         let fence_key = receive_fence_key(&group_id);
+        crate::native_mls_diag("receive.fence.validate.begin");
         let existing_fence = validate_existing_fence(host.as_ref(), &fence_key)?;
+        crate::native_mls_diag("receive.fence.validate.ok");
         let staged = StagedMlsStorageBackend::new(host.clone());
         let provider = NativeOpenMlsProvider {
             crypto: RustCrypto::default(),
             storage: MlsStorageProvider::new(staged.clone()),
         };
         let openmls_group_id = openmls::prelude::GroupId::from_slice(&group_id);
-        let mut group = MlsGroup::load(provider.storage(), &openmls_group_id)
-            .map_err(|_| MlsNativeReceiveError::ProviderUnavailable)?
-            .ok_or(MlsNativeReceiveError::GroupUnavailable)?;
+        crate::native_mls_diag("receive.group-load.begin");
+        let mut group = match MlsGroup::load(provider.storage(), &openmls_group_id) {
+            Ok(Some(group)) => {
+                crate::native_mls_diag("receive.group-load.ok");
+                group
+            }
+            Ok(None) => {
+                crate::native_mls_diag("receive.group-load.missing");
+                return Err(MlsNativeReceiveError::GroupUnavailable);
+            }
+            Err(_) => {
+                crate::native_mls_diag("receive.group-load.failed");
+                return Err(MlsNativeReceiveError::ProviderUnavailable);
+            }
+        };
+        crate::native_mls_diag("receive.pre-digest.compute.begin");
         let loaded_state_digest = staged.state_digest();
+        crate::native_mls_diag("receive.pre-digest.compute.ok");
         if let Some((_, expected_digest)) = existing_fence.as_ref() {
+            crate::native_mls_diag("receive.fence.compare.begin");
             if expected_digest != &loaded_state_digest {
+                crate::native_mls_diag("receive.fence.compare.mismatch");
                 // A fence from an earlier receive must agree with the authenticated provider view
                 // before another ciphertext is admitted. Otherwise a stale/cross-process mutation
                 // could be mistaken for the current pre-state.
                 return Err(MlsNativeReceiveError::ProviderUnavailable);
             }
+            crate::native_mls_diag("receive.fence.compare.ok");
         }
         if group.past_epoch_deletion_policy()
             != self.operational_policy.past_epoch_deletion_policy()
@@ -494,15 +517,22 @@ impl MlsNativeReceiveProcessor {
             ProcessedMessageContent::ApplicationMessage(application) => application.into_bytes(),
             _ => return Err(MlsNativeReceiveError::UnsupportedContent),
         };
+        crate::native_mls_diag("receive.post-digest.compute.begin");
         let post_digest = staged.state_digest();
+        crate::native_mls_diag("receive.post-digest.compute.ok");
         let pre_marker = fence_marker(0, &pre_digest);
         let post_marker = fence_marker(2, &post_digest);
+        crate::native_mls_diag("receive.pre-fence.write.begin");
         host.write(
             RECEIVE_FENCE_LABEL,
             &receive_fence_key(&group_id),
             pre_marker.clone(),
         )
-        .map_err(|_| MlsNativeReceiveError::ProviderUnavailable)?;
+        .map_err(|_| {
+            crate::native_mls_diag("receive.pre-fence.write.failed");
+            MlsNativeReceiveError::ProviderUnavailable
+        })?;
+        crate::native_mls_diag("receive.pre-fence.write.ok");
 
         let operation_id = format!(
             "{}-{}",

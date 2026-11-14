@@ -82,6 +82,18 @@ fn ffi_boundary<T>(
     }
 }
 
+/// Emits only a fixed, redacted operation-stage identifier while native preparation is being
+/// diagnosed on Android. It deliberately accepts a static string so no GroupId, message, key,
+/// owner, or provider value can enter the diagnostic channel. The public UniFFI errors remain
+/// payload-free and fail closed; this is process log context only.
+#[cfg(target_os = "android")]
+pub(crate) fn native_mls_diag(stage: &'static str) {
+    eprintln!("[MLS-NATIVE-DIAG] stage={stage}");
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn native_mls_diag(_stage: &'static str) {}
+
 mod lifecycle;
 mod operational_policy;
 pub mod receive;

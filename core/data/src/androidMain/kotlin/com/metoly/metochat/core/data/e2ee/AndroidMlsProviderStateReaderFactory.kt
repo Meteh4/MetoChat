@@ -26,6 +26,41 @@ private fun providerFenceKey(groupId: ByteArray): ByteArray =
 private fun Throwable.providerDiagnostic(): String =
     javaClass.name.substringAfterLast('.') + (message?.takeIf { it.isNotBlank() }?.let { ": ${it.take(160)}" } ?: "")
 
+/** Maps native storage labels to fixed names; opaque serialized keys are never logged. */
+private fun ByteArray.providerDiagnosticLabel(): String = when (decodeToString()) {
+    "MetoChatReceiveFence" -> "receive-fence"
+    "MetoChatGroupDeletionTombstone" -> "deletion-tombstone"
+    "KeyPackage" -> "key-package"
+    "Psk" -> "psk"
+    "EncryptionKeyPair" -> "encryption-key-pair"
+    "SignatureKeyPair" -> "signature-key-pair"
+    "EpochKeyPairs" -> "epoch-key-pairs"
+    "Tree" -> "tree"
+    "GroupContext" -> "group-context"
+    "InterimTranscriptHash" -> "interim-transcript-hash"
+    "ConfirmationTag" -> "confirmation-tag"
+    "MlsGroupJoinConfig" -> "join-config"
+    "OwnLeafNodes" -> "own-leaf-nodes"
+    "GroupState" -> "group-state"
+    "QueuedProposal" -> "queued-proposal"
+    "ProposalQueueRefs" -> "proposal-queue-refs"
+    "OwnLeafNodeIndex" -> "own-leaf-index"
+    "EpochSecrets" -> "epoch-secrets"
+    "ResumptionPsk" -> "resumption-psk"
+    "MessageSecrets" -> "message-secrets"
+    else -> "other"
+}
+
+private fun MlsStorageRefusal.providerDiagnosticReason(): String = when (this) {
+    MlsStorageRefusal.OwnerUnavailable -> "owner-unavailable"
+    MlsStorageRefusal.NoMasterKey -> "no-master-key"
+    is MlsStorageRefusal.Vault -> "vault"
+    MlsStorageRefusal.Unreadable -> "unreadable"
+    MlsStorageRefusal.NotAuthenticated -> "not-authenticated"
+    is MlsStorageRefusal.UnknownSchemaGeneration -> "unknown-schema"
+    MlsStorageRefusal.InvalidAddress -> "invalid-address"
+}
+
 private fun scopedStorageKey(deviceId: String, key: ByteArray): ByteArray {
     val device = deviceId.encodeToByteArray()
     require(device.isNotEmpty() && device.size <= 128 && key.size <= (1 shl 20))
@@ -220,28 +255,65 @@ private class OwnerBoundMlsStorageBackend(
     private val ioDispatcher: CoroutineDispatcher,
 ) : MlsStorageBackendBridge {
 
-    override fun read(label: ByteArray, key: ByteArray): ByteArray? = call(label, key) {
+    private val log = Logger.withTag("MlsProvider")
+
+    override fun read(label: ByteArray, key: ByteArray): ByteArray? = call("read", label, key) {
         when (val result = primitives.read(label, scopedKey(key))) {
-            MlsStorageRead.Missing -> null
-            is MlsStorageRead.Value -> result.bytes
-            is MlsStorageRead.Refused -> throw result.toBridgeException()
+            MlsStorageRead.Missing -> {
+                log.i { "[MLS-DIAG] provider.read.outcome=missing label=${label.providerDiagnosticLabel()}" }
+                null
+            }
+            is MlsStorageRead.Value -> {
+                log.i { "[MLS-DIAG] provider.read.outcome=value label=${label.providerDiagnosticLabel()}" }
+                result.bytes
+            }
+            is MlsStorageRead.Refused -> {
+                log.e {
+                    "[MLS-DIAG] provider.read.outcome=refused label=${label.providerDiagnosticLabel()} " +
+                        "reason=${result.reason.providerDiagnosticReason()}"
+                }
+                throw result.toBridgeException()
+            }
         }
     }
 
-    override fun readList(label: ByteArray, key: ByteArray): List<ByteArray> = call(label, key) {
+    override fun readList(label: ByteArray, key: ByteArray): List<ByteArray> = call("read-list", label, key) {
         when (val result = primitives.readList(label, scopedKey(key))) {
-            MlsStorageListRead.Empty -> emptyList()
-            is MlsStorageListRead.Values -> result.bytes.map { it.copyOf() }
-            is MlsStorageListRead.Refused -> throw result.toBridgeException()
+            MlsStorageListRead.Empty -> {
+                log.i { "[MLS-DIAG] provider.read-list.outcome=empty label=${label.providerDiagnosticLabel()}" }
+                emptyList()
+            }
+            is MlsStorageListRead.Values -> {
+                log.i {
+                    "[MLS-DIAG] provider.read-list.outcome=values label=${label.providerDiagnosticLabel()} " +
+                        "items=${result.bytes.size}"
+                }
+                result.bytes.map { it.copyOf() }
+            }
+            is MlsStorageListRead.Refused -> {
+                log.e {
+                    "[MLS-DIAG] provider.read-list.outcome=refused label=${label.providerDiagnosticLabel()} " +
+                        "reason=${result.reason.providerDiagnosticReason()}"
+                }
+                throw result.toBridgeException()
+            }
         }
     }
 
     override fun write(label: ByteArray, key: ByteArray, value: ByteArray) {
         try {
-            call(label, key) {
+            call("write", label, key) {
                 when (val result = primitives.write(label, scopedKey(key), value.copyOf())) {
-                    MlsStorageMutation.Applied -> Unit
-                    is MlsStorageMutation.Refused -> throw result.toBridgeException()
+                    MlsStorageMutation.Applied -> {
+                        log.i { "[MLS-DIAG] provider.write.outcome=applied label=${label.providerDiagnosticLabel()}" }
+                    }
+                    is MlsStorageMutation.Refused -> {
+                        log.e {
+                            "[MLS-DIAG] provider.write.outcome=refused label=${label.providerDiagnosticLabel()} " +
+                                "reason=${result.reason.providerDiagnosticReason()}"
+                        }
+                        throw result.toBridgeException()
+                    }
                 }
             }
         } finally {
@@ -251,10 +323,18 @@ private class OwnerBoundMlsStorageBackend(
 
     override fun append(label: ByteArray, key: ByteArray, value: ByteArray) {
         try {
-            call(label, key) {
+            call("append", label, key) {
                 when (val result = primitives.append(label, scopedKey(key), value.copyOf())) {
-                    MlsStorageMutation.Applied -> Unit
-                    is MlsStorageMutation.Refused -> throw result.toBridgeException()
+                    MlsStorageMutation.Applied -> {
+                        log.i { "[MLS-DIAG] provider.append.outcome=applied label=${label.providerDiagnosticLabel()}" }
+                    }
+                    is MlsStorageMutation.Refused -> {
+                        log.e {
+                            "[MLS-DIAG] provider.append.outcome=refused label=${label.providerDiagnosticLabel()} " +
+                                "reason=${result.reason.providerDiagnosticReason()}"
+                        }
+                        throw result.toBridgeException()
+                    }
                 }
             }
         } finally {
@@ -263,20 +343,36 @@ private class OwnerBoundMlsStorageBackend(
     }
 
     override fun delete(label: ByteArray, key: ByteArray) {
-        call(label, key) {
+        call("delete", label, key) {
             when (val result = primitives.delete(label, scopedKey(key))) {
-                MlsStorageMutation.Applied -> Unit
-                is MlsStorageMutation.Refused -> throw result.toBridgeException()
+                MlsStorageMutation.Applied -> {
+                    log.i { "[MLS-DIAG] provider.delete.outcome=applied label=${label.providerDiagnosticLabel()}" }
+                }
+                is MlsStorageMutation.Refused -> {
+                    log.e {
+                        "[MLS-DIAG] provider.delete.outcome=refused label=${label.providerDiagnosticLabel()} " +
+                            "reason=${result.reason.providerDiagnosticReason()}"
+                    }
+                    throw result.toBridgeException()
+                }
             }
         }
     }
 
     override fun deleteList(label: ByteArray, key: ByteArray, value: ByteArray) {
         try {
-            call(label, key) {
+            call("delete-list", label, key) {
                 when (val result = primitives.deleteList(label, scopedKey(key), value.copyOf())) {
-                    MlsStorageMutation.Applied -> Unit
-                    is MlsStorageMutation.Refused -> throw result.toBridgeException()
+                    MlsStorageMutation.Applied -> {
+                        log.i { "[MLS-DIAG] provider.delete-list.outcome=applied label=${label.providerDiagnosticLabel()}" }
+                    }
+                    is MlsStorageMutation.Refused -> {
+                        log.e {
+                            "[MLS-DIAG] provider.delete-list.outcome=refused label=${label.providerDiagnosticLabel()} " +
+                                "reason=${result.reason.providerDiagnosticReason()}"
+                        }
+                        throw result.toBridgeException()
+                    }
                 }
             }
         } finally {
@@ -284,17 +380,38 @@ private class OwnerBoundMlsStorageBackend(
         }
     }
 
-    private fun <T> call(label: ByteArray, key: ByteArray, operation: suspend () -> T): T {
-        ensureBound(label, key)
+    private fun <T> call(
+        operationName: String,
+        label: ByteArray,
+        key: ByteArray,
+        operation: suspend () -> T,
+    ): T {
+        val diagnosticLabel = label.providerDiagnosticLabel()
+        log.i {
+            "[MLS-DIAG] provider.$operationName.begin label=$diagnosticLabel keyBytes=${key.size}"
+        }
         return try {
-            runBlocking(ioDispatcher) {
+            ensureBound(label, key)
+            val result = runBlocking(ioDispatcher) {
                 withTimeout(HOST_CALL_TIMEOUT_MILLIS) { operation() }
             }
+            log.i {
+                "[MLS-DIAG] provider.$operationName.completed label=$diagnosticLabel keyBytes=${key.size}"
+            }
+            result
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: MlsStorageBridgeException) {
+            log.e {
+                "[MLS-DIAG] provider.$operationName.refused label=$diagnosticLabel " +
+                    "error=${failure.javaClass.simpleName}"
+            }
             throw failure
-        } catch (_: Throwable) {
+        } catch (failure: Throwable) {
+            log.e {
+                "[MLS-DIAG] provider.$operationName.failed label=$diagnosticLabel " +
+                    "error=${failure.javaClass.simpleName}"
+            }
             throw MlsStorageBridgeException.Unavailable()
         }
     }

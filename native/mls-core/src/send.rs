@@ -595,31 +595,50 @@ impl MlsNativeOutgoingProcessor {
         group_id: Vec<u8>,
         plaintext: ZeroizingBytes,
     ) -> Result<MlsNativeOutgoingResult, MlsNativeOutgoingError> {
+        crate::native_mls_diag("outgoing.prepare.begin");
         let host = Arc::new(ForeignMlsStorageBackend::new(self.backend.clone()));
+        crate::native_mls_diag("outgoing.group-deletion.read.begin");
         if group_is_deleted(host.as_ref(), &group_deletion_tombstone_key(&group_id))
             .map_err(map_receive_error)?
         {
+            crate::native_mls_diag("outgoing.group-deletion.present");
             return Err(MlsNativeOutgoingError::GroupDeleted);
         }
+        crate::native_mls_diag("outgoing.group-deletion.absent");
         let fence_key = receive_fence_key(&group_id);
+        crate::native_mls_diag("outgoing.fence.validate.begin");
         let existing_fence =
             validate_existing_fence(host.as_ref(), &fence_key).map_err(map_receive_error)?;
+        crate::native_mls_diag("outgoing.fence.validate.ok");
         let staged = StagedMlsStorageBackend::new(host.clone());
         let provider = NativeOpenMlsProvider {
             crypto: openmls_rust_crypto::RustCrypto::default(),
             storage: MlsStorageProvider::new(staged.clone()),
         };
         let openmls_group_id = openmls::prelude::GroupId::from_slice(&group_id);
+        crate::native_mls_diag("outgoing.group-load.begin");
         let mut group = match MlsGroup::load(provider.storage(), &openmls_group_id) {
-            Ok(Some(group)) => group,
-            Ok(None) => return Err(MlsNativeOutgoingError::GroupStateMissing),
-            Err(_) => return Err(MlsNativeOutgoingError::ProviderUnavailable),
+            Ok(Some(group)) => {
+                crate::native_mls_diag("outgoing.group-load.ok");
+                group
+            }
+            Ok(None) => {
+                crate::native_mls_diag("outgoing.group-load.missing");
+                return Err(MlsNativeOutgoingError::GroupStateMissing);
+            }
+            Err(_) => {
+                crate::native_mls_diag("outgoing.group-load.failed");
+                return Err(MlsNativeOutgoingError::ProviderUnavailable);
+            }
         };
+        crate::native_mls_diag("outgoing.policy.validate.begin");
         if group.past_epoch_deletion_policy()
             != self.operational_policy.past_epoch_deletion_policy()
         {
+            crate::native_mls_diag("outgoing.policy.validate.mismatch");
             return Err(MlsNativeOutgoingError::ProviderUnavailable);
         }
+        crate::native_mls_diag("outgoing.policy.validate.ok");
 
         // Warm the deterministic signing-key read before taking the pre-state digest. The key is
         // already durable, but the staged provider caches it on first access. Hashing the cache
@@ -635,16 +654,31 @@ impl MlsNativeOutgoingProcessor {
                 group.ciphersuite().signature_algorithm(),
             )
         };
+        crate::native_mls_diag("outgoing.signing-key.read.begin");
         let signer =
-            SignatureKeyPair::read(provider.storage(), &signature_key, signature_algorithm)
-                .ok_or(MlsNativeOutgoingError::SigningKeyMissing)?;
+            match SignatureKeyPair::read(provider.storage(), &signature_key, signature_algorithm) {
+                Some(signer) => {
+                    crate::native_mls_diag("outgoing.signing-key.read.ok");
+                    signer
+                }
+                None => {
+                    crate::native_mls_diag("outgoing.signing-key.read.missing");
+                    return Err(MlsNativeOutgoingError::SigningKeyMissing);
+                }
+            };
+        crate::native_mls_diag("outgoing.pre-digest.compute.begin");
         let loaded_state_digest = staged.state_digest();
+        crate::native_mls_diag("outgoing.pre-digest.compute.ok");
         if let Some((_, expected_digest)) = existing_fence.as_ref() {
+            crate::native_mls_diag("outgoing.fence.compare.begin");
             if expected_digest != &loaded_state_digest {
+                crate::native_mls_diag("outgoing.fence.compare.mismatch");
                 return Err(MlsNativeOutgoingError::ProviderUnavailable);
             }
+            crate::native_mls_diag("outgoing.fence.compare.ok");
         }
 
+        crate::native_mls_diag("outgoing.aad.build.begin");
         let authenticated_data = TransportAadContext {
             account_id: &account_id,
             conversation_id: &conversation_id,
@@ -654,26 +688,44 @@ impl MlsNativeOutgoingProcessor {
         }
         .authenticated_data()
         .map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
+        crate::native_mls_diag("outgoing.aad.build.ok");
         group.set_aad(authenticated_data.clone());
-        let created = group.create_message(&provider, &signer, plaintext.0.as_slice());
+        crate::native_mls_diag("outgoing.encrypt.begin");
+        let created = match group.create_message(&provider, &signer, plaintext.0.as_slice()) {
+            Ok(message) => {
+                crate::native_mls_diag("outgoing.encrypt.ok");
+                message
+            }
+            Err(_) => {
+                crate::native_mls_diag("outgoing.encrypt.failed");
+                return Err(MlsNativeOutgoingError::MessageInvalid);
+            }
+        };
         // The serialized MLS message is the durable candidate; the application plaintext is not.
         let message = created
-            .map_err(|_| MlsNativeOutgoingError::MessageInvalid)?
             .tls_serialize_detached()
             .map_err(|_| MlsNativeOutgoingError::MessageInvalid)?;
+        crate::native_mls_diag("outgoing.post-digest.compute.begin");
         let pre_digest = loaded_state_digest;
         let post_digest = staged.state_digest();
         if pre_digest == post_digest {
+            crate::native_mls_diag("outgoing.post-digest.unchanged");
             return Err(MlsNativeOutgoingError::ProviderUnavailable);
         }
+        crate::native_mls_diag("outgoing.post-digest.changed");
         let pre_marker = fence_marker(0, &pre_digest);
         let post_marker = fence_marker(2, &post_digest);
+        crate::native_mls_diag("outgoing.pre-fence.write.begin");
         host.write(
             crate::receive::RECEIVE_FENCE_LABEL,
             &fence_key,
             pre_marker.clone(),
         )
-        .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?;
+        .map_err(|_| {
+            crate::native_mls_diag("outgoing.pre-fence.write.failed");
+            MlsNativeOutgoingError::ProviderUnavailable
+        })?;
+        crate::native_mls_diag("outgoing.pre-fence.write.ok");
 
         let epoch = i64::try_from(group.epoch().as_u64())
             .map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
