@@ -16,9 +16,7 @@ use crate::receive::{
     fence_marker, group_deletion_tombstone_key, group_is_deleted, receive_fence_key,
     validate_existing_fence, NativeOpenMlsProvider, StagedMlsStorageBackend,
 };
-use crate::storage::{
-    ForeignMlsStorageBackend, MlsStorageBackendBridge, MlsStorageProvider,
-};
+use crate::storage::{ForeignMlsStorageBackend, MlsStorageBackendBridge, MlsStorageProvider};
 use crate::transport_aad::TransportAadContext;
 use openmls::prelude::MlsGroup;
 use openmls_basic_credential::SignatureKeyPair;
@@ -240,11 +238,8 @@ impl MlsNativeOutgoingProcessor {
         plaintext: Vec<u8>,
     ) -> Result<MlsNativeOutgoingResult, MlsNativeOutgoingError> {
         let host = Arc::new(ForeignMlsStorageBackend::new(self.backend.clone()));
-        if group_is_deleted(
-            host.as_ref(),
-            &group_deletion_tombstone_key(&group_id),
-        )
-        .map_err(map_receive_error)?
+        if group_is_deleted(host.as_ref(), &group_deletion_tombstone_key(&group_id))
+            .map_err(map_receive_error)?
         {
             return Err(MlsNativeOutgoingError::GroupUnavailable);
         }
@@ -286,12 +281,9 @@ impl MlsNativeOutgoingProcessor {
                 group.ciphersuite().signature_algorithm(),
             )
         };
-        let signer = SignatureKeyPair::read(
-            provider.storage(),
-            &signature_key,
-            signature_algorithm,
-        )
-        .ok_or(MlsNativeOutgoingError::ProviderUnavailable)?;
+        let signer =
+            SignatureKeyPair::read(provider.storage(), &signature_key, signature_algorithm)
+                .ok_or(MlsNativeOutgoingError::ProviderUnavailable)?;
         let created = group.create_message(&provider, &signer, &plaintext);
         // The serialized MLS message is the durable candidate; the application plaintext is not.
         plaintext.fill(0);
@@ -569,7 +561,9 @@ mod tests {
             storage: MlsStorageProvider::new(ForeignMlsStorageBackend::new(bridge.clone())),
         };
         let signing_key = SignatureKeyPair::new(suite.signature_algorithm()).expect("signing key");
-        signing_key.store(provider.storage()).expect("store signing key");
+        signing_key
+            .store(provider.storage())
+            .expect("store signing key");
         let credential = CredentialWithKey {
             credential: BasicCredential::new(b"account-a-device-a".to_vec()).into(),
             signature_key: signing_key.public().into(),
