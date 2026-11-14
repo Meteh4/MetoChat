@@ -11,6 +11,8 @@ import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
 import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
+import com.metoly.metochat.core.data.e2ee.MlsOutgoingCommitResult
+import com.metoly.metochat.core.data.e2ee.MlsOutgoingMessageSender
 import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmission
 import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmissionUnavailable
 import com.metoly.metochat.core.data.e2ee.MessageMetadataProtector
@@ -182,6 +184,8 @@ internal class OfflineFirstMessageRepository(
     private val mlsReceiveAdmission: MlsReceiveAdmission = MlsReceiveAdmissionUnavailable,
     /** Real message-page/change-sync caller for serialized OpenMLS application rows. */
     private val mlsIncomingProcessor: MlsIncomingMessageProcessor = UnavailableMlsIncomingMessageProcessor,
+    /** Android's owner-bound MLS producer; unavailable targets keep their explicit legacy boundary. */
+    private val mlsOutgoing: MlsOutgoingMessageSender? = null,
     private val newClientId: () -> String = { Uuid.random().toString() },
     private val cryptoDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : MessageRepository {
@@ -1343,13 +1347,9 @@ internal class OfflineFirstMessageRepository(
 
     private suspend fun runDelivery(store: ConversationStore, clientId: ClientMessageId) {
         val initial = store.deliveries.value[clientId] ?: return
-        if (initial.mlsEnvelope != null) {
-            // MLS payloads are admitted by MlsAtomicCommitCoordinator and require the future MLS
-            // transport caller to submit these exact bytes. Never reinterpret an MLS outbox row as
-            // the legacy direct/group path while that caller is unavailable.
-            fail(store, clientId, MessageError.EncryptionFailed)
-            return
-        }
+        // An MLS envelope is resumed by the dedicated MLS transport branch in commit(). It is never
+        // reinterpreted as a direct or sender-key ciphertext, and its exact Base64url bytes remain
+        // inside the protected outbox while provider/network confirmation is pending.
         if ((initial.encryptedForPeerKey != null || initial.encryptedSenderKeyId != null) &&
             initial.sealedContent == null
         ) {
@@ -1384,7 +1384,7 @@ internal class OfflineFirstMessageRepository(
         // plaintext fallback. Offline drafts wait for connectivity instead of failing immediately.
         val directSealed = e2ee.isEndToEnd(store.conversationId)
         val groupMode = when {
-            initial.sealedGroupIntent || initial.sealedContent?.groupEpoch != null -> GroupSendMode.SealedGroup
+            initial.mlsEnvelope != null || initial.sealedGroupIntent || initial.sealedContent?.groupEpoch != null -> GroupSendMode.SealedGroup
             directSealed || groupGate == null -> GroupSendMode.Direct
             else -> {
                 network.awaitOnline()
@@ -1392,7 +1392,10 @@ internal class OfflineFirstMessageRepository(
             }
         }
         val groupSealed = groupMode == GroupSendMode.SealedGroup
-        if ((!directSealed && !groupSealed) || (groupSealed && groupSession == null)) {
+        val mlsEnabled = mlsOutgoing?.enabled == true
+        if ((!directSealed && !groupSealed) ||
+            (groupSealed && groupSession == null && !mlsEnabled)
+        ) {
             // Without a pinned direct key or an enabled group session, fail before Storage sees
             // even one plaintext byte. First-use pins need not be identity-verified.
             fail(store, clientId, MessageError.EncryptionFailed)
@@ -1684,13 +1687,14 @@ internal class OfflineFirstMessageRepository(
                     return
                 }
                 val groupMode = when {
-                    recorded.sealedGroupIntent || attemptedSeal?.groupEpoch != null -> GroupSendMode.SealedGroup
+                    recorded.mlsEnvelope != null || recorded.sealedGroupIntent || attemptedSeal?.groupEpoch != null -> GroupSendMode.SealedGroup
                     e2eeState.isE2ee || groupGate == null -> GroupSendMode.Direct
                     else -> groupGate.sendMode(store.conversationId.value)
                 }
                 val groupSealed = groupMode == GroupSendMode.SealedGroup
+                val useMls = recorded.mlsEnvelope != null || (groupSealed && mlsOutgoing?.enabled == true)
                 if ((!e2eeState.isE2ee && !groupSealed) ||
-                    (groupSealed && groupSession == null) ||
+                    (groupSealed && groupSession == null && !useMls) ||
                     (groupSealed && plan.uploads.any { it.remotePath !in recorded.mediaKeys })
                 ) {
                     // The flag may have changed while files uploaded. Never attach plaintext
@@ -1709,7 +1713,88 @@ internal class OfflineFirstMessageRepository(
                     if (!store.updateDelivery(clientId) { it.copy(committing = true) }) return
                     persist(store, clientId)
                 }
-                if (e2eeState.isE2ee) {
+                if (useMls) {
+                    val sender = mlsOutgoing ?: run {
+                        fail(store, clientId, MessageError.EncryptionFailed)
+                        return
+                    }
+                    val prior = store.deliveries.value[clientId] ?: return
+                    val plaintext = if (prior.mlsEnvelope == null) {
+                        val contentToSeal = when (val content = plan.content) {
+                            is MessageContent.Poll -> content.copy(poll = content.poll.copy(votesAvailable = false))
+                            else -> content
+                        }
+                        runCatching {
+                            SealedContent.encode(
+                                contentToSeal,
+                                SealedContent.Context(
+                                    conversationId = store.conversationId.value,
+                                    clientId = clientId.value,
+                                ),
+                                prior.replyTo,
+                            )
+                        }.getOrElse {
+                            fail(store, clientId, MessageError.EncryptionFailed)
+                            return
+                        }
+                    } else {
+                        ByteArray(0)
+                    }
+                    val outgoing = store.outgoing.value.firstOrNull { it.clientId == clientId } ?: return
+                    when (
+                        val committed = sender.prepareAndCommit(
+                            record = OutboxRecord(
+                                message = outgoing.copy(content = plan.content),
+                                delivery = prior,
+                            ),
+                            plaintext = plaintext,
+                            kind = plan.request.kind,
+                            replyToId = prior.replyTo?.messageId?.value,
+                        )
+                    ) {
+                        is MlsOutgoingCommitResult.Committed -> {
+                            if (!store.updateDelivery(clientId) {
+                                    it.copy(
+                                        committing = true,
+                                        sealedGroupIntent = true,
+                                        mlsEnvelope = committed.envelope,
+                                    )
+                                }
+                            ) return
+                            // commitOutgoing already inserted the sealed envelope in the same
+                            // transaction as the candidate state. Do not enqueue a second ordinary
+                            // outbox write before the network call; the in-memory copy is only the
+                            // retry view and the durable row is already authoritative.
+                            sender.submit(
+                                conversationId = store.conversationId.value,
+                                clientMessageId = clientId.value,
+                                envelope = committed.envelope,
+                                kind = plan.request.kind,
+                                replyToId = prior.replyTo?.messageId?.value,
+                            )
+                        }
+                        is MlsOutgoingCommitResult.ProviderPending -> {
+                            // Keep the exact envelope protected in the outbox, but do not submit it
+                            // until the same native candidate flush is confirmed.
+                            if (!store.updateDelivery(clientId) {
+                                    it.copy(
+                                        committing = true,
+                                        sealedGroupIntent = true,
+                                        mlsEnvelope = committed.envelope,
+                                    )
+                                }
+                            ) return
+                            // commitOutgoing already made the exact envelope durable with the
+                            // candidate state. Keep it pending without a second queue write while
+                            // the provider fence is unresolved.
+                            return
+                        }
+                        MlsOutgoingCommitResult.Refused -> {
+                            fail(store, clientId, MessageError.EncryptionFailed)
+                            return
+                        }
+                    }
+                } else if (e2eeState.isE2ee) {
                     val peerKey = e2eeState.peerKey
                     if (!e2ee.matchesPinnedDirectoryKey(store.conversationId, peerKey)) {
                         fail(store, clientId, MessageError.VerificationRequired)
@@ -1930,7 +2015,7 @@ internal class OfflineFirstMessageRepository(
      * Runs [block] once the device is online, again after every network failure (with backoff,
      * waiting for the connection each time). Other failures are thrown.
      */
-    private suspend inline fun <T> withNetworkRetry(block: () -> T): T {
+    private suspend inline fun <T> withNetworkRetry(block: suspend () -> T): T {
         var attempt = 0
         while (true) {
             network.awaitOnline()

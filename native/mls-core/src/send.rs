@@ -34,6 +34,15 @@ const MAX_IDENTIFIER_BYTES: usize = 128;
 const MAX_GROUP_ID_BYTES: usize = 255;
 const MAX_PLAINTEXT_BYTES: usize = 4 * 1024 * 1024;
 
+/// Ensures application plaintext is cleared on every native error and panic path.
+struct ZeroizingBytes(Vec<u8>);
+
+impl Drop for ZeroizingBytes {
+    fn drop(&mut self) {
+        self.0.fill(0);
+    }
+}
+
 /// Payload-free errors returned by the native outbound operation.
 #[derive(Debug, uniffi::Error)]
 pub enum MlsNativeOutgoingError {
@@ -81,6 +90,14 @@ struct StagedOutgoing {
     group_id: Vec<u8>,
     pre_marker: Vec<u8>,
     post_marker: Vec<u8>,
+}
+
+impl Drop for StagedOutgoing {
+    fn drop(&mut self) {
+        self.group_id.fill(0);
+        self.pre_marker.fill(0);
+        self.post_marker.fill(0);
+    }
 }
 
 /// Owner/device-bound staged OpenMLS outbound processor.
@@ -131,6 +148,9 @@ impl MlsNativeOutgoingProcessor {
         group_id: Vec<u8>,
         plaintext: Vec<u8>,
     ) -> Result<MlsNativeOutgoingResult, MlsNativeOutgoingError> {
+        // Wrap before even input validation: rejected/duplicate-group calls must zero plaintext
+        // too, not only the OpenMLS path that reaches prepare_inner.
+        let plaintext = ZeroizingBytes(plaintext);
         let mut claimed_group = false;
         let result = outgoing_boundary(|| {
             validate_prepare_input(
@@ -140,7 +160,7 @@ impl MlsNativeOutgoingProcessor {
                 &local_device_id,
                 &client_message_id,
                 &group_id,
-                &plaintext,
+                &plaintext.0,
             )?;
             let mut active_groups = self
                 .active_groups
@@ -187,6 +207,51 @@ impl MlsNativeOutgoingProcessor {
             self.restore_pending(operation_id, staged);
         }
         result
+    }
+
+    /// Confirms the exact post-state fence after a process restart.
+    ///
+    /// The outbox carries the native post-fence marker returned by preparation. A matching status-2
+    /// marker is written only after the staged provider flush completes, so this check can authorize
+    /// the exact already-serialized transport without preparing a second ratchet message. A missing,
+    /// in-progress, or mismatched marker is a pending provider operation, not permission to send.
+    pub fn confirm_application_message(
+        &self,
+        group_id: Vec<u8>,
+        serialized_group_state: Vec<u8>,
+    ) -> Result<bool, MlsNativeOutgoingError> {
+        // The marker is not an application payload, but it is still a temporary authenticated
+        // provider value. Clear both FFI-owned buffers on invalid input, callback failure, and the
+        // normal status-2 comparison path.
+        let group_id = ZeroizingBytes(group_id);
+        let serialized_group_state = ZeroizingBytes(serialized_group_state);
+        outgoing_boundary(|| {
+            if group_id.0.is_empty()
+                || group_id.0.len() > MAX_GROUP_ID_BYTES
+                || serialized_group_state.0.len() != 2 + 32
+                || serialized_group_state.0[0] != 1
+                || serialized_group_state.0[1] != 2
+            {
+                return Err(MlsNativeOutgoingError::InvalidInput);
+            }
+            let host = ForeignMlsStorageBackend::new(self.backend.clone());
+            if group_is_deleted(&host, &group_deletion_tombstone_key(&group_id.0))
+                .map_err(map_receive_error)?
+            {
+                return Err(MlsNativeOutgoingError::GroupUnavailable);
+            }
+            let mut current = host
+                .read(
+                    crate::receive::RECEIVE_FENCE_LABEL,
+                    &receive_fence_key(&group_id.0),
+                )
+                .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?;
+            let matches = current.as_deref() == Some(serialized_group_state.0.as_slice());
+            if let Some(marker) = current.as_mut() {
+                marker.fill(0);
+            }
+            Ok(matches)
+        })
     }
 
     /// Discards a candidate whose application transaction was refused before provider flush.
@@ -237,7 +302,7 @@ impl MlsNativeOutgoingProcessor {
         local_device_id: String,
         client_message_id: String,
         group_id: Vec<u8>,
-        mut plaintext: Vec<u8>,
+        plaintext: ZeroizingBytes,
     ) -> Result<MlsNativeOutgoingResult, MlsNativeOutgoingError> {
         let host = Arc::new(ForeignMlsStorageBackend::new(self.backend.clone()));
         if group_is_deleted(host.as_ref(), &group_deletion_tombstone_key(&group_id))
@@ -286,9 +351,8 @@ impl MlsNativeOutgoingProcessor {
         let signer =
             SignatureKeyPair::read(provider.storage(), &signature_key, signature_algorithm)
                 .ok_or(MlsNativeOutgoingError::ProviderUnavailable)?;
-        let created = group.create_message(&provider, &signer, &plaintext);
+        let created = group.create_message(&provider, &signer, plaintext.0.as_slice());
         // The serialized MLS message is the durable candidate; the application plaintext is not.
-        plaintext.fill(0);
         let message = created
             .map_err(|_| MlsNativeOutgoingError::MessageInvalid)?
             .tls_serialize_detached()
@@ -307,6 +371,8 @@ impl MlsNativeOutgoingProcessor {
         )
         .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?;
 
+        let epoch = i64::try_from(group.epoch().as_u64())
+            .map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
         let operation_id = format!(
             "{}-{}",
             self.bound_device_id,
@@ -325,16 +391,16 @@ impl MlsNativeOutgoingProcessor {
                 },
             );
 
+        let content_digest = Sha256::digest(&message).to_vec();
         Ok(MlsNativeOutgoingResult {
             operation_id,
-            serialized_message: message.clone(),
+            serialized_message: message,
             authenticated_data,
-            epoch: i64::try_from(group.epoch().as_u64())
-                .map_err(|_| MlsNativeOutgoingError::InvalidInput)?,
+            epoch,
             serialized_group_state: post_marker,
             pre_state_digest: pre_digest,
             post_state_digest: post_digest,
-            content_digest: Sha256::digest(message).to_vec(),
+            content_digest,
         })
     }
 
@@ -369,7 +435,20 @@ impl MlsNativeOutgoingProcessor {
                 &fence_key,
                 staged.post_marker.clone(),
             )
-            .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)
+            .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?;
+        let mut confirmed = staged
+            .storage
+            .host()
+            .read(crate::receive::RECEIVE_FENCE_LABEL, &fence_key)
+            .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?;
+        let matches = confirmed.as_deref() == Some(staged.post_marker.as_slice());
+        if let Some(marker) = confirmed.as_mut() {
+            marker.fill(0);
+        }
+        if !matches {
+            return Err(MlsNativeOutgoingError::ProviderUnavailable);
+        }
+        Ok(())
     }
 
     fn restore_pending(&self, operation_id: String, staged: StagedOutgoing) {
@@ -673,6 +752,110 @@ mod tests {
         processor
             .discard_application_message(result.operation_id)
             .expect("discard must restore the pre-operation fence");
+    }
+
+    #[test]
+    fn committed_candidate_writes_the_post_fence_before_restart_confirmation() {
+        let bridge = Arc::new(MemoryBridge::default());
+        let group_id = seeded_group(&bridge);
+        let processor = MlsNativeOutgoingProcessor::new(bridge.clone(), "device-a".to_owned())
+            .expect("valid processor");
+        let result = processor
+            .prepare_application_message(
+                "account-a".to_owned(),
+                "conversation-a".to_owned(),
+                "device-a".to_owned(),
+                "client-b".to_owned(),
+                group_id.clone(),
+                b"commit me".to_vec(),
+            )
+            .expect("stage outbound message");
+        let post_marker = result.serialized_group_state.clone();
+        processor
+            .commit_application_message(result.operation_id)
+            .expect("flush staged candidate");
+
+        assert_eq!(
+            bridge
+                .read(RECEIVE_FENCE_LABEL.to_vec(), receive_fence_key(&group_id))
+                .expect("read post fence")
+                .as_deref(),
+            Some(post_marker.as_slice()),
+        );
+        assert!(processor
+            .confirm_application_message(group_id, post_marker)
+            .expect("confirm committed candidate"));
+    }
+
+    #[test]
+    fn restart_confirmation_requires_the_exact_committed_status_two_fence() {
+        let bridge = Arc::new(MemoryBridge::default());
+        let processor = MlsNativeOutgoingProcessor::new(bridge.clone(), "device-a".to_owned())
+            .expect("valid processor");
+        let group_id = vec![1, 2, 3];
+        let committed = fence_marker(2, &[7; 32]);
+        bridge
+            .write(
+                RECEIVE_FENCE_LABEL.to_vec(),
+                receive_fence_key(&group_id),
+                committed.clone(),
+            )
+            .expect("write committed fence");
+
+        assert!(processor
+            .confirm_application_message(group_id.clone(), committed.clone())
+            .expect("confirmation read"));
+
+        let in_progress = fence_marker(1, &[7; 32]);
+        bridge
+            .write(
+                RECEIVE_FENCE_LABEL.to_vec(),
+                receive_fence_key(&group_id),
+                in_progress,
+            )
+            .expect("write in-progress fence");
+        assert!(!processor
+            .confirm_application_message(group_id.clone(), committed.clone())
+            .expect("in-progress confirmation read"));
+
+        bridge
+            .write(
+                RECEIVE_FENCE_LABEL.to_vec(),
+                receive_fence_key(&group_id),
+                fence_marker(2, &[8; 32]),
+            )
+            .expect("write different committed fence");
+        assert!(!processor
+            .confirm_application_message(group_id, committed)
+            .expect("mismatched confirmation read"));
+    }
+
+    #[test]
+    fn restart_confirmation_rejects_a_deleted_group() {
+        let bridge = Arc::new(MemoryBridge::default());
+        let processor = MlsNativeOutgoingProcessor::new(bridge.clone(), "device-a".to_owned())
+            .expect("valid processor");
+        let group_id = vec![4, 5, 6];
+        let committed = fence_marker(2, &[9; 32]);
+        bridge
+            .write(
+                RECEIVE_FENCE_LABEL.to_vec(),
+                receive_fence_key(&group_id),
+                committed.clone(),
+            )
+            .expect("write committed fence");
+        bridge
+            .write(
+                crate::receive::GROUP_DELETION_TOMBSTONE_LABEL.to_vec(),
+                group_deletion_tombstone_key(&group_id),
+                vec![1, 1],
+            )
+            .expect("write deletion tombstone");
+
+        assert!(matches!(
+            processor.confirm_application_message(group_id, committed),
+            Err(MlsNativeOutgoingError::GroupUnavailable)
+        ));
     }
 
     #[test]

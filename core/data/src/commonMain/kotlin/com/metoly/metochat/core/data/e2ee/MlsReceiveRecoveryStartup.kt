@@ -185,6 +185,15 @@ internal class MlsNativeReceiveCandidate(
     val preStateDigest: ByteArray = preStateDigest.copyOf()
     val postStateDigest: ByteArray = postStateDigest.copyOf()
     val contentDigest: ByteArray = contentDigest.copyOf()
+
+    fun clear() {
+        plaintext.fill(0)
+        authenticatedData.fill(0)
+        serializedGroupState.fill(0)
+        preStateDigest.fill(0)
+        postStateDigest.fill(0)
+        contentDigest.fill(0)
+    }
 }
 
 /** Platform adapter for the two-phase native OpenMLS receive operation. */
@@ -303,20 +312,30 @@ internal class MlsIncomingReceivePath(
                 ),
             )
         var candidate: MlsNativeReceiveCandidate? = null
+        var request: MlsAtomicCommitRequest? = null
         var journalPrepared = false
         try {
-            val preparedCandidate = nativeAdapter.prepare(localDeviceId, groupId.copyOf(), serializedMessage.copyOf())
-                ?: return@withReadyReceive MlsIncomingReceiveResult.Refused(
-                    MlsAtomicCommitRefusal.Write(
-                        MlsAtomicCommitPart.GroupState,
-                        MlsAtomicCommitWriteRefusal.Unavailable,
-                    ),
-                )
+            val nativeGroupId = groupId.copyOf()
+            val nativeSerializedMessage = serializedMessage.copyOf()
+            val preparedCandidate = try {
+                nativeAdapter.prepare(localDeviceId, nativeGroupId, nativeSerializedMessage)
+            } finally {
+                nativeGroupId.fill(0)
+                nativeSerializedMessage.fill(0)
+            } ?: return@withReadyReceive MlsIncomingReceiveResult.Refused(
+                MlsAtomicCommitRefusal.Write(
+                    MlsAtomicCommitPart.GroupState,
+                    MlsAtomicCommitWriteRefusal.Unavailable,
+                ),
+            )
             candidate = preparedCandidate
             val expectedAad = expectedAuthenticatedData?.copyOf()
-            val authenticatedDataMatches = expectedAad == null ||
-                preparedCandidate.authenticatedData.contentEquals(expectedAad)
-            expectedAad?.fill(0)
+            val authenticatedDataMatches = try {
+                expectedAad == null ||
+                    preparedCandidate.authenticatedData.contentEquals(expectedAad)
+            } finally {
+                expectedAad?.fill(0)
+            }
             if (!authenticatedDataMatches) {
                 preparedCandidate.plaintext.fill(0)
                 nativeAdapter.discard(preparedCandidate.operationId)
@@ -327,7 +346,7 @@ internal class MlsIncomingReceivePath(
                     ),
                 )
             }
-            val request = MlsAtomicCommitRequest(
+            val receiveRequest = MlsAtomicCommitRequest(
                 localDeviceId = localDeviceId,
                 groupId = groupId.copyOf(),
                 serializedGroupState = MlsSerializedGroupState(preparedCandidate.serializedGroupState),
@@ -346,7 +365,8 @@ internal class MlsIncomingReceivePath(
                     digest = preparedCandidate.contentDigest.copyOf(),
                 ),
             )
-            when (recovery.prepareReceive(request, preparedCandidate.preStateDigest, preparedCandidate.postStateDigest)) {
+            request = receiveRequest
+            when (recovery.prepareReceive(receiveRequest, preparedCandidate.preStateDigest, preparedCandidate.postStateDigest)) {
                 MlsJournalMutation.Applied -> journalPrepared = true
                 else -> {
                     preparedCandidate.plaintext.fill(0)
@@ -382,12 +402,17 @@ internal class MlsIncomingReceivePath(
                     ),
                 )
             }
-            when (val committed = recovery.commitProviderAppliedReceive(request, key)) {
+            when (val committed = recovery.commitProviderAppliedReceive(receiveRequest, key)) {
                 MlsAtomicCommitResult.Applied -> {
                     // Catch-up/page refresh has now committed the provider and app rows. Run the
                     // bounded native maintenance pass before releasing plaintext; a refusal keeps
                     // OpenMLS's MaxEpochs ceiling in force and never falls back to row deletion.
-                    maintenance.afterCatchUp(localDeviceId, groupId.copyOf())
+                    val maintenanceGroupId = groupId.copyOf()
+                    try {
+                        maintenance.afterCatchUp(localDeviceId, maintenanceGroupId)
+                    } finally {
+                        maintenanceGroupId.fill(0)
+                    }
                     try {
                         MlsIncomingReceiveResult.Released(release(preparedCandidate.plaintext))
                     } finally {
@@ -416,6 +441,9 @@ internal class MlsIncomingReceivePath(
                     MlsAtomicCommitWriteRefusal.Unavailable,
                 ),
             )
+        } finally {
+            request?.clear()
+            candidate?.clear()
         }
     } ?: MlsIncomingReceiveResult.RecoveryNotReady
 

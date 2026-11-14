@@ -44,8 +44,10 @@ import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.Module
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
+import com.metoly.metochat.core.data.e2ee.AndroidMlsNativeOutgoingAdapter
 import com.metoly.metochat.core.data.e2ee.AndroidMlsNativeReceiveAdapter
 import com.metoly.metochat.core.data.e2ee.AndroidMlsProviderStateReaderFactory
+import com.metoly.metochat.core.data.e2ee.MlsNativeOutgoingAdapter
 import com.metoly.metochat.core.data.e2ee.MlsNativeReceiveAdapter
 import com.metoly.metochat.core.data.e2ee.MlsProviderStateReaderFactory
 import com.metoly.metochat.core.data.e2ee.AndroidWrappingKeyProvider
@@ -69,6 +71,14 @@ internal actual val platformDataModule: Module = module {
     // validated on Android. It never supplies an empty-provider fallback.
     single<MlsNativeReceiveAdapter> {
         AndroidMlsNativeReceiveAdapter(
+            factory = get(),
+            owner = get(),
+            identity = get(),
+            ioDispatcher = get(named(IO_DISPATCHER)),
+        )
+    }
+    single<MlsNativeOutgoingAdapter> {
+        AndroidMlsNativeOutgoingAdapter(
             factory = get(),
             owner = get(),
             identity = get(),

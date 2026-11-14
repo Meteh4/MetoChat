@@ -33,8 +33,10 @@ import org.koin.core.module.Module
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
 import com.metoly.metochat.core.data.e2ee.IosWrappingKeyProvider
+import com.metoly.metochat.core.data.e2ee.MlsNativeOutgoingAdapter
 import com.metoly.metochat.core.data.e2ee.MlsNativeReceiveAdapter
 import com.metoly.metochat.core.data.e2ee.MlsProviderStateReaderFactory
+import com.metoly.metochat.core.data.e2ee.UnavailableMlsNativeOutgoingAdapter
 import com.metoly.metochat.core.data.e2ee.UnavailableMlsNativeReceiveAdapter
 import com.metoly.metochat.core.data.e2ee.UnavailableMlsProviderStateReaderFactory
 import com.metoly.metochat.core.data.e2ee.WrappingKeyProvider
@@ -51,6 +53,7 @@ internal actual val platformDataModule: Module = module {
     // recovery gate explicitly unavailable rather than creating an empty provider reader.
     single<MlsProviderStateReaderFactory> { UnavailableMlsProviderStateReaderFactory }
     single<MlsNativeReceiveAdapter> { UnavailableMlsNativeReceiveAdapter }
+    single<MlsNativeOutgoingAdapter> { UnavailableMlsNativeOutgoingAdapter }
     single<CoroutineDispatcher>(named(IO_DISPATCHER)) { Dispatchers.IO }
     single<DevicePreferencesDataSource> { IosDevicePreferencesDataSource() }
     single<NetworkMonitor> { IosNetworkMonitor(scope = get(named(APPLICATION_SCOPE))) }

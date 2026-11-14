@@ -117,6 +117,8 @@ binding_class_has_method MlsNativeOutgoingProcessor prepareApplicationMessage \
   || fail "generated outgoing binding omitted prepareApplicationMessage"
 binding_class_has_method MlsNativeOutgoingProcessor commitApplicationMessage \
   || fail "generated outgoing binding omitted commitApplicationMessage"
+binding_class_has_method MlsNativeOutgoingProcessor confirmApplicationMessage \
+  || fail "generated outgoing binding omitted confirmApplicationMessage"
 binding_class_has_method MlsNativeOutgoingProcessor discardApplicationMessage \
   || fail "generated outgoing binding omitted discardApplicationMessage"
 

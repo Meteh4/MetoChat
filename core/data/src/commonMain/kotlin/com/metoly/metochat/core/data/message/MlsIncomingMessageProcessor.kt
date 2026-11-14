@@ -65,7 +65,10 @@ internal class DefaultMlsIncomingMessageProcessor(
         val envelope = try {
             MlsTransportEnvelope.parse(
                 encoded = encoded,
-                authenticatedAccountId = UserId(accountId),
+                // The sender account is not repeated in the opaque envelope. The authenticated
+                // server row supplies it; using the receiver's own account here would make every
+                // cross-account MLS message fail its sender-AAD check.
+                authenticatedAccountId = UserId(row.senderId),
                 expectedConversationId = ConversationId(row.conversationId),
             )
         } catch (_: Exception) {

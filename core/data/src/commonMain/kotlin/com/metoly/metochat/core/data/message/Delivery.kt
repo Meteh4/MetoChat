@@ -76,6 +76,10 @@ internal class MlsOutboxEnvelope(
     val epoch: Long,
     @SerialName("serializedMessage") private var storedSerializedMessage: ByteArray,
     @SerialName("authenticatedData") private var storedAuthenticatedData: ByteArray,
+    /** Exact Base64url transport submitted to the MLS RPC; empty only for pre-transport tests/rows. */
+    @SerialName("transport") val transport: String = "",
+    /** Exact native post-state fence marker used to confirm provider flush after process death. */
+    @SerialName("serializedGroupState") private var storedSerializedGroupState: ByteArray = ByteArray(0),
 ) {
     init {
         // Copy into the serialized backing properties themselves. This keeps the JSON field names
@@ -84,6 +88,7 @@ internal class MlsOutboxEnvelope(
         storedGroupId = storedGroupId.copyOf()
         storedSerializedMessage = storedSerializedMessage.copyOf()
         storedAuthenticatedData = storedAuthenticatedData.copyOf()
+        storedSerializedGroupState = storedSerializedGroupState.copyOf()
         require(storedGroupId.isNotEmpty())
         require(storedSerializedMessage.isNotEmpty())
     }
@@ -94,13 +99,21 @@ internal class MlsOutboxEnvelope(
 
     fun copyAuthenticatedData(): ByteArray = storedAuthenticatedData.copyOf()
 
+    fun copyTransport(): String = transport
+
+    fun copySerializedGroupState(): ByteArray = storedSerializedGroupState.copyOf()
+
     fun matches(
         expectedGroupId: ByteArray,
         expectedEpoch: Long,
         expectedMessage: ByteArray,
         expectedAuthenticatedData: ByteArray,
+        expectedTransport: String? = null,
+        expectedSerializedGroupState: ByteArray? = null,
     ): Boolean = epoch == expectedEpoch &&
         storedGroupId.contentEquals(expectedGroupId) &&
         storedSerializedMessage.contentEquals(expectedMessage) &&
-        storedAuthenticatedData.contentEquals(expectedAuthenticatedData)
+        storedAuthenticatedData.contentEquals(expectedAuthenticatedData) &&
+        (expectedTransport == null || transport == expectedTransport) &&
+        (expectedSerializedGroupState == null || storedSerializedGroupState.contentEquals(expectedSerializedGroupState))
 }

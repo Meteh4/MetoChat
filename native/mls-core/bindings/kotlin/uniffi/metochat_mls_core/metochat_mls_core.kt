@@ -725,6 +725,20 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_metochat_mls_core_fn_method_mlsnativereceiveprocessor_prepare_application_message(`ptr`: Long,`localDeviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,`serializedMessage`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
+    external fun uniffi_metochat_mls_core_fn_clone_mlsnativeoutgoingprocessor(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): Long
+    external fun uniffi_metochat_mls_core_fn_free_mlsnativeoutgoingprocessor(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_metochat_mls_core_fn_constructor_mlsnativeoutgoingprocessor_new(`backend`: Long,`boundDeviceId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Long
+    external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_commit_application_message(`ptr`: Long,`operationId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_confirm_application_message(`ptr`: Long,`groupId`: RustBuffer.ByValue,`serializedGroupState`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Boolean
+    external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_discard_application_message(`ptr`: Long,`operationId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_prepare_application_message(`ptr`: Long,`accountId`: RustBuffer.ByValue,`conversationId`: RustBuffer.ByValue,`localDeviceId`: RustBuffer.ByValue,`clientMessageId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,`plaintext`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_metochat_mls_core_fn_clone_mlsrecoverystatereader(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
     external fun uniffi_metochat_mls_core_fn_free_mlsrecoverystatereader(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
@@ -1828,6 +1842,163 @@ public object FfiConverterTypeMlsNativeReceiveProcessor: FfiConverter<MlsNativeR
 }
 
 
+public interface MlsNativeOutgoingProcessorInterface {
+
+    fun `commitApplicationMessage`(`operationId`: kotlin.String)
+
+    fun `confirmApplicationMessage`(`groupId`: kotlin.ByteArray, `serializedGroupState`: kotlin.ByteArray): kotlin.Boolean
+
+    fun `discardApplicationMessage`(`operationId`: kotlin.String)
+
+    fun `prepareApplicationMessage`(`accountId`: kotlin.String, `conversationId`: kotlin.String, `localDeviceId`: kotlin.String, `clientMessageId`: kotlin.String, `groupId`: kotlin.ByteArray, `plaintext`: kotlin.ByteArray): MlsNativeOutgoingResult
+
+    companion object
+}
+
+open class MlsNativeOutgoingProcessor: Disposable, AutoCloseable, MlsNativeOutgoingProcessorInterface
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+
+    constructor(`backend`: MlsStorageBackendBridge, `boundDeviceId`: kotlin.String) :
+        this(UniffiWithHandle,
+    uniffiRustCallWithError(MlsNativeOutgoingException) { _status ->
+    UniffiLib.uniffi_metochat_mls_core_fn_constructor_mlsnativeoutgoingprocessor_new(
+
+        FfiConverterTypeMlsStorageBackendBridge.lower(`backend`),FfiConverterString.lower(`boundDeviceId`),_status)
+}
+    )
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    override fun destroy() {
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) return
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_metochat_mls_core_fn_free_mlsnativeoutgoingprocessor(handle, status)
+            }
+        }
+    }
+
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object")
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_metochat_mls_core_fn_clone_mlsnativeoutgoingprocessor(handle, status)
+        }
+    }
+
+    @Throws(MlsNativeOutgoingException::class)override fun `commitApplicationMessage`(`operationId`: kotlin.String)
+        =
+    callWithHandle {
+    uniffiRustCallWithError(MlsNativeOutgoingException) { _status ->
+    UniffiLib.uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_commit_application_message(
+        it,
+        FfiConverterString.lower(`operationId`),_status)
+}
+    }
+
+    @Throws(MlsNativeOutgoingException::class)override fun `confirmApplicationMessage`(`groupId`: kotlin.ByteArray, `serializedGroupState`: kotlin.ByteArray): kotlin.Boolean {
+            return callWithHandle {
+    uniffiRustCallWithError(MlsNativeOutgoingException) { _status ->
+    UniffiLib.uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_confirm_application_message(
+        it,
+        FfiConverterByteArray.lower(`groupId`),FfiConverterByteArray.lower(`serializedGroupState`),_status)
+}
+    }
+    }
+
+    @Throws(MlsNativeOutgoingException::class)override fun `discardApplicationMessage`(`operationId`: kotlin.String)
+        =
+    callWithHandle {
+    uniffiRustCallWithError(MlsNativeOutgoingException) { _status ->
+    UniffiLib.uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_discard_application_message(
+        it,
+        FfiConverterString.lower(`operationId`),_status)
+}
+    }
+
+    @Throws(MlsNativeOutgoingException::class)override fun `prepareApplicationMessage`(`accountId`: kotlin.String, `conversationId`: kotlin.String, `localDeviceId`: kotlin.String, `clientMessageId`: kotlin.String, `groupId`: kotlin.ByteArray, `plaintext`: kotlin.ByteArray): MlsNativeOutgoingResult {
+            return FfiConverterTypeMlsNativeOutgoingResult.lift(
+    callWithHandle {
+    uniffiRustCallWithError(MlsNativeOutgoingException) { _status ->
+    UniffiLib.uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_prepare_application_message(
+        it,
+        FfiConverterString.lower(`accountId`),FfiConverterString.lower(`conversationId`),FfiConverterString.lower(`localDeviceId`),FfiConverterString.lower(`clientMessageId`),FfiConverterByteArray.lower(`groupId`),FfiConverterByteArray.lower(`plaintext`),_status)
+}
+    }
+    )
+    }
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMlsNativeOutgoingProcessor: FfiConverter<MlsNativeOutgoingProcessor, Long> {
+    override fun lower(value: MlsNativeOutgoingProcessor): Long = value.uniffiCloneHandle()
+
+    override fun lift(value: Long): MlsNativeOutgoingProcessor =
+        MlsNativeOutgoingProcessor(UniffiWithHandle, value)
+
+    override fun read(buf: ByteBuffer): MlsNativeOutgoingProcessor = lift(buf.getLong())
+
+    override fun allocationSize(value: MlsNativeOutgoingProcessor) = 8UL
+
+    override fun write(value: MlsNativeOutgoingProcessor, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
 // This template implements a class for working with a Rust struct via a handle
 // to the live Rust struct on the other side of the FFI.
 //
@@ -2171,6 +2342,69 @@ public object FfiConverterTypeMlsNativeReceiveResult: FfiConverterRustBuffer<Mls
 
 
 
+data class MlsNativeOutgoingResult (
+    var `operationId`: kotlin.String
+    ,
+    var `serializedMessage`: kotlin.ByteArray
+    ,
+    var `authenticatedData`: kotlin.ByteArray
+    ,
+    var `epoch`: kotlin.Long
+    ,
+    var `serializedGroupState`: kotlin.ByteArray
+    ,
+    var `preStateDigest`: kotlin.ByteArray
+    ,
+    var `postStateDigest`: kotlin.ByteArray
+    ,
+    var `contentDigest`: kotlin.ByteArray
+
+){
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMlsNativeOutgoingResult: FfiConverterRustBuffer<MlsNativeOutgoingResult> {
+    override fun read(buf: ByteBuffer): MlsNativeOutgoingResult {
+        return MlsNativeOutgoingResult(
+            FfiConverterString.read(buf),
+            FfiConverterByteArray.read(buf),
+            FfiConverterByteArray.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterByteArray.read(buf),
+            FfiConverterByteArray.read(buf),
+            FfiConverterByteArray.read(buf),
+            FfiConverterByteArray.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MlsNativeOutgoingResult) = (
+            FfiConverterString.allocationSize(value.`operationId`) +
+            FfiConverterByteArray.allocationSize(value.`serializedMessage`) +
+            FfiConverterByteArray.allocationSize(value.`authenticatedData`) +
+            FfiConverterLong.allocationSize(value.`epoch`) +
+            FfiConverterByteArray.allocationSize(value.`serializedGroupState`) +
+            FfiConverterByteArray.allocationSize(value.`preStateDigest`) +
+            FfiConverterByteArray.allocationSize(value.`postStateDigest`) +
+            FfiConverterByteArray.allocationSize(value.`contentDigest`)
+    )
+
+    override fun write(value: MlsNativeOutgoingResult, buf: ByteBuffer) {
+            FfiConverterString.write(value.`operationId`, buf)
+            FfiConverterByteArray.write(value.`serializedMessage`, buf)
+            FfiConverterByteArray.write(value.`authenticatedData`, buf)
+            FfiConverterLong.write(value.`epoch`, buf)
+            FfiConverterByteArray.write(value.`serializedGroupState`, buf)
+            FfiConverterByteArray.write(value.`preStateDigest`, buf)
+            FfiConverterByteArray.write(value.`postStateDigest`, buf)
+            FfiConverterByteArray.write(value.`contentDigest`, buf)
+    }
+}
+
+
+
 data class MlsRecoveryStateSnapshot (
     var `serializedState`: kotlin.ByteArray
     ,
@@ -2222,6 +2456,49 @@ sealed class MlsNativeReceiveException: kotlin.Exception() {
 
     companion object ErrorHandler : UniffiRustCallStatusErrorHandler<MlsNativeReceiveException> {
         override fun lift(error_buf: RustBuffer.ByValue): MlsNativeReceiveException = FfiConverterTypeMlsNativeReceiveError.lift(error_buf)
+    }
+}
+
+sealed class MlsNativeOutgoingException: kotlin.Exception() {
+    class InvalidInput() : MlsNativeOutgoingException()
+    class ProviderUnavailable() : MlsNativeOutgoingException()
+    class GroupUnavailable() : MlsNativeOutgoingException()
+    class MessageInvalid() : MlsNativeOutgoingException()
+    class OperationUnavailable() : MlsNativeOutgoingException()
+    class InternalFailure() : MlsNativeOutgoingException()
+
+    companion object ErrorHandler : UniffiRustCallStatusErrorHandler<MlsNativeOutgoingException> {
+        override fun lift(error_buf: RustBuffer.ByValue): MlsNativeOutgoingException = FfiConverterTypeMlsNativeOutgoingError.lift(error_buf)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMlsNativeOutgoingError : FfiConverterRustBuffer<MlsNativeOutgoingException> {
+    override fun read(buf: ByteBuffer): MlsNativeOutgoingException {
+        return when(buf.getInt()) {
+            1 -> MlsNativeOutgoingException.InvalidInput()
+            2 -> MlsNativeOutgoingException.ProviderUnavailable()
+            3 -> MlsNativeOutgoingException.GroupUnavailable()
+            4 -> MlsNativeOutgoingException.MessageInvalid()
+            5 -> MlsNativeOutgoingException.OperationUnavailable()
+            6 -> MlsNativeOutgoingException.InternalFailure()
+            else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: MlsNativeOutgoingException): ULong = 4UL
+
+    override fun write(value: MlsNativeOutgoingException, buf: ByteBuffer) {
+        when(value) {
+            is MlsNativeOutgoingException.InvalidInput -> buf.putInt(1)
+            is MlsNativeOutgoingException.ProviderUnavailable -> buf.putInt(2)
+            is MlsNativeOutgoingException.GroupUnavailable -> buf.putInt(3)
+            is MlsNativeOutgoingException.MessageInvalid -> buf.putInt(4)
+            is MlsNativeOutgoingException.OperationUnavailable -> buf.putInt(5)
+            is MlsNativeOutgoingException.InternalFailure -> buf.putInt(6)
+        }
     }
 }
 

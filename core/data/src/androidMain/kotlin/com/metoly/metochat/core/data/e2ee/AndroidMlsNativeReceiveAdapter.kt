@@ -15,7 +15,7 @@ import uniffi.metochat_mls_core.MlsNativeReceiveResult
  * Android adapter for the staged UniFFI OpenMLS receive processor.
  *
  * The processor is retained only for the prepare/commit pair and is invalidated when the
- * authenticated owner changes. All native calls run on the bounded IO dispatcher because the
+ * authenticated owner or owner generation changes. All native calls run on the bounded IO dispatcher because the
  * provider callback synchronously enters Room/vault code. A binding, callback, owner, or native
  * error returns a refusal; it never becomes an empty provider or a plaintext fallback.
  */
@@ -38,8 +38,13 @@ internal class AndroidMlsNativeReceiveAdapter(
     ): MlsNativeReceiveCandidate? = withContext(ioDispatcher) {
         operationMutex.withLock {
             val ownerId = owner.userId.value ?: return@withLock null
+            val generation = owner.generation.value
             val current = processor
-            val bound = if (current?.ownerId == ownerId && current.deviceId == localDeviceId) {
+            val bound = if (
+                current?.ownerId == ownerId &&
+                current.deviceId == localDeviceId &&
+                current.generation == generation
+            ) {
                 current
             } else {
                 // Never retain an owner-A processor while constructing owner B's callback. A pending
@@ -49,7 +54,7 @@ internal class AndroidMlsNativeReceiveAdapter(
                 processor = null
                 preparedOperations.clear()
                 factory.openNativeReceiveProcessor(ownerId, localDeviceId)?.let {
-                    BoundProcessor(ownerId, localDeviceId, it).also { next -> processor = next }
+                    BoundProcessor(ownerId, generation, localDeviceId, it).also { next -> processor = next }
                 }
             } ?: return@withLock null
 
@@ -60,15 +65,18 @@ internal class AndroidMlsNativeReceiveAdapter(
                     groupId.copyOf(),
                     serializedMessage.copyOf(),
                 ).also { nativeResult = it }
+                // UniFFI record fields are mutable JVM arrays. Detach explicitly at the FFI
+                // boundary, before the generated result is wiped in finally; the candidate also
+                // owns its own defensive copies for callers outside this adapter.
                 val candidate = MlsNativeReceiveCandidate(
                     operationId = result.operationId,
-                    plaintext = result.plaintext,
-                    authenticatedData = result.authenticatedData,
+                    plaintext = result.plaintext.copyOf(),
+                    authenticatedData = result.authenticatedData.copyOf(),
                     epoch = result.epoch,
-                    serializedGroupState = result.serializedGroupState,
-                    preStateDigest = result.preStateDigest,
-                    postStateDigest = result.postStateDigest,
-                    contentDigest = result.contentDigest,
+                    serializedGroupState = result.serializedGroupState.copyOf(),
+                    preStateDigest = result.preStateDigest.copyOf(),
+                    postStateDigest = result.postStateDigest.copyOf(),
+                    contentDigest = result.contentDigest.copyOf(),
                 )
                 preparedOperations[candidate.operationId] = bound
                 candidate
@@ -108,13 +116,16 @@ internal class AndroidMlsNativeReceiveAdapter(
         withContext(ioDispatcher) {
             operationMutex.withLock {
                 val ownerId = owner.userId.value ?: return@withLock false
+                val generation = owner.generation.value
                 val bound = processor?.takeIf {
-                    it.ownerId == ownerId && it.deviceId == localDeviceId
+                    it.ownerId == ownerId &&
+                        it.deviceId == localDeviceId &&
+                        it.generation == generation
                 } ?: run {
                     processor = null
                     preparedOperations.clear()
                     factory.openNativeReceiveProcessor(ownerId, localDeviceId)?.let {
-                        BoundProcessor(ownerId, localDeviceId, it).also { next -> processor = next }
+                        BoundProcessor(ownerId, generation, localDeviceId, it).also { next -> processor = next }
                     }
                 } ?: return@withLock false
                 if (!isCurrentBinding(bound)) return@withLock false
@@ -136,13 +147,16 @@ internal class AndroidMlsNativeReceiveAdapter(
         withContext(ioDispatcher) {
             operationMutex.withLock {
                 val ownerId = owner.userId.value ?: return@withLock false
+                val generation = owner.generation.value
                 val bound = processor?.takeIf {
-                    it.ownerId == ownerId && it.deviceId == localDeviceId
+                    it.ownerId == ownerId &&
+                        it.deviceId == localDeviceId &&
+                        it.generation == generation
                 } ?: run {
                     processor = null
                     preparedOperations.clear()
                     factory.openNativeReceiveProcessor(ownerId, localDeviceId)?.let {
-                        BoundProcessor(ownerId, localDeviceId, it).also { next -> processor = next }
+                        BoundProcessor(ownerId, generation, localDeviceId, it).also { next -> processor = next }
                     }
                 } ?: return@withLock false
                 if (!isCurrentBinding(bound)) return@withLock false
@@ -200,10 +214,12 @@ internal class AndroidMlsNativeReceiveAdapter(
     private fun isCurrentBinding(bound: BoundProcessor): Boolean =
         processor === bound &&
             owner.userId.value == bound.ownerId &&
+            owner.generation.value == bound.generation &&
             runCatching { identity.deviceInfo().deviceId == bound.deviceId }.getOrDefault(false)
 
     private data class BoundProcessor(
         val ownerId: String,
+        val generation: Long,
         val deviceId: String,
         val processor: uniffi.metochat_mls_core.MlsNativeReceiveProcessor,
     )

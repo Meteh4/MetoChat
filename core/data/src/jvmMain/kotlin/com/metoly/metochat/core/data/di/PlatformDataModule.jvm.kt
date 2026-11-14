@@ -40,8 +40,10 @@ import kotlinx.coroutines.Dispatchers
 import org.koin.core.module.Module
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
+import com.metoly.metochat.core.data.e2ee.MlsNativeOutgoingAdapter
 import com.metoly.metochat.core.data.e2ee.MlsNativeReceiveAdapter
 import com.metoly.metochat.core.data.e2ee.MlsProviderStateReaderFactory
+import com.metoly.metochat.core.data.e2ee.UnavailableMlsNativeOutgoingAdapter
 import com.metoly.metochat.core.data.e2ee.UnavailableMlsNativeReceiveAdapter
 import com.metoly.metochat.core.data.e2ee.UnavailableMlsProviderStateReaderFactory
 import com.metoly.metochat.core.data.e2ee.UnprovisionedWrappingKeyProvider
@@ -55,6 +57,7 @@ internal actual val platformDataModule: Module = module {
     // Desktop has no generated native provider bridge; recovery remains explicitly fenced.
     single<MlsProviderStateReaderFactory> { UnavailableMlsProviderStateReaderFactory }
     single<MlsNativeReceiveAdapter> { UnavailableMlsNativeReceiveAdapter }
+    single<MlsNativeOutgoingAdapter> { UnavailableMlsNativeOutgoingAdapter }
     single<NativeIdTokenSource> { UnsupportedNativeIdTokenSource }
 
     single<CoroutineDispatcher>(named(IO_DISPATCHER)) { Dispatchers.IO }

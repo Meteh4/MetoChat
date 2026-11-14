@@ -107,6 +107,14 @@ struct StagedReceive {
     post_marker: Vec<u8>,
 }
 
+impl Drop for StagedReceive {
+    fn drop(&mut self) {
+        self.group_id.fill(0);
+        self.pre_marker.fill(0);
+        self.post_marker.fill(0);
+    }
+}
+
 /// Opaque OpenMLS receive processor bound to one authenticated installation device.
 #[derive(uniffi::Object)]
 pub struct MlsNativeReceiveProcessor {
@@ -574,6 +582,27 @@ struct StagedStorageState {
     // Dirty keys are logical host keys, so one flush deletes the old singleton/list representation
     // before writing the staged replacement.
     dirty: BTreeSet<(Vec<u8>, Vec<u8>)>,
+}
+
+impl Drop for StagedStorageState {
+    fn drop(&mut self) {
+        // The provider cache contains decrypted OpenMLS state and private-key records. Rust's normal
+        // Vec drop only releases those bytes, so explicitly overwrite every owned cache/key buffer
+        // when the staged candidate is discarded or completed.
+        let rows = std::mem::take(&mut self.rows);
+        for ((_kind, mut label, mut key), mut values) in rows {
+            label.fill(0);
+            key.fill(0);
+            for value in &mut values {
+                value.fill(0);
+            }
+        }
+        let dirty = std::mem::take(&mut self.dirty);
+        for (mut label, mut key) in dirty {
+            label.fill(0);
+            key.fill(0);
+        }
+    }
 }
 
 impl StagedMlsStorageBackend {

@@ -82,6 +82,10 @@ internal class MlsSerializedGroupState(bytes: ByteArray) {
     val size: Int get() = content.size
 
     fun copyBytes(): ByteArray = content.copyOf()
+
+    fun clear() {
+        content.fill(0)
+    }
 }
 
 /**
@@ -109,6 +113,12 @@ internal class MlsCanonicalMessageRecord(
     fun copyCiphertext(): ByteArray = sealed.copyOf()
 
     fun copyAuthenticatedData(): ByteArray = aad.copyOf()
+
+    fun clear() {
+        group.fill(0)
+        sealed.fill(0)
+        aad.fill(0)
+    }
 }
 
 /** Durable idempotency marker for the exact canonical ciphertext/event identity. */
@@ -123,12 +133,17 @@ internal class MlsDedupeMarker(
     fun copyGroupId(): ByteArray = group.copyOf()
 
     fun copyDigest(): ByteArray = contentDigest.copyOf()
+
+    fun clear() {
+        group.fill(0)
+        contentDigest.fill(0)
+    }
 }
 
 /** One input to the all-or-nothing local commit. */
 internal class MlsAtomicCommitRequest(
     val localDeviceId: String,
-    val groupId: ByteArray,
+    groupId: ByteArray,
     val serializedGroupState: MlsSerializedGroupState,
     val canonicalMessage: MlsCanonicalMessageRecord,
     val dedupeMarker: MlsDedupeMarker,
@@ -136,6 +151,13 @@ internal class MlsAtomicCommitRequest(
     private val group = groupId.copyOf()
 
     fun copyGroupId(): ByteArray = group.copyOf()
+
+    fun clear() {
+        group.fill(0)
+        serializedGroupState.clear()
+        canonicalMessage.clear()
+        dedupeMarker.clear()
+    }
 }
 
 /**
@@ -156,6 +178,8 @@ internal class MlsAtomicOutgoingRequest(
     val epoch: Long,
     serializedMessage: ByteArray,
     authenticatedData: ByteArray,
+    /** Exact Base64url MlsTransportEnvelope retained for network retries. */
+    val transport: String,
 ) {
     private val group = groupId.copyOf()
     private val message = serializedMessage.copyOf()
@@ -166,6 +190,14 @@ internal class MlsAtomicOutgoingRequest(
     fun copySerializedMessage(): ByteArray = message.copyOf()
 
     fun copyAuthenticatedData(): ByteArray = aad.copyOf()
+
+    /** Clears the coordinator-owned working copies after the transaction boundary returns. */
+    fun clear() {
+        group.fill(0)
+        message.fill(0)
+        aad.fill(0)
+        serializedGroupState.clear()
+    }
 }
 
 /** A pre-sealed outbox entity waiting to be inserted by the caller's outer Room transaction. */
@@ -301,68 +333,79 @@ internal class MlsAtomicCommitCoordinator(
                 ),
             )
         val existing = record.delivery.mlsEnvelope
+        // The coordinator and the outbox envelope both copy these fields at their boundaries. Keep
+        // the coordinator-owned working copies only for the duration of this method, then clear
+        // them even when sealing, admission, or Room aborts before the transaction opens.
+        val groupId = request.copyGroupId()
         val message = request.copySerializedMessage()
         val authenticatedData = request.copyAuthenticatedData()
-        if (existing != null && !existing.matches(
-                expectedGroupId = request.copyGroupId(),
-                expectedEpoch = request.epoch,
-                expectedMessage = message,
-                expectedAuthenticatedData = authenticatedData,
-            )
-        ) {
-            return MlsAtomicCommitResult.Refused(
-                MlsAtomicCommitRefusal.Write(
-                    MlsAtomicCommitPart.Outbox,
-                    MlsAtomicCommitWriteRefusal.ConstraintViolation,
-                ),
-            )
-        }
-        val durableRecord = if (existing == null) {
-            record.copy(
-                delivery = record.delivery.copy(
-                    mlsEnvelope = MlsOutboxEnvelope(
-                        request.copyGroupId(),
-                        request.epoch,
-                        message,
-                        authenticatedData,
-                    ),
-                ),
-            )
-        } else {
-            record
-        }
-
-        return when (
-            val admitted = groupState.withExclusiveOperation(request.localDeviceId, request.copyGroupId()) {
-                val committed = writer.withPreparedAtomicCommit(durableRecord) { prepared ->
-                    try {
-                        transactions.write {
-                            writeOrAbort(MlsAtomicCommitPart.GroupState) {
-                                store.writeGroupState(this, request.serializedGroupState)
-                            }
-                            writeOutboxOrAbort(writer, prepared)
-                            MlsAtomicCommitResult.Applied
-                        }.also {
-                            // The state replacement and outbox row are committed first; WAL hygiene
-                            // is deliberately outside that transaction and cannot turn a committed
-                            // send into a partial one.
-                            transactions.checkpointAfterProtectedDelete()
-                        }
-                    } catch (aborted: AtomicCommitAbort) {
-                        MlsAtomicCommitResult.Refused(aborted.reason)
-                    }
-                }
-                committed ?: MlsAtomicCommitResult.Refused(
+        val serializedGroupState = request.serializedGroupState.copyBytes()
+        try {
+            if (existing != null && !existing.matches(
+                    expectedGroupId = groupId,
+                    expectedEpoch = request.epoch,
+                    expectedMessage = message,
+                    expectedAuthenticatedData = authenticatedData,
+                    expectedTransport = request.transport,
+                    expectedSerializedGroupState = serializedGroupState,
+                )
+            ) {
+                return MlsAtomicCommitResult.Refused(
                     MlsAtomicCommitRefusal.Write(
                         MlsAtomicCommitPart.Outbox,
-                        MlsAtomicCommitWriteRefusal.Unavailable,
+                        MlsAtomicCommitWriteRefusal.ConstraintViolation,
                     ),
                 )
             }
-        ) {
-            is MlsGroupOperationResult.Completed -> admitted.value
-            is MlsGroupOperationResult.Refused ->
-                MlsAtomicCommitResult.Refused(MlsAtomicCommitRefusal.GroupState(admitted.reason))
+            val durableRecord = if (existing == null) {
+                record.copy(
+                    delivery = record.delivery.copy(
+                        mlsEnvelope = MlsOutboxEnvelope(
+                            groupId,
+                            request.epoch,
+                            message,
+                            authenticatedData,
+                            request.transport,
+                            serializedGroupState,
+                        ),
+                    ),
+                )
+            } else {
+                record
+            }
+
+            return when (
+                val admitted = groupState.withExclusiveOperation(request.localDeviceId, groupId) {
+                    val committed = writer.withPreparedAtomicCommit(durableRecord) { prepared ->
+                        try {
+                            transactions.write {
+                                writeOrAbort(MlsAtomicCommitPart.GroupState) {
+                                    store.writeGroupState(this, request.serializedGroupState)
+                                }
+                                writeOutboxOrAbort(writer, prepared)
+                                MlsAtomicCommitResult.Applied
+                            }
+                        } catch (aborted: AtomicCommitAbort) {
+                            MlsAtomicCommitResult.Refused(aborted.reason)
+                        }
+                    }
+                    committed ?: MlsAtomicCommitResult.Refused(
+                        MlsAtomicCommitRefusal.Write(
+                            MlsAtomicCommitPart.Outbox,
+                            MlsAtomicCommitWriteRefusal.Unavailable,
+                        ),
+                    )
+                }
+            ) {
+                is MlsGroupOperationResult.Completed -> admitted.value
+                is MlsGroupOperationResult.Refused ->
+                    MlsAtomicCommitResult.Refused(MlsAtomicCommitRefusal.GroupState(admitted.reason))
+            }
+        } finally {
+            groupId.fill(0)
+            message.fill(0)
+            authenticatedData.fill(0)
+            serializedGroupState.fill(0)
         }
     }
 
@@ -577,53 +620,82 @@ internal class MlsAtomicCommitCoordinator(
 }
 
 internal fun MlsAtomicCommitRequest.invalidReason(): MlsAtomicCommitRefusal? {
-    if (localDeviceId.isBlank() || MlsGroupStateAddress.key(localDeviceId, groupId) == null) {
-        return MlsAtomicCommitRefusal.InvalidInput
+    val groupId = copyGroupId()
+    val messageGroupId = canonicalMessage.copyGroupId()
+    val markerGroupId = dedupeMarker.copyGroupId()
+    val digest = dedupeMarker.copyDigest()
+    val ciphertext = canonicalMessage.copyCiphertext()
+    return try {
+        if (localDeviceId.isBlank() || MlsGroupStateAddress.key(localDeviceId, groupId) == null) {
+            return MlsAtomicCommitRefusal.InvalidInput
+        }
+        if (serializedGroupState.size == 0) return MlsAtomicCommitRefusal.InvalidInput
+        if (canonicalMessage.conversationId.isBlank() ||
+            canonicalMessage.canonicalId.isBlank() ||
+            canonicalMessage.eventKind.isBlank() ||
+            canonicalMessage.epoch < 0L ||
+            !messageGroupId.contentEquals(groupId)
+        ) {
+            return MlsAtomicCommitRefusal.InvalidInput
+        }
+        if (dedupeMarker.canonicalId != canonicalMessage.canonicalId ||
+            !markerGroupId.contentEquals(groupId) ||
+            digest.size != 32
+        ) {
+            return MlsAtomicCommitRefusal.InvalidInput
+        }
+        if (ciphertext.isEmpty()) return MlsAtomicCommitRefusal.InvalidInput
+        null
+    } finally {
+        groupId.fill(0)
+        messageGroupId.fill(0)
+        markerGroupId.fill(0)
+        digest.fill(0)
+        ciphertext.fill(0)
     }
-    if (serializedGroupState.size == 0) return MlsAtomicCommitRefusal.InvalidInput
-    if (canonicalMessage.conversationId.isBlank() ||
-        canonicalMessage.canonicalId.isBlank() ||
-        canonicalMessage.eventKind.isBlank() ||
-        canonicalMessage.epoch < 0L ||
-        !canonicalMessage.copyGroupId().contentEquals(groupId)
-    ) {
-        return MlsAtomicCommitRefusal.InvalidInput
-    }
-    if (dedupeMarker.canonicalId != canonicalMessage.canonicalId ||
-        !dedupeMarker.copyGroupId().contentEquals(groupId) ||
-        dedupeMarker.copyDigest().size != 32
-    ) {
-        return MlsAtomicCommitRefusal.InvalidInput
-    }
-    if (canonicalMessage.copyCiphertext().isEmpty()) return MlsAtomicCommitRefusal.InvalidInput
-    return null
 }
 
 internal fun MlsAtomicOutgoingRequest.invalidReason(record: OutboxRecord): MlsAtomicCommitRefusal? {
-    if (localDeviceId.isBlank() || MlsGroupStateAddress.key(localDeviceId, copyGroupId()) == null) {
-        return MlsAtomicCommitRefusal.InvalidInput
+    val groupId = copyGroupId()
+    val message = copySerializedMessage()
+    val authenticatedData = copyAuthenticatedData()
+    val candidateFence = serializedGroupState.copyBytes()
+    return try {
+        if (localDeviceId.isBlank() || MlsGroupStateAddress.key(localDeviceId, groupId) == null) {
+            return MlsAtomicCommitRefusal.InvalidInput
+        }
+        if (conversationId.isBlank() || clientMessageId.isBlank() || epoch < 0L || transport.isBlank()) {
+            return MlsAtomicCommitRefusal.InvalidInput
+        }
+        if (candidateFence.size != 34 || candidateFence[0] != 1.toByte() || candidateFence[1] != 2.toByte()) {
+            return MlsAtomicCommitRefusal.InvalidInput
+        }
+        if (message.isEmpty() || authenticatedData.isEmpty() ||
+            record.message.conversationId.value != conversationId ||
+            record.message.clientId.value != clientMessageId
+        ) {
+            return MlsAtomicCommitRefusal.InvalidInput
+        }
+        val existing = record.delivery.mlsEnvelope
+        if (existing != null && !existing.matches(
+                expectedGroupId = groupId,
+                expectedEpoch = epoch,
+                expectedMessage = message,
+                expectedAuthenticatedData = authenticatedData,
+                expectedTransport = transport,
+                expectedSerializedGroupState = candidateFence,
+            )
+        ) {
+            return MlsAtomicCommitRefusal.Write(
+                MlsAtomicCommitPart.Outbox,
+                MlsAtomicCommitWriteRefusal.ConstraintViolation,
+            )
+        }
+        null
+    } finally {
+        groupId.fill(0)
+        message.fill(0)
+        authenticatedData.fill(0)
+        candidateFence.fill(0)
     }
-    if (serializedGroupState.size == 0 || conversationId.isBlank() || clientMessageId.isBlank() || epoch < 0L) {
-        return MlsAtomicCommitRefusal.InvalidInput
-    }
-    if (copySerializedMessage().isEmpty() ||
-        record.message.conversationId.value != conversationId ||
-        record.message.clientId.value != clientMessageId
-    ) {
-        return MlsAtomicCommitRefusal.InvalidInput
-    }
-    val existing = record.delivery.mlsEnvelope
-    if (existing != null && !existing.matches(
-            expectedGroupId = copyGroupId(),
-            expectedEpoch = epoch,
-            expectedMessage = copySerializedMessage(),
-            expectedAuthenticatedData = copyAuthenticatedData(),
-        )
-    ) {
-        return MlsAtomicCommitRefusal.Write(
-            MlsAtomicCommitPart.Outbox,
-            MlsAtomicCommitWriteRefusal.ConstraintViolation,
-        )
-    }
-    return null
 }

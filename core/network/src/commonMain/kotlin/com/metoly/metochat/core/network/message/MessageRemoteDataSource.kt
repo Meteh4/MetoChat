@@ -11,6 +11,7 @@ import com.metoly.metochat.core.network.message.dto.MessageDto
 import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendGroupEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
+import com.metoly.metochat.core.network.message.dto.SendMlsMessageRequestDto
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
 
@@ -58,6 +59,18 @@ public interface MessageRemoteDataSource {
         clientId: String,
         request: SendGroupEncryptedMessageRequestDto,
     ): MessageDto
+
+    /**
+     * Stores one opaque MLS application message for an enabled group. The server never decodes the
+     * Base64url transport envelope; it validates only authenticated membership/rollout and returns
+     * the stored row. The caller must invoke this only after the local MLS state-plus-outbox commit.
+     * Implementations that do not ship the MLS transport remain explicitly unsupported.
+     */
+    public suspend fun sendMlsMessage(
+        conversationId: String,
+        clientId: String,
+        request: SendMlsMessageRequestDto,
+    ): MessageDto = throw UnsupportedOperationException("MLS transport is not supported")
 
     /**
      * Up to [limit] E2EE messages older than [before] (or the newest ones), newest first.

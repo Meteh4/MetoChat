@@ -11,6 +11,7 @@ import kotlinx.coroutines.withTimeout
 import uniffi.metochat_mls_core.MlsRecoveryStateBackend
 import uniffi.metochat_mls_core.MlsRecoveryStateException
 import uniffi.metochat_mls_core.MlsNativeReceiveProcessor
+import uniffi.metochat_mls_core.MlsNativeOutgoingProcessor
 import uniffi.metochat_mls_core.MlsRecoveryStateReader
 import uniffi.metochat_mls_core.MlsStorageBackendBridge
 import uniffi.metochat_mls_core.MlsStorageBridgeException
@@ -107,6 +108,20 @@ internal class AndroidMlsProviderStateReaderFactory(
         return try {
             val backend = openStorageBackend(ownerId, localDeviceId) ?: return null
             MlsNativeReceiveProcessor(backend, localDeviceId)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /** Opens the owner-bound staged native outbound processor over the same protected callback. */
+    internal fun openNativeOutgoingProcessor(
+        ownerId: String,
+        localDeviceId: String,
+    ): MlsNativeOutgoingProcessor? {
+        if (AndroidMlsCoreRuntime.initialize() !is MlsCoreInitializationResult.Ready) return null
+        return try {
+            val backend = openStorageBackend(ownerId, localDeviceId) ?: return null
+            MlsNativeOutgoingProcessor(backend, localDeviceId)
         } catch (_: Throwable) {
             null
         }

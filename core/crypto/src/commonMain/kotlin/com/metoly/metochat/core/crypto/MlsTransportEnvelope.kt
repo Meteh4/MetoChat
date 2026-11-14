@@ -31,9 +31,10 @@ public class MlsTransportEnvelopeException(
 /**
  * MLS transport routing context. Every field is serialized into the authenticated-data projection;
  * callers must use that exact projection when encrypting and decrypting the enclosed MLS message.
- * [accountId] comes from the authenticated local session and is deliberately not carried in the
- * transport envelope. The receiver must also supply its expected [conversationId] while parsing;
- * server-row values are not a substitute for the authenticated values in this context.
+ * [accountId] is the authenticated sender/account identity bound by the caller and is deliberately
+ * not carried in the transport envelope. The receiver must supply that identity from its
+ * authenticated message row, as well as its expected [conversationId], while parsing; an
+ * unauthenticated caller-provided account is not a substitute for either value.
  */
 public class MlsTransportContext(
     public val accountId: UserId,

@@ -26,7 +26,7 @@ import kotlinx.coroutines.test.runTest
 class MlsIncomingMessageProcessorTest {
 
     @Test
-    fun authenticatedTransportRoutesTheRealRowToNativeAndReleasesDecodedContent() = runTest {
+    fun authenticatedCrossAccountTransportUsesTheRowSenderAndReleasesDecodedContent() = runTest {
         val context = SealedContent.Context(conversationId = CONVERSATION, clientId = CLIENT)
         val plaintext = SealedContent.encode(MessageContent.Text("from MLS"), context)
         val envelope = MlsTransportEnvelope(
@@ -43,7 +43,10 @@ class MlsIncomingMessageProcessorTest {
         val receiver = RecordingReceiver(plaintext)
         val processor = DefaultMlsIncomingMessageProcessor(
             receiver = receiver,
-            owner = FakeLocalDataOwner(OWNER),
+            // The envelope binds the authenticated sender account, while this installation belongs
+            // to a different recipient account. Parsing must use the server-authenticated row sender,
+            // not the local receiver owner.
+            owner = FakeLocalDataOwner(RECIPIENT),
             identity = TestIdentity,
         )
 
@@ -72,7 +75,7 @@ class MlsIncomingMessageProcessorTest {
     private fun dto(transport: String) = MessageDto(
         id = MESSAGE_ID,
         conversationId = CONVERSATION,
-        senderId = "sender",
+        senderId = OWNER,
         clientId = CLIENT,
         kind = "text",
         isEncrypted = true,
@@ -82,6 +85,7 @@ class MlsIncomingMessageProcessorTest {
 
     private companion object {
         const val OWNER = "owner"
+        const val RECIPIENT = "recipient"
         const val CONVERSATION = "conversation"
         const val CLIENT = "client"
         const val MESSAGE_ID = "message-id"

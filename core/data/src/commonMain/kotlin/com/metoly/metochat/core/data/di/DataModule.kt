@@ -42,6 +42,8 @@ import com.metoly.metochat.core.data.e2ee.MlsReceiveRecoveryStartup
 import com.metoly.metochat.core.data.e2ee.MlsIncomingReceivePath
 import com.metoly.metochat.core.data.e2ee.MlsNativeApplicationReceiver
 import com.metoly.metochat.core.data.e2ee.MlsNativeReceiveAdapter
+import com.metoly.metochat.core.data.e2ee.MlsNativeOutgoingAdapter
+import com.metoly.metochat.core.data.e2ee.MlsOutgoingMessageSender
 import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmission
 import com.metoly.metochat.core.data.e2ee.MlsReceiveRecoverySupervisor
 import com.metoly.metochat.core.data.e2ee.MlsPastEpochSecretCleanup
@@ -334,6 +336,16 @@ public val dataModule: Module = module {
             journal = get(),
             atomicCommit = get(),
             nowMillis = { get<Clock>().now().toEpochMilliseconds() },
+        )
+    }
+    single {
+        MlsOutgoingMessageSender(
+            native = get<MlsNativeOutgoingAdapter>(),
+            atomicCommit = get(),
+            remote = get(),
+            owner = get(),
+            identity = get(),
+            ioDispatcher = get(named(IO_DISPATCHER)),
         )
     }
     single<MlsReceiveRecoveryPort> {
@@ -653,6 +665,7 @@ public val dataModule: Module = module {
             groupGate = get(),
             mlsReceiveAdmission = get(),
             mlsIncomingProcessor = get(),
+            mlsOutgoing = get(),
         )
     }
     // The composer's unsent text (ADR 0034): device-local, written when typing pauses.

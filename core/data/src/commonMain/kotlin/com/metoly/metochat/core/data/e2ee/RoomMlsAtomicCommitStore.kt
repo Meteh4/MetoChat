@@ -26,18 +26,23 @@ internal class RoomMlsAtomicCommitStore(
     override suspend fun writeGroupState(
         access: MlsGroupStateAccess,
         state: MlsSerializedGroupState,
-    ): MlsAtomicCommitWriteResult = try {
-        when (val mutation = access.writeWithinTransaction(state.copyBytes())) {
-            MlsStorageMutation.Applied -> MlsAtomicCommitWriteResult.Applied
-            is MlsStorageMutation.Refused ->
-                MlsAtomicCommitWriteResult.Refused(
-                    MlsAtomicCommitWriteRefusal.GroupState(mutation.reason),
-                )
+    ): MlsAtomicCommitWriteResult {
+        val bytes = state.copyBytes()
+        return try {
+            when (val mutation = access.writeWithinTransaction(bytes)) {
+                MlsStorageMutation.Applied -> MlsAtomicCommitWriteResult.Applied
+                is MlsStorageMutation.Refused ->
+                    MlsAtomicCommitWriteResult.Refused(
+                        MlsAtomicCommitWriteRefusal.GroupState(mutation.reason),
+                    )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            MlsAtomicCommitWriteResult.Refused(MlsAtomicCommitWriteRefusal.Unavailable)
+        } finally {
+            bytes.fill(0)
         }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        MlsAtomicCommitWriteResult.Refused(MlsAtomicCommitWriteRefusal.Unavailable)
     }
 
     override suspend fun writeCanonicalMessage(
@@ -66,6 +71,8 @@ internal class RoomMlsAtomicCommitStore(
             throw cancelled
         } catch (_: Exception) {
             MlsAtomicCommitWriteResult.Refused(MlsAtomicCommitWriteRefusal.Unavailable)
+        } finally {
+            groupId.fill(0)
         }
     }
 
@@ -91,6 +98,8 @@ internal class RoomMlsAtomicCommitStore(
             throw cancelled
         } catch (_: Exception) {
             MlsAtomicCommitWriteResult.Refused(MlsAtomicCommitWriteRefusal.Unavailable)
+        } finally {
+            groupId.fill(0)
         }
     }
 
@@ -99,10 +108,11 @@ internal class RoomMlsAtomicCommitStore(
             MlsAtomicCommitWriteRefusal.Unavailable,
         )
         val groupId = request.copyGroupId()
+        val requestDigest = request.dedupeMarker.copyDigest()
         return try {
             val marker = dedupeMarkers.find(owner, groupId, request.dedupeMarker.canonicalId).firstOrNull()
                 ?: return MlsIncomingDedupeLookup.Missing
-            if (!marker.contentDigest.contentEquals(request.dedupeMarker.copyDigest())) {
+            if (!marker.contentDigest.contentEquals(requestDigest)) {
                 return MlsIncomingDedupeLookup.Refused(MlsAtomicCommitWriteRefusal.ConstraintViolation)
             }
             val event = incomingEvents.find(owner, groupId, request.dedupeMarker.canonicalId).firstOrNull()
@@ -122,6 +132,9 @@ internal class RoomMlsAtomicCommitStore(
             throw cancelled
         } catch (_: Exception) {
             MlsIncomingDedupeLookup.Refused(MlsAtomicCommitWriteRefusal.Unavailable)
+        } finally {
+            groupId.fill(0)
+            requestDigest.fill(0)
         }
     }
 
