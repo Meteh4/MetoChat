@@ -620,6 +620,24 @@ impl MlsNativeOutgoingProcessor {
         {
             return Err(MlsNativeOutgoingError::ProviderUnavailable);
         }
+
+        // Warm the deterministic signing-key read before taking the pre-state digest. The key is
+        // already durable, but the staged provider caches it on first access. Hashing the cache
+        // before this read made the first message commit a fence that included the signature-key
+        // row while the next prepare's pre-digest did not, so every second send failed closed with
+        // ProviderUnavailable even though the OpenMLS group itself was healthy.
+        let (signature_key, signature_algorithm) = {
+            let own_leaf = group
+                .own_leaf_node()
+                .ok_or(MlsNativeOutgoingError::OwnLeafMissing)?;
+            (
+                own_leaf.signature_key().as_slice().to_vec(),
+                group.ciphersuite().signature_algorithm(),
+            )
+        };
+        let signer =
+            SignatureKeyPair::read(provider.storage(), &signature_key, signature_algorithm)
+                .ok_or(MlsNativeOutgoingError::SigningKeyMissing)?;
         let loaded_state_digest = staged.state_digest();
         if let Some((_, expected_digest)) = existing_fence.as_ref() {
             if expected_digest != &loaded_state_digest {
@@ -637,18 +655,6 @@ impl MlsNativeOutgoingProcessor {
         .authenticated_data()
         .map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
         group.set_aad(authenticated_data.clone());
-        let (signature_key, signature_algorithm) = {
-            let own_leaf = group
-                .own_leaf_node()
-                .ok_or(MlsNativeOutgoingError::OwnLeafMissing)?;
-            (
-                own_leaf.signature_key().as_slice().to_vec(),
-                group.ciphersuite().signature_algorithm(),
-            )
-        };
-        let signer =
-            SignatureKeyPair::read(provider.storage(), &signature_key, signature_algorithm)
-                .ok_or(MlsNativeOutgoingError::SigningKeyMissing)?;
         let created = group.create_message(&provider, &signer, plaintext.0.as_slice());
         // The serialized MLS message is the durable candidate; the application plaintext is not.
         let message = created
@@ -1127,6 +1133,44 @@ mod tests {
         assert!(!processor
             .confirm_application_message(group_id, committed)
             .expect("mismatched confirmation read"));
+    }
+
+    #[test]
+    fn consecutive_application_messages_reuse_the_committed_fence() {
+        let bridge = Arc::new(MemoryBridge::default());
+        let group_id = seeded_group(&bridge);
+        let processor = MlsNativeOutgoingProcessor::new(bridge, "device-a".to_owned())
+            .expect("valid processor");
+
+        let first = processor
+            .prepare_application_message(
+                "account-a".to_owned(),
+                "conversation-a".to_owned(),
+                "device-a".to_owned(),
+                "client-first".to_owned(),
+                group_id.clone(),
+                b"first message".to_vec(),
+            )
+            .expect("first message must stage");
+        processor
+            .commit_application_message(first.operation_id)
+            .expect("first message must commit");
+
+        // Before the warm-up fix, the first post-fence included the lazily-read signature key,
+        // while this second pre-digest was taken before that read and therefore refused here.
+        let second = processor
+            .prepare_application_message(
+                "account-a".to_owned(),
+                "conversation-a".to_owned(),
+                "device-a".to_owned(),
+                "client-second".to_owned(),
+                group_id,
+                b"second message".to_vec(),
+            )
+            .expect("second message must stage against the exact post-fence");
+        processor
+            .commit_application_message(second.operation_id)
+            .expect("second message must commit");
     }
 
     #[test]

@@ -11272,3 +11272,15 @@ The available non-JVM/non-Rust gates were run without contacting Supabase or cha
 - Static verifiers passed: migration/schema cross-check (**13 ALTER-only migrations, 29 columns; 8 skipped rebuilds; 2 blocked by the documented missing `15.json` export**), current Room schema export verification for version 24, product-claims lint, storage-erasure ratchet, Kotlin I/O import check, manifest limits, README function cross-check, retention-config privilege ratchet, and Bash syntax checks.
 - Local PGlite suites passed: group E2EE key/message/poll tests, P02 device-directory tests (**25 assertion groups**), and the retention suite including the local P06-033 execution and rehearsal probes.
 - `./gradlew --version` remains blocked because Java/JAVA_HOME is unavailable. `./native/mls-core/validate.sh` remains blocked because `rustup` is unavailable. Therefore no Kotlin/Android/Rust compilation or MLS focused test result is claimed.
+
+#### Outbound fence warm-up fix (source-only, 2026-11-09)
+
+The staged native sender now reads the owner leaf's protected signing key before taking the pre-operation provider digest. `MlsGroup::load` does not load that key, while `SignatureKeyPair::read` previously happened after the pre-digest and added the key to the staged cache; the first commit therefore persisted a post-fence containing a row that the next prepare omitted, producing a false `ProviderUnavailable` fence mismatch. The focused native regression stages and commits two consecutive application messages against the same group. The fix is source-only in this sandbox and does not claim a Rust build, test run, Android run, or live send.
+
+Owner command from `<repo>` (pinned Rust/Cargo toolchain required):
+
+```bash
+./native/mls-core/validate.sh
+```
+
+Expected: formatting, native unit tests including `consecutive_application_messages_reuse_the_committed_fence`, default/bindgen feature audits, and UniFFI generation complete successfully. Report the first concrete failure if blocked. The current sandbox has no `cargo`/`rustc`/`rustup`, so no owner validation is claimed here.
