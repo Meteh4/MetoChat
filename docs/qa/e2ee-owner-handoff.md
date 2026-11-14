@@ -11284,3 +11284,18 @@ Owner command from `<repo>` (pinned Rust/Cargo toolchain required):
 ```
 
 Expected: formatting, native unit tests including `consecutive_application_messages_reuse_the_committed_fence`, default/bindgen feature audits, and UniFFI generation complete successfully. Report the first concrete failure if blocked. The current sandbox has no `cargo`/`rustc`/`rustup`, so no owner validation is claimed here.
+
+#### Confirmed own MLS echo render cache (source-only, 2026-11-09)
+
+A confirmed own MLS row remains an encrypted `MessageEntity`; the sender's authenticated plan is retained only in a bounded per-conversation in-memory cache and overlaid by `MessageTimelineAssembler`. The cache is keyed by message id and exact transport, is reconciled away when a later server row changes that transport/sender/encryption state, and is cleared on removals/clears. This addresses OpenMLS's standard `OwnPrivateMessage` echo behavior without writing outgoing plaintext into Room or routing the row through legacy decryption. The focused regression proves the source ciphertext row is unchanged and repeated render frames reuse the same overlay list. No process restart is claimed to recover this ephemeral own-echo content; a cold process must rely on native receive/decryption or show the encrypted placeholder.
+
+Owner commands from `<repo>` (Java/JAVA_HOME and the normal Gradle/Kotlin toolchain required):
+
+```bash
+./gradlew :core:data:jvmTest \
+  --tests 'com.metoly.metochat.core.data.message.MessageTimelineAssemblerTest' \
+  --console=plain
+./gradlew :core:data:compileAndroidMain --console=plain
+```
+
+Expected: the focused assembler test and Android production compilation complete successfully. Report the first concrete compiler/test failure if blocked. This sandbox still has no Java runtime, so no Kotlin validation is claimed here.

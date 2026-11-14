@@ -204,6 +204,14 @@ internal class OfflineFirstMessageRepository(
 
         /** The exact sealed RPC payload lives in each [Delivery], including across restarts. */
         val deliveries = MutableStateFlow<Map<ClientMessageId, Delivery>>(emptyMap())
+        /**
+         * A confirmed own MLS echo cannot be decrypted by the standard OpenMLS client that just
+         * consumed its sender generation. Keep the already-authenticated local content in memory
+         * only, keyed by the exact server transport; the Room row remains ciphertext. This cache is
+         * installation/session scoped and bounded, so a refresh can render the own echo without
+         * turning the encrypted row into plaintext at rest.
+         */
+        val confirmedMlsContent = MutableStateFlow<Map<MessageId, ConfirmedMlsEcho>>(emptyMap())
         val jobs = MutableStateFlow<Map<ClientMessageId, Job>>(emptyMap())
 
         val pager: KeysetPager<MessageEntity, TimeKey> = KeysetPager(
@@ -228,7 +236,8 @@ internal class OfflineFirstMessageRepository(
             onRefreshed = { syncChanges(conversationId.value) },
         ) { before, limit ->
             val fetched = processIncomingMessages(
-                remote.fetchMessages(conversationId.value, before?.toMessageCursor(), limit),
+                store = this@ConversationStore,
+                rows = remote.fetchMessages(conversationId.value, before?.toMessageCursor(), limit),
             )
             val entities = mutableListOf<MessageEntity>()
             for (message in fetched) entities += sealRow(message.toEntity())
@@ -1180,9 +1189,13 @@ internal class OfflineFirstMessageRepository(
      * Realtime is a change signal rather than a message payload, so this is the common boundary for
      * page refreshes and `get_message_changes` catch-up alike.
      */
-    private suspend fun processIncomingMessages(rows: List<MessageDto>): List<Message> {
+    private suspend fun processIncomingMessages(
+        rows: List<MessageDto>,
+        store: ConversationStore? = null,
+    ): List<Message> {
         val processed = ArrayList<Message>(rows.size)
         for (row in rows) {
+            store?.let { reconcileConfirmedMlsEcho(it, row) }
             // A page refresh can replay a row whose native receive was already committed. Supply
             // the locally released copy so the replay/refusal path cannot overwrite it with the
             // server's intentionally opaque MLS placeholder.
@@ -1221,9 +1234,9 @@ internal class OfflineFirstMessageRepository(
             // Native receive owns its own durable journal transaction. Process rows before opening
             // the ordinary message-cache transaction below; nested Room transactions would obscure
             // the required journal/provider/application ordering.
-            val incomingRows = processChangedMessages(changes.messages)
+            val incomingRows = processChangedMessages(store, changes.messages)
             transactions.write {
-                applyChanges(conversationId, changes, incomingRows)
+                applyChanges(store, changes, incomingRows)
                 metadata.put(MetadataEntity(name = cursorKey, value = changes.nextSince.toString()))
             }
             if (!changes.hasMore) return
@@ -1232,9 +1245,13 @@ internal class OfflineFirstMessageRepository(
         }
     }
 
-    private suspend fun processChangedMessages(changes: List<MessageDto>): List<MessageEntity> {
+    private suspend fun processChangedMessages(
+        store: ConversationStore,
+        changes: List<MessageDto>,
+    ): List<MessageEntity> {
         val rows = mutableListOf<MessageEntity>()
         for (change in changes) {
+            reconcileConfirmedMlsEcho(store, change)
             val existing = if (change.mlsTransport.isNullOrBlank()) {
                 null
             } else {
@@ -1246,12 +1263,42 @@ internal class OfflineFirstMessageRepository(
         return rows
     }
 
+    private fun reconcileConfirmedMlsEcho(store: ConversationStore, row: MessageDto) {
+        val remembered = store.confirmedMlsContent.value[row.id] ?: return
+        if (row.senderId != store.userId || !row.isEncrypted || row.mlsTransport != remembered.transport) {
+            store.confirmedMlsContent.update { it - MessageId(row.id) }
+        }
+    }
+
+    private fun rememberConfirmedMlsEcho(
+        store: ConversationStore,
+        messageId: MessageId,
+        transport: String,
+        content: MessageContent,
+    ) {
+        store.confirmedMlsContent.update { current ->
+            val next = current.toMutableMap()
+            next[messageId] = ConfirmedMlsEcho(transport = transport, content = content)
+            while (next.size > MAX_CACHED_MLS_ECHOES) next.remove(next.keys.first())
+            next
+        }
+    }
+
     private suspend fun applyChanges(
-        conversationId: String,
+        store: ConversationStore,
         changes: MessageChangesDto,
         rows: List<MessageEntity>,
     ) {
-        changes.clearedAt?.let { clearedAt -> messages.deleteSentUpTo(conversationId, clearedAt.toEpochMicros()) }
+        changes.clearedAt?.let { clearedAt ->
+            // The clear operation may remove an arbitrary prefix of this conversation. Drop the
+            // whole ephemeral echo cache rather than retaining plaintext for a row no longer shown.
+            store.confirmedMlsContent.value = emptyMap()
+            messages.deleteSentUpTo(store.conversationId.value, clearedAt.toEpochMicros())
+        }
+        if (changes.removedIds.isNotEmpty()) {
+            val removed = changes.removedIds.mapTo(HashSet<MessageId>()) { MessageId(it) }
+            store.confirmedMlsContent.update { current -> current.filterKeys { it !in removed } }
+        }
         for (chunk in changes.removedIds.chunked(MAX_IDS_PER_STATEMENT)) messages.delete(chunk)
         if (rows.isEmpty()) return
         val stored = HashSet<String>()
@@ -1267,11 +1314,19 @@ internal class OfflineFirstMessageRepository(
             // A return to an already-open chat starts with what this repository decoded last time.
             // Room and the newest-page refresh keep running and replace it if anything changed.
             store.stored.value?.let { cached ->
-                send(AppResult.Success(timelineAssembler.of(cached, store.outgoing.value)))
+                send(
+                    AppResult.Success(
+                        timelineAssembler.of(cached, store.outgoing.value, store.confirmedMlsContent.value),
+                    ),
+                )
             }
             launch {
-                combine(store.stored.filterNotNull(), store.outgoing) { list, outgoing ->
-                    timelineAssembler.of(list, outgoing)
+                combine(
+                    store.stored.filterNotNull(),
+                    store.outgoing,
+                    store.confirmedMlsContent,
+                ) { list, outgoing, confirmedMlsContent ->
+                    timelineAssembler.of(list, outgoing, confirmedMlsContent)
                 }
                     .distinctUntilChanged()
                     .collect { timeline -> send(AppResult.Success(timeline)) }
@@ -1932,8 +1987,18 @@ internal class OfflineFirstMessageRepository(
                 fail(store, clientId, MessageError.ConfirmationUnknown)
                 return
             }
-            // Stored first: the timeline never shows the message twice or not at all.
+            // Stored first: the timeline never shows the message twice or not at all. The durable
+            // row remains the authenticated opaque MLS envelope. Standard OpenMLS reports an own-leaf
+            // echo as OwnPrivateMessage after the sender generation is consumed, so the exact local
+            // plan is retained only in the bounded in-memory render cache below; it is never written
+            // into MessageEntity.contentJson as plaintext. Peer/device echoes still go through
+            // MlsIncomingMessageProcessor and native OpenMLS receive processing.
             val storedDomain = stored.toDomain()
+            val ownMlsContent = if (confirmation.mlsEnvelope != null && stored.senderId == store.userId) {
+                confirmation.plan?.content ?: plan.content
+            } else {
+                null
+            }
             // A send RPC returns `messages`, not `message_details.reply_to`. Keep the quote while
             // the first page/changes fetch has not yet produced its server-side preview. The reply
             // id was checked in confirmsDelivery before this local fallback can be used.
@@ -1952,6 +2017,14 @@ internal class OfflineFirstMessageRepository(
                 withReply.copy(linkPreview = outgoingPreview)
             } else {
                 withReply
+            }
+            if (ownMlsContent != null && !confirmation.mlsEnvelope?.transport.isNullOrBlank()) {
+                rememberConfirmedMlsEcho(
+                    store = store,
+                    messageId = storedDomain.id,
+                    transport = checkNotNull(confirmation.mlsEnvelope).transport,
+                    content = ownMlsContent,
+                )
             }
             store.pager.insert(listOf(sealRow(mergedLocal.toEntity())))
             store.outgoing.update { current -> current.filterNot { it.clientId == clientId } }
@@ -2198,6 +2271,9 @@ internal class OfflineFirstMessageRepository(
         /** Messages uploading files at the same time (all conversations). */
         const val MAX_PARALLEL_UPLOADS: Int = 2
 
+        /** Bounded in-memory own-echo content needed because OpenMLS does not decrypt own echoes. */
+        private const val MAX_CACHED_MLS_ECHOES = 128
+
         /** Session LRU capacity for composer URL unfurls. */
         private const val MAX_CACHED_LINK_PREVIEWS = 128
 
@@ -2223,16 +2299,41 @@ internal class OfflineFirstMessageRepository(
     }
 }
 
+/** Content authenticated by an MLS send and retained only for the current app session. */
+internal data class ConfirmedMlsEcho(
+    val transport: String,
+    val content: MessageContent,
+)
+
 /** Reuses the confirmed-id index while the stored message window keeps the same identity. */
 internal class MessageTimelineAssembler(private val viewerId: String) {
     private var indexedMessages: List<Message>? = null
+    private var indexedMlsContent: Map<MessageId, ConfirmedMlsEcho>? = null
+    private var displayedMessages: List<Message>? = null
     private var hasConfirmedIds = false
     private var confirmedIds: Set<ClientMessageId> = emptySet()
 
-    /** Builds one renderable frame, scanning stored rows only when their list instance changes. */
-    fun of(stored: PagedList<Message>, outgoing: List<OutgoingMessage>): MessageTimeline {
-        if (stored.items !== indexedMessages) {
+    /** Builds one renderable frame, scanning stored rows only when their list or echo cache changes. */
+    fun of(
+        stored: PagedList<Message>,
+        outgoing: List<OutgoingMessage>,
+        confirmedMlsContent: Map<MessageId, ConfirmedMlsEcho> = emptyMap(),
+    ): MessageTimeline {
+        if (stored.items !== indexedMessages || confirmedMlsContent !== indexedMlsContent) {
             indexedMessages = stored.items
+            indexedMlsContent = confirmedMlsContent
+            displayedMessages = if (confirmedMlsContent.isEmpty()) {
+                stored.items
+            } else {
+                stored.items.map { message ->
+                    val remembered = confirmedMlsContent[message.id]
+                    if (message.senderId.value == viewerId && message.content is MessageContent.Encrypted && remembered != null) {
+                        message.copy(content = remembered.content)
+                    } else {
+                        message
+                    }
+                }
+            }
             hasConfirmedIds = false
             confirmedIds = emptySet()
         }
@@ -2240,7 +2341,9 @@ internal class MessageTimelineAssembler(private val viewerId: String) {
             confirmedIds = confirmedStoredClientIds(viewerId, stored.items)
             hasConfirmedIds = true
         }
-        return timelineOf(viewerId, stored, outgoing, confirmedIds)
+        val visible = checkNotNull(displayedMessages)
+        val displayed = if (visible === stored.items) stored else stored.copy(items = visible)
+        return timelineOf(viewerId, displayed, outgoing, confirmedIds)
     }
 }
 

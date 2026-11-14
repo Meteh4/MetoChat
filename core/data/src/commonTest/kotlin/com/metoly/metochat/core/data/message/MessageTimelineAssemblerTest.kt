@@ -51,6 +51,33 @@ class MessageTimelineAssemblerTest {
         assertEquals(0.7f, (updated.outgoing.single().status as OutgoingMessageStatus.Uploading).progress)
     }
 
+    @Test
+    fun confirmedOwnMlsEchoUsesSessionContentWithoutChangingTheCiphertextRow() {
+        val encrypted = Message(
+            id = MessageId("message"),
+            clientId = ClientMessageId("client"),
+            conversationId = ConversationId("conversation"),
+            senderId = UserId("me"),
+            content = MessageContent.Encrypted("ciphertext", "nonce", "sender-key"),
+            sentAt = Instant.parse("2026-11-01T10:00:00Z"),
+        )
+        val page = PagedList(items = listOf(encrypted), isLoaded = true)
+        val assembler = MessageTimelineAssembler(viewerId = "me")
+        val remembered = mapOf(
+            encrypted.id to ConfirmedMlsEcho(
+                transport = "canonical-transport",
+                content = MessageContent.Text("local echo"),
+            ),
+        )
+
+        val displayed = assembler.of(page, emptyList(), remembered)
+        val repeated = assembler.of(page, emptyList(), remembered)
+
+        assertEquals(MessageContent.Encrypted("ciphertext", "nonce", "sender-key"), page.items.single().content)
+        assertEquals(MessageContent.Text("local echo"), displayed.messages.single().content)
+        assertSame(displayed.messages, repeated.messages)
+    }
+
     private fun outgoing(clientId: String, progress: Float) = OutgoingMessage(
         clientId = ClientMessageId(clientId),
         conversationId = ConversationId("conversation"),
