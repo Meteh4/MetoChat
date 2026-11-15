@@ -19,6 +19,7 @@ const clientD = "99999999-9999-4999-8999-999999999999";
 const senderDevice = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const groupBytes = Buffer.from("opaque-group-id");
 const groupId = groupBytes.toString("base64url");
+const storedGroupId = groupBytes.toString("base64");
 const messageBytes = Buffer.alloc(32, 7);
 const messageDigestHex = createHash("sha256").update(messageBytes).digest("hex");
 const messageDigest = Buffer.from(messageDigestHex, "hex").toString("base64url");
@@ -110,7 +111,7 @@ await db.query(
 );
 await db.query(
   "insert into public.mls_conversation_groups(conversation_id, group_id, created_by) values ($1, $2, $3)",
-  [conversation, groupId, alice],
+  [conversation, storedGroupId, alice],
 );
 
 async function as(userId) {

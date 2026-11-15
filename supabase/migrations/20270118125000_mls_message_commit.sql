@@ -28,6 +28,7 @@ declare
     conversation_kind public.conversation_kind;
     encryption_enabled boolean;
     current_group_id text;
+    canonical_group_id text;
     current_epoch bigint;
     saved public.mls_messages;
     transport_bytes bytea;
@@ -88,13 +89,19 @@ begin
 
     -- The opaque GroupId is bound to this conversation's server directory row. The group state
     -- itself remains client-owned; this check only prevents a caller from moving an envelope
-    -- between conversations or inventing a second GroupId for the same conversation.
+    -- between conversations or inventing a second GroupId for the same conversation. The older
+    -- group-directory RPC stores standard padded Base64, while the message transport contract uses
+    -- canonical unpadded Base64url; normalize only that representation boundary.
     select g.group_id
       into current_group_id
       from public.mls_conversation_groups g
      where g.conversation_id = p_conversation_id
      for update;
-    if current_group_id is null or current_group_id <> p_mls_group_id then
+    canonical_group_id := rtrim(
+        replace(replace(replace(current_group_id, '+', '-'), '/', '_'), E'\n', ''),
+        '='
+    );
+    if current_group_id is null or canonical_group_id <> p_mls_group_id then
         raise exception 'invalid_mls_message' using errcode = 'EM015';
     end if;
 
