@@ -41,7 +41,7 @@ class MlsCommittedLeafSetTest {
         )
 
         assertEquals(listOf("device-a", "device-b", "device-c"), checkpoint?.leaves?.map { it.deviceId })
-        assertEquals(4, checkpoint?.epoch)
+        assertEquals(4L, checkpoint?.epoch)
         assertNull(
             resolveCommittedLeafSet(
                 directory = directory,
