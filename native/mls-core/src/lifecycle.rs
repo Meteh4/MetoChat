@@ -1201,8 +1201,8 @@ fn encode_committed_leaf_set(group: &MlsGroup) -> Result<Vec<u8>, MlsNativeOutgo
         return Err(MlsNativeOutgoingError::WrongGroup);
     }
 
-    let epoch = i64::try_from(group.epoch().as_u64())
-        .map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
+    let epoch =
+        i64::try_from(group.epoch().as_u64()).map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
     let mut output = vec![VERSION];
     output.extend_from_slice(&epoch.to_be_bytes());
     output.extend_from_slice(&(leaves.len() as u32).to_be_bytes());

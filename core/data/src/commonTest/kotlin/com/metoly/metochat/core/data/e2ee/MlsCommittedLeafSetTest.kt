@@ -106,8 +106,9 @@ class MlsCommittedLeafSetTest {
             credentialReviewDeviceIds = setOf("device-a"),
         )
 
-        assertTrue(checkpoint?.hasCredentialReview() == true)
-        assertEquals(setOf("device-a"), checkpoint?.credentialReviewDeviceIds)
+        val resolved = checkNotNull(checkpoint)
+        assertTrue(resolved.hasCredentialReview())
+        assertEquals(setOf("device-a"), resolved.credentialReviewDeviceIds)
     }
 
     @Test

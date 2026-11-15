@@ -123,6 +123,7 @@ class KeyHistoryLedgerTest {
 
         ledger.approve(account, device, 2, "SHA256:B")
         assertFalse(ledger.hasUnapprovedChange(record(2, "SHA256:B")))
+        ledger.observe(record(2, "SHA256:B"))
 
         // A previously approved older key is still stale after the checkpoint advanced.
         assertTrue(ledger.hasUnapprovedChange(record(1, "SHA256:A")))
