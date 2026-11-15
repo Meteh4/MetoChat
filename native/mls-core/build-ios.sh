@@ -80,6 +80,15 @@ find "$staging/bindings/headers" -maxdepth 1 -name '*.h' -print -quit | grep -q 
   fail "UniFFI Clang module.modulemap was not generated"
 grep -q '^module metochat_mls_coreFFI {' "$staging/bindings/headers/module.modulemap" || \
   fail "module.modulemap must declare a plain metochat_mls_coreFFI module for the static-library XCFramework"
+# The iOS target runs a real byte/error boundary probe during bootstrap. Fail here if a stale
+# generated library/binding pair does not contain the recovery-state records and typed error that
+# probe references; otherwise Xcode can appear linked while the acceptance surface is missing.
+grep -R -q 'MlsRecoveryStateReader' "$staging/bindings/swift" || \
+  fail "generated Swift bindings do not contain MlsRecoveryStateReader"
+grep -R -q 'MlsRecoveryStateSnapshot' "$staging/bindings/swift" || \
+  fail "generated Swift bindings do not contain MlsRecoveryStateSnapshot"
+grep -R -q 'MlsRecoveryStateError' "$staging/bindings/swift" || \
+  fail "generated Swift bindings do not contain MlsRecoveryStateError"
 
 printf '\n== Package device and universal simulator slices ==\n'
 xcodebuild -create-xcframework \

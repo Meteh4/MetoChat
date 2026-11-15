@@ -225,7 +225,9 @@ xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp \
 ```
 
 `iOSApp.init()` calls `IosMlsCoreBootstrapRuntime.initialize()`, retains the opaque handle, and
-preserves any UniFFI error as an `Error` rather than text. A successful Xcode build does not prove the
-runtime call succeeded on a simulator/device, nor exercise byte-array mapping (the bootstrap API has
-no byte-array operation). Those remain P03-005 acceptance gates; do not mark iOS FFI complete from
-static-library creation alone.
+preserves any UniFFI error as an `Error` rather than text. Startup now also runs
+`IosMlsCoreFfiBoundaryProbe`: the real owner-bound recovery-state FFI receives and returns a binary-safe
+`Data` vector containing NUL and non-UTF-8 values, then returns the generated typed
+`MlsRecoveryStateError.InvalidInput` for an invalid address. The probe creates no group and exposes no
+secret; it is a boundary check, not OpenMLS protocol validation. Owner device/simulator execution of
+this probe is still required before closing P03-005, and static-library creation alone is insufficient.

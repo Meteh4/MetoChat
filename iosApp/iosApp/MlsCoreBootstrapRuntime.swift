@@ -4,8 +4,9 @@ import Foundation
  * Minimal iOS process-lifetime owner for the UniFFI bootstrap handle.
  *
  * The generated UniFFI error is retained as an `Error` value (never converted to text), and a
- * reported ABI mismatch is fail-closed. This is only a loader/ABI gate, not an initialized MLS group
- * or a substitute for the future Kotlin adapter and vault-backed storage provider.
+ * reported ABI mismatch or byte/error probe failure is fail-closed. This is a loader/ABI and
+ * boundary gate, not an initialized MLS group or a substitute for the future Kotlin adapter and
+ * vault-backed storage provider.
  */
 enum IosMlsCoreBootstrapRuntime {
     private(set) static var handle: MlsCoreBootstrap?
@@ -26,6 +27,11 @@ enum IosMlsCoreBootstrapRuntime {
                 )
                 return false
             }
+            // Exercise the real UniFFI byte/error surface before the app starts Koin. This sends
+            // binary-safe Data through the owner-bound recovery bridge and requires the native
+            // invalid-address result to remain its generated typed error; it never serializes the
+            // probe through String or falls back to a legacy MLS path.
+            try IosMlsCoreFfiBoundaryProbe.verify()
             handle = bootstrap
             return true
         } catch {
