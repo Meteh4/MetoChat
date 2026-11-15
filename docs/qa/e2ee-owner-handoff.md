@@ -12319,3 +12319,43 @@ doc), and exactly one removed line — `const val FORMAT_VERSION = "v1"` — rep
 scanned); no stale `PersistentGroupKeySessionStore` reference remains in the notification files. **Nothing here is
 compile-verified** — same as before, this sandbox has no JDK — so the filtered `jvmTest` is the gate again, followed by the
 iOS compile, since `iosMain` also changed in AUDIT-308.
+
+### AUDIT-310 — the repair pair measured green; the reactivity gap has a concrete symptom, and it is the next item
+
+**Measured.** `./gradlew :core:data:jvmTest --tests '*NotificationSnapshotSelectionTest*'` → **`BUILD SUCCESSFUL` in 43s**,
+`30 actionable tasks: 11 executed, 19 up-to-date`. Two facts, as before: `compileKotlinJvm` recompiling cleanly closes
+AUDIT-309's break (the file-level `GROUP_SENDER_KEY_FORMAT_VERSION` and the restored `private` companion compile), and a
+`--tests` filter matching nothing fails the build, so the four selection cases ran and passed. Every warning in the output
+belongs to a pre-existing file (`MlsOutgoingMessageSender.kt:466`, the opt-in notices in `LiveSignalsTest`,
+`RealtimeLiveUpdatesRepositoryTest`, `MlsPastEpochSecretCleanupTest`, `MlsReceiveRecoveryStartupTest`,
+`StickerLibraryBackupSynchronizerTest`, the redundant casts in `device/*`, `MlsWelcomeAcknowledgementStoreTest`,
+`DataExportRepositoryTest`, the conversion calls in `EncryptedFilesTest`) — none in `NotificationSnapshotSelection.kt`, its
+test, `VaultNotificationSecrets.kt` or `PersistentGroupKeySessionStore.kt`.
+
+**Still unverified and now the only code-level unknown:** `iosMain` changed after the last iOS compile (the publisher lost
+its inline filter and its private sanitizer), so `:core:data:compileKotlinIosSimulatorArm64` has to be re-run.
+
+**The remaining functional gap, measured rather than assumed.** AUDIT-308 recorded it as a limit of the manifest
+(`recordVaultName` upserts only on a *new* name). Reading the writer proves the limit has a real symptom, for a specific
+class:
+
+* `PersistentGroupMemberKeyPins.kt:89` builds the row name as `"group-member-key:$groupId:$memberId"` — **no format
+  version and no identity-key segment**, unlike the sender-key name, which carries both
+  (`PersistentGroupKeySessionStore.kt:158`: `group-sender-key:$FORMAT_VERSION:$groupId:$senderId:$identityKeyId`).
+* The pin is then rewritten through the sealed store on every re-key — `keyStore.write(name, key)` at `:43` and `:62`.
+
+So when a contact re-keys, the app's own vault holds the new pin while the manifest row is unchanged, nothing observes a
+change, and the iOS extension keeps verifying against the **previous** pin. The sender-key class does not have this
+problem — a re-key there mints a new `identityKeyId`, hence a new name, hence a manifest write — which is exactly why the
+asymmetry survived reading: the common case does refresh. `e2ee_identity` and `e2ee_trusted_devices` share the fixed-name
+shape, so rotation of either is in the same class of stale.
+
+**The fix planned for the next box, one line wide, and why it is not "make the flow clever."** Drop the `if (names.add(name))`
+guard in `recordVaultName` so a sealed write always re-`put`s the manifest row. Room's invalidation tracker fires on the
+**write**, not on the diff, so every observer of that row — the snapshot selection included — re-reads. The rewritten
+content is byte-identical when no name was added: `readManifest` and the recorder parse into a `LinkedHashSet`, which
+preserves parsed order and appends only genuinely new names, so the eraser's exhaustive-delete behaviour (P01-030) is
+untouched. What to watch while writing it: the shared `FakeMetadataDao` stores rows in a `MutableStateFlow`, whose
+`equals`-based distinctness **swallows** a same-content re-write, so the fake cannot demonstrate the invalidation. The test
+therefore has to count `put` calls against its own tiny `MetadataDao` fake, and the claim on the real table must be stated
+as Room's documented invalidation behaviour, not as something this module's fakes prove.
