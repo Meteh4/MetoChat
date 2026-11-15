@@ -12750,3 +12750,47 @@ Lints after the fix: `mls-failure-logging` PASS, `kotlin-io-imports`, `product-c
 `migration-schemas` OK. Standing lesson from this chain, restated because it bit twice: **a `commonMain` edit I ship
 uncompiled can break every target**, so the compile-owning command goes out in the same turn as the edit, and a
 `BUILD FAILED` pasted at me is treated as my regression until proven otherwise.
+
+### AUDIT-321 — P03-019 closed on measured evidence; the stock RPC is live; and the coordinator has no tests at all
+
+Owner ran both gates: `:core:data:compileKotlinJvm` → `BUILD SUCCESSFUL in 17s`, `8 executed`, only the pre-existing
+`MlsOutgoingMessageSender.kt:466` warning (AUDIT-320's fix held); `supabase db push --linked` → `Applying migration
+20270118130300_mls_key_package_stock_count.sql… Finished`.
+
+Read-back against the project, all SELECTs:
+
+* `history_rows = 132`, `get_mls_key_package_stock` installed once, `prosecdef = true`, `proconfig = search_path=""`
+  — the pinned search path survived the push, which is the part `CREATE OR REPLACE` is easy to lose.
+* `client_can_execute = true`, `anon_can_execute = false`, and `direct_table_grants = 0` for `anon`/`authenticated`
+  on `mls_key_packages`: the count is reachable **only** through the RPC, exactly as the mailbox was before it.
+* Behavioural probe, one call: `select public.get_mls_key_package_stock('828878c8-…')` from a role with no JWT
+  returned `ERROR: EE401: not_authenticated … line 7 at RAISE`. The interesting part is the *line number*: the auth
+  check precedes the device-id format check, so an unauthenticated caller cannot distinguish a valid device id from a
+  malformed one — no oracle for which devices exist. A count-only RPC still earns that gate.
+
+**P03-019 → closed** (roadmap ticked). Each acceptance clause has a measurement behind it, not an assertion:
+*idempotent* — the unique-index dedupe is preserved verbatim by `20270118130100`, and the quota deliberately excludes
+the package being published, so a retry at a full mailbox still succeeds rather than being refused into a stall;
+*authenticated* — `auth.uid()` gates publish and the new count, live-confirmed by the EE401 probe above;
+*quota-bounded* — `EE026` at 40 live packages is present in the deployed function body, with the client loop capped
+at 3 publishes per pass. Triggers are the ADR's two named ones (foreground, post-Welcome), per AUDIT-319's correction.
+
+Census after the tick: **P03 96 / 34 / 62** — open `[IMPL]` 39, open `[OWNER]` 23 (40 → 39, 33 → 34; counted in the
+same pass that wrote the row, not recalled).
+
+**Handed over as a numbered candidate, not adopted: `P03-091 [IMPL] — give `MlsDeviceLifecycleCoordinator` a test
+harness.`** Measured: grepping the constructor call across every test source returns **zero files** — the class that
+now owns device provisioning, publication, both replenishment triggers, Welcome joining and leaf reporting has no
+fixture at all, which is why a 3-case test for `replenishKeyPackagesOnForeground` is not a small edit but the first
+~200 lines of scaffolding (fake directory source, native adapter, owner, identity, key history, acknowledgement
+store, leaf-processing store — the class takes 8 constructor parameters). Writing that quietly inside P03-019 would
+have been the wrong trade; it belongs to the owner's call. It is **not** added to the roadmap box list by this entry;
+the number is a proposal (highest existing P03 box is `P03-090`).
+
+Next box picked on the same rule (measure, then choose): **P03-017 — claim consumption semantics for a committer
+that never delivers a Welcome.** Reason: it is the one open P03 `[IMPL]` whose defect this session has already
+touched and measured — the group-commit path at `20261114144144_mls_group_lifecycle_runtime_hardening.sql:130`
+marks packages claimed at commit time, and a committer that dies after that UPDATE leaves the peer unjoined *and* the
+package destroyed. AUDIT-313 deliberately left that path unfiltered for exactly this reason: filtering it would have
+asserted "consumed but not marked". It is server-side, so it lands as a migration and can be validated against the
+live schema the way 130100 and 130200 were.
