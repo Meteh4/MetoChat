@@ -12667,3 +12667,56 @@ stayed forever — every Add leaves permanent residue, and 20270118130100's ceil
   sends (AUDIT-317) and a Welcome-consumed package is replaced immediately, but nothing fires on a clock, so a
   device that stops sending keeps a mailbox that ages out instead of rotating. That needs a scheduling hook outside
   this module and is the remaining scope of the box, not this file.
+
+### AUDIT-319 — P03-020's rotation half: the ADR names two triggers, not a clock (AUDIT-318 was wrong about that)
+
+Push verified read-only first: `history_rows = 131`, `prune_fn = 1`, `job_calls_it = 1` (the live
+`retention_run()` body contains the call), `ceiling_installed = 1`, `prune_counter = 1`, and the privilege surface
+unchanged — `job_executable_by_client = false`, `prune_executable_by_client = false`, `publish_still_allowed = true`.
+
+**Correction to AUDIT-318, in its own words:** it closed with "nothing fires on a clock … that needs a scheduling hook
+outside this module". ADR 0078 §1 was then read in full: `| Replenishment triggers | App foreground, and after a
+Welcome is processed, whenever stock is below target |`. There is **no timer requirement**; the ADR deliberately keeps
+an active device stocked *without* background work. So the gap was not a missing scheduler — it was that **neither
+named trigger was wired**: AUDIT-317's top-up sits on the outgoing-send path, and the Welcome path only published a
+single replacement package. A box should not be judged against a requirement invented from its title.
+
+* `20270118130300_mls_key_package_stock_count.sql` — `get_mls_key_package_stock(text) returns integer`, the count a
+  foreground sweep cannot derive from `get_mls_key_packages` (that read is conversation-scoped; a resume has no
+  conversation, and reusing it would drag up to 400 KB of base64 per row just to count them). Its predicates are the
+  mailbox's own: unclaimed, `expires_at + interval '1 hour' > now()`, device `lifecycle = 'active'` — a looser count
+  would tell the client it is stocked with packages the claim RPC would refuse, which is the exact failure this chain
+  (130000 / 130100 / 130200) exists to close. Key versions are counted together because the ADR sets the target per
+  *device*, and a device rotating to `key_version` 2 legitimately holds offerable stock in both. Count only: no
+  package bytes, no fingerprint, `user_id` pinned to `auth.uid()`.
+  Validated before shipping by `CREATE OR REPLACE`-ing the body under a throwaway name and dropping it: parsing
+  proves the joins and `expires_at` resolve against the live schema, and no row is written; `leftovers = 0`.
+* `loadKeyPackageStock(deviceId)` on the directory source (default `Failure`, so a platform without the RPC fails
+  closed rather than reporting zero). Decoding refuses to guess: a non-numeric or negative reply is a `Failure`,
+  while `0` is returned as a legitimate answer — guessing 0 would fire a publish burst on every resume and guessing
+  "stocked" would let a device run dry.
+* **Trigger 1 (foreground)** rides the collector that already exists for MLS maintenance,
+  `MlsPastEpochSecretCleanupCoordinator`, rather than gaining a second `isAppInForeground` collector that could race
+  it. The new call is placed **after** `startup.withReadyReceive { sweepRegisteredGroups() }`, not inside it: a
+  top-up mutates no group state and holds network calls, which the receive mutex must never wait for. The failure
+  path is explicit — `CancellationException` rethrown, anything else logged with a typed code — because an
+  unhandled throw here would kill an application-scoped coroutine that also drives past-epoch maintenance.
+* The dependency is a `suspend () -> Unit = {}` provider, not `get<MlsDeviceLifecycleCoordinator>()` wired
+  structurally: the lifecycle coordinator is reachable from this class's own dependencies, so a direct reference
+  risks closing a Koin cycle at graph-build time. The lambda defers the lookup to the foreground event itself.
+  (Measured, not assumed: `MlsReceiveRecoveryStartup` is already entangled with `MlsPastEpochSecretMaintenance`.)
+* **Trigger 2 (after a Welcome)** calls `replenishAfterWelcome` at the point the join is durable and promoted
+  (`markJoined → recordLeafJoin → acknowledgeWelcome`), deliberately best-effort: the Welcome and its
+  acknowledgement are already committed, so a refused top-up must not convert a completed join into a failure. The
+  pre-existing single-package replacement at the `localEpoch == null` guard stays **blocking** — that one is what
+  keeps this device joinable at all.
+* Both triggers now share one loop, `topUpOwnKeyPackagesLocked(accountId, deviceId, known)`, capped at
+  `MlsKeyPackageReplenishRoundsPerPass` publishes per pass; the send path keeps counting from the mailbox rows it
+  already holds and still logs `published=` against `verified=`, since the unique index can make an accepted publish
+  a no-op.
+* Lints after the edit: `mls-failure-logging` PASS (17 Kotlin files), `kotlin-io-imports`, `storage-erasure` (219
+  functions, +1), `product-claims` OK; braces and parens balance in all four touched files; longest added line
+  wrapped to ≤120.
+* Still open: the client is uncompiled here (no Gradle in this sandbox), and ADR line 19's *last-resort* rotation
+  ("immediately after any use, at least every 28 days while online") remains unimplementable — the `last_resort`
+  field has no producer, which is P03-012a/P03-022, not this box.
