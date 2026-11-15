@@ -12359,3 +12359,45 @@ untouched. What to watch while writing it: the shared `FakeMetadataDao` stores r
 `equals`-based distinctness **swallows** a same-content re-write, so the fake cannot demonstrate the invalidation. The test
 therefore has to count `put` calls against its own tiny `MetadataDao` fake, and the claim on the real table must be stated
 as Room's documented invalidation behaviour, not as something this module's fakes prove.
+
+### AUDIT-311 — iOS compile green for the whole chain; the stale-pin gap closed at the recorder, with a falsifiable count left for the owner
+
+**Measured first.** `./gradlew :core:data:compileKotlinIosSimulatorArm64` → **`BUILD SUCCESSFUL in 28s`,
+`33 actionable tasks: 8 executed, 25 up-to-date`** — executed, not cached, so the `iosMain` files as they now stand
+(publisher delegating to `selectNotificationSnapshotSecrets`, bound to `MetadataCryptoKeyStore.PREFIX` /
+`E2eeKeyManager.PEER_*` / `IDENTITY_ROW`) compile under Kotlin/Native. The two warnings printed are both pre-existing:
+`MlsOutgoingMessageSender.kt:466` and `IosWidgetSnapshotSink.kt:59`, and `git diff --name-only 50269b2..HEAD` contains
+neither file, so neither points at this session's work. With AUDIT-310's `jvmTest` green, **the P01-003-derived repair
+has no remaining code-side unknown** — what remains is the owner's device look at a locked-screen preview.
+
+**The next defect, closed at the writer rather than the reader.** AUDIT-310 measured that a peer re-key rewrites the member
+pin **under the same name** (`PersistentGroupMemberKeyPins.kt:89` builds `group-member-key:$groupId:$memberId` with no
+version or identity-key segment, unlike `PersistentGroupKeySessionStore.kt:158`) and that the write goes through the sealed
+store (`:43,:62`) — while `recordVaultName` only re-`put` when a name was *added*, so a rotation touched nothing observable
+and the iOS extension kept the previous pin. Fixing it in the publisher (cleverer flow) would have left every other
+reactive reader with the same hole, so the change is one line in the recorder:
+
+* `VaultEraser.kt` — `if (names.add(name)) metadata.put(...)` became `names.add(name)` followed by an unconditional
+  `metadata.put(...)`. `MetadataDao.put` is `@Upsert`, so the write lands and Room's invalidation tracker reports it for
+  every query on that table, **whether or not the value changed**; the content itself is byte-identical when no name was
+  added, because `recordVaultName` and `ManifestVaultEraser.readManifest` both parse through a `LinkedHashSet`, which
+  preserves the parsed order and appends only genuinely new names. That is why P01-030's exhaustive-delete behaviour does
+  not move. Cost: one extra single-row upsert per sealed write, and sealed writes are key material events, not message
+  traffic.
+* New `VaultManifestRecordingTest.kt` (3 cases) holds both properties: re-recording a known name **does** touch the row
+  (`writes == 2`) with unchanged bytes and one entry, appended names keep recorded order while a known name does not move,
+  and the touched row still parses to exactly the names the eraser expects.
+* `VaultNotificationSecrets`' "known limit" paragraph was replaced by the behaviour it now has. Left as-is deliberately,
+  because it would have been the third stale sentence in this file's history in one session.
+
+**Why the test counts writes against its own fake instead of using the shared one:** `FakeMetadataDao` backs rows with a
+`MutableStateFlow`, whose equality-based distinctness **swallows** a same-content re-write — the exact event this fix is
+about. So the fake cannot demonstrate production behaviour; the local `CountingMetadataDao` asserts the write happens and
+the `@Upsert`-invalidates-the-table half is stated as Room's documented behaviour, not as something proven here.
+
+**Falsifiable prediction for the owner's next run.** Unfiltered `./gradlew :core:data:jvmTest` should report
+**`tests=907 failures=0 errors=0`** for `core/data`: 896 measured in AUDIT-302, +4 (`VaultNotificationSecretsTest`),
++4 (`NotificationSnapshotSelectionTest`), +3 (`VaultManifestRecordingTest`). Any other number is information: the risk
+this change carries is `VaultEraserTest.aNameIsRecordedBeforeTheSecretExists`, which records the same name twice — it
+asserts on the resulting **content**, so it should still pass, and if it fails, exactly one failure appears and the guard
+was load-bearing in a way this reading missed.

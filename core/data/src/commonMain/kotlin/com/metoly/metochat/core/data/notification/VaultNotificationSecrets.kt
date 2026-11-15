@@ -35,11 +35,12 @@ import kotlinx.coroutines.flow.mapLatest
  *  * A name that reads back as nothing is **omitted**, not emitted as an empty string, so a locked or
  *    corrupt vault cannot look like "the key is empty" to the extension.
  *
- * Known limit, recorded rather than hidden: the manifest row is rewritten only when a *new* name is
- * recorded (`recordVaultName` upserts on membership). Rotating a secret under a name the manifest
- * already lists therefore does not, by itself, produce a new emission here; the publisher's other
- * triggers — the peer-key rows and `e2ee_owner` — fire around most rotations, but a rotation that
- * touches none of them leaves the extension holding the previous value until the next emission.
+ * Reactivity. The manifest row is re-written on **every** sealed write, not only when a name is new
+ * (`recordVaultName`, AUDIT-310), so rotating a secret under an already-listed name — a contact re-key
+ * updates `group-member-key:$groupId:$memberId` in place, since that name carries no identity-key segment —
+ * invalidates this flow and re-publishes the snapshot instead of leaving the extension on the previous pin.
+ * The content of the row is byte-identical in that case, which is what makes the touch safe for the erase
+ * path that also parses it.
  */
 internal class VaultNotificationSecrets(
 
