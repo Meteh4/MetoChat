@@ -11331,3 +11331,14 @@ The MLS logging/feature audit passed for 17 Kotlin files, including four mixed-c
 ```
 
 The targeted JVM test task completed with `BUILD SUCCESSFUL`; all 30 actionable tasks executed successfully, with only existing Kotlin warnings. `ktlint` was unavailable for optional generated-binding formatting, so generated-binding formatting is not claimed. This closes P03-034 implementation validation. No Android APK/device runtime, live Supabase behavior, complete OpenMLS operations, or M03 approval is claimed; those remain separate concerns.
+
+### P03-035 — committed leaf-set checkpoint owner-validated implementation closure (2026-11-09)
+
+P03-035 is closed for its implementation validation scope. Before application encryption, the native lifecycle returns a bounded public projection of the committed epoch and BasicCredential leaf identities. The Kotlin lifecycle coordinator compares that projection with the current conversation-scoped device directory and accepted key-history checkpoints, includes active devices only, detects stale or unapproved key/fingerprint changes, and fails closed for pending, revoked, replaced, legacy-only, malformed, or mismatched membership. The outgoing sender performs a second epoch/checkpoint validation immediately before the atomic group-state/outbox write and maps credential-review refusal to `VerificationRequired`; no plaintext or legacy transport fallback is introduced.
+
+Owner validation reported:
+
+- The pinned Rust/Cargo 1.91.0 `./native/mls-core/validate.sh` completed successfully after the rustfmt correction.
+- The focused JVM command for `MlsCommittedLeafSetTest`, `MlsAtomicCommitTest`, `KeyHistoryLedgerTest`, and `MlsDeviceDirectoryMappingTest` completed successfully after the nullable assertion and checkpoint-regression test corrections; only non-fatal Kotlin warnings remained.
+
+The owner did not provide the final full console transcript in this conversation, so exact final task/test counts are deliberately not claimed. This closes P03-035 implementation validation only; it does not claim live Supabase deployment, Android device behavior, complete OpenMLS interoperability, interruption procedures, or M03 approval.
