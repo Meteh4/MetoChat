@@ -218,6 +218,10 @@ await db.query(
   [conversation, storedGroupId],
 );
 await as(alice);
+const lateRetry = await commit();
+assert.equal(lateRetry.rows.length, 1);
+assert.equal(lateRetry.rows[0].id, accepted.rows[0].id);
+assert.equal(await countRows(), 2);
 await failsWithCode(commit({ clientId: clientD }), "EM020");
 const currentEpoch = await commit({ clientId: clientD, envelopeEpoch: 1, submittedEpoch: 1 });
 assert.equal(currentEpoch.rows[0].epoch, 1);

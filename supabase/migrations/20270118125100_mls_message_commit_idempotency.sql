@@ -296,6 +296,27 @@ begin
         raise exception 'invalid_mls_message' using errcode = 'EM015';
     end;
 
+    -- P03-042: check an existing canonical row before the current-epoch gate. An exact retry
+    -- remains a confirmation even after a later membership commit advances the group cursor;
+    -- a different same-ID payload remains a unique-violation refusal.
+    select *
+      into saved
+      from public.mls_messages m
+     where m.conversation_id = p_conversation_id
+       and m.client_id = p_client_id
+     for update;
+    if found then
+        if saved.sender_id is distinct from me
+           or saved.group_id is distinct from p_mls_group_id
+           or saved.epoch is distinct from p_mls_epoch
+           or saved.mls_transport is distinct from p_mls_transport
+           or saved.mls_message_digest is distinct from p_mls_message_digest
+        then
+            raise exception 'mls_message_conflict' using errcode = '23505';
+        end if;
+        return saved;
+    end if;
+
     -- Membership commits are the server's epoch cursor. Epoch zero is the initial group state;
     -- after a commit is accepted, an application message must name the latest committed epoch.
     -- The GroupId row lock above serializes this read with the group-commit writer.
@@ -308,8 +329,6 @@ begin
         raise exception 'mls_epoch_conflict' using errcode = 'EM020';
     end if;
 
-    -- P03-042: an exact retry returns the original canonical row. The unique client-ID
-    -- boundary still rejects a different payload; P03-043 owns any richer conflict response.
     insert into public.mls_messages (
         conversation_id,
         sender_id,
