@@ -11745,3 +11745,66 @@ been edited to chase them, and this campaign does not present `:core:data` or `:
 the honest statement is "the suites P03-D named pass; the modules carry six inherited failures".
 
 Census unchanged by this entry: P03 **96 / 33 / 63**, snapshot **805 / 244 / 559**.
+
+### AUDIT-297: five of the six inherited failures repaired; one production defect among them (2026-11-15)
+
+The owner's instruction changed the disposition: **fix the failures, do not box them** as AUDIT-195 permitted. Each of
+the six was therefore read on both sides — the assertion and the production function it measures — and the answer to
+"which side is wrong?" was written down before any file was edited. That question splits the six: **one was production,
+four were test expectations, one is still open.**
+
+**Production, and the real kind: `MessageArrivals.publish`.** The typing-only fast path set `retired = null`
+(`feature/chat/impl/src/commonMain/.../ui/component/MessageArrivals.kt:82` region). `retire()` takes its own typing-only
+fast path only when `retired` still names the previous laid-out `ArrivalKeyFrame` and its rows match, so nulling it made
+that branch unreachable: every typing indicator toggle fell through to the history-wide key rebuild — precisely the O(N)
+pass the pair of branches exists to avoid, on the frames where the F11/F13 work promised O(1). `MessageArrivalsTest`
+asserted the reachable behaviour and was right; the field assignment is deleted, with a comment naming the invariant
+`retired` now holds. The slow path keeps nulling it (a genuinely new frame must retire in full), and the
+`published === retired` re-placement guard is unaffected because the fast path only runs for a new frame instance.
+
+**Four test-side expectations, each verified against the production source first:**
+
+* `ChatItemIndexCacheTest` (unversioned structural fallback) demanded `rebuilt.reads == rebuilt.size` *and*
+  `original.reads == oldReads`. `ChatItemIndex.updateItems` swaps a reference (no read), and
+  `itemsHaveSameIndexFacts` reads each list exactly once per row to compare facts — one read for a one-row list. So the
+  old expectation forbade the verification the fallback exists to perform. Replaced with before/after deltas: one read
+  for the swap, a second for the lazily built `byMessageId` map walking the refreshed list.
+* `UnreadSummaryCacheTest.contentOnlyTimelineRebuildKeepsTheIndexedUnreadSummary` had the same shape: it compared against
+  a `reads` count captured *before* the swap, so the one-per-list fact comparison failed it. The capture moved after the
+  swap; the invariant the test exists to protect — the cached summary must not re-walk a timeline — is asserted unchanged.
+* `ChatHeaderPresenceStateTest` expected `relevantOnlineUserIds` to drop the viewer. `ChatPeerUi.kt:106-111` intersects
+  with `participants` only; the viewer is removed one step later, by `onlineMemberCount` (`:113-122`), which the same
+  test already asserts as `2`. The projection is shared by other consumers, so applying a count's exclusion to it would
+  under-report presence elsewhere. The expected set now includes `me.id`.
+* `VideoPlaybackWatchTest.pausedSeekStopsPollingWithoutTreatingTheOldClockAsTheTarget` resumed the player and expected
+  the watchdog to pick up the reported clock. `follow()` parks in `snapshotFlow { player.isPlaying || awaitsClock }`, and
+  a `mutableStateOf` write reaches it only after the snapshot system sends apply notifications, so the loop never woke and
+  the assertions measured a stalled harness. `Snapshot.sendApplyNotifications()` was added after `player.play()`, the same
+  nudge `platform/VideoFramePollingTest.kt:49` gives.
+
+**Still red, and deliberately untouched: `OfflineFirstMessageRepositoryLinkPreviewTest`.** The third assertion of
+`sending with dismissed preview suppresses background unfurl while optimistic preview populates immediately`. What was
+ruled out this pass, with the reading recorded so nobody repeats it: (a) the printed `…Test.kt:148` is the `runTest`
+rethrow frame, not the throw site — the body's candidates are `:175`, `:187`, `:192`, `:197`; (b) P03-048 cannot
+short-circuit it: `mlsOutgoing = null` and a sealed *direct* chat give `outgoingMlsRoute(mlsBound = false,
+mlsAvailable = false, groupSealed = false) == Direct` (`OutgoingMlsRoute.kt` truth table), so the new `Blocked` branch at
+`OfflineFirstMessageRepository.kt:1549-1557` is not taken, and the same route serves the green
+`OfflineFirstMessageRepositoryTest.sentMessageShowsAtOnceAndIsNeverDuplicated`; (c) the zero-flicker region the test
+targets (`:2151-2184`, the `mergedLocal` carry-over and `scheduleMessageUnfurlIfNeeded` call) is byte-identical to the
+base. That leaves a G-03 unfurl-timing question, and the two candidate answers differ in kind: if the optimistic preview
+should survive the confirm transition and does not, production is wrong; if the assertion reads the timeline one scheduler
+round early, the test is. Settling it needs a real stack trace, so it waits for the filtered run below.
+
+**Nothing here is claimed green.** No JDK/Gradle exists in this workspace; the five edits are verified by source reading
+only and are unrun. To measure them and to get the trace for the sixth:
+
+```
+./gradlew :core:data:jvmTest :feature:chat:impl:jvmTest --rerun-tasks
+```
+
+Expected if the five diagnoses hold: `:feature:chat:impl` **697 / 0**, `:core:data` **896 / 1** with
+`OfflineFirstMessageRepositoryLinkPreviewTest` the one left. A count in the 697 / 5 range, or any of the four test-side
+suites now failing on a *different* line, means that diagnosis was wrong and the edit reverts rather than being re-tuned.
+
+Census unchanged by this entry: P03 **96 / 33 / 63**, snapshot **805 / 244 / 559** — a repair of inherited failures moves
+no task box.
