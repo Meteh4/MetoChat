@@ -238,8 +238,7 @@ class MessageSendConfirmationTest {
             storedAuthenticatedData = transportEnvelope.authenticatedData(),
             transport = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(transportEnvelope.encode()),
             clientMessageId = "client-1",
-            storedSerializedMessageDigest = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
-                .decode("eHx5jjmlvBkQzYejay4Q_QICqD47trAF2oNHI"),
+            storedSerializedMessageDigest = MlsTransportEnvelope.serializedMessageDigest(message),
             storedSerializedGroupState = byteArrayOf(1, 2) + ByteArray(32) { 4 },
         )
     }

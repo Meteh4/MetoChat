@@ -5,6 +5,7 @@ package com.metoly.metochat.core.data.message
 import com.metoly.metochat.core.crypto.MlsProtocolBytes
 import com.metoly.metochat.core.crypto.MlsTransportContext
 import com.metoly.metochat.core.crypto.MlsTransportEnvelope
+import com.metoly.metochat.core.data.e2ee.MlsIncomingLifecycle
 import com.metoly.metochat.core.data.e2ee.MlsIncomingReceiveResult
 import com.metoly.metochat.core.data.e2ee.MlsNativeApplicationReceiver
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
@@ -49,6 +50,7 @@ class MlsIncomingMessageProcessorTest {
             // not the local receiver owner.
             owner = FakeLocalDataOwner(RECIPIENT),
             identity = TestIdentity,
+            lifecycle = AcceptingMlsIncomingLifecycle,
         )
 
         val message = processor.process(dto(encoded), existing = null)
@@ -131,6 +133,10 @@ private object TestIdentity : DeviceIdentity {
         deviceName = "test",
         platform = DevicePlatform.ANDROID,
     )
+}
+
+private object AcceptingMlsIncomingLifecycle : MlsIncomingLifecycle {
+    override suspend fun synchronizeAcceptedEvents(conversationId: String): Boolean = true
 }
 
 private class RecordingReceiver(
