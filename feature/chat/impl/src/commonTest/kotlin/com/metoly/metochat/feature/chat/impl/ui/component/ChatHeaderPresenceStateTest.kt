@@ -38,8 +38,12 @@ class ChatHeaderPresenceStateTest {
             ),
         )
 
+        // The projection narrows presence to this group's members; it does not remove the viewer.
+        // The viewer is dropped by the predicate that turns these ids into a count, which is what the
+        // assertions below measure — an intersection here would silently under-report every other
+        // consumer of the same set.
         assertEquals(
-            setOf(alice.id, bob.id),
+            setOf(me.id, alice.id, bob.id),
             group.relevantOnlineUserIds(setOf(me.id, alice.id, bob.id, UserId("outsider"))),
         )
 

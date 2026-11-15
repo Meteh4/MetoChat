@@ -6,6 +6,7 @@ import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import io.github.kdroidfilter.composemediaplayer.InitialPlayerState
@@ -55,6 +56,11 @@ class VideoPlaybackWatchTest {
         // If the platform lands later, the next play picks up its actual reported clock.
         player.currentTime = 48.0
         player.play()
+        // The follow loop is parked in `snapshotFlow { player.isPlaying || awaitsClock }`, and a state
+        // write only reaches it once the snapshot system sends its apply notifications — the same nudge
+        // `VideoFramePollingTest` gives. Without it the loop waits for a frame the virtual clock never
+        // drives, and the test measures its own harness rather than the watchdog.
+        Snapshot.sendApplyNotifications()
         advanceTimeBy(50)
         runCurrent()
         assertEquals(0.48f, playback.fraction, 0.001f)

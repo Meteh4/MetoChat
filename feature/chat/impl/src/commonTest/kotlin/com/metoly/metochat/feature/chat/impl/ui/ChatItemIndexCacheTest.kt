@@ -129,10 +129,18 @@ class ChatItemIndexCacheTest {
         val oldReads = original.reads
 
         val rebuilt = CountingItems(listOf(message("a", "id-a", time = "12:55")))
+        val newReadsBefore = rebuilt.reads
         assertSame(index, cache.of(rebuilt))
+        // The fallback has no revision token to trust, so it compares the two lists' index facts: one
+        // read per row on each side, and nothing else. `ChatItemIndex.updateItems` swaps the backing
+        // reference instead of copying, so the new list is not read a second time by the swap itself.
+        assertEquals(1, rebuilt.reads - newReadsBefore)
+        assertEquals(oldReads + 1, original.reads)
+        // The refreshed list is the one a lazily built map now walks. The id map had never been asked
+        // for, and building it must read `rebuilt` — never the list the cache replaced.
         assertEquals(0, index.indexOfMessageId("id-a"))
-        assertEquals(rebuilt.size, rebuilt.reads)
-        assertEquals(oldReads, original.reads)
+        assertEquals(2, rebuilt.reads - newReadsBefore)
+        assertEquals(oldReads + 1, original.reads)
     }
 
     @Test

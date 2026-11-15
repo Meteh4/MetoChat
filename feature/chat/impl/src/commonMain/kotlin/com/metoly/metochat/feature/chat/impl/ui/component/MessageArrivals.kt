@@ -74,8 +74,12 @@ internal class MessageArrivals {
         ) {
             // The timeline rows are unchanged; only the one transient typing key toggled. Update
             // its arrival directly instead of rebuilding or comparing N row keys (F11/F13).
+            // `retired` deliberately keeps pointing at the last laid-out frame: that is the anchor
+            // [retire] compares against to take its own typing-only fast path. Nulling it here made
+            // every typing toggle fall through to the history-wide key rebuild — the O(N) pass this
+            // pair of branches exists to avoid. The `published === retired` re-placement guard still
+            // works, because the fast path only runs for a *new* frame instance.
             published = keys
-            retired = null
             arriving.clear()
             if (nextFrame.hasTypingRow && previousCount > 0 &&
                 (nextFrame.typingKey in repeatableKeys || nextFrame.typingKey !in recentlyVisibleKeys)
