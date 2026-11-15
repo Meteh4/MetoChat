@@ -163,7 +163,7 @@ internal class MlsDeviceLifecycleCoordinator(
                 return@withLifecycleLock null
             }
             if (own == null) {
-                val registered = source.registerDevice(
+                val registered = source.registerDeviceAttempt(
                     deviceId = deviceId,
                     keyVersion = keyVersion,
                     ciphersuite = DeviceBindingFormat.SUPPORTED_CIPHERSUITES.single(),
@@ -173,8 +173,14 @@ internal class MlsDeviceLifecycleCoordinator(
                     proofSignature = transportBase64.encode(material.proofSignature),
                     challenge = challenge,
                 )
-                if (registered is AppResult.Failure) {
-                    log.w { "[MLS-DIAG] native credential registration refused code=${MlsFailureCode.RemoteRefused.value}" }
+                if (!registered.accepted) {
+                    // Three different owner actions used to print identically: an unsupported suite (a build
+                    // problem), an identity conflict (a device already paired) and an expired challenge (nothing
+                    // to fix). `retryable` says whether the next attempt can help at all.
+                    log.w {
+                        "[MLS-DIAG] native credential registration refused code=${registered.refusalCode.value} " +
+                            "retryable=${!registered.permanent}"
+                    }
                     return@withLifecycleLock null
                 }
             }
@@ -184,7 +190,7 @@ internal class MlsDeviceLifecycleCoordinator(
                 ciphersuite = DeviceBindingFormat.SUPPORTED_CIPHERSUITES.single(),
                 keyPackage = transportBase64.encode(material.keyPackage),
             )
-            if (!published.published) {
+            if (!published.accepted) {
                 // `retryable=false` here is an instruction, not a detail: the credential, the suite or the
                 // quota is wrong, and no resume will change that, so the owner has to read which.
                 log.w {
@@ -588,7 +594,7 @@ internal class MlsDeviceLifecycleCoordinator(
         // only when this event targets the installation; existing members must instead process the
         // authenticated Commit against their current group state, and a non-target device must not
         // manufacture a package merely to probe an unrelated Welcome.
-        if (targetedToThisDevice && localEpoch == null && !ensureLocalKeyPackage(accountId, deviceId).published) {
+        if (targetedToThisDevice && localEpoch == null && !ensureLocalKeyPackage(accountId, deviceId).accepted) {
             return@withContext false
         }
 
@@ -824,10 +830,10 @@ internal class MlsDeviceLifecycleCoordinator(
      */
     private suspend fun topUpOwnKeyPackagesLocked(accountId: String, deviceId: String, known: Int): MlsKeyPackageTopUp {
         var published = 0
-        var refusal: MlsKeyPackageAttempt? = null
+        var refusal: MlsRpcAttempt? = null
         while (published < MlsKeyPackageReplenishRoundsPerPass && known + published < MlsKeyPackageStockTarget) {
             val attempt = ensureLocalKeyPackage(accountId, deviceId)
-            if (attempt !is MlsKeyPackageAttempt.Published) {
+            if (attempt !is MlsRpcAttempt.Accepted) {
                 refusal = attempt
                 break
             }
@@ -901,21 +907,21 @@ internal class MlsDeviceLifecycleCoordinator(
      * challenge is transport uncertainty and stays retryable; a refusal about this device's own credential —
      * no active row, a fingerprint that disagrees with the directory — is permanent and says so.
      */
-    private suspend fun ensureLocalKeyPackage(accountId: String, deviceId: String): MlsKeyPackageAttempt {
+    private suspend fun ensureLocalKeyPackage(accountId: String, deviceId: String): MlsRpcAttempt {
         val entries = when (val result = source.loadDirectory(accountId)) {
             is AppResult.Success -> result.data
             is AppResult.Failure ->
-                return MlsKeyPackageAttempt.BlockedLocally(MlsFailureCode.RemoteRefused, retryable = true)
+                return MlsRpcAttempt.BlockedLocally(MlsFailureCode.RemoteRefused, retryable = true)
         }
         val own = entries
             .filter { it.binding.deviceId == deviceId }
             .maxByOrNull { it.version }
             ?.takeIf { it.lifecycle == DeviceLifecycle.Active }
-            ?: return MlsKeyPackageAttempt.BlockedLocally(MlsFailureCode.CredentialUnavailable, retryable = false)
+            ?: return MlsRpcAttempt.BlockedLocally(MlsFailureCode.CredentialUnavailable, retryable = false)
         val challenge = when (val result = source.requestChallenge(deviceId)) {
             is AppResult.Success -> result.data
             is AppResult.Failure ->
-                return MlsKeyPackageAttempt.BlockedLocally(MlsFailureCode.RemoteRefused, retryable = true)
+                return MlsRpcAttempt.BlockedLocally(MlsFailureCode.RemoteRefused, retryable = true)
         }
         val material = try {
             native.provisionDevice(accountId, deviceId, own.version.toLong(), challenge)
@@ -923,12 +929,12 @@ internal class MlsDeviceLifecycleCoordinator(
             throw cancelled
         } catch (_: Throwable) {
             null
-        } ?: return MlsKeyPackageAttempt.BlockedLocally(MlsFailureCode.ProviderUnavailable, retryable = false)
+        } ?: return MlsRpcAttempt.BlockedLocally(MlsFailureCode.ProviderUnavailable, retryable = false)
         return try {
             val fingerprint = material.fingerprint.decodeToString().takeIf { it.isNotBlank() }
-                ?: return MlsKeyPackageAttempt.BlockedLocally(MlsFailureCode.InvalidInput, retryable = false)
+                ?: return MlsRpcAttempt.BlockedLocally(MlsFailureCode.InvalidInput, retryable = false)
             if (own.binding.signingKeyFingerprint != fingerprint) {
-                return MlsKeyPackageAttempt.BlockedLocally(MlsFailureCode.BindingContractMismatch, retryable = false)
+                return MlsRpcAttempt.BlockedLocally(MlsFailureCode.BindingContractMismatch, retryable = false)
             }
             source.publishKeyPackageAttempt(
                 deviceId = deviceId,

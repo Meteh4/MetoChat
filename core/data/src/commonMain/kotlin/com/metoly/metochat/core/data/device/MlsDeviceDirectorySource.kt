@@ -2,14 +2,14 @@
 
 package com.metoly.metochat.core.data.device
 
-import com.metoly.metochat.core.data.e2ee.MlsKeyPackageAttempt
+import com.metoly.metochat.core.data.e2ee.MlsRpcAttempt
 import com.metoly.metochat.core.data.e2ee.MlsRemoteRejection
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.data.e2ee.MlsFailureCode
 import com.metoly.metochat.core.data.e2ee.mlsFailureCode
-import com.metoly.metochat.core.data.e2ee.published
+import com.metoly.metochat.core.data.e2ee.accepted
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Columns
@@ -220,6 +220,18 @@ internal interface MlsDeviceDirectorySource {
         challenge: String,
     ): AppResult<Unit, String> = AppResult.Failure("MLS device registration unavailable")
 
+    /** [registerDevice] with the refusal typed; see [publishKeyPackageAttempt] for why the two exist side by side. */
+    suspend fun registerDeviceAttempt(
+        deviceId: String,
+        keyVersion: Int,
+        ciphersuite: String,
+        signingKeyFingerprint: String,
+        leafPublicKey: String,
+        bindingSignature: String,
+        proofSignature: String,
+        challenge: String,
+    ): MlsRpcAttempt = MlsRpcAttempt.Rejection(MlsRemoteRejection.Unclassified)
+
     suspend fun publishKeyPackage(
         deviceId: String,
         keyVersion: Int,
@@ -238,7 +250,7 @@ internal interface MlsDeviceDirectorySource {
         keyVersion: Int,
         ciphersuite: String,
         keyPackage: String,
-    ): MlsKeyPackageAttempt = MlsKeyPackageAttempt.Refused(MlsRemoteRejection.Unclassified)
+    ): MlsRpcAttempt = MlsRpcAttempt.Rejection(MlsRemoteRejection.Unclassified)
 
     suspend fun claimKeyPackage(
         deviceId: String,
@@ -484,7 +496,34 @@ internal class SupabaseMlsDeviceDirectorySource(
         bindingSignature: String,
         proofSignature: String,
         challenge: String,
-    ): AppResult<Unit, String> =
+    ): AppResult<Unit, String> {
+        val attempt = registerDeviceAttempt(
+            deviceId = deviceId,
+            keyVersion = keyVersion,
+            ciphersuite = ciphersuite,
+            signingKeyFingerprint = signingKeyFingerprint,
+            leafPublicKey = leafPublicKey,
+            bindingSignature = bindingSignature,
+            proofSignature = proofSignature,
+            challenge = challenge,
+        )
+        return if (attempt.accepted) {
+            AppResult.Success(Unit)
+        } else {
+            AppResult.Failure("MLS device registration failed")
+        }
+    }
+
+    override suspend fun registerDeviceAttempt(
+        deviceId: String,
+        keyVersion: Int,
+        ciphersuite: String,
+        signingKeyFingerprint: String,
+        leafPublicKey: String,
+        bindingSignature: String,
+        proofSignature: String,
+        challenge: String,
+    ): MlsRpcAttempt =
         suspendRunCatching {
             supabase.postgrest.rpc(
                 "register_mls_device",
@@ -500,8 +539,12 @@ internal class SupabaseMlsDeviceDirectorySource(
                 },
             )
         }.fold(
-            onSuccess = { AppResult.Success(Unit) },
-            onFailure = { AppResult.Failure("MLS device registration failed") },
+            onSuccess = { MlsRpcAttempt.Accepted },
+            onFailure = {
+                MlsRpcAttempt.Rejection(
+                    MlsRemoteRejection.fromThrowable(rpc = "register_mls_device", throwable = it),
+                )
+            },
         )
 
     override suspend fun loadKeyPackageStock(deviceId: String): AppResult<Int, String> =
@@ -540,7 +583,7 @@ internal class SupabaseMlsDeviceDirectorySource(
             keyPackage = keyPackage,
         )
         // The prose is unchanged on purpose: some caller compares it. Only the typed path gained detail.
-        return if (attempt.published) {
+        return if (attempt.accepted) {
             AppResult.Success(Unit)
         } else {
             AppResult.Failure("MLS KeyPackage publication failed")
@@ -557,7 +600,7 @@ internal class SupabaseMlsDeviceDirectorySource(
         keyVersion: Int,
         ciphersuite: String,
         keyPackage: String,
-    ): MlsKeyPackageAttempt =
+    ): MlsRpcAttempt =
         suspendRunCatching {
             supabase.postgrest.rpc(
                 "publish_mls_key_package",
@@ -569,9 +612,9 @@ internal class SupabaseMlsDeviceDirectorySource(
                 },
             )
         }.fold(
-            onSuccess = { MlsKeyPackageAttempt.Published },
+            onSuccess = { MlsRpcAttempt.Accepted },
             onFailure = {
-                MlsKeyPackageAttempt.Refused(
+                MlsRpcAttempt.Rejection(
                     MlsRemoteRejection.fromThrowable(rpc = "publish_mls_key_package", throwable = it),
                 )
             },

@@ -12926,4 +12926,48 @@ the work became: prove it from the live schema, and lock it.
 * This module has no `commonTest` file for the coordinator (AUDIT-321), so `MlsRemoteRejection` ships with a
   classification table and two consumers but no unit tests of its own; the first owner-side compile is the gate,
   and the functional evidence is a log line only a real resume can produce.
+* The gate the owner answered. `./gradlew :core:data:compileKotlinJvm :core:data:compileKotlinIosSimulatorArm64`
+  at `c9c890c`: **`BUILD SUCCESSFUL in 48s`, 47 actionable tasks: 9 executed, 38 up-to-date**, and neither
+  target emitted a warning for the four touched files — so the `data object` / `entries` / extension-import
+  risks listed above resolved clean on JVM and Kotlin/Native alike. The only two warnings are inherited
+  (`MlsOutgoingMessageSender.kt:466:17` condition-always-true, `IosWidgetSnapshotSink.kt:59:81` redundant cast).
 * Census after the tick, counted in the same edit: **P03 96 / 37 / 59 — open `[IMPL]` 36, open `[OWNER]` 23**.
+
+### AUDIT-325 — P03-093: the fix that makes a mapping table true instead of plausible
+
+* Why this round existed at all. P03-011 closed with a hole in it: `unsupported suite` and `device identity
+  conflict` were listed in the box but could not be typed, because `register_mls_device` raises
+  `raise exception 'EE020 ciphersuite_unsupported';` — the code inside the message, **no `ERRCODE` clause** — so
+  PostgREST reports the default `P0001` for eight distinct refusals. Recording that as a limit of the client was
+  honest; leaving it there would have been a permanent `remote_refused`. The server side was one file of work.
+* What shipped. `20270118130400_mls_refusal_errcodes.sql`: four definitions re-created, 13 raise sites, each
+  appended `using errcode = 'EExxx'`. Nothing else — the transformation was generated from the source files and
+  then checked by undoing it: strip the inserted clauses and the text must equal the original byte for byte. That
+  assertion earned its keep twice over: first it caught a body-slicing bug (`$$` searched to the *last* dollar
+  quote in the file, so definitions overlapped and one raise got counted 25 times instead of 13), then it caught
+  a group-index mistake in my own transform that would have emitted `errcode = 'E401'` instead of `'EE401'` — a
+  wrong *code*, silently, in a migration whose whole purpose was to make codes trustworthy.
+* Why the copy is safe, checked rather than assumed. Each of the four names is defined **exactly once** across
+  133 migrations, in the file copied from, so this is a delta on the live definition rather than a regression of
+  a later revision; and no `alter function` touches any of them, so re-issuing the original attribute list
+  (`security definer`, `set search_path = ''`) cannot undo an ALTER. The 3 explicit `grant execute` statements and
+  the key-history trigger stay bound because `create or replace` preserves the signature, and privileges live on
+  the function identity, not the text.
+* The client half, which is the reason the server half matters. `MlsRemoteRejection` grew from 22 to 34 entries
+  (10 RPCs, 19 permanent / 15 retryable) and the coordinator's registration refusal — one hardcoded
+  `code=remote_refused` line for all eight causes — now prints the real class with `retryable=`. New local code
+  `cipher_suite_unsupported`, because "the two ends disagree about the protocol" is not the same instruction as
+  "a field was malformed".
+* Vocabulary generalised instead of duplicated: `MlsKeyPackageAttempt` became `MlsRpcAttempt`
+  (`Accepted` / `Rejection` / `BlockedLocally`) the moment a second RPC needed it, since a KeyPackage-specific
+  name for a register refusal would have invited a parallel second type. Every old name was rewritten with
+  assertions and the leftovers were grepped, not eyeballed: `MlsKeyPackageAttempt` now appears nowhere, and the
+  extension import in `core.data.device` moved to `e2ee.accepted`.
+* Deliberately not done. `request_mls_device_challenge` and `revoke_mls_device` entries are in the table but have
+  **no caller consulting it yet** — the challenge read still returns `AppResult`, and its only two codes
+  (`EE401`, `EE015`) would not change what the top-up loop does. Naming that gap is the point: a mapping row that
+  nothing reads is documentation, not a control path, and it should not be counted as coverage.
+* Needs the owner: `supabase db push`, then the read-back below. Until the migration is applied the client map is
+  correct but starved — every registration refusal still arrives as `P0001` and classifies as unclassified.
+* Census after this edit, counted in the same pass: **P03 97 / 38 / 59 — open `[IMPL]` 36, open `[OWNER]` 23**.
+

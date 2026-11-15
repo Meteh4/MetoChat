@@ -56,6 +56,13 @@ internal enum class MlsFailureCode(
      * apart from `already_exists` because the recovery differs: this one means catch up from the ledger.
      */
     ForkSuspected("fork_suspected"),
+    /**
+     * The device tried to register a ciphersuite other than ADR 0064's selection. Named separately from
+     * `invalid_input` because it means the two ends disagree about the protocol, not that a field was malformed:
+     * the fix is a build or a server change, never a retry. Only visible now that `register_mls_device` raises
+     * `EE020` with an ERRCODE (P03-093).
+     */
+    CipherSuiteUnsupported("cipher_suite_unsupported"),
     SealFailed("seal_failed"),
     ConfirmationUnknown("confirmation_unknown"),
     DeliveryUnknown("delivery_unknown"),

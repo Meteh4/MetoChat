@@ -48,6 +48,45 @@ internal enum class MlsRemoteRejection(
     /** `publish_mls_key_package`: the mailbox already holds the ceiling of live packages (ADR 0078 §1). */
     PublishQuotaExceeded("publish_mls_key_package", "EE026", MlsFailureCode.KeyPackageQuotaExceeded, false),
 
+    // The three device-registration RPCs. These codes reach the client only after P03-093, which added the
+    // ERRCODE clauses; before it, `register_mls_device` refused 8 different reasons all as `P0001`.
+
+    /** `register_mls_device`: no session. */
+    RegisterUnauthenticated("register_mls_device", "EE401", MlsFailureCode.SessionExpired, true),
+
+    /** `register_mls_device`: malformed device id. */
+    RegisterDeviceIdInvalid("register_mls_device", "EE015", MlsFailureCode.InvalidInput, false),
+
+    /** `register_mls_device`: the ciphersuite is not ADR 0064's selection — a protocol disagreement, not a typo. */
+    RegisterSuiteUnsupported("register_mls_device", "EE020", MlsFailureCode.CipherSuiteUnsupported, false),
+
+    /** `register_mls_device`: the native layer produced no proof of key possession. */
+    RegisterProofMissing("register_mls_device", "EE019", MlsFailureCode.InvalidInput, false),
+
+    /** `register_mls_device`: the challenge id is not one this account was issued. */
+    RegisterChallengeUnknown("register_mls_device", "EE016", MlsFailureCode.OperationUnavailable, false),
+
+    /** `register_mls_device`: the challenge was already spent — reissue, do not resend. */
+    RegisterChallengeConsumed("register_mls_device", "EE017", MlsFailureCode.StaleBinding, false),
+
+    /** `register_mls_device`: the challenge aged out. A fresh one fixes it, so the pass is not dead. */
+    RegisterChallengeExpired("register_mls_device", "EE018", MlsFailureCode.SessionExpired, true),
+
+    /** `register_mls_device`: this account/device/key-version identity is already taken. */
+    RegisterIdentityConflict("register_mls_device", "EE021", MlsFailureCode.AlreadyExists, false),
+
+    /** `request_mls_device_challenge`: no session. */
+    ChallengeUnauthenticated("request_mls_device_challenge", "EE401", MlsFailureCode.SessionExpired, true),
+
+    /** `request_mls_device_challenge`: malformed device id. */
+    ChallengeDeviceIdInvalid("request_mls_device_challenge", "EE015", MlsFailureCode.InvalidInput, false),
+
+    /** `revoke_mls_device`: no session. */
+    RevokeUnauthenticated("revoke_mls_device", "EE401", MlsFailureCode.SessionExpired, true),
+
+    /** `revoke_mls_device`: no pending or active row to revoke for that device and version. */
+    RevokeDeviceNotFound("revoke_mls_device", "EE022", MlsFailureCode.CredentialUnavailable, false),
+
     /** `claim_mls_key_package`: no session. */
     ClaimUnauthenticated("claim_mls_key_package", "EE401", MlsFailureCode.SessionExpired, true),
 
@@ -149,44 +188,44 @@ internal enum class MlsRemoteRejection(
  * always returned cannot express this: its error is prose for a log line, and every refusal — an expired
  * session, a consumed package, an unreadable suite — arrived identical.
  */
-internal sealed interface MlsKeyPackageAttempt {
+internal sealed interface MlsRpcAttempt {
 
     /** The DS accepted the package; it is now in the device's mailbox. */
-    data object Published : MlsKeyPackageAttempt
+    data object Accepted : MlsRpcAttempt
 
     /**
      * The DS refused it. [rejection] says which, and whether the sender's own state is the problem
      * (`retryable = false`, needs an owner or a re-registration) or the moment is (retry later).
      */
-    data class Refused(val rejection: MlsRemoteRejection) : MlsKeyPackageAttempt
+    data class Rejection(val rejection: MlsRemoteRejection) : MlsRpcAttempt
 
     /**
      * A refusal decided before any request went out — no live device row, nothing provisioned, a fingerprint
      * that disagrees with the directory. Typed as well, because a local impossibility must not be retried more
      * readily than a permanent remote one; `retryable` is the same question asked of a different cause.
      */
-    data class BlockedLocally(val code: MlsFailureCode, val retryable: Boolean) : MlsKeyPackageAttempt
+    data class BlockedLocally(val code: MlsFailureCode, val retryable: Boolean) : MlsRpcAttempt
 
     /** The publication ended in a refusal the caller cannot fix by trying again. */
     val permanent: Boolean
         get() = when (this) {
-            Published -> false
-            is Refused -> !rejection.retryable
+            Accepted -> false
+            is Rejection -> !rejection.retryable
             is BlockedLocally -> !retryable
         }
 
     /** The local diagnostic code for a refusal, `remote_refused` when nothing more is known. */
     val refusalCode: MlsFailureCode
         get() = when (this) {
-            Published -> MlsFailureCode.UnexpectedFailure
-            is Refused -> rejection.code
+            Accepted -> MlsFailureCode.UnexpectedFailure
+            is Rejection -> rejection.code
             is BlockedLocally -> code
         }
 }
 
-/** Whether the package is in the mailbox now — the only question the send path asks. */
-internal val MlsKeyPackageAttempt.published: Boolean
-    get() = this is MlsKeyPackageAttempt.Published
+/** Whether the RPC accepted what was sent — the only question the send path asks. */
+internal val MlsRpcAttempt.accepted: Boolean
+    get() = this is MlsRpcAttempt.Accepted
 
 /**
  * One replenishment pass: how many publications were accepted, and the refusal that ended it (none when the
@@ -195,7 +234,7 @@ internal val MlsKeyPackageAttempt.published: Boolean
  */
 internal data class MlsKeyPackageTopUp(
     val published: Int,
-    val refusal: MlsKeyPackageAttempt?,
+    val refusal: MlsRpcAttempt?,
 ) {
     /** `true` when another pass would repeat the same answer, so a caller should stop and say why. */
     val permanent: Boolean
