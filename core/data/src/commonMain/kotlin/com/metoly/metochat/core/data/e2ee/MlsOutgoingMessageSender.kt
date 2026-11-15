@@ -540,7 +540,7 @@ internal class MlsOutgoingMessageSender(
                 storedAuthenticatedData = candidate.authenticatedData,
                 transport = transport,
                 clientMessageId = clientMessageId,
-                serializedMessageDigest = candidate.contentDigest,
+                storedSerializedMessageDigest = candidate.contentDigest,
                 storedSerializedGroupState = candidate.serializedGroupState,
             )
             // Once native preparation has produced the candidate, finish the local commit and the
