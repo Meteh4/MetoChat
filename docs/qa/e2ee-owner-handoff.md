@@ -11509,3 +11509,60 @@ gains a duplicate copy of the old messages (which would mean history had been re
 
 This is an implementation handoff, not owner validation or task closure. No Kotlin/Gradle compile, JVM
 test execution, Compose render, Android/iOS run, live Supabase behavior, or M03 approval is claimed.
+
+### P03-048 — no plaintext or legacy fallback while the group is unresolved (not closure, 2026-11-15)
+
+Branch: `arena/494d5dd6-metochat`, following P03-046 (`53962d3`) and P03-047 (`a869e21`). This commit is
+the third and last P03-D item; its own hash is recorded by the owner together with the results below.
+
+- **One decision table.** `outgoingMlsRoute(mlsBound, mlsAvailable, groupSealed)`
+  (`core/data/src/commonMain/.../message/OutgoingMlsRoute.kt`) answers "what may this outbox row be sent
+  with?" in one place: `Mls`, `Blocked`, `LegacyGroup`, or `Direct`. A row with a durable
+  `MlsOutboxEnvelope` is MLS-bound: with the MLS route it is `Mls`, without it `Blocked` — never
+  `LegacyGroup`, because the row's canonical client id already names one MLS epoch and a second
+  ciphertext under that id would make the ledger and the timeline disagree.
+- **Both gates use it.** `OfflineFirstMessageRepository.runDelivery` refuses before any file work and
+  `commit` re-checks after uploads, a rollout change, or a process restart, which is where the old
+  `useMls = mlsEnvelope != null || (groupSealed && mlsOutgoing?.enabled == true)` expression let the two
+  gates diverge in principle. The vanished-sender case inside the MLS branch is typed too.
+- **Blocked, not swallowed.** `MessageError.GroupUnresolved` is the typed reason. The message stays in
+  the protected outbox as `Failed(GroupUnresolved)` — `fail()` keeps `committing = false`, the plan, and
+  the media keys, and `isRetryableAfterFailure` now lists the error, so scratch is kept and `retryMessage`
+  accepts it; the `EncryptionFailed` path that drops a derived plan deliberately does not apply. Nothing
+  is discarded and no bytes reach Storage or the network.
+- **Sender-side typing.** `MlsOutgoingCommitResult.GroupUnresolved` replaces the generic `Refused` only
+  for "no GroupId/checkpoint to prepare against and no durable envelope", so an unresolved group is not
+  reported as an encryption bug. Native preparation is not called and the plaintext is cleared first.
+- **Deliberately out of scope:** which groups are MLS-eligible (cutover state and device capabilities)
+  is P03-053, and the richer per-state chat surface (pending / blocked-credential / wrong-epoch /
+  fork-suspected) is P03-054. The legacy ADR 0057 sealed-group path stays available for groups MLS has
+  not taken over; it is a sealed path, not a plaintext one.
+
+Tests added or updated (not run here): `OutgoingMlsRouteTest` (all four outcomes, including both
+refusals), `MlsAtomicCommitTest.outgoingRefusesWithoutAnOpaqueLifecycleGroupIdInsteadOfUsingTheConversationUuid`
+(now expects `GroupUnresolved`, still `0` native calls and cleared plaintext), and
+`MessageErrorTextTest` (the new error has its own resource, distinct from the generic encryption
+failure).
+
+Local verification performed in this sandbox (no JDK, no Cargo): `python3 tools/verify-product-claims.py`
+→ OK; `python3 tools/verify-mls-failure-logging.py` → PASS; `python3 tools/verify-kotlin-io-imports.py`
+→ OK.
+
+Owner commands still required before this task closes:
+
+```
+./gradlew :core:data:jvmTest --tests 'com.metoly.metochat.core.data.message.OutgoingMlsRouteTest' --tests 'com.metoly.metochat.core.data.message.OfflineFirstMessageRepositoryTest' --tests 'com.metoly.metochat.core.data.e2ee.MlsAtomicCommitTest' --rerun-tasks
+./gradlew :feature:chat:impl:jvmTest --tests 'com.metoly.metochat.feature.chat.impl.ui.MessageErrorTextTest' --tests 'com.metoly.metochat.feature.chat.impl.ui.ChatViewModelTest' --rerun-tasks
+```
+
+A device check worth recording with the P03-057…P03-060 walkthrough rather than assumed here: with the
+MLS route unavailable for an already MLS-bound pending message (sign out of group state, or restore an
+outbox row on a build whose native producer is unavailable), confirm the bubble shows the group-unresolved
+note, the row is never delivered as a legacy or plaintext message, and the retry after the group resolves
+sends the *same* envelope rather than a new ciphertext.
+
+This is an implementation handoff, not owner validation or task closure. No Kotlin/Gradle compile, JVM
+test execution, Compose render, Android/iOS run, live Supabase behavior, or M03 approval is claimed.
+P03-D is now implemented end to end (P03-046, P03-047, P03-048); the remaining P03 work is the
+fetch/Realtime/offline series (P03-049…), the chat-surface series (P03-054), and the owner-only manual
+acceptance items P03-057…P03-065.

@@ -14,6 +14,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_network
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expired
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_too_long
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_history_before_device
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_group_unresolved
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_too_many_files
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_video_too_large_as_picked
@@ -46,6 +47,14 @@ class MessageErrorTextTest {
         assertNotEquals(MessageError.KeyUnavailable.textResource(), MessageError.KeyUntrusted.textResource())
         assertNotEquals(MessageError.KeyUntrusted.textResource(), MessageError.DecryptionFailed.textResource())
         assertNotEquals(MessageError.HistoryBeforeThisDevice.textResource(), MessageError.DecryptionFailed.textResource())
+    }
+
+    @Test
+    fun `a blocked group refusal is not the generic encryption failure`() {
+        // P03-048: the user must be able to tell "the group could not be resolved, this stays pending"
+        // from "encryption broke". Same no-argument shape, different resource.
+        assertEquals(Res.string.chat_error_group_unresolved, MessageError.GroupUnresolved.textResource())
+        assertNotEquals(MessageError.GroupUnresolved.textResource(), MessageError.EncryptionFailed.textResource())
     }
 
     @Test

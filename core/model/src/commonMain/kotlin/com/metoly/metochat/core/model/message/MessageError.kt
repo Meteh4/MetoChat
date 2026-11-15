@@ -117,6 +117,17 @@ public sealed interface MessageError {
     @Serializable
     public data object EncryptionFailed : MessageError
 
+    /**
+     * MLS: the conversation's group could not be resolved safely, so no ciphertext was made and
+     * nothing was sent (P03-048). The message stays pending in the protected outbox with this reason.
+     *
+     * The refusal is deliberately not a downgrade invitation: an MLS-bound row is never re-sent through
+     * the legacy group cipher, because the canonical client id already belongs to one group epoch, and
+     * never as plaintext. Resolving the group (directory, leaf set, epoch) is what unblocks a retry.
+     */
+    @Serializable
+    public data object GroupUnresolved : MessageError
+
     /** E2EE: participant details, a usable peer pin, or the local identity are unavailable. */
     @Serializable
     public data object KeyUnavailable : MessageError

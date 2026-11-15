@@ -211,6 +211,13 @@ internal sealed interface MlsOutgoingCommitResult {
     /** Preparation, AAD binding, or the local atomic write was refused. */
     data object Refused : MlsOutgoingCommitResult
 
+    /**
+     * The conversation's MLS group could not be resolved: no GroupId/checkpoint to prepare against
+     * (P03-048). Nothing was made durable as a new ciphertext and nothing was sent, so the caller
+     * blocks the message with its own reason instead of degrading to the legacy group cipher.
+     */
+    data object GroupUnresolved : MlsOutgoingCommitResult
+
     /** The committed directory contains an unapproved credential change; no ciphertext was made durable. */
     data object CredentialChangeBlocked : MlsOutgoingCommitResult
 }
@@ -316,7 +323,10 @@ internal class MlsOutgoingMessageSender(
             return@withLock if (existing != null) {
                 MlsOutgoingCommitResult.ProviderPending(existing)
             } else {
-                MlsOutgoingCommitResult.Refused
+                // An unresolved group is its own typed outcome: the caller must be able to keep the
+                // message blocked without re-encrypting it, and must not read a security refusal as an
+                // ordinary encryption error that resets the prepared plan.
+                MlsOutgoingCommitResult.GroupUnresolved
             }
         }
         val groupId = conversation.copyGroupId()

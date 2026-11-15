@@ -16,6 +16,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_encryption_fai
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_history_before_device
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_verification_required
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_file_too_large
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_group_unresolved
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_file_unreadable
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_invalid_location
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_invalid_poll
@@ -61,6 +62,7 @@ internal fun MessageError.textResource(): StringResource = when (this) {
     MessageError.MessageNotFound -> Res.string.chat_error_message_not_found
     MessageError.Blocked, MessageError.Unknown -> Res.string.chat_error_unknown
     MessageError.EncryptionFailed -> Res.string.chat_error_encryption_failed
+    MessageError.GroupUnresolved -> Res.string.chat_error_group_unresolved
     MessageError.VerificationRequired -> Res.string.chat_error_verification_required
     MessageError.ConfirmationUnknown -> Res.string.chat_error_confirmation_unknown
     MessageError.DeliveryUnknown -> Res.string.chat_error_delivery_unknown
@@ -96,6 +98,7 @@ internal suspend fun messageErrorText(error: MessageError): String = when (error
     MessageError.Blocked,
     MessageError.Unknown,
     MessageError.EncryptionFailed,
+    MessageError.GroupUnresolved,
     MessageError.VerificationRequired,
     MessageError.ConfirmationUnknown,
     MessageError.DeliveryUnknown,

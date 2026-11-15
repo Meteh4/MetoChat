@@ -648,6 +648,8 @@
     <!-- E2EE (ADR 0048) -->
     <string name="chat_error_decryption_failed">This device could not open the message. It may be for another device, a lost private key, or damaged data. Comparing safety numbers cannot restore a missing private key.</string>
     <string name="chat_error_encryption_failed">This message could not be encrypted, so it was not sent.</string>
+    <!-- P03-048: the MLS group could not be resolved, so nothing was sent and nothing was downgraded. -->
+    <string name="chat_error_group_unresolved">MetoChat could not resolve this group's encryption state, so the message was not sent. It is kept as pending and will go on retry once the group is available; it is never sent unencrypted or with an older group cipher.</string>
     <string name="chat_error_verification_required">Sending is paused: the encryption key is not ready, changed, or rejected. Retry if the first key is unavailable; review a changed or rejected key with the other person in Security.</string>
     <string name="chat_error_confirmation_unknown">We could not verify that the server stored this message exactly as sent. It cannot be retried safely. Check the chat before composing a new message.</string>
     <string name="chat_error_delivery_unknown">We could not tell whether the server stored this message. We will check the original message before retrying.</string>
