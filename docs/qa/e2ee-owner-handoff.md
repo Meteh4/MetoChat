@@ -11309,11 +11309,11 @@ The owner subsequently exercised the complete Android outbound route on a connec
 
 This closes P03-039 for the current Android outbound route. The Supabase activation was an operator test override, not the production owner-approved pairing/recovery flow. P03-064/P03-065 interruption procedures, iOS MLS receive/provider integration, remaining P03 interoperability/Welcome/FS/PCS procedures, and M03 approval remain separate open work.
 
-### P03-034 — bounded MLS failure diagnostics source-only handoff (2026-11-09)
+### P03-034 — bounded MLS failure diagnostics owner-validated implementation closure (2026-11-09)
 
-The current source state adds a small, payload-free `MlsFailureCode` vocabulary in `core:data`, maps common storage/atomic/remote failures without inspecting exception messages or class names, and maps Android UniFFI native, storage-bridge, and core-initialization failures to the same stable tokens. MLS-specific Kermit calls no longer attach raw Throwables. The owner/device-bound Android outgoing adapter and provider callback log only typed codes plus bounded operation/owner/device/label identifiers or byte counts; common sender, lifecycle, directory, sealed-preview/group-refusal paths, E2EE activation/pinning, persistent group-key/pin stores, vault erasure, and the chat MLS/safety-number comparison path follow the same rule. Group refusal reasons are mapped to stable codes. The native diagnostic helper accepts a static stage identifier only, and the OpenMLS manifest keeps default features disabled; no unrestricted Rust console diagnostic was found.
+The source state adds a small, payload-free `MlsFailureCode` vocabulary in `core:data`, maps common storage/atomic/remote failures without inspecting exception messages or class names, and maps Android UniFFI native, storage-bridge, and core-initialization failures to the same stable tokens. MLS-specific Kermit calls no longer attach raw Throwables. The owner/device-bound Android outgoing adapter and provider callback log only typed codes plus bounded operation/owner/device/label identifiers or byte counts; common sender, lifecycle, directory, sealed-preview/group-refusal paths, E2EE activation/pinning, persistent group-key/pin stores, vault erasure, and the chat MLS/safety-number comparison path follow the same rule. Group refusal reasons are mapped to stable codes. The native diagnostic helper accepts a static stage identifier only, and the OpenMLS manifest keeps default features disabled; no unrestricted Rust console diagnostic was found.
 
-Static evidence run in this sandbox:
+Static evidence:
 
 ```bash
 python3 tools/verify-mls-failure-logging.py
@@ -11321,4 +11321,13 @@ python3 tools/test_verify_mls_failure_logging.py -v
 bash -n native/mls-core/validate.sh
 ```
 
-Observed: the MLS logging/feature audit passed for 17 Kotlin files (including four mixed-context files with only MLS/E2EE log expressions scoped), the three regression tests passed, and the native validation script parsed. The added common `MlsFailureDiagnosticsTest` was not executed because this sandbox has no Java/JAVA_HOME; `./gradlew :core:data:jvmTest --tests 'com.metoly.metochat.core.data.e2ee.MlsFailureDiagnosticsTest'` failed before Gradle startup with `JAVA_HOME is not set and no 'java' command could be found in your PATH`. `./native/mls-core/validate.sh` is likewise blocked because `rustup` is unavailable. No Kotlin/Android compilation, native test, APK, device, live Supabase, or owner validation is claimed. P03-034 remains open and its roadmap census is unchanged.
+The MLS logging/feature audit passed for 17 Kotlin files, including four mixed-context files with only MLS/E2EE log expressions scoped, and all three Python regression tests passed. The owner then ran `./native/mls-core/validate.sh` on macOS with the pinned Rust/Cargo 1.91.0 toolchain: all 35 Rust unit tests passed; the default build, default and bindgen feature audits, forbidden-feature/clonable probe, and UniFFI Kotlin binding generation completed successfully. The owner also ran:
+
+```bash
+./gradlew :core:data:jvmTest \
+  --tests 'com.metoly.metochat.core.data.e2ee.MlsFailureDiagnosticsTest' \
+  --rerun-tasks \
+  --console=plain
+```
+
+The targeted JVM test task completed with `BUILD SUCCESSFUL`; all 30 actionable tasks executed successfully, with only existing Kotlin warnings. `ktlint` was unavailable for optional generated-binding formatting, so generated-binding formatting is not claimed. This closes P03-034 implementation validation. No Android APK/device runtime, live Supabase behavior, complete OpenMLS operations, or M03 approval is claimed; those remain separate concerns.
