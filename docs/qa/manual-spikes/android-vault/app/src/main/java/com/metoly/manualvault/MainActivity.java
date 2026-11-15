@@ -6,6 +6,7 @@ import android.os.Bundle;
 import android.os.Build;
 import android.view.WindowInsets;
 import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyInfo;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
 import android.view.ViewGroup;
@@ -18,6 +19,7 @@ import java.util.Arrays;
 import java.util.UUID;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKeyFactory;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
@@ -25,6 +27,7 @@ import javax.crypto.spec.GCMParameterSpec;
 public final class MainActivity extends Activity {
     private static final String ALIAS = "manual-vault-spike-key";
     private static final String ABSENT_ALIAS = "manual-vault-spike-unavailable-probe";
+    private static final String STRONGBOX_ALIAS = "manual-vault-spike-strongbox-probe";
     private static final String PROCESS = UUID.randomUUID().toString();
     private static final byte[] SAMPLE = "synthetic-example-not-a-real-secret".getBytes(StandardCharsets.UTF_8);
     private static final byte[] AAD = "manual-vault-spike-v1".getBytes(StandardCharsets.UTF_8);
@@ -64,10 +67,14 @@ public final class MainActivity extends Activity {
         Button unavailable = new Button(this);
         unavailable.setText("Check unavailable synthetic key");
         unavailable.setOnClickListener(v -> runAction(this::verifyUnavailable));
+        Button strongbox = new Button(this);
+        strongbox.setText("Probe StrongBox backing");
+        strongbox.setOnClickListener(v -> runAction(this::probeStrongBox));
         layout.addView(status, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         layout.addView(create);
         layout.addView(verify);
         layout.addView(unavailable);
+        layout.addView(strongbox);
         setContentView(layout);
         layout.requestApplyInsets();
     }
@@ -150,6 +157,63 @@ public final class MainActivity extends Activity {
             if (!iv.equals(prefs.getString("iv", null)) || !ciphertext.equals(prefs.getString("ciphertext", null)))
                 throw new IllegalStateException("Record changed");
             status.setText("PASS: missing synthetic key failed closed; no fallback or new key.");
+        }
+    }
+    /**
+     * Reports which hardware actually holds an AES key created the way the app creates its wrapping key.
+     *
+     * P01-003's acceptance is "key material is non-exportable <em>where supported</em>", and
+     * {@code AndroidWrappingKeyProvider} asks for StrongBox on API 28+ with a documented fallback to the
+     * TEE. No host test can say which of the two a given phone hands back, and the existing buttons here
+     * answer only exportability and restart persistence. This asks the device directly.
+     *
+     * Two rules keep the probe honest. It uses its own alias, never a vault alias, so it cannot disturb
+     * anything the installed app owns. And it deletes that key afterwards whatever happens, because a
+     * StrongBox slot is a scarce per-app resource (a handful of keys), and leaving a probe key behind
+     * could change what the real app is able to do on the same device.
+     */
+    private void probeStrongBox() throws Exception {
+        // KeyInfo.isInsideStrongBox() and setIsStrongBoxBacked() are both API 28; below that the app's own
+        // provider never requests StrongBox, so there is nothing to compare against.
+        if (Build.VERSION.SDK_INT < 28) {
+            status.setText("N/A: StrongBox requires API 28; this device reports " + Build.VERSION.SDK_INT
+                    + ", which is the case where the app never asks for StrongBox at all.");
+            return;
+        }
+        KeyStore store = store();
+        if (store.containsAlias(STRONGBOX_ALIAS)) throw new IllegalStateException("Probe alias already exists");
+        try {
+            KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+            generator.init(new KeyGenParameterSpec.Builder(STRONGBOX_ALIAS,
+                    KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .setIsStrongBoxBacked(true)
+                    .setUserAuthenticationRequired(false)
+                    .build());
+            generator.generateKey();
+            java.security.Key key = store.getKey(STRONGBOX_ALIAS, null);
+            if (key == null) throw new IllegalStateException("Probe key vanished before it could be read");
+            if (key.getEncoded() != null) throw new IllegalStateException("Exportable key");
+            KeyInfo info = (KeyInfo) SecretKeyFactory.getInstance("AES", "AndroidKeyStore")
+                    .getKeySpec(key, KeyInfo.class);
+            status.setText(info.isInsideStrongBox()
+                    ? "PASS: StrongBox backed the probe key and getEncoded() returned null (non-exportable), "
+                    + "so a request of this shape does land in StrongBox on this device."
+                    : "REPORT: the StrongBox request was accepted but KeyInfo says isInsideStrongBox()=false, "
+                    + "so this device keeps the key in the TEE - the fallback the app documents. "
+                    + "Non-exportable either way: getEncoded() returned null.");
+        } catch (java.security.KeyStoreException refusal) {
+            if (store.containsAlias(STRONGBOX_ALIAS)) {
+                throw new IllegalStateException("Probe key left behind after a refused request", refusal);
+            }
+            status.setText("FAIL CLOSED: this device refused the StrongBox request ("
+                    + refusal.getClass().getSimpleName() + "). That is the case the app handles by falling back "
+                    + "to the TEE, and no key was created. Not a defect: it is the device's answer.");
+        } finally {
+            KeyStore cleanup = store();
+            if (cleanup.containsAlias(STRONGBOX_ALIAS)) cleanup.deleteEntry(STRONGBOX_ALIAS);
         }
     }
 }

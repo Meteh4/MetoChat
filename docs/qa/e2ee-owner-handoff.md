@@ -12106,3 +12106,36 @@ path while doing nothing for history backup. Recorded here so no one picks it up
 backticks, and every one of those symbols exists in app code (`core feature desktopApp androidApp iosApp build-logic`).
 "the box is open ⇒ the code is missing" is therefore not a usable heuristic on this roadmap; each box has to be read
 against the tree, which is what AUDIT-303 and this entry did.
+
+### AUDIT-305 — the StrongBox half of P01-003 now has a device probe, and the spike finally has a README (2026-11-15)
+
+AUDIT-304 concluded P01-003 is device-only and recommended `[OWNER]`. Reading the device harness first showed that the
+recommendation was not yet actionable: the only Android keystore probe in the repository,
+`docs/qa/manual-spikes/android-vault/`, answers exportability, cross-process persistence and fail-closed-on-missing-key —
+but nothing anywhere reports **whether a StrongBox request actually lands in StrongBox**, which is the *"where supported"*
+half of the acceptance. `grep -rn "StrongBox" docs/qa/manual-spikes/android-vault` was empty; the production provider asks
+for it on API 28+, so the app was silently relying on an unmeasured device property.
+
+* `MainActivity.java` gained a fourth action, `probeStrongBox()`: it generates an AES-256-GCM key with the same spec shape
+  the app uses plus `setIsStrongBoxBacked(true)`, reads `KeyInfo.isInsideStrongBox()` through
+  `SecretKeyFactory.getInstance("AES", "AndroidKeyStore")`, and separates three answers instead of a single pass/fail —
+  inside StrongBox, accepted-but-TEE, or refused. Below API 28 it prints `N/A` rather than passing vacuously. A
+  `java.security.KeyStoreException` is reported as the device's answer, not a defect, mirroring the provider's documented
+  fallback.
+* Two honesty rules are written into the method, not just implied: it never touches a vault alias, and it deletes its own
+  key in a `finally`, because StrongBox holds only a handful of keys per app — a leaked probe key could change what the
+  installed app is allowed to do on the same device. A refusal that nevertheless left a key behind throws
+  `IllegalStateException("Probe key left behind after a refused request")` instead of printing a clean line.
+* `versionCode` 3 → 4 and `versionName` `1.2-spike` → `1.3-spike`, so the artifact is distinguishable in package metadata
+  the way AUDIT-048 established.
+* New `docs/qa/manual-spikes/android-vault/README.md`: what the spike is, the boundary (synthetic, no network, no backup,
+  own aliases), the build and install commands — the project has **no wrapper** and pins its own AGP, which is why a
+  recorded command had to be `gradle :app:assembleDebug` inside the directory or `./gradlew -p <dir> :app:assembleDebug`
+  from the root — a table of what each button proves, and the instruction to record a run as AUDIT rows with the artifact
+  metadata.
+
+**Unverified, on purpose:** this sandbox has no JDK, so `MainActivity.java` is uncompiled here — the only structural
+check available was a balanced-braces/parens scan (27/27, 197/197). The owner's `:app:assembleDebug` is the compile gate,
+and no claim in this entry says otherwise. This is the one remaining piece of P01-003 that is code rather than hardware,
+and it is harness code, not production: the app's own sources are untouched, which is why no module was re-run and the
+census still reads P03 96 / 33 / 63.
