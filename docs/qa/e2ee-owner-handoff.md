@@ -11860,3 +11860,41 @@ pull works on its own; nothing in this campaign depends on it.
 
 Census unchanged: P03 **96 / 33 / 63**, snapshot **805 / 244 / 559** — no box moves for a repair round that closed at
 five of six.
+
+### AUDIT-299: the five repairs are measured green; the sixth stays boxed with exactly one field left (2026-11-15)
+
+**Measured, at last.** The owner's `:feature:chat:impl` jvmTest XMLs aggregate to
+`tests=697 failures=0 errors=0`. That closes AUDIT-297/298's open half: the four test-side expectations and the one
+production fix all pass, and none of the module's other tests broke — including `MessageArrivalsTest`, the suite that
+covers the only production edit in the set. The run is attributable to this branch because the two probe commits touched
+exactly one file, a `core/data` test, and the chat sources at `2e8d449` are identical to `407b9bf` (`git diff` between
+them for `feature/chat` is empty). So: `:feature:chat:impl` jvmTest **697 / 0**, honestly said.
+
+**The sixth: two more theories killed, one field left.** `grep -c 'Suppressed' <the class XML>` returned `0`, so no
+second exception was attached to the failure. A collector that died while reading the confirmed row would have had its
+exception rethrown by `runTest` and recorded as `Suppressed:` — so `openRow` did **not** throw on the sealed
+preview-bearing row, and the "the window is poisoned by the metadata seal" reading of `messages=0` is dead. Then reading
+`:2119-2172` directly: the local `store.pager.insert(listOf(sealRow(mergedLocal.toEntity())))` sits on the **common**
+confirm path — after the direct/group/plaintext `if`-`else if`-`else` chain closes at `:2118`, not inside the MLS branch
+— so "the write only happens for MLS sends" is dead too. What survives is the pair that one field separates: the row is
+in `messageDao.rows` under this conversation and the test read the timeline one scheduler step early (frame count 4 fits
+that: the `isLoaded` flip, the optimistic row, the outgoing clear, and an emission the assertion outran), or the write
+did not land / landed under another conversation id. Probe v2 (`7f3a05b`) prints exactly that field; the owner's paste
+was v1's line, so v2 never ran and the question stays open. It is recorded, not guessed at, and `:core:data` stays
+**896 / 1** with this one inherited failure named.
+
+**Do not overread either number.** This is JVM unit-test coverage on the owner's Mac: no Android or iOS device run, no
+Compose render, no live Supabase behaviour, and no P03 manual acceptance (`P03-057`…`P03-065`) is implied by 697 green
+tests. M03 remains the owner's call.
+
+**Workspace incident, because it changes which file reads are trustworthy.** Mid-round the sandbox clone was reset to
+the branch base `50269b2`: the five files this campaign *added* vanished from the worktree while the modified ones
+survived, so `git diff 50269b2..HEAD` was the only thing that still looked normal. Recovery was from the pushed branch —
+`git update-ref refs/heads/arena/494d5dd6-metochat 407b9bf…` then `git reset --hard HEAD`, chosen only after
+`git diff --stat FETCH_HEAD` proved the worktree differed from the pushed tip solely by those missing files (5 deletions,
+0 content changes). Verified after: clean status, local `==` remote at `407b9bf`, `git diff 50269b2..HEAD` back to
+36 files, `GroupEpochAccess.kt` and `MlsLeafProcessingStore.kt` present, and `retired = null` surviving exactly once —
+at `:100`, the slow path where it belongs. Any statement about file contents in this session is from a read made after
+that recovery.
+
+Census unchanged: P03 **96 / 33 / 63**, snapshot **805 / 244 / 559**.
