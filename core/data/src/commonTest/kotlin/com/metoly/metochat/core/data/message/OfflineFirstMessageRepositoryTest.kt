@@ -43,6 +43,7 @@ import com.metoly.metochat.core.data.media.ScratchFiles
 import com.metoly.metochat.core.data.media.VideoDetails
 import com.metoly.metochat.core.data.media.VideoInspector
 import com.metoly.metochat.core.data.media.VideoTranscoder
+import com.metoly.metochat.core.data.paging.REALTIME_REFRESH_DEBOUNCE_MILLIS
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.CONVERSATION
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.ME
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.PEER
