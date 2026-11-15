@@ -14,6 +14,7 @@ import com.metoly.metochat.core.data.conversation.toCursorDto
 import com.metoly.metochat.core.data.conversation.toDomain
 import com.metoly.metochat.core.data.conversation.toEntity
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
+import com.metoly.metochat.core.data.e2ee.MlsGroupStateDeletionCoordinator
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.PerUser
 import com.metoly.metochat.core.data.media.ImageCompressor
@@ -48,6 +49,7 @@ import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSource
+import com.metoly.metochat.core.network.conversation.dto.ConversationPreviewDto
 import com.metoly.metochat.core.network.group.GroupRemoteDataSource
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
 import kotlin.uuid.ExperimentalUuidApi
@@ -83,6 +85,7 @@ internal class OfflineFirstGroupRepository(
     private val owner: LocalDataOwner,
     private val network: NetworkMonitor,
     private val applicationScope: CoroutineScope,
+    private val groupStateDeletion: MlsGroupStateDeletionCoordinator? = null,
 ) : GroupRepository {
 
     private val log = Logger.withTag("GroupRepository")
@@ -133,8 +136,27 @@ internal class OfflineFirstGroupRepository(
             order = NewestFirst,
             keySerializer = TimeKey.serializer(),
             applicationScope = applicationScope,
+            onRemoteItemsRemoved = { ids ->
+                for (id in ids) retireGroup(id)
+            },
         ) { after, limit ->
-            remote.fetchMyGroups(after?.toConversationCursor(), limit).map { it.toDomain().toEntity() }
+            // Filtering a tombstoned row must not turn a full server page into a short page: keep
+            // advancing the remote cursor until this local page is full or the server is exhausted.
+            // The pager's cursor remains the last returned live row; a skipped row is harmlessly
+            // encountered again on the next request and is filtered at this same boundary.
+            var cursor = after
+            val accepted = ArrayList<ConversationEntity>(limit)
+            while (accepted.size < limit) {
+                val rows = remote.fetchMyGroups(cursor?.toConversationCursor(), limit)
+                if (rows.isEmpty()) break
+                for (row in rows) {
+                    cacheableGroup(row.conversationId, row.toDomain().toEntity())?.let { accepted += it }
+                    if (accepted.size == limit) break
+                }
+                if (rows.size < limit || accepted.size == limit) break
+                cursor = rows.last().toDomain().toEntity().timeKey()
+            }
+            accepted
         }
     }
 
@@ -154,15 +176,29 @@ internal class OfflineFirstGroupRepository(
                     .combine(e2ee.observePinnedKeyChanges()) { event, _ -> event }
                     .map { event ->
                         when (event) {
-                            is PagerEvent.Loaded -> AppResult.Success(
-                                PagedList(
-                                    // Keep the stored row sealed. Only the emitted list gets a
-                                    // locally authenticated, in-memory preview (ADR 0057).
-                                    items = event.list.items.map { entity -> sealedPreviews.open(entity.toDomain()) },
-                                    hasMore = event.list.hasMore,
-                                    isLoaded = event.list.isLoaded,
-                                ),
-                            )
+                            is PagerEvent.Loaded -> {
+                                // A revocation can retire a cached row before the next remote
+                                // refresh. Filter the negative registry before opening any
+                                // ciphertext so a stale local/Realtime snapshot cannot become
+                                // usable group state again.
+                                val visible = ArrayList<ConversationEntity>(event.list.items.size)
+                                for (entity in event.list.items) {
+                                    // Register cached live rows through the same atomic tombstone
+                                    // gate as remote rows. This both rebuilds the opaque registry
+                                    // after a restart and prevents a stale cache from becoming an
+                                    // admission to the native receive path.
+                                    if (groupStateDeletion?.registerConversation(entity.id) != false) visible += entity
+                                }
+                                AppResult.Success(
+                                    PagedList(
+                                        // Keep the stored row sealed. Only the emitted list gets a
+                                        // locally authenticated, in-memory preview (ADR 0057).
+                                        items = visible.map { entity -> sealedPreviews.open(entity.toDomain()) },
+                                        hasMore = event.list.hasMore,
+                                        isLoaded = event.list.isLoaded,
+                                    ),
+                                )
+                            }
                             is PagerEvent.RefreshFailed -> AppResult.Failure(event.error.toGroupError())
                         }
                     }
@@ -186,12 +222,37 @@ internal class OfflineFirstGroupRepository(
         if (owner.userId.value == null) return AppResult.Failure(GroupError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
         return suspendRunCatching {
-            val rows = remote.searchMyGroups(term, after?.toCursorDto(), PAGE_SIZE + 1)
-            val page = rows.take(PAGE_SIZE).map { row -> sealedPreviews.open(row.toDomain()) }
+            val accepted = ArrayList<ConversationPreviewDto>(PAGE_SIZE + 1)
+            var cursor = after
+            var serverExhausted = false
+            while (accepted.size < PAGE_SIZE + 1 && !serverExhausted) {
+                val rows = remote.searchMyGroups(term, cursor?.toCursorDto(), PAGE_SIZE + 1)
+                if (rows.isEmpty()) {
+                    serverExhausted = true
+                    break
+                }
+                for (row in rows) {
+                    if (groupStateDeletion?.registerConversation(row.conversationId) != false) {
+                        accepted += row
+                    }
+                    if (accepted.size == PAGE_SIZE + 1) break
+                }
+                if (rows.size < PAGE_SIZE + 1 || accepted.size == PAGE_SIZE + 1) {
+                    serverExhausted = rows.size < PAGE_SIZE + 1
+                } else {
+                    val last = rows.last()
+                    cursor = ConversationCursor(
+                        lastActivityAt = last.lastMessageAt ?: last.createdAt,
+                        id = ConversationId(last.conversationId),
+                        isPinned = last.pinnedAt != null,
+                    )
+                }
+            }
+            val page = accepted.take(PAGE_SIZE).map { row -> sealedPreviews.open(row.toDomain()) }
             SearchPage(
                 items = page,
                 nextCursor = page.lastOrNull()?.let { ConversationCursor(it.lastActivityAt, it.id) },
-                hasMore = rows.size > PAGE_SIZE,
+                hasMore = accepted.size > PAGE_SIZE || (!serverExhausted && accepted.size == PAGE_SIZE + 1),
             )
         }.fold(
             onSuccess = { AppResult.Success(it) },
@@ -298,10 +359,9 @@ internal class OfflineFirstGroupRepository(
                 }
                 throw error
             }
-            current.groupPhotoPath?.let { oldPath ->
-                suspendRunCatching { media.delete(listOf(oldPath)) }
-                    .onFailure { log.w(it) { "Deleting the previous group photo failed" } }
-            }
+            // P06-069: the replaced object is NOT deleted here. It has a registry row, so the client's
+            // Storage delete is refused by policy; the registry transition (and the worker) own the bytes.
+            // Deleting it from the client was what produced a referenced object with no bytes.
         }.exceptionOrNull()
 
         if (error != null) {
@@ -322,12 +382,8 @@ internal class OfflineFirstGroupRepository(
                 throw GroupOperationException(GroupError.PermissionDenied)
             }
             remote.removeGroupPhoto(conversationId.value)
-            // The row no longer points at the object: deleting it is housekeeping, as when a photo
-            // is replaced, and a refusal (another admin uploaded it) must not undo the removal.
-            current.groupPhotoPath?.let { oldPath ->
-                suspendRunCatching { media.delete(listOf(oldPath)) }
-                    .onFailure { log.w(it) { "Deleting the removed group photo failed" } }
-            }
+            // P06-069: no client delete. The registry row for the removed object is what decides when its
+            // bytes go, and the worker is the only thing that erases registered objects.
         }.exceptionOrNull()
         if (error != null) {
             log.w(error) { "Removing a group photo failed" }
@@ -342,8 +398,15 @@ internal class OfflineFirstGroupRepository(
             remote.addMembers(conversationId.value, memberIds.distinct().map(UserId::value))
         }
 
-    override suspend fun removeMember(conversationId: ConversationId, memberId: UserId): EmptyResult<GroupError> =
-        mutate(conversationId) { remote.removeMember(conversationId.value, memberId.value) }
+    override suspend fun removeMember(conversationId: ConversationId, memberId: UserId): EmptyResult<GroupError> {
+        val removingThisDevice = memberId.value == owner.userId.value
+        val result = mutate(conversationId, refreshAfterSuccess = !removingThisDevice) {
+            remote.removeMember(conversationId.value, memberId.value)
+        }
+        if (result is AppResult.Failure || !removingThisDevice) return result
+        retireGroup(conversationId.value)
+        return AppResult.Success(Unit)
+    }
 
     override suspend fun updateMemberRole(
         conversationId: ConversationId,
@@ -356,17 +419,7 @@ internal class OfflineFirstGroupRepository(
     override suspend fun leaveGroup(conversationId: ConversationId): EmptyResult<GroupError> {
         val result = mutate(conversationId, refreshAfterSuccess = false) { remote.leaveGroup(conversationId.value) }
         if (result is AppResult.Failure) return result
-        suspendRunCatching {
-            transactions.write {
-                conversations.delete(listOf(conversationId.value))
-                messages.deleteConversation(conversationId.value)
-                outbox.deleteConversation(conversationId.value)
-                // The chat is gone for this user: its unsent text goes with it (ADR 0034).
-                drafts.delete(conversationId.value)
-                pendingReads.deleteConversation(conversationId.value)
-                pagingStates.delete(OfflineFirstMessageRepository.LIST_KEY_PREFIX + conversationId.value)
-            }
-        }.onFailure { log.w(it) { "Clearing the cached messages after leaving a group failed" } }
+        retireGroup(conversationId.value)
         return AppResult.Success(Unit)
     }
 
@@ -388,10 +441,44 @@ internal class OfflineFirstGroupRepository(
 
     private suspend fun refreshCachedGroup(conversationId: String) {
         suspendRunCatching {
+            if (groupStateDeletion?.isConversationDeleted(conversationId) == true) {
+                clearGroupCache(conversationId)
+                return@suspendRunCatching
+            }
             val fresh = remote.fetchGroup(conversationId)
-            if (fresh == null) conversations.delete(listOf(conversationId))
-            else conversations.upsert(listOf(fresh.toDomain().toEntity()))
-        }.onFailure { log.w(it) { "Refreshing group $conversationId after a change failed" } }
+            if (fresh == null) {
+                retireGroup(conversationId)
+            } else {
+                val entity = cacheableGroup(fresh.conversationId, fresh.toDomain().toEntity())
+                if (entity == null) clearGroupCache(conversationId) else conversations.upsert(listOf(entity))
+            }
+        }.onFailure { log.w(it) { "Refreshing a group after a change failed" } }
+    }
+
+    private suspend fun cacheableGroup(conversationId: String, entity: ConversationEntity): ConversationEntity? {
+        // Registration and tombstone lookup are one coordinator admission. Do not split them into
+        // an isDeleted check followed by a write: a leave/revocation could otherwise race between
+        // those calls and let a stale page be upserted.
+        if (groupStateDeletion?.registerConversation(conversationId) == false) return null
+        return entity
+    }
+
+    private suspend fun retireGroup(conversationId: String) {
+        groupStateDeletion?.deleteConversationGroup(conversationId)
+        suspendRunCatching { clearGroupCache(conversationId) }
+            .onFailure { log.w(it) { "Clearing a removed group cache failed" } }
+    }
+
+    private suspend fun clearGroupCache(conversationId: String) {
+        transactions.write {
+            conversations.delete(listOf(conversationId))
+            messages.deleteConversation(conversationId)
+            outbox.deleteConversation(conversationId)
+            // The chat is gone for this user: its unsent text goes with it (ADR 0034).
+            drafts.delete(conversationId)
+            pendingReads.deleteConversation(conversationId)
+            pagingStates.delete(OfflineFirstMessageRepository.LIST_KEY_PREFIX + conversationId)
+        }
     }
 
     private fun isFatal(error: Throwable): Boolean = error.toGroupError() == GroupError.SessionExpired

@@ -5,6 +5,9 @@ package com.metoly.metochat.feature.profile.impl.ui.devices
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.domain.device.DeviceSecurityCenter
+import com.metoly.metochat.core.domain.device.DeviceSecuritySnapshot
+import com.metoly.metochat.core.domain.device.DeviceSecurityNotice
 import com.metoly.metochat.core.domain.user.usecase.ObserveDeviceSessionsUseCase
 import com.metoly.metochat.core.domain.user.usecase.RefreshDeviceSessionsUseCase
 import com.metoly.metochat.core.domain.user.usecase.RevokeDeviceSessionUseCase
@@ -53,6 +56,7 @@ internal class DevicesViewModel(
     private val revokeDeviceSession: RevokeDeviceSessionUseCase,
     private val revokeOtherDeviceSessions: RevokeOtherDeviceSessionsUseCase,
     private val clock: Clock,
+    private val deviceSecurityCenter: DeviceSecurityCenter? = null,
     private val timeZone: () -> TimeZone = { TimeZone.currentSystemDefault() },
 ) : ViewModel() {
 
@@ -60,8 +64,9 @@ internal class DevicesViewModel(
     val effects: Flow<DevicesEffect> = _effects.receiveAsFlow()
 
     private val local = MutableStateFlow(LocalState())
+    private val security = MutableStateFlow<DeviceSecuritySnapshot?>(null)
 
-    val state: StateFlow<DevicesUiState> = combine(observeDeviceSessions(), local) { sessions, current ->
+    val state: StateFlow<DevicesUiState> = combine(observeDeviceSessions(), local, security) { sessions, current, securitySnapshot ->
         val zone = timeZone()
         val now = clock.now()
         val today = MetoDateTimeFormatter.localDate(now, zone)
@@ -74,6 +79,10 @@ internal class DevicesViewModel(
             revokingDeviceId = current.revokingDeviceId,
             isRevokingOthers = current.isRevokingOthers,
             isLoadErrorDismissed = current.isLoadErrorDismissed,
+            securityRows = securitySnapshot?.rows.orEmpty().toImmutableList(),
+            securityNotices = securitySnapshot?.notices.orEmpty().toImmutableList(),
+            securityLoadError = securitySnapshot?.failureMessage,
+            isSecurityLoading = securitySnapshot == null || current.isSecurityLoading,
         )
     }.stateIn(
         viewModelScope,
@@ -93,6 +102,7 @@ internal class DevicesViewModel(
             // The error stays in the state: a dismissed banner must not turn "not updated" into
             // "current", so the list keeps a quiet marker until a refresh succeeds.
             DevicesAction.LoadErrorDismissed -> local.update { it.copy(isLoadErrorDismissed = true) }
+            is DevicesAction.ApproveSecurityNotice -> approveSecurityNotice(action.notice)
         }
     }
 
@@ -113,6 +123,32 @@ internal class DevicesViewModel(
             if (failure == DeviceSessionError.SessionEnded) {
                 _effects.send(DevicesEffect.SessionEnded)
             }
+            refreshSecurityDirectory()
+        }
+    }
+
+    private fun refreshSecurityDirectory() {
+        val center = deviceSecurityCenter ?: run {
+            security.value = DeviceSecuritySnapshot(emptyList(), emptyList(), "Device security unavailable")
+            return
+        }
+        local.update { it.copy(isSecurityLoading = true) }
+        viewModelScope.launch {
+            security.value = runCatching { center.load() }
+                .getOrElse { failure -> DeviceSecuritySnapshot(emptyList(), emptyList(), failure.message ?: "Device security could not be loaded") }
+            local.update { it.copy(isSecurityLoading = false) }
+        }
+    }
+
+    private fun approveSecurityNotice(notice: DeviceSecurityNotice) {
+        if (notice.isAlarm) return
+        val center = deviceSecurityCenter ?: return
+        viewModelScope.launch {
+            runCatching {
+                center.approve(notice.deviceId, notice.keyVersion, notice.signingKeyFingerprint)
+            }
+            // A false response means the notice no longer matches what was displayed; either way, re-read before presenting another action.
+            refreshSecurityDirectory()
         }
     }
 
@@ -178,6 +214,7 @@ private data class LocalState(
     val revokingDeviceId: String? = null,
     val isRevokingOthers: Boolean = false,
     val isLoadErrorDismissed: Boolean = false,
+    val isSecurityLoading: Boolean = false,
 ) {
     val isBusy: Boolean get() = revokingDeviceId != null || isRevokingOthers
 }

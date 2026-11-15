@@ -21,6 +21,9 @@ import com.metoly.metochat.core.model.notification.NotificationPreferences
 import com.metoly.metochat.core.model.settings.ThemePreference
 import com.metoly.metochat.core.model.widget.WidgetSnapshot
 import kotlinx.coroutines.CompletableDeferred
+import com.metoly.metochat.core.data.local.OwnerWork
+import com.metoly.metochat.core.data.local.RestartableWork
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -327,9 +330,51 @@ class WidgetSnapshotPublisherTest {
         override suspend fun sendReauthenticationCode(): AppResult<Unit, AuthError> = AppResult.Success(Unit)
     }
 
-    private class FakeOwner(initial: String?) : LocalDataOwner {
+    private class FakeOwner(
+        initial: String?,
+        override val work: OwnerWork = OwnerWork.None,
+    ) : LocalDataOwner {
         val current = MutableStateFlow(initial)
         override val userId: StateFlow<String?> = current
+    }
+
+    /** Records what the publisher registers, so the wiring P01-028 depends on is observed rather than assumed. */
+    private class RecordingWork : OwnerWork {
+
+        var registrations = 0
+        val started = mutableListOf<Job>()
+
+        override fun track(job: Job) = Unit
+
+        override fun trackRestartable(work: RestartableWork) {
+            registrations += 1
+            started += work.start()
+        }
+    }
+
+    @Test
+    fun thePublisherRegistersRestartableWorkSoAnEraseCanStopAndRestartIt() = runTest {
+        // P01-028: the collector is registered as restartable work, which is what lets an erase stop it and start it again for the next owner. Without this the
+        // registry would have nothing to cancel and the widget would keep publishing through a delete.
+        val work = RecordingWork()
+        val sink = FakeSink()
+        WidgetSnapshotPublisher(
+            dataSources = EmptyDataSources,
+            notifications = FakeNotificationRepository(flowOf(AppResult.Success(NotificationPreferences.Default))),
+            themePreferences = FakeThemePreferences(ThemePreference.System),
+            sessions = FakeSessions(AuthState.SignedIn(AuthUser("me"))),
+            owner = FakeOwner("me", work = work),
+            sink = sink,
+            avatars = FakeAvatars(),
+            reloader = FakeReloader(),
+            ioDispatcher = Dispatchers.Unconfined,
+            clock = Clock.System,
+            applicationScope = backgroundScope,
+        )
+        runCurrent()
+
+        assertEquals(1, work.registrations, "the publisher registered ${work.registrations} restartable jobs")
+        assertTrue(work.started.single().isActive, "the registered work was not started")
     }
 
     private class FakeThemePreferences(initial: ThemePreference) : ThemePreferencesRepository {

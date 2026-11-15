@@ -12,6 +12,8 @@ import com.metoly.metochat.core.common.onFailure
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.crypto.TrustDecision
+import com.metoly.metochat.core.domain.device.MlsDeviceComparison
+import com.metoly.metochat.core.domain.device.MlsDeviceComparisonFailure
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.MessageMentions
@@ -149,6 +151,12 @@ import kotlinx.datetime.TimeZone
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.UseSerializers
 
+private fun Throwable.mlsUiFailureCode(): String = when (this) {
+    is kotlinx.coroutines.CancellationException -> "cancelled"
+    is IllegalArgumentException -> "invalid_input"
+    else -> "unexpected_failure"
+}
+
 /** What is known about the conversation itself. */
 @Serializable
 private sealed interface ConversationState {
@@ -188,8 +196,14 @@ private data class LocalState(
     val isMuteDialogVisible: Boolean = false,
     val isDeleteChatDialogVisible: Boolean = false,
     val isDeletingChat: Boolean = false,
-    /** This chat's safety number and the user's verification of it (ADR 0048 §2.2). */
+    /** Legacy pairwise chat-key state; it is deliberately distinct from the MLS directory state below. */
     val security: ChatSecurityUi? = null,
+    val mlsComparisons: ImmutableList<MlsDeviceComparisonUi> = persistentListOf(),
+    val isMlsComparisonDialogVisible: Boolean = false,
+    val isMlsComparisonsLoading: Boolean = false,
+    val isMlsComparisonsLoaded: Boolean = false,
+    val mlsComparisonFailure: MlsDeviceComparisonFailure? = null,
+    val markingMlsPeerDeviceId: String? = null,
     /** The chat is end-to-end encrypted, peer key or not: what the screen must not do in it. */
     val isEncrypted: Boolean = false,
     val isSecurityDialogVisible: Boolean = false,
@@ -215,6 +229,12 @@ private data class ScreenState(val local: LocalState)
 private data class ChatSecurityInputs(
     val security: ChatSecurityUi?,
     val isEncrypted: Boolean,
+    val mlsComparisons: ImmutableList<MlsDeviceComparisonUi>,
+    val isMlsComparisonDialogVisible: Boolean,
+    val isMlsComparisonsLoading: Boolean,
+    val isMlsComparisonsLoaded: Boolean,
+    val mlsComparisonFailure: MlsDeviceComparisonFailure?,
+    val markingMlsPeerDeviceId: String?,
     val isDialogVisible: Boolean,
     val isSafetyNumberMismatch: Boolean,
     val isPeerKeyChangeMismatch: Boolean,
@@ -224,6 +244,12 @@ private data class ChatSecurityInputs(
 private fun chatSecurityInputsOf(local: LocalState): ChatSecurityInputs = ChatSecurityInputs(
     security = local.security,
     isEncrypted = local.isEncrypted,
+    mlsComparisons = local.mlsComparisons,
+    isMlsComparisonDialogVisible = local.isMlsComparisonDialogVisible,
+    isMlsComparisonsLoading = local.isMlsComparisonsLoading,
+    isMlsComparisonsLoaded = local.isMlsComparisonsLoaded,
+    mlsComparisonFailure = local.mlsComparisonFailure,
+    markingMlsPeerDeviceId = local.markingMlsPeerDeviceId,
     isDialogVisible = local.isSecurityDialogVisible,
     isSafetyNumberMismatch = local.isSafetyNumberMismatch,
     isPeerKeyChangeMismatch = local.isPeerKeyChangeMismatch,
@@ -232,6 +258,12 @@ private fun chatSecurityInputsOf(local: LocalState): ChatSecurityInputs = ChatSe
 
 private fun chatSecurityStateOf(inputs: ChatSecurityInputs): ChatSecurityStateUi = ChatSecurityStateUi(
     isEncrypted = inputs.isEncrypted,
+    mlsComparisons = inputs.mlsComparisons,
+    isMlsComparisonDialogVisible = inputs.isMlsComparisonDialogVisible,
+    isMlsComparisonsLoading = inputs.isMlsComparisonsLoading,
+    isMlsComparisonsLoaded = inputs.isMlsComparisonsLoaded,
+    mlsComparisonFailure = inputs.mlsComparisonFailure,
+    markingMlsPeerDeviceId = inputs.markingMlsPeerDeviceId,
     security = inputs.security?.let { security ->
         security.copy(
             isDialogVisible = inputs.isDialogVisible,
@@ -398,12 +430,6 @@ internal class ChatViewModel(
         .map { it.openingDocumentKey }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, localState.value.openingDocumentKey)
-
-    /** The confirmation dialog is the only subscriber to a pending message deletion. */
-    val messageDeletion: StateFlow<MessageDeletionUi?> = localState
-        .map { it.messageDeletion }
-        .distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, localState.value.messageDeletion)
 
     /** Confirmed deletions are consumed only by the timeline's one-shot motion effects. */
     val messageDeletionAnimations: StateFlow<ImmutableList<MessageDeletionAnimationUi>> = localState
@@ -574,17 +600,6 @@ internal class ChatViewModel(
             .catch { emit(persistentListOf()) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), persistentListOf())
 
-    /** The selected-message actions sheet and its timeline highlight consume this state directly. */
-    val messageActions: StateFlow<MessageActionsUi?> = combine(
-        localState.map { it.messageActions }.distinctUntilChanged(),
-        recentReactions,
-    ) { actions, recents -> messageActionsOf(actions, recents) }
-        .stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            messageActionsOf(localState.value.messageActions, recentReactions.value),
-        )
-
     private val screen: Flow<ScreenState> = localState.map(::ScreenState)
 
     /**
@@ -705,6 +720,31 @@ internal class ChatViewModel(
             viewModelScope,
             SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialMessages,
+        )
+
+    /** The confirmation dialog reconciles against each completed timeline projection. */
+    val messageDeletion: StateFlow<MessageDeletionUi?> = combine(
+        localState.map { it.messageDeletion }.distinctUntilChanged(),
+        messages,
+        isOnline,
+    ) { deletion, _, _ -> messageDeletionOf(deletion) }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            messageDeletionOf(localState.value.messageDeletion),
+        )
+
+    /** Open action sheets refresh after rows render, recents change, or eligibility time advances. */
+    val messageActions: StateFlow<MessageActionsUi?> = combine(
+        localState.map { it.messageActions }.distinctUntilChanged(),
+        recentReactions,
+        messages,
+        isOnline,
+    ) { actions, recents, _, _ -> messageActionsOf(actions, recents) }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            messageActionsOf(localState.value.messageActions, recentReactions.value),
         )
 
     /** Reply/edit mode is consumed only by the composer. */
@@ -1338,7 +1378,134 @@ internal class ChatViewModel(
         )
     }
 
-    /** Open optional details or the separate changed-key gate; an absent first key needs no QR. */
+    /** Load and show MLS device pairs independently from the legacy chat-key number and trust record. */
+    private fun openMlsComparisonDialog() {
+        localState.update { it.copy(isSecurityDialogVisible = false, isMlsComparisonDialogVisible = true) }
+        val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
+        if (peerId == null) {
+            localState.update {
+                it.copy(
+                    mlsComparisons = persistentListOf(),
+                    isMlsComparisonsLoading = false,
+                    isMlsComparisonsLoaded = true,
+                    mlsComparisonFailure = MlsDeviceComparisonFailure.InvalidPeer,
+                    markingMlsPeerDeviceId = null,
+                )
+            }
+            return
+        }
+        loadMlsComparisons(peerId)
+    }
+
+    private fun loadMlsComparisons(peerId: UserId, showStaleError: Boolean = false) {
+        val useCase = useCases.getMlsDeviceComparisons
+        if (useCase == null) {
+            localState.update {
+                it.copy(
+                    mlsComparisons = persistentListOf(),
+                    isMlsComparisonsLoading = false,
+                    isMlsComparisonsLoaded = true,
+                    mlsComparisonFailure = MlsDeviceComparisonFailure.Unexpected,
+                    markingMlsPeerDeviceId = null,
+                )
+            }
+            return
+        }
+        localState.update {
+            it.copy(
+                mlsComparisons = persistentListOf(),
+                isMlsComparisonsLoading = true,
+                isMlsComparisonsLoaded = false,
+                mlsComparisonFailure = null,
+                markingMlsPeerDeviceId = null,
+            )
+        }
+        viewModelScope.launch {
+            val result: AppResult<List<MlsDeviceComparison>, MlsDeviceComparisonFailure> =
+                suspendRunCatching { useCase(peerId.value) }.getOrElse { error ->
+                    log.w { "Loading MLS peer comparisons failed code=${error.mlsUiFailureCode()}" }
+                    AppResult.Failure(MlsDeviceComparisonFailure.Unexpected)
+                }
+            val activePeerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
+            if (activePeerId != peerId) return@launch
+            when (result) {
+                is AppResult.Success -> localState.update {
+                    it.copy(
+                        mlsComparisons = result.data.map { comparison ->
+                            MlsDeviceComparisonUi(
+                                localDeviceId = comparison.localDeviceId,
+                                localKeyVersion = comparison.localKeyVersion,
+                                peerDeviceId = comparison.peerDeviceId,
+                                peerKeyVersion = comparison.peerKeyVersion,
+                                peerFingerprint = comparison.peerFingerprint,
+                                safetyNumber = comparison.safetyNumber,
+                                assuranceLabelKey = comparison.assuranceLabelKey,
+                                isVerified = comparison.isVerified,
+                                canMarkCompared = comparison.canMarkCompared,
+                            )
+                        }.toImmutableList(),
+                        isMlsComparisonsLoading = false,
+                        isMlsComparisonsLoaded = true,
+                        mlsComparisonFailure = if (showStaleError) {
+                            MlsDeviceComparisonFailure.ComparisonChanged
+                        } else {
+                            null
+                        },
+                        markingMlsPeerDeviceId = null,
+                    )
+                }
+                is AppResult.Failure -> localState.update {
+                    it.copy(
+                        mlsComparisons = persistentListOf(),
+                        isMlsComparisonsLoading = false,
+                        isMlsComparisonsLoaded = true,
+                        mlsComparisonFailure = result.error,
+                        markingMlsPeerDeviceId = null,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun markMlsDeviceCompared(action: ChatAction.MarkMlsDeviceCompared) {
+        val displayed = localState.value.mlsComparisons.firstOrNull { it.peerDeviceId == action.peerDeviceId } ?: return
+        if (
+            !displayed.canMarkCompared ||
+            displayed.peerKeyVersion != action.peerKeyVersion ||
+            displayed.peerFingerprint != action.peerFingerprint ||
+            displayed.safetyNumber != action.safetyNumber
+        ) return
+        val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id ?: return
+        val useCase = useCases.markMlsDeviceCompared ?: return
+        localState.update {
+            it.copy(markingMlsPeerDeviceId = action.peerDeviceId, mlsComparisonFailure = null)
+        }
+        viewModelScope.launch {
+            val result: AppResult<Boolean, MlsDeviceComparisonFailure> = suspendRunCatching {
+                useCase(
+                    peerAccountId = peerId.value,
+                    peerDeviceId = action.peerDeviceId,
+                    peerKeyVersion = action.peerKeyVersion,
+                    peerFingerprint = action.peerFingerprint,
+                    safetyNumber = action.safetyNumber,
+                )
+            }.getOrElse { error ->
+                log.w { "Recording MLS peer comparison failed code=${error.mlsUiFailureCode()}" }
+                AppResult.Failure(MlsDeviceComparisonFailure.Unexpected)
+            }
+            when (result) {
+                is AppResult.Success -> loadMlsComparisons(peerId, showStaleError = !result.data)
+                is AppResult.Failure -> localState.update {
+                    it.copy(
+                        markingMlsPeerDeviceId = null,
+                        mlsComparisonFailure = result.error,
+                    )
+                }
+            }
+        }
+    }
+
+    /** Open optional legacy details or the separate changed-key gate; an absent first key needs no QR. */
     private fun openSecurityDialog() {
         val current = localState.value.security
         if (current != null) {
@@ -1354,11 +1521,12 @@ internal class ChatViewModel(
         viewModelScope.launch {
             val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
             val resolved = suspendRunCatching { securityOf(peerId) }.getOrElse { error ->
-                log.w(error) { "Loading the first safety number failed" }
+                log.w { "Loading the first safety number failed code=${error.mlsUiFailureCode()}" }
                 null
             }
             if (resolved == null) {
-                emit(ChatEffect.EncryptionKeyPending)
+                if (useCases.getMlsDeviceComparisons != null) openMlsComparisonDialog()
+                else emit(ChatEffect.EncryptionKeyPending)
             } else {
                 localState.update { local ->
                     if (resolved.changedSafetyNumber != null) {
@@ -1426,7 +1594,7 @@ internal class ChatViewModel(
             val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
             val security = useCases.security ?: return@launch
             val revoked = suspendRunCatching { security.reportMismatch(conversationId, peerId) }.getOrElse { error ->
-                log.w(error) { "Revoking a mismatched safety number failed" }
+                log.w { "Revoking a mismatched safety number failed code=${error.mlsUiFailureCode()}" }
                 emit(ChatEffect.ShowMessageError(MessageError.Unknown))
                 false
             }
@@ -1460,7 +1628,7 @@ internal class ChatViewModel(
             val saved = suspendRunCatching {
                 security.recordManualComparison(conversationId, peerId, shownSafetyNumber)
             }.getOrElse { error ->
-                log.w(error) { "Recording the user's safety-number comparison failed" }
+                log.w { "Recording the user's safety-number comparison failed code=${error.mlsUiFailureCode()}" }
                 emit(ChatEffect.ShowMessageError(MessageError.Unknown))
                 return@launch
             }
@@ -1489,7 +1657,7 @@ internal class ChatViewModel(
             val verify = useCases.verifySafetyNumber ?: return@launch
             val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
             val current = suspendRunCatching { security.stateOf(conversationId, peerId) }.getOrElse { error ->
-                log.w(error) { "Refreshing the safety number before a peer comparison failed" }
+                log.w { "Refreshing the safety number before a peer comparison failed code=${error.mlsUiFailureCode()}" }
                 emit(ChatEffect.ShowMessageError(MessageError.Unknown))
                 return@launch
             } ?: return@launch
@@ -1504,7 +1672,7 @@ internal class ChatViewModel(
             when (verify.verify(fingerprint, entered)) {
                 TrustDecision.Trusted -> {
                     val saved = suspendRunCatching { verify.trustDevice(fingerprint, entered) }.getOrElse { error ->
-                        log.w(error) { "Saving safety-number verification failed" }
+                        log.w { "Saving safety-number verification failed code=${error.mlsUiFailureCode()}" }
                         emit(ChatEffect.ShowMessageError(MessageError.Unknown))
                         return@launch
                     }
@@ -1533,6 +1701,61 @@ internal class ChatViewModel(
      * website — is simply a mismatch. Cancellation stays quiet; permission denial and a missing
      * camera say so, and the field remains the fallback.
      */
+    /** Reads one MLS QR and reports only equality; it never writes the comparison ledger. */
+    private fun scanMlsSafetyNumber(action: ChatAction.ScanMlsSafetyNumber) {
+        if (!qrCodeScanner.isAvailable) {
+            _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
+            return
+        }
+        if (scanActive) return
+        scanActive = true
+        val callback = object : QrCodeScannerCallback {
+            private var finished: Boolean = false
+
+            private fun finish(block: () -> Unit = {}) {
+                if (finished) return
+                finished = true
+                scanActive = false
+                block()
+            }
+
+            override fun onCode(value: String) = finish {
+                val scanned = value.filter { it.isLetterOrDigit() }.uppercase()
+                val expected = action.safetyNumber.filter { it.isLetterOrDigit() }.uppercase()
+                _effects.trySend(
+                    if (scanned.isNotEmpty() && scanned == expected) {
+                        ChatEffect.MlsSafetyNumberMatched
+                    } else {
+                        ChatEffect.MlsSafetyNumberMismatch
+                    },
+                )
+            }
+
+            override fun onCancelled() = finish()
+
+            override fun onPermissionDenied() = finish {
+                _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
+            }
+
+            override fun onUnavailable() = finish {
+                _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
+            }
+        }
+        try {
+            qrCodeScanner.startScan(
+                accentArgb = action.accentArgb,
+                title = action.title,
+                subtitle = action.subtitle,
+                cancelLabel = action.cancelLabel,
+                callback = callback,
+            )
+        } catch (error: Exception) {
+            scanActive = false
+            log.w { "Opening the scanner for an MLS comparison failed code=${error.mlsUiFailureCode()}" }
+            _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
+        }
+    }
+
     private fun scanSafetyNumber(action: ChatAction.ScanSafetyNumber) {
         if (!qrCodeScanner.isAvailable) {
             _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
@@ -1579,7 +1802,7 @@ internal class ChatViewModel(
         } catch (error: Exception) {
             // Service lookup and native presentation can both fail synchronously.
             scanActive = false
-            log.w(error) { "Opening the scanner for a safety number failed" }
+            log.w { "Opening the scanner for a safety number failed code=${error.mlsUiFailureCode()}" }
             _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
         }
     }
@@ -1596,7 +1819,7 @@ internal class ChatViewModel(
             val accepted = suspendRunCatching {
                 security.acceptKeyChange(conversationId, peerId, shownSafetyNumber, entered)
             }.getOrElse { error ->
-                log.w(error) { "Saving the verified peer key failed; keeping the comparison open" }
+                log.w { "Saving the verified peer key failed; keeping the comparison open code=${error.mlsUiFailureCode()}" }
                 emit(ChatEffect.ShowMessageError(MessageError.Unknown))
                 return@launch
             }
@@ -1793,6 +2016,9 @@ internal class ChatViewModel(
             ChatAction.OpenMuteDialog -> localState.update { it.copy(isMuteDialogVisible = true) }
             ChatAction.DismissMuteDialog -> localState.update { it.copy(isMuteDialogVisible = false) }
             ChatAction.OpenSecurityDialog -> openSecurityDialog()
+            ChatAction.OpenMlsComparisonDialog -> openMlsComparisonDialog()
+            ChatAction.DismissMlsComparisonDialog -> localState.update { it.copy(isMlsComparisonDialogVisible = false) }
+            is ChatAction.MarkMlsDeviceCompared -> markMlsDeviceCompared(action)
             ChatAction.DismissSecurityDialog -> localState.update {
                 it.copy(isSecurityDialogVisible = false, isSafetyNumberMismatch = false)
             }
@@ -1801,6 +2027,7 @@ internal class ChatViewModel(
             is ChatAction.RecordManualComparison -> recordManualComparison(action.shownSafetyNumber)
             is ChatAction.VerifySafetyNumber -> verifySafetyNumber(action.entered)
             is ChatAction.ScanSafetyNumber -> scanSafetyNumber(action)
+            is ChatAction.ScanMlsSafetyNumber -> scanMlsSafetyNumber(action)
             is ChatAction.AcceptPeerKeyChange -> acceptPeerKeyChange(action.entered, action.shownSafetyNumber)
             ChatAction.DismissPeerKeyChange -> localState.update { local ->
                 local.copy(

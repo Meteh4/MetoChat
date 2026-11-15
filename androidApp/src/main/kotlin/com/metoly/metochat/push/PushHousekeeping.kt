@@ -43,9 +43,19 @@ internal object PushHousekeeping {
                 withContext(Dispatchers.IO) { notifications.dismiss(conversation.value) }
             }
         }
+        // P01-031: the panel is cleared when the account **changes**, not only when somebody signs out. An account switch can go from one signed-in session
+        // straight to another without passing through SignedOut, and the previous person's notifications would otherwise stay on the lock screen.
         scope.launch {
+            var previousOwner: String? = null
             koin.get<SessionRepository>().authState.collectLatest { state ->
-                if (state is AuthState.SignedOut) withContext(Dispatchers.IO) { notifications.cancelAll() }
+                val owner = when (state) {
+                    is AuthState.SignedIn -> state.user.id
+                    is AuthState.PasswordRecovery -> state.user.id
+                    else -> null
+                }
+                val departing = previousOwner != null && owner != previousOwner
+                previousOwner = owner
+                if (departing) withContext(Dispatchers.IO) { notifications.cancelAll() }
             }
         }
         scope.launch { withContext(Dispatchers.IO) { NotificationImages.prune(app) } }

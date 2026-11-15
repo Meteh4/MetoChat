@@ -37,8 +37,13 @@ public interface ProfileRepository {
     public suspend fun checkUsernameAvailability(username: String): AppResult<UsernameAvailability, ProfileError>
 
     /**
-     * Permanently deletes the signed-in user's account and all associated server data after
-     * verifying [email] and the reauthentication OTP [code] (ADR 0036).
+     * Deletes the signed-in user's account and its relational server data after verifying [email]
+     * and the reauthentication OTP [code] (ADR 0036).
+     *
+     * Uploaded files are unlinked, not erased: `delete_account` removes `storage.objects` rows by
+     * SQL, which Supabase documents as orphaning the physical object rather than deleting it
+     * (INC-002, SR-21). Do not describe this as permanent erasure of media until P06 replaces the
+     * direct-SQL path with the Storage API lifecycle and the owner validates it.
      */
     public suspend fun deleteAccount(email: String, code: String): EmptyResult<AccountDeletionError>
 }

@@ -12,7 +12,8 @@ import kotlinx.serialization.Serializable
  * @property messages stored messages, newest first.
  * @property outgoing own messages not confirmed by the server yet, newest first. A disputed
  * attempt ([MessageError.ConfirmationUnknown]) may share a client id with an older stored row:
- * both remain visible until the user resolves the failed attempt.
+ * both remain visible until the user resolves the failed attempt. A delivery whose MLS response was
+ * lost ([MessageError.DeliveryUnknown]) stays disputed until exact server confirmation resolves it.
  * @property hasOlderMessages whether older messages can still be loaded.
  * @property isLoaded false until a device or remote snapshot is known. Stored messages are shown
  * while the newest page refreshes, so a refresh never makes an already-known timeline loading again.

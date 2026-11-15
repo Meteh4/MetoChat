@@ -5,6 +5,7 @@ package com.metoly.metochat.core.data.media
 import com.metoly.metochat.core.crypto.CryptoError
 import com.metoly.metochat.core.crypto.CryptoException
 import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.crypto.Sha256Digest
 import com.metoly.metochat.core.model.media.FileKey
 import kotlinx.io.Buffer
 import kotlinx.io.RawSink
@@ -27,31 +28,44 @@ internal object EncryptedFiles {
     private const val TAG_SIZE = 16L
 
     /**
+     * What sealing produced: the size the upload must declare, and the SHA-256 of the ciphertext (P06-012).
+     *
+     * The digest is taken **while** the chunks are written, so it costs no second pass over a file that may be 50 MiB. It is the
+     * value the manifest's `cipher_sha256` carries, which is what lets a receiver refuse substituted bytes before decrypting any.
+     */
+    internal class SealResult(val writtenBytes: Long, val cipherSha256: String)
+
+    /**
      * Seals [source] into [sink] under [key] and returns how many bytes were written (the size the
      * upload has to declare). An empty file still produces one chunk, so a sealed file is never
      * byte-identical to an empty one.
      */
-    fun seal(crypto: CryptoPlatform, key: FileKey, source: RawSource, sink: RawSink): Long {
+    fun seal(crypto: CryptoPlatform, key: FileKey, source: RawSource, sink: RawSink): SealResult {
         val chunk = key.chunkSizeBytes.toLong()
         val pending = Buffer()
         var index = 0
         var written = 0L
+        val digest = crypto.newSha256Digest()
 
-        while (true) {
-            if (pending.size >= chunk) {
-                written += writeChunk(crypto, key, index, pending.readByteArray(chunk.toInt()), sink)
-                index++
-                continue
+        try {
+            while (true) {
+                if (pending.size >= chunk) {
+                    written += writeChunk(crypto, key, index, pending.readByteArray(chunk.toInt()), sink, digest)
+                    index++
+                    continue
+                }
+                val read = source.readAtMostTo(pending, chunk - pending.size)
+                if (read <= 0L) break
             }
-            val read = source.readAtMostTo(pending, chunk - pending.size)
-            if (read <= 0L) break
+            // The last (possibly empty) chunk: it is what tells the reader the file ended here.
+            if (pending.size > 0 || index == 0) {
+                written += writeChunk(crypto, key, index, pending.readByteArray(pending.size.toInt()), sink, digest)
+            }
+            sink.flush()
+            return SealResult(writtenBytes = written, cipherSha256 = digest.hex())
+        } finally {
+            digest.close()
         }
-        // The last (possibly empty) chunk: it is what tells the reader the file ended here.
-        if (pending.size > 0 || index == 0) {
-            written += writeChunk(crypto, key, index, pending.readByteArray(pending.size.toInt()), sink)
-        }
-        sink.flush()
-        return written
     }
 
     /**
@@ -114,9 +128,12 @@ internal object EncryptedFiles {
         index: Int,
         plaintext: ByteArray,
         sink: RawSink,
+        digest: Sha256Digest,
     ): Long {
         val sealed = crypto.sealFileChunk(key, index, plaintext)
         sink.writeBytes(sealed)
+        // The digest covers the bytes as stored — what the upload sends, not what was read.
+        digest.update(sealed)
         return sealed.size.toLong()
     }
 

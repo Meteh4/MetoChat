@@ -366,7 +366,12 @@ class E2eeKeyManagerTest {
         // Even if the directory returns to the old key, an explicit number mismatch remains
         // blocked after reopening the app; a successful independent comparison clears it.
         deviceKeys.peerKeys.value = mapOf(PEER to peerKey)
-        assertNull(restarted.refreshPeerKey(ConversationId(CHAT)))
+        // A fresh manager, because the throttle is per instance and 30 s long (REFRESH_INTERVAL): the comment above says "after reopening
+        // the app", and reopening is exactly what clears it. Reusing `restarted` never reached the branch under test — the gate answered
+        // with the pending key it had cached seconds earlier, which is also what made this assertion look like a pending change.
+        val afterReopen = E2eeKeyManager(CryptoPlatform(store).also { it.ensureIdentity() }, deviceKeys, conversations::get, metadata,
+            FakeLocalDataOwner(ME), CoroutineScope(Dispatchers.Unconfined))
+        assertNull(afterReopen.refreshPeerKey(ConversationId(CHAT)))
         restartedCrypto.setDeviceTrusted(DeviceFingerprint(UserId(PEER), "", number), trusted = false)
         val reopenedCrypto = CryptoPlatform(store).also { it.ensureIdentity() }
         val reopened = E2eeKeyManager(reopenedCrypto, deviceKeys, conversations::get, metadata,

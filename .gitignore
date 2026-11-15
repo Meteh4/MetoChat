@@ -22,6 +22,10 @@ captures
 **/xcshareddata/WorkspaceSettings.xcsettings
 node_modules/
 
+# Rust build artifacts for the MLS core.
+/native/mls-core/target/
+/core/crypto/src/androidMain/jniLibs/
+
 # Local Python tool and test bytecode.
 .venv/
 __pycache__/
@@ -32,3 +36,13 @@ iosApp/Configuration/Local.xcconfig
 
 # What `supabase link` writes: the project ref of *this* checkout, per developer.
 supabase/.temp/
+
+# Manual test evidence is stored outside the checkout by policy (P00-064,
+# docs/qa/manual-evidence-workflow.md). These patterns are a second line of defence
+# in case an evidence directory is ever created inside the working tree.
+MetoChatEvidence/
+**/EV-*/
+
+# Local UniFFI iOS XCFramework and generated Swift bindings.
+/iosApp/Frameworks/MetoChatMlsCore.xcframework/
+/iosApp/iosApp/Generated/MlsCore/

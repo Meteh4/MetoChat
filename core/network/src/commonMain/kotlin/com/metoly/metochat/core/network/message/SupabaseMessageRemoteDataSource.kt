@@ -4,17 +4,20 @@ package com.metoly.metochat.core.network.message
 
 import com.metoly.metochat.core.network.SupabaseCredentials
 import com.metoly.metochat.core.network.SupabaseJson
+import com.metoly.metochat.core.network.message.dto.ConfirmMlsMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.EncryptedPollBallotDto
 import com.metoly.metochat.core.network.message.dto.CreatePollRequestDto
 import com.metoly.metochat.core.network.message.dto.LinkPreviewDto
 import com.metoly.metochat.core.network.message.dto.MessageChangesDto
 import com.metoly.metochat.core.network.message.dto.MessageCursorDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
+import com.metoly.metochat.core.network.message.dto.MlsMessageConfirmationDto
 import com.metoly.metochat.core.network.message.dto.NewAttachmentDto
 import com.metoly.metochat.core.network.message.dto.NewLocationDto
 import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendGroupEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
+import com.metoly.metochat.core.network.message.dto.SendMlsMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.UnfurlLinkResponseDto
 import com.metoly.metochat.core.network.realtime.RealtimeTopics
 import com.metoly.metochat.core.network.realtime.SharedRealtimeChannels
@@ -150,6 +153,72 @@ internal class SupabaseMessageRemoteDataSource(
             )
             .decodeAs<JsonElement>()
         return singleRow(response, "send_group_encrypted_message")
+    }
+
+    override suspend fun sendMlsMessage(
+        conversationId: String,
+        clientId: String,
+        request: SendMlsMessageRequestDto,
+    ): MessageDto {
+        val response = supabase.postgrest
+            .rpc(
+                "send_mls_message",
+                buildJsonObject {
+                    put("p_conversation_id", conversationId)
+                    put("p_client_id", clientId)
+                    put("p_mls_transport", request.transport)
+                    put("p_mls_group_id", request.groupId)
+                    put("p_mls_epoch", request.epoch)
+                    put("p_mls_message_digest", request.messageDigest)
+                    put("p_kind", request.kind)
+                    put("p_reply_to_id", request.replyToId)
+                },
+            )
+            .decodeAs<JsonElement>()
+        return singleRow(response, "send_mls_message")
+    }
+
+    override suspend fun commitMlsMessage(
+        conversationId: String,
+        clientId: String,
+        request: ConfirmMlsMessageRequestDto,
+    ): MlsMessageConfirmationDto {
+        val response = supabase.postgrest
+            .rpc(
+                "commit_mls_message",
+                buildJsonObject {
+                    put("p_conversation_id", conversationId)
+                    put("p_client_id", clientId)
+                    put("p_mls_transport", request.transport)
+                    put("p_mls_group_id", request.groupId)
+                    put("p_mls_epoch", request.epoch)
+                    put("p_mls_message_digest", request.messageDigest)
+                },
+            )
+            .decodeAs<JsonElement>()
+        return confirmationRow(response, "commit_mls_message")
+            ?: error("commit_mls_message returned no row")
+    }
+
+    override suspend fun confirmMlsMessage(
+        conversationId: String,
+        clientId: String,
+        request: ConfirmMlsMessageRequestDto,
+    ): MlsMessageConfirmationDto? {
+        val response = supabase.postgrest
+            .rpc(
+                "confirm_mls_message",
+                buildJsonObject {
+                    put("p_conversation_id", conversationId)
+                    put("p_client_id", clientId)
+                    put("p_mls_transport", request.transport)
+                    put("p_mls_group_id", request.groupId)
+                    put("p_mls_epoch", request.epoch)
+                    put("p_mls_message_digest", request.messageDigest)
+                },
+            )
+            .decodeAs<JsonElement>()
+        return confirmationRow(response, "confirm_mls_message")
     }
 
     override suspend fun fetchEncryptedMessages(
@@ -391,6 +460,18 @@ internal class SupabaseMessageRemoteDataSource(
         val row = (response as? JsonArray)?.firstOrNull() ?: response
         check(row !is JsonNull) { "$function returned no row" }
         return json.decodeFromJsonElement(MessageDto.serializer(), row)
+    }
+
+    /** The confirmation RPC is `setof`: an empty array is a safe unknown-delivery result. */
+    private fun confirmationRow(response: JsonElement, function: String): MlsMessageConfirmationDto? {
+        val row = (response as? JsonArray)?.firstOrNull()
+            ?: response.takeUnless { it is JsonArray || it is JsonNull }
+            ?: return null
+        return runCatching {
+            json.decodeFromJsonElement(MlsMessageConfirmationDto.serializer(), row)
+        }.getOrElse { error ->
+            throw IllegalStateException("$function returned an invalid confirmation row", error)
+        }
     }
 
     override fun messageChanges(conversationId: String): Flow<Unit> = channels.signals(

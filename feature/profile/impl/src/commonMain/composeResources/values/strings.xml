@@ -35,11 +35,16 @@
     <string name="profile_error_sign_out">Couldn't log out. Please try again.</string>
     <string name="profile_action_save">Save</string>
 
-    <!-- Account deletion / right to be forgotten (ADR 0036). -->
+    <!-- Account deletion / right to be forgotten (ADR 0036).
+         Wording constrained by docs/security/product-claims-policy.md §5 and INC-002:
+         delete_account removes storage.objects catalog rows by SQL, which Supabase documents
+         as orphaning the physical file rather than deleting it. Do not restore "permanently
+         deleted" for uploaded files until P06 delivers the Storage API lifecycle and the
+         owner validates it (SR-21, P09-047). -->
     <string name="profile_action_delete_account">Delete account</string>
-    <string name="profile_delete_account_row_subtitle">Permanently erase your account and data</string>
+    <string name="profile_delete_account_row_subtitle">Delete your account and remove your data</string>
     <string name="profile_delete_account_confirm_title">Delete account?</string>
-    <string name="profile_delete_account_confirm_body">Your profile, messages, photos, voice notes, stickers, and friend connections will be permanently deleted. This action cannot be undone. We will send a verification code to your email to confirm.</string>
+    <string name="profile_delete_account_confirm_body">Your profile, messages, and friend connections will be deleted, and your uploaded photos, voice notes, and stickers will be removed from your account. Uploaded files may remain in server storage after deletion. This action cannot be undone. We will send a verification code to your email to confirm.</string>
     <string name="profile_delete_account_confirm_send_code">Send code</string>
     <string name="profile_delete_account_sheet_title">Confirm account deletion</string>
     <string name="profile_delete_account_sheet_subtitle">Enter your account email (%1$s) and the verification code we sent to permanently delete your account.</string>
@@ -237,6 +242,32 @@
         <item quantity="other">This device and %1$d others</item>
     </plurals>
     <string name="profile_devices_title">Devices</string>
+    <string name="profile_devices_security_title">End-to-end encryption</string>
+    <string name="profile_devices_security_hint">Device status and key fingerprints. A first contact is not independent identity verification.</string>
+    <string name="profile_devices_security_current">This device</string>
+    <string name="profile_devices_security_other">Device %1$s</string>
+    <string name="profile_devices_security_key_version">Key version %1$d</string>
+    <string name="profile_devices_security_can_send">Sensitive messages may be sent to this device.</string>
+    <string name="profile_devices_security_cannot_send">Sensitive messages are blocked for this key until it is reviewed.</string>
+    <string name="profile_devices_security_can_receive">Active recipient</string>
+    <string name="profile_devices_security_not_recipient">Not an active recipient</string>
+    <string name="profile_devices_security_first_contact">First contact — not independently verified</string>
+    <string name="profile_devices_security_unverified">Unverified key</string>
+    <string name="profile_devices_security_change">Key changed — review required</string>
+    <string name="profile_devices_security_rollback">Key version moved backwards — security alert</string>
+    <string name="profile_devices_security_verified">Fingerprint compared and approved</string>
+    <string name="profile_devices_security_state_pending">Pending approval</string>
+    <string name="profile_devices_security_state_active">Active</string>
+    <string name="profile_devices_security_state_revoked">Revoked</string>
+    <string name="profile_devices_security_state_replaced">Replaced</string>
+    <string name="profile_devices_security_state_legacy">Legacy only</string>
+    <string name="profile_devices_security_notice_title">Review this key change</string>
+    <string name="profile_devices_security_notice_alarm">This is a rollback alarm. It cannot be approved here.</string>
+    <string name="profile_devices_security_review_hint">Only approve after comparing this full fingerprint with the person’s device in person. Scanning or seeing a match alone is not identity verification.</string>
+    <string name="profile_devices_security_approve">I compared this fingerprint in person</string>
+    <string name="profile_devices_security_retry">Retry security list</string>
+    <string name="profile_devices_security_load_error">Couldn’t load end-to-end encryption devices. Please try again.</string>
+    <string name="profile_devices_security_empty">No end-to-end encryption devices are registered for this account yet.</string>
     <string name="profile_devices_overview_title">YOUR SESSIONS</string>
     <string name="profile_devices_overview_hint">Review the devices signed in to your account and sign out any you do not recognize.</string>
     <plurals name="profile_devices_overview_count">
@@ -324,13 +355,13 @@
     <string name="retention_row_title">Message and file retention</string>
     <string name="retention_row_subtitle">How the app cleans up deleted messages and unused files</string>
     <string name="retention_title">Message and file retention</string>
-    <string name="retention_subtitle">Cleanup runs automatically for everyone. These timings are managed by the service, not by this account.</string>
+    <string name="retention_subtitle">Deleted-message cleanup is managed by the service. Unused-file cleanup is paused until the safer storage lifecycle is verified.</string>
     <string name="retention_tombstones_label">Deleted messages</string>
     <string name="retention_tombstones_description">Deletion markers are kept temporarily so other devices can sync the change before they are cleaned up.</string>
     <string name="retention_hidden_label">Messages hidden from view</string>
     <string name="retention_hidden_description">Delete for me hides a message from your view, not from anyone else\'s. It stays hidden while the message exists; its marker is removed when the message or your account is deleted.</string>
     <string name="retention_storage_label">Unused attachments</string>
-    <string name="retention_storage_description">Unreferenced chat media is periodically cleaned up on the server.</string>
+    <string name="retention_storage_description">Unused attachment cleanup is paused while the safer reference-checked storage lifecycle is being introduced.</string>
 
     <!-- Blocked accounts management sheet (ADR 0029 §3, second amendment). -->
     <string name="profile_blocked_row_title">Blocked accounts</string>

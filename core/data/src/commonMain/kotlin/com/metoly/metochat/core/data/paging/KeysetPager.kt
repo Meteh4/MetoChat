@@ -137,6 +137,8 @@ internal class KeysetPager<T, K>(
     private val keySerializer: KSerializer<K>,
     private val applicationScope: CoroutineScope,
     private val onRefreshed: suspend () -> Unit = {},
+    /** Called only for ids the server omitted during page reconciliation, never for cache trimming. */
+    private val onRemoteItemsRemoved: suspend (List<String>) -> Unit = {},
     private val fetch: suspend (after: K?, limit: Int) -> List<T>,
 ) {
 
@@ -241,7 +243,8 @@ internal class KeysetPager<T, K>(
                     refreshLocked()
                 } else {
                     val page = fetch(cursor, config.pageSize)
-                    transactions.write { applyPageAfter(cursor, page) }
+                    val removed = transactions.write { applyPageAfter(cursor, page) }
+                    if (removed.isNotEmpty()) onRemoteItemsRemoved(removed)
                 }
             }
             if (!storedMore) limit.update { maxOf(it, shown + config.pageSize) }
@@ -268,11 +271,12 @@ internal class KeysetPager<T, K>(
 
     private suspend fun refreshLocked() {
         val page = fetch(null, config.pageSize)
-        transactions.write { applyFirstPage(page) }
+        val removed = transactions.write { applyFirstPage(page) }
+        if (removed.isNotEmpty()) onRemoteItemsRemoved(removed)
         onRefreshed()
     }
 
-    private suspend fun applyFirstPage(page: List<T>) {
+    private suspend fun applyFirstPage(page: List<T>): List<String> {
         val previous = pagingStates.get(listKey)
         val isFull = page.size >= config.pageSize
         val first = page.firstOrNull()?.let(keyOf)
@@ -315,9 +319,10 @@ internal class KeysetPager<T, K>(
                 anchorJson = if (config.resetOnGap) first?.let(::encodeKey) ?: previous?.anchorJson else null,
             ),
         )
+        return stale.map { it.id }
     }
 
-    private suspend fun applyPageAfter(after: K, page: List<T>) {
+    private suspend fun applyPageAfter(after: K, page: List<T>): List<String> {
         val isFull = page.size >= config.pageSize
         val last = page.lastOrNull()?.let(keyOf)
         val pageIds = page.mapTo(HashSet(), idOf)
@@ -337,6 +342,7 @@ internal class KeysetPager<T, K>(
                 anchorJson = previous?.anchorJson,
             ),
         )
+        return stale.map { it.id }
     }
 
     /** Keeps the first [PagerConfig.maxStoredItems] items; the rest is fetched again when needed. */

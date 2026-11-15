@@ -330,6 +330,68 @@ internal object MetoDatabaseMigrations {
         )
     }
 
+    /**
+     * 21 → 22, encrypted OpenMLS provider rows. Values are envelope bytes only; old databases have
+     * no MLS state to migrate, so the new table starts empty and does not rewrite existing rows.
+     */
+    val MIGRATION_21_22: Migration = Migration(21, 22) { connection ->
+        connection.execAll(
+            "CREATE TABLE IF NOT EXISTS `mls_storage_records` (" +
+                "`owner_id` TEXT NOT NULL, `label` TEXT NOT NULL, `record_key` TEXT NOT NULL, " +
+                "`item_index` INTEGER NOT NULL, `schema_generation` INTEGER NOT NULL, " +
+                "`ciphertext` BLOB NOT NULL, " +
+                "PRIMARY KEY(`owner_id`, `label`, `record_key`, `item_index`))",
+            "CREATE INDEX IF NOT EXISTS `index_mls_storage_records_owner_id_label_record_key` " +
+                "ON `mls_storage_records` (`owner_id`, `label`, `record_key`)",
+        )
+    }
+
+    /** 22 → 23, the atomic incoming MLS event and dedupe rows. */
+    val MIGRATION_22_23: Migration = Migration(22, 23) { connection ->
+        connection.execAll(
+            "CREATE TABLE IF NOT EXISTS `mls_incoming_events` (" +
+                "`owner_id` TEXT NOT NULL, `group_id` BLOB NOT NULL, `canonical_id` TEXT NOT NULL, " +
+                "`conversation_id` TEXT NOT NULL, `event_kind` TEXT NOT NULL, `epoch` INTEGER NOT NULL, " +
+                "`ciphertext` BLOB NOT NULL, `authenticated_data` BLOB NOT NULL, " +
+                "PRIMARY KEY(`owner_id`, `group_id`, `canonical_id`))",
+            "CREATE INDEX IF NOT EXISTS `index_mls_incoming_events_owner_id_conversation_id` " +
+                "ON `mls_incoming_events` (`owner_id`, `conversation_id`)",
+            "CREATE INDEX IF NOT EXISTS `index_mls_incoming_events_owner_id_canonical_id` " +
+                "ON `mls_incoming_events` (`owner_id`, `canonical_id`)",
+            "CREATE TABLE IF NOT EXISTS `mls_dedupe_markers` (" +
+                "`owner_id` TEXT NOT NULL, `group_id` BLOB NOT NULL, `canonical_id` TEXT NOT NULL, " +
+                "`content_digest` BLOB NOT NULL, " +
+                "PRIMARY KEY(`owner_id`, `group_id`, `canonical_id`))",
+            "CREATE INDEX IF NOT EXISTS `index_mls_dedupe_markers_owner_id_canonical_id` " +
+                "ON `mls_dedupe_markers` (`owner_id`, `canonical_id`)",
+        )
+    }
+
+    /**
+     * 23 → 24, the durable receive journal for the provider/app crash boundary.
+     *
+     * The journal is deliberately in the same Room database as the application effects. It records
+     * an encrypted receive intent before an MLS provider mutation and is removed only after the
+     * canonical event and dedupe marker are durable. A recovery pass can therefore distinguish a
+     * committed operation from an interrupted one without storing plaintext or a second state copy.
+     */
+    val MIGRATION_23_24: Migration = Migration(23, 24) { connection ->
+        connection.execAll(
+            "CREATE TABLE IF NOT EXISTS `mls_commit_journal` (" +
+                "`owner_id` TEXT NOT NULL, `local_device_id` TEXT NOT NULL, `group_id` BLOB NOT NULL, " +
+                "`canonical_id` TEXT NOT NULL, `conversation_id` TEXT NOT NULL, `event_kind` TEXT NOT NULL, " +
+                "`epoch` INTEGER NOT NULL, `ciphertext` BLOB NOT NULL, `authenticated_data` BLOB NOT NULL, " +
+                "`content_digest` BLOB NOT NULL, `pre_state_digest` BLOB NOT NULL, " +
+                "`post_state_digest` BLOB NOT NULL, `phase` TEXT NOT NULL, `created_at_millis` INTEGER NOT NULL, " +
+                "`updated_at_millis` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`owner_id`, `local_device_id`, `group_id`, `canonical_id`))",
+            "CREATE INDEX IF NOT EXISTS `index_mls_commit_journal_owner_id_phase` " +
+                "ON `mls_commit_journal` (`owner_id`, `phase`)",
+            "CREATE INDEX IF NOT EXISTS `index_mls_commit_journal_owner_id_local_device_id_created_at_millis` " +
+                "ON `mls_commit_journal` (`owner_id`, `local_device_id`, `created_at_millis`)",
+        )
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -351,6 +413,9 @@ internal object MetoDatabaseMigrations {
         MIGRATION_18_19,
         MIGRATION_19_20,
         MIGRATION_20_21,
+        MIGRATION_21_22,
+        MIGRATION_22_23,
+        MIGRATION_23_24,
     )
 
     private fun SQLiteConnection.execAll(vararg statements: String) {

@@ -6,7 +6,9 @@ import com.metoly.metochat.core.network.SupabaseJson
 import com.metoly.metochat.core.network.message.dto.RetentionRunLogDto
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 /**
@@ -68,5 +70,52 @@ class RetentionRunLogDtoTest {
         assertEquals(0, decoded.storageOrphansDeleted)
         assertEquals("failed", decoded.status)
         assertEquals("retention_run failed: pg_cron not installed", decoded.errorMessage)
+    }
+
+    @Test
+    fun p06033LifecycleCountersDecodeSeparatelyFromTheLegacyRowCount() {
+        val rows = """[{"id":"r4","started_at":"2026-11-10T03:00:00+00:00",
+            "finished_at":"2026-11-10T03:00:01+00:00","tombstones_deleted":0,
+            "hidden_deleted":0,"storage_orphans_deleted":0,
+            "attachments_marking_enabled":true,"attachments_marked_eligible":2,
+            "attachments_marking_examined":3,"attachments_marking_skipped":1,
+            "attachments_queued_for_worker":0,"attachments_physically_deleted":0,
+            "attachments_deletion_failed":0,"status":"completed","error_message":null}]"""
+
+        val row = SupabaseJson.decodeFromString<List<RetentionRunLogDto>>(rows).single()
+
+        assertTrue(row.attachmentsMarkingEnabled)
+        assertEquals(2, row.attachmentsMarkedEligible)
+        assertEquals(3, row.attachmentsMarkingExamined)
+        assertEquals(1, row.attachmentsMarkingSkipped)
+        // The P06-033 acceptance, at the decode level: marking is not queuing, queuing is not erasure,
+        // and none of the three may borrow the legacy SQL row count's value.
+        assertEquals(0, row.attachmentsQueuedForWorker)
+        assertEquals(0, row.attachmentsPhysicallyDeleted)
+        assertEquals(0, row.attachmentsDeletionFailed)
+        assertEquals(0, row.storageOrphansDeleted)
+    }
+
+    @Test
+    fun aLegacyRowWithoutTheP06033ColumnsDecodesToZeroAndFalse() {
+        // Rows written before 20270118121600 carry none of the new columns; the DTO defaults must
+        // absorb that instead of failing the decode of a whole page (R-DC-6).
+        val row = """{"id":"r5","started_at":"2026-10-20T03:00:00+00:00",
+            "finished_at":"2026-10-20T03:00:02+00:00","tombstones_deleted":4,
+            "hidden_deleted":0,"storage_orphans_deleted":7,"status":"completed"}"""
+
+        val decoded = SupabaseJson.decodeFromString<RetentionRunLogDto>(row)
+
+        assertEquals(4, decoded.tombstonesDeleted)
+        // A legacy non-zero SQL row count survives as itself…
+        assertEquals(7, decoded.storageOrphansDeleted)
+        // …and still never becomes a physical-deletion claim.
+        assertEquals(0, decoded.attachmentsPhysicallyDeleted)
+        assertEquals(0, decoded.attachmentsQueuedForWorker)
+        assertEquals(0, decoded.attachmentsDeletionFailed)
+        assertEquals(0, decoded.attachmentsMarkedEligible)
+        assertEquals(0, decoded.attachmentsMarkingExamined)
+        assertEquals(0, decoded.attachmentsMarkingSkipped)
+        assertFalse(decoded.attachmentsMarkingEnabled)
     }
 }

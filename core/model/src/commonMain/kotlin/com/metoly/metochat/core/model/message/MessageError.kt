@@ -39,6 +39,17 @@ public sealed interface MessageError {
     @Serializable
     public data object FileUnreadable : MessageError
 
+    /**
+     * The attachment could not be committed (P06-010, `MC032`): the object is not registered, is
+     * already on a deletion path, was never confirmed as uploaded, or its reference is gone.
+     *
+     * Nothing was sent. Retrying is right for the confirmation cases; for a **held or deleted**
+     * object the upload must reserve a **new path**, because the old one will never be usable again
+     * (P06-011's idempotency key is what keeps the retry on one canonical attachment).
+     */
+    @Serializable
+    public data object AttachmentNotReady : MessageError
+
     /** A location outside the valid coordinate range. */
     @Serializable
     public data object InvalidLocation : MessageError
@@ -89,6 +100,14 @@ public sealed interface MessageError {
      */
     @Serializable
     public data object ConfirmationUnknown : MessageError
+
+    /**
+     * The MLS transport timed out or its server response was lost. The original canonical envelope
+     * remains in the protected outbox; a retry must query exact server confirmation before sending
+     * those same bytes again.
+     */
+    @Serializable
+    public data object DeliveryUnknown : MessageError
 
     /** E2EE: a prior attempt under this client id used a different identity/recipient key. */
     @Serializable

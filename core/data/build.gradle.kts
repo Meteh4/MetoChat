@@ -32,6 +32,10 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
         }
         androidMain.dependencies {
+            // The Android-only recovery bridge is the one platform layer allowed to touch the
+            // generated UniFFI callback/object types. commonMain continues to expose only the
+            // provider-reader and receive-gate contracts.
+            implementation(projects.core.crypto.mlsBindings)
             implementation(libs.mlkit.segmentation.selfie)
             // QR invites: Play services' scanner UI needs no CAMERA permission (ADR 0047).
             implementation(libs.play.services.code.scanner)

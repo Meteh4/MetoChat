@@ -1,8 +1,26 @@
 <!--suppress SpellCheckingInspection -->
 # ADR 0036: Account deletion (right to be forgotten) — `delete_account` RPC orchestrator, PII-free sync tombstones, and email/OTP verification
 
-- **Status:** Accepted
+- **Status:** Accepted — **partially invalidated by INC-002 (2026-11-09); see the correction notice below**
 - **Date:** 2026-10-21
+
+> **Correction notice — 2026-11-09 (INC-002).** This ADR's Context §2 correctly identifies that
+> `storage.protect_delete()` blocks direct SQL deletion and that cascades alone would orphan objects.
+> Its Decision then bypasses that guard with `set_config('storage.allow_delete_query', 'true', true)`
+> and treats the resulting `DELETE FROM storage.objects` as erasure. **That premise is wrong.**
+> Supabase documents that deleting catalog rows by SQL does *not* remove the object from the bucket;
+> it orphans it (<https://supabase.com/docs/guides/storage/management/delete-objects>). The guard was
+> protecting against exactly this outcome.
+>
+> Consequently the Option C comparison row claiming **"Full compliance: … and Storage objects"** under
+> GDPR Art. 17 / KVKK is **not substantiated**: relational rows are erased, physical media is not.
+> The account-deletion flow still satisfies the store-policy requirement to delete the account record
+> rather than deactivate it, and the relational erasure is real. Only the Storage erasure claim fails.
+>
+> This notice does not silently rewrite the historical acceptance above. SR-21 remains unmet; the
+> durable fix is P06-036…P06-042, interim containment is proposed in ADR 0081 (P00-097, undecided),
+> and user-facing wording was corrected under P09-079. Evidence:
+> `docs/security/incident-storage-erasure-failure.md`.
 
 ## Context
 
@@ -163,6 +181,82 @@ Both email/password accounts and OAuth accounts (Google, Apple) have a confirmed
    the local session token, transitions `AppViewModel` to `RootState.Auth`, and triggers
    `SessionLocalDataOwner` to wipe all Room tables, outbox files, cached sticker files, and
    downloaded media files on the device.
+
+### 5. Two separate statements: what the account service deletes, and what it cannot
+
+These are deliberately two statements, not one sentence with a qualifier. Merging them is how products end
+up promising "your data is gone" while a screenshot sits in somebody else's camera roll — and P06-041 exists
+because that promise is the one that gets tested in a support conversation rather than in a test suite.
+
+**Statement 1 — what the account service deletes.** On a verified `delete_account` call the service removes
+the account's server-side data, and the list below is read from the function body rather than from memory:
+the profile row, its conversations that have no other participant, its messages in those conversations (and
+PII-free tombstones where a group history must stay coherent), its `conversation_participants` rows,
+`message_reactions` / `message_poll_votes` / `message_stars` / `message_hidden` rows it owns, its
+`device_tokens` and `notification_preferences`, the `sticker_packs` and `sticker_pack_items` it owns, its
+`dsar_export_jobs` rows, `user_reports`, `user_blocks` and `friendships` involving it, and finally the
+`auth.users` row (whose session rows the platform removes with it). Protected objects owned by the
+account are **not** deleted by SQL: they are marked `deletion_eligible` on the P06-002 registry and erased
+through the Storage API by the P06-024 worker, which is the only process permitted to remove bytes. As of
+2026-11-11 both attachment knobs are `false` and the worker is therefore gated, so an account deletion
+today **queues and does not erase** — stated here because the difference matters to whoever answers a
+deletion request, and because a documentation page that says "purges all Storage objects" would be false.
+
+**Statement 2 — what it cannot delete, and never claims to.** Account deletion cannot reach anything that
+already left our infrastructure:
+
+- **Recipient copies.** A message the account sent exists on the recipient's device once delivered. Its
+  plaintext was decrypted there, under keys this service never held. Deleting the account removes the
+  server's copy and the object's bytes; it does not remove what another person already received.
+- **Screenshots, saved files and re-exports.** A file the recipient saved, forwarded, printed, or captured
+  is outside every API this service has.
+- **Backups taken outside the platform's retention.** Nothing here can recall a copy made by a third party
+  from data that was legitimately served to them at the time.
+- **The account's own downloaded export.** A DSAR package already delivered is a copy; deleting the account
+  removes the export's server-side object, not the file the user already has.
+
+This is a property of end-to-end encryption rather than a shortcoming of the deletion path: the service
+never held the plaintext, so it cannot withdraw it from places it was never able to read. What the service
+can promise is bounded and checkable — the server-side deletion above, through the registry and the worker
+— and the product must not imply more. Recipients' *server-side* copies in shared conversations are a
+different question with its own policy (P06-037); they are not part of this statement.
+
+### 6. Another participant's copy: what the mechanism protects, and the one declared exception
+
+Account deletion is not the only claim on an object. A message the account sent may still sit in a surviving
+conversation, and the bytes behind it are the same bytes the surviving participants can still fetch. The
+policy below is stated because P06-037 asks what happens in that case; it is short because the mechanism
+already implements most of it, and the honest part is saying where it does not.
+
+**Rule 1 — an object with a surviving reference is never queued.** Erasure is per object identity, and both
+marking paths require **zero** references: `mark_attachment_deletion_candidates` refuses a referenced row, and
+`delete_account`'s final transition marks only this account's *unreferenced* registry rows. The registry row has
+no foreign key to `profiles`, so it outlives its owner and stays visible as the identity of an object the
+account no longer uses. Consequence: if another participant's retained history still references an object, the
+deleting account cannot take it away, and no accidental destruction is possible through this path. The
+mechanism is a guard rather than a proven route today — measured 2026-11-11, **zero** objects carry more than
+one reference — which is exactly why it is worth stating before it becomes load-bearing.
+
+**Rule 2 — shared history is replaced, not silently emptied.** A message the account sent in a group is
+hard-erased and recorded as a PII-free tombstone, so every surviving participant sees the same coherent history
+rather than a hole. That is the explicit policy that removes the content from server-side history for everyone,
+and it is different from the object rule above: the tombstone removes the reference, which is what then allows
+the object to become eligible. The recipient's *local* copy is governed by §5 Statement 2 and is untouched.
+
+**Rule 3 — the declared exception: the group photo leaves with its uploader.** When the account owned a group
+conversation's photo, `delete_account` clears `group_photo_path` for that conversation, which drops the
+conversation's reference and lets the object become eligible like any other unreferenced row. This is a
+deliberate policy and not an accident of the implementation: the photo is the uploader's content, and erasure is
+the uploader's right; the cost is that the other members watch the photo disappear from a group they still
+belong to. What is **missing** is a notice — no system event tells the group why the photo vanished, so from the
+members' side it *is* still an unexplained deletion. That gap is recorded as the next product step (a
+system-event string in all 12 locales, the same class of work as §5's in-app copy) rather than quietly fixed
+here. If a future decision is that the group keeps the photo instead, that inversion must delete this rule
+first: it cannot be changed by loosening the reference guard, only by transferring ownership explicitly.
+
+**Rule 4 — nothing unaccounted for is erased at all.** Objects with no registry row are left in place by
+account deletion, on purpose; they are P06-035's inventory, counted and visible, not silent casualties. The
+direction of every failure here is retention with a record, never destruction without one.
 
 ## Alternatives considered
 

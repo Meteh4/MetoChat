@@ -2,6 +2,10 @@
 
 package com.metoly.metochat.core.data.message
 
+import com.metoly.metochat.core.crypto.MlsProtocolBytes
+import com.metoly.metochat.core.crypto.MlsTransportContext
+import com.metoly.metochat.core.crypto.MlsTransportEnvelope
+import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageId
@@ -10,6 +14,7 @@ import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.message.dto.MessageDto
 import com.metoly.metochat.core.network.message.dto.MessageKindDto
+import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -108,6 +113,134 @@ class MessageSendConfirmationTest {
             assertFalse(confirms(matching.copy(replyToId = "another-quoted-id"), delivery))
             assertFalse(confirms(matching, delivery.copy(replyTo = null)))
         }
+    }
+
+    @Test
+    fun mlsConfirmationRequiresTheExactOpaqueTransportAndParsedProjection() {
+        val envelope = mlsEnvelope()
+        val delivery = Delivery(
+            draft = MessageDraft.Text("hidden MLS content"),
+            replyTo = null,
+            mlsEnvelope = envelope,
+        )
+        val matching = row.copy(
+            isEncrypted = true,
+            mlsTransport = envelope.transport,
+            mlsGroupId = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(envelope.copyGroupId()),
+            mlsEpoch = envelope.epoch,
+            mlsMessageDigest = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(envelope.copySerializedMessageDigest()),
+        )
+
+        assertTrue(confirms(matching, delivery))
+        assertFalse(confirms(matching.copy(mlsTransport = envelope.transport + "x"), delivery))
+        assertFalse(confirms(matching.copy(mlsGroupId = null), delivery))
+        assertFalse(confirms(matching.copy(mlsGroupId = "different-group"), delivery))
+        assertFalse(confirms(matching.copy(mlsEpoch = null), delivery))
+        assertFalse(confirms(matching.copy(mlsEpoch = envelope.epoch + 1), delivery))
+        assertFalse(confirms(matching.copy(mlsMessageDigest = null), delivery))
+        assertFalse(confirms(matching.copy(mlsMessageDigest = "different-digest"), delivery))
+        assertFalse(confirms(matching.copy(clientId = "different-client"), delivery))
+        assertFalse(confirms(matching.copy(conversationId = "another-chat"), delivery))
+        assertFalse(confirms(matching.copy(senderId = "another-account"), delivery))
+        assertFalse(confirms(matching.copy(kind = MessageKindDto.IMAGE), delivery))
+        assertFalse(confirms(matching.copy(isEncrypted = false), delivery))
+        assertFalse(confirms(matching.copy(ciphertext = "legacy"), delivery))
+
+        val differentMessage = MlsOutboxEnvelope(
+            envelope.copyGroupId(),
+            envelope.epoch,
+            byteArrayOf(99, 98, 97),
+            envelope.copyAuthenticatedData(),
+            envelope.transport,
+            envelope.clientMessageId,
+            envelope.copySerializedMessageDigest(),
+            envelope.copySerializedGroupState(),
+        )
+        assertFalse(confirms(matching, delivery.copy(mlsEnvelope = differentMessage)))
+
+        val incompleteDigest = MlsOutboxEnvelope(
+            envelope.copyGroupId(),
+            envelope.epoch,
+            envelope.copySerializedMessage(),
+            envelope.copyAuthenticatedData(),
+            envelope.transport,
+            envelope.clientMessageId,
+            ByteArray(31),
+            envelope.copySerializedGroupState(),
+        )
+        assertFalse(confirms(matching, delivery.copy(mlsEnvelope = incompleteDigest)))
+
+        val wrongDigest = ByteArray(32) { 42 }
+        val wrongDigestEnvelope = MlsOutboxEnvelope(
+            envelope.copyGroupId(),
+            envelope.epoch,
+            envelope.copySerializedMessage(),
+            envelope.copyAuthenticatedData(),
+            envelope.transport,
+            envelope.clientMessageId,
+            wrongDigest,
+            envelope.copySerializedGroupState(),
+        )
+        assertFalse(
+            confirms(
+                matching.copy(
+                    mlsMessageDigest = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(wrongDigest),
+                ),
+                delivery.copy(mlsEnvelope = wrongDigestEnvelope),
+            ),
+        )
+    }
+
+    @Test
+    fun malformedOrWrongContextMlsTransportIsNeverConfirmed() {
+        val envelope = mlsEnvelope()
+        val delivery = Delivery(draft = MessageDraft.Text("hidden"), mlsEnvelope = envelope)
+        val matching = row.copy(isEncrypted = true, mlsTransport = envelope.transport)
+        val decoded = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).decode(envelope.transport)
+        decoded[0] = 0
+        val malformed = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(decoded)
+        decoded.fill(0)
+
+        val malformedEnvelope = MlsOutboxEnvelope(
+            envelope.copyGroupId(),
+            envelope.epoch,
+            envelope.copySerializedMessage(),
+            envelope.copyAuthenticatedData(),
+            malformed,
+            envelope.clientMessageId,
+            envelope.copySerializedMessageDigest(),
+            envelope.copySerializedGroupState(),
+        )
+        assertFalse(
+            confirms(
+                matching.copy(mlsTransport = malformed),
+                delivery.copy(mlsEnvelope = malformedEnvelope),
+            ),
+        )
+    }
+
+    private fun mlsEnvelope(): MlsOutboxEnvelope {
+        val groupId = byteArrayOf(9, 8, 7)
+        val context = MlsTransportContext(
+            accountId = UserId("account-1"),
+            conversationId = ConversationId("conversation-1"),
+            groupId = groupId,
+            senderDeviceId = "device-1",
+            clientMessageId = "client-1",
+            epoch = 3L,
+        )
+        val message = byteArrayOf(4, 5, 6)
+        val transportEnvelope = MlsTransportEnvelope(context, MlsProtocolBytes(message))
+        return MlsOutboxEnvelope(
+            storedGroupId = groupId,
+            epoch = 3L,
+            storedSerializedMessage = message,
+            storedAuthenticatedData = transportEnvelope.authenticatedData(),
+            transport = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(transportEnvelope.encode()),
+            clientMessageId = "client-1",
+            storedSerializedMessageDigest = MlsTransportEnvelope.serializedMessageDigest(message),
+            storedSerializedGroupState = byteArrayOf(1, 2) + ByteArray(32) { 4 },
+        )
     }
 
     @Test
