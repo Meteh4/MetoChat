@@ -411,7 +411,7 @@ private class OwnerBoundMlsStorageBackend(
     }
 
     private fun ensureBound(label: ByteArray, key: ByteArray) {
-        if (currentOwner() != boundOwnerId || label.isEmpty() || key.isEmpty()) {
+        if (currentOwnerId() != boundOwnerId || label.isEmpty() || key.isEmpty()) {
             throw if (label.isEmpty() || key.isEmpty()) {
                 MlsStorageBridgeException.InvalidInput()
             } else {

@@ -1089,7 +1089,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_join_group() and 0xFFFF) != 60262) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_prepare_application_message() and 0xFFFF) != 34453) {
+    if ((lib.uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_prepare_application_message() and 0xFFFF) != 49009) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_process_existing_group_commit() and 0xFFFF) != 25141) {
@@ -1907,7 +1907,12 @@ public interface MlsNativeOutgoingProcessorInterface {
     fun `joinGroup`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray, `welcome`: kotlin.ByteArray, `ratchetTree`: kotlin.ByteArray, `acceptedEpoch`: kotlin.Long, `acceptedCommit`: kotlin.ByteArray, `acceptedCommitHash`: kotlin.ByteArray, `expectedSenderAccountId`: kotlin.String, `expectedSenderDeviceId`: kotlin.String): kotlin.ByteArray
     
     /**
-     * Stages one application message without flushing provider state.
+     * Stages exactly one group-wide application message without flushing provider state.
+     *
+     * OpenMLS derives the recipient protection from the committed tree. There is intentionally no
+     * loop over account/device recipients here: a single serialized result is the fan-out unit,
+     * and every current leaf (including another device on the sender's account) receives the same
+     * wire bytes. Per-device signing/encryption material remains in each leaf's protected provider.
      */
     fun `prepareApplicationMessage`(`accountId`: kotlin.String, `conversationId`: kotlin.String, `localDeviceId`: kotlin.String, `clientMessageId`: kotlin.String, `groupId`: kotlin.ByteArray, `plaintext`: kotlin.ByteArray): MlsNativeOutgoingResult
     
@@ -2220,7 +2225,12 @@ open class MlsNativeOutgoingProcessor: Disposable, AutoCloseable, MlsNativeOutgo
 
     
     /**
-     * Stages one application message without flushing provider state.
+     * Stages exactly one group-wide application message without flushing provider state.
+     *
+     * OpenMLS derives the recipient protection from the committed tree. There is intentionally no
+     * loop over account/device recipients here: a single serialized result is the fan-out unit,
+     * and every current leaf (including another device on the sender's account) receives the same
+     * wire bytes. Per-device signing/encryption material remains in each leaf's protected provider.
      */
     @Throws(MlsNativeOutgoingException::class)override fun `prepareApplicationMessage`(`accountId`: kotlin.String, `conversationId`: kotlin.String, `localDeviceId`: kotlin.String, `clientMessageId`: kotlin.String, `groupId`: kotlin.ByteArray, `plaintext`: kotlin.ByteArray): MlsNativeOutgoingResult {
             return FfiConverterTypeMlsNativeOutgoingResult.lift(
@@ -3920,6 +3930,12 @@ public object FfiConverterTypeMlsStorageBackendBridge: FfiConverter<MlsStorageBa
 
 /**
  * Exact candidate returned by the staged outbound OpenMLS operation.
+ *
+ * One result is one conversation message for the whole MLS group. The serialized application
+ * message contains no recipient list and this API deliberately accepts no per-recipient key or
+ * destination. The Delivery Service may fan out these same bytes to every current leaf; each
+ * leaf decrypts with its own MLS provider state and private leaf material. In particular, the
+ * sender's account identity is not a shared private key.
  */
 data class MlsNativeOutgoingResult (
     var `operationId`: kotlin.String

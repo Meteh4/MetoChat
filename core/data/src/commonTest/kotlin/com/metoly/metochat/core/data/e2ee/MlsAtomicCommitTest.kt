@@ -259,7 +259,8 @@ class MlsAtomicCommitTest {
     @Test
     fun receivePathDoesNotProcessOrReleaseUntilRecoveryIsReady() = runTest {
         val transactions = RecordingTransactions(mutableListOf())
-        val atomic = RecordingAtomicStore(mutableListOf())
+        val atomicLog = mutableListOf<String>()
+        val atomic = RecordingAtomicStore(atomicLog)
         val coordinator = coordinator(transactions, atomic)
         val startup = MlsReceiveRecoveryStartup(
             recovery = MlsReceiveRecoveryPort { MlsRecoveryRun.Completed(emptyList()) },
@@ -271,7 +272,7 @@ class MlsAtomicCommitTest {
         assertEquals(MlsIncomingReceiveResult.RecoveryNotReady, blocked)
         assertTrue(blockedPlaintext.all { it == 0.toByte() })
         assertEquals(0, transactions.writes)
-        assertTrue(atomic.writes.isEmpty())
+        assertTrue(atomicLog.isEmpty())
 
         startup.runAtStartup(object : MlsProviderStateReader {
             override suspend fun read(localDeviceId: String, groupId: ByteArray): MlsProviderStateRead =

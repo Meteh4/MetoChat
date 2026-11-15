@@ -58,7 +58,10 @@ internal actual val platformDataModule: Module = module {
     single<WrappingKeyProvider> { AndroidWrappingKeyProvider() }
     // The native reader is owner-bound to this protected Room facade. If the Rust library or its
     // generated binding is unavailable, the factory returns null and startup remains fenced.
-    single<MlsProviderStateReaderFactory> {
+    // Register both the concrete type and its common interface: AndroidMlsNativeReceiveAdapter
+    // needs the concrete factory for its storage-backend entry point, while the startup supervisor
+    // consumes the platform-independent reader-factory interface.
+    single {
         val owner = get<com.metoly.metochat.core.data.local.LocalDataOwner>()
         AndroidMlsProviderStateReaderFactory(
             primitives = get(),
@@ -66,6 +69,7 @@ internal actual val platformDataModule: Module = module {
             ioDispatcher = get(named(IO_DISPATCHER)),
         )
     }
+    single<MlsProviderStateReaderFactory> { get<AndroidMlsProviderStateReaderFactory>() }
     // The native receive adapter is wired into the shared receive path, but it still returns only
     // provider/journal refusals until the generated binding and deployed OpenMLS message caller are
     // validated on Android. It never supplies an empty-provider fallback.

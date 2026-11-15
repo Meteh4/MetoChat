@@ -39,6 +39,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_qr_capti
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_report_mismatch
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_scan
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_title
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_safety_number_qr_a11y
 import org.jetbrains.compose.resources.stringResource
 
 /**
