@@ -1136,9 +1136,9 @@ mod tests {
         let (account_b_device_b_package, account_b_device_b_public) =
             recipient_key_package(b"account-b-device-b", &account_b_device_b_provider);
         let packages = vec![
-            account_a_device_b_package.key_package(),
-            account_b_device_a_package.key_package(),
-            account_b_device_b_package.key_package(),
+            account_a_device_b_package.key_package().clone(),
+            account_b_device_a_package.key_package().clone(),
+            account_b_device_b_package.key_package().clone(),
         ];
         let (_commit, welcome, _) = sender_group
             .add_members(&sender_provider, &sender_key, packages.as_slice())

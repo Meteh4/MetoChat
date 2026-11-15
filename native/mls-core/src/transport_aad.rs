@@ -142,6 +142,7 @@ mod tests {
         let bob_key_package = KeyPackage::builder()
             .build(suite, &bob_provider, &bob_key, bob_credential)
             .expect("create Bob KeyPackage");
+        let bob_packages = [bob_key_package.key_package().clone()];
 
         let mut alice_group = MlsGroup::new(
             &alice_provider,
@@ -151,11 +152,7 @@ mod tests {
         )
         .expect("create Alice group");
         let (_, welcome, _) = alice_group
-            .add_members(
-                &alice_provider,
-                &alice_key,
-                core::slice::from_ref(bob_key_package.key_package()),
-            )
+            .add_members(&alice_provider, &alice_key, &bob_packages)
             .expect("add Bob");
         alice_group
             .merge_pending_commit(&alice_provider)
