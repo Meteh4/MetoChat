@@ -11342,3 +11342,16 @@ Owner validation reported:
 - The focused JVM command for `MlsCommittedLeafSetTest`, `MlsAtomicCommitTest`, `KeyHistoryLedgerTest`, and `MlsDeviceDirectoryMappingTest` completed successfully after the nullable assertion and checkpoint-regression test corrections; only non-fatal Kotlin warnings remained.
 
 The owner did not provide the final full console transcript in this conversation, so exact final task/test counts are deliberately not claimed. This closes P03-035 implementation validation only; it does not claim live Supabase deployment, Android device behavior, complete OpenMLS interoperability, interruption procedures, or M03 approval.
+
+### P03-036 — one group ciphertext across device leaves owner-validated implementation closure (2026-11-09)
+
+P03-036 is closed for its implementation validation scope. The native regression creates a four-leaf synthetic MLS conversation with two devices for each account, stages one serialized application message, and decrypts the same wire bytes on the sender account's other leaf and both peer leaves. The producing sender leaf retains its local plaintext rather than creating a second ciphertext. Each leaf has a distinct signing key and each recipient provider retains its own private material; no shared account private key is used.
+
+Owner validation reported:
+
+- `rustup run 1.91.0 cargo fmt -- --check` completed successfully.
+- `./native/mls-core/validate.sh` completed successfully on macOS with pinned Rust/Cargo 1.91.0: all **36/36 Rust unit tests** passed, including `send::tests::one_application_message_reaches_every_current_leaf_without_a_shared_account_key`; the default build, default/bindgen feature audits, forbidden-feature/clonable probe, and UniFFI Kotlin binding generation also passed.
+- The default build emitted only existing warnings. UniFFI generation completed, but optional generated-binding formatting was not claimed because `ktlint` was unavailable.
+- The separately attempted exact focused filter ran **0 tests** because it omitted the module-qualified test name; it is not treated as a focused pass. The full validator did execute and pass the named regression.
+
+This closes P03-036 implementation validation only. It does not claim live Supabase behavior, Android/iOS end-to-end behavior, complete OpenMLS interoperability, interruption procedures, or M03 approval; those remain separate validation work.
