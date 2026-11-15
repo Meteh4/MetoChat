@@ -12624,3 +12624,46 @@ evidence that a migration executes. That is why the new file was validated again
   `notify pgrst, 'reload schema'` matches the 57-file convention (my first draft's `pg_notify` was the only outlier).
 * Not done, honestly: the client is **uncompiled** here — there is no Gradle in this sandbox. And P03-020 (rotate
   before expiry) still needs a timer/trigger; today a device only tops up when it happens to send.
+
+### AUDIT-318 — P03-020's prune half: expired KeyPackages now leave the table, at the same boundary the mailbox enforces
+
+Owner's `./gradlew :core:data:compileKotlinJvm` → `BUILD SUCCESSFUL in 49s`, `8 executed`, the only warning the
+pre-existing `MlsOutgoingMessageSender.kt:466` "condition is always true". So AUDIT-317's Kotlin is compiled green;
+the box still waits on the push, since nothing in that round applied SQL.
+
+Measured first, because the box text promised more than rotation: `grep -r "delete from public.mls_key_packages"
+supabase/` → **no hits**, and `retention_run()` deletes only `messages`, `message_hidden`, `message_tombstones`. So
+20270118130000 made an aged package unofferable but kept the row forever, and a *consumed* single-use package also
+stayed forever — every Add leaves permanent residue, and 20270118130100's ceiling counts around it.
+
+* `20270118130200_mls_key_package_pruning.sql`. Prune predicate is `expires_at + interval '1 hour' < now()` — the
+  exact complement of the offer/claim filter, same boundary, same skew term. That is the proof the acceptance clause
+  asks for: there is no instant at which a package is deleted while a claim could still accept it, so pruning cannot
+  invalidate an in-flight Add. One rule also retires claimed rows once their lifetime passes, which keeps the
+  double-claim guard alive for exactly as long as the mailbox could have offered that package and no longer.
+* Bounded: `p_batch_size default 2000`, clamped to [1, 10000] rather than rejected — a bad argument must not fail a
+  scheduled run that already did its TTL work. No index added, deliberately: the plan's `Seq Scan` is fine because
+  the table is now bounded by ceiling × devices plus ~one day of publishes, so an index would tax every publish for
+  a scan that runs daily.
+* The DELETE lives in `public.prune_mls_key_packages(integer)` (owner-only, `revoke … from public, anon,
+  authenticated`, mirroring `retention_run`'s privilege model) and `retention_run()` gains **four lines**: one
+  declare, one call after the tombstone cleanup, one run-log column, one jsonb key. `retention_run()`'s body is
+  reproduced from `20270118121600` — the newest, not an older one — and verified mechanically: **0 code lines
+  removed, exactly 4 added**. Its `comment on function` was extended, not replaced (it had to stay true: the text
+  claims the job "still erases nothing", so the sentence now says which non-Storage cleanup was added and that no
+  attachment is erased by it).
+* `retention_run_log.key_packages_pruned` is `add column if not exists … not null default 0` so the 18+ historical
+  rows stay comparable; the column comment states it counts credential rows and is never an attachment count.
+  File-internal order was checked (`ALTER` at :55, `retention_run()` at :62) — the function references the column,
+  so the order is load-bearing inside the single transaction.
+* Validated against the live database without touching it: `EXPLAIN delete …` planned successfully (predicate
+  resolved to `(expires_at + '01:00:00'::interval) < now()`, Limit node present) and afterwards `rows_total = 5`,
+  `claimed = 0`, `stray_functions = 0`, `key_packages_pruned` still absent — i.e. the shape is proven against the
+  real schema and nothing was executed. EXPLAIN is the right tool here after AUDIT-317, where a `do $$ … $$` probe
+  actually ran its body.
+* Lints: retention ratchet `131 migrations replayed … PASS`, `storage-erasure` now 218 functions (+1),
+  migration-schemas / mls-failure-logging / kotlin-io-imports / product-claims / manifest-limits OK.
+* Still open in P03-020, honestly: **"rotate/republish before expiry" has no timer.** A device tops up when it
+  sends (AUDIT-317) and a Welcome-consumed package is replaced immediately, but nothing fires on a clock, so a
+  device that stops sending keeps a mailbox that ages out instead of rotating. That needs a scheduling hook outside
+  this module and is the remaining scope of the box, not this file.
