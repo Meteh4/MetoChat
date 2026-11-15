@@ -183,6 +183,19 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
         gate.complete(Unit)
         runCurrent()
 
+        // TEMP PROBE (AUDIT-300) - reverted by the commit that carries the real fix; do not ship.
+        // Two rounds of reading killed the other explanations: the confirm path ran (only :2173 can empty
+        // `outgoing` here), the local insert sits on the common path at :2172 rather than in the MLS branch,
+        // and no Suppressed exception was recorded, so `openRow` did not throw. What is left is whether the
+        // row reached the store at all. `dao=[]` means the stored-first write did not land: production.
+        // A row under this conversation means the assertion below outran one emission: the test's harness.
+        error(
+            "PROBE2 dao=${messageDao.rows.value.map { (id, row) ->" +
+                " id to (row.conversationId to row.sentAtMicros) }}" +
+                " frames=${timelines.map { it.messages.size to it.outgoing.size }}" +
+                " paging=${timelines.last().isLoaded to timelines.last().hasOlderMessages}",
+        )
+
         // Zero-flicker commit invariant (G-03): optimistic card stays visible at t=0ms before server unfurl lands.
         assertEquals("Kotlin", timelines.last().messages.single().linkPreview?.title)
 
