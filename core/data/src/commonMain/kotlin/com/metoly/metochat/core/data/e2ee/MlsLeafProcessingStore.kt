@@ -4,6 +4,7 @@ package com.metoly.metochat.core.data.e2ee
 
 import com.metoly.metochat.core.database.dao.MetadataDao
 import com.metoly.metochat.core.database.entity.MetadataEntity
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
@@ -153,6 +154,16 @@ internal sealed interface MlsLeafProcessingStatus {
 internal interface MlsLeafProcessingStore {
     suspend fun record(event: MlsLeafProcessingEvent): MlsLeafProcessingMutation
     suspend fun status(deviceId: String): MlsLeafProcessingStatus
+
+    /**
+     * Whether the local leaf of this installation may try to open one epoch of [conversationId] at all
+     * (P03-047), without the caller naming its device id.
+     *
+     * Reporting and wording only: an unreachable epoch keeps the row sealed, and a reachable answer
+     * grants nothing — the receive path still authenticates or refuses. Ambiguity (two local rows that
+     * disagree, a foreign owner, no signed-in account) is [MlsLeafEpochReach.Unknown], never a guess.
+     */
+    suspend fun reachFor(conversationId: String, epoch: Long): MlsLeafEpochReach
 }
 
 /** Fail-closed default for manual construction and targets without the durable MLS receive path. */
@@ -161,6 +172,8 @@ internal object UnavailableMlsLeafProcessingStore : MlsLeafProcessingStore {
         MlsLeafProcessingMutation.Unavailable
 
     override suspend fun status(deviceId: String): MlsLeafProcessingStatus = MlsLeafProcessingStatus.Unavailable
+
+    override suspend fun reachFor(conversationId: String, epoch: Long): MlsLeafEpochReach = MlsLeafEpochReach.Unknown
 }
 
 /**
@@ -219,6 +232,46 @@ internal class RoomMlsLeafProcessingStore(
             // A row we cannot attribute to this owner and device is a storage problem, not an empty
             // ledger; reporting "unknown" from it would invent a fact.
             LeafRow.Unusable -> MlsLeafProcessingStatus.Unavailable
+        }
+    }
+
+    /**
+     * Resolves one conversation from every local leaf row this owner owns. Two rows that disagree is a
+     * storage problem, so the answer degrades to [MlsLeafEpochReach.Unknown] rather than picking one.
+     */
+    override suspend fun reachFor(conversationId: String, epoch: Long): MlsLeafEpochReach {
+        val owner = currentOwner() ?: return MlsLeafEpochReach.Unknown
+        if (!conversationId.isSafeComponent()) return MlsLeafEpochReach.Unknown
+        val rows = try {
+            metadata.observeByPrefix(METADATA_PREFIX).first()
+        } catch (_: Exception) {
+            return MlsLeafEpochReach.Unknown
+        }
+        if (rows.size > MAX_TRACKED_DEVICES) return MlsLeafEpochReach.Unknown
+        val reaches = mutableListOf<MlsLeafEpochReach>()
+        for (row in rows) {
+            val decoded = try {
+                json.decodeFromString<LeafDto>(row.value)
+            } catch (_: Exception) {
+                return MlsLeafEpochReach.Unknown
+            }
+            // A row of another account is not this install's business, and a row whose device does not
+            // match its address cannot be attributed: both make the whole answer untrustworthy.
+            if (decoded.ownerId != owner) return MlsLeafEpochReach.Unknown
+            if (METADATA_PREFIX + decoded.deviceId != row.name || !decoded.deviceId.isSafeComponent()) {
+                return MlsLeafEpochReach.Unknown
+            }
+            val entry = decoded.conversations.firstOrNull { it.conversationId == conversationId } ?: continue
+            // The newest epoch this leaf *opened* stands in for the group's current epoch: it is the
+            // only local bound, and a message from a later epoch is never called history by it.
+            val currentEpoch = entry.lastProcessedEpoch ?: entry.joinedEpoch ?: UNKNOWN_JOINED_EPOCH
+            reaches += entry.toDomain().reachFor(epoch, currentEpoch)
+        }
+        val distinct = reaches.distinct().filterNot { it == MlsLeafEpochReach.Unknown }
+        return when {
+            // Nobody local can answer, or two leaves answer differently: the reporter stays silent.
+            distinct.size != 1 -> MlsLeafEpochReach.Unknown
+            else -> distinct.first()
         }
     }
 
@@ -325,6 +378,9 @@ internal class RoomMlsLeafProcessingStore(
     private companion object {
         const val METADATA_PREFIX = "mls_leaf_processing/"
         const val MAX_TRACKED_CONVERSATIONS = 64
+
+        /** More local device rows than this is not a state the reporter reasons about. */
+        const val MAX_TRACKED_DEVICES = 8
         const val MAX_IDENTIFIER = 128
         const val MAX_COUNT = Int.MAX_VALUE / 2
         const val MIN_EPOCH = 1L

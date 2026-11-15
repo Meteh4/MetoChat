@@ -705,6 +705,7 @@ public val dataModule: Module = module {
             groupGate = get(),
             mlsReceiveAdmission = get(),
             mlsIncomingProcessor = get(),
+            mlsLeafProcessing = get(),
             mlsOutgoing = get(),
         )
     }

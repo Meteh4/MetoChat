@@ -13,6 +13,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_file_too_large
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_network
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expired
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_too_long
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_history_before_device
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_too_many_files
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_video_too_large_as_picked
@@ -39,8 +40,12 @@ class MessageErrorTextTest {
         assertEquals(Res.string.chat_error_key_unavailable, MessageError.KeyUnavailable.textResource())
         assertEquals(Res.string.chat_error_key_untrusted, MessageError.KeyUntrusted.textResource())
         assertEquals(Res.string.chat_error_decryption_failed, MessageError.DecryptionFailed.textResource())
+        // P03-047: history that was never this device's is a fourth thing to say, and it must not
+        // borrow the wording of a damaged row or of a key that may still arrive.
+        assertEquals(Res.string.chat_error_history_before_device, MessageError.HistoryBeforeThisDevice.textResource())
         assertNotEquals(MessageError.KeyUnavailable.textResource(), MessageError.KeyUntrusted.textResource())
         assertNotEquals(MessageError.KeyUntrusted.textResource(), MessageError.DecryptionFailed.textResource())
+        assertNotEquals(MessageError.HistoryBeforeThisDevice.textResource(), MessageError.DecryptionFailed.textResource())
     }
 
     @Test

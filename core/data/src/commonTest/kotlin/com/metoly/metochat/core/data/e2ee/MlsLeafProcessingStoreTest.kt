@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.data.e2ee
 
 import com.metoly.metochat.core.data.fake.FakeMetadataDao
+import com.metoly.metochat.core.database.entity.MetadataEntity
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.coroutines.test.runTest
@@ -142,9 +143,53 @@ class MlsLeafProcessingStoreTest {
     }
 
     @Test
+    fun reachForAnswersFromTheLedgerWithoutNamingADevice() = runTest {
+        val metadata = FakeMetadataDao()
+        val store = RoomMlsLeafProcessingStore(metadata) { "owner-a" }
+
+        // Nothing recorded: the reporter cannot answer, and an unanswered question keeps a row sealed.
+        assertEquals(MlsLeafEpochReach.Unknown, store.reachFor(CONVERSATION_ID, epoch = 3))
+
+        store.record(joined(epoch = 1))
+        store.record(processed(epoch = 9))
+        assertEquals(MlsLeafEpochReach.Reachable, store.reachFor(CONVERSATION_ID, epoch = 9))
+        // Past the MaxEpochs(5) window behind the newest epoch this leaf opened, the message keys are
+        // gone. The newest opened epoch stands in for the group's current one, because it is the only
+        // local bound.
+        assertEquals(MlsLeafEpochReach.OutsideRetainedEpochs, store.reachFor(CONVERSATION_ID, epoch = 3))
+
+        // A conversation whose leaf joined later answers with its own bound, not with another one's.
+        store.record(
+            MlsLeafProcessingEvent.Joined(deviceId = deviceId, conversationId = LATE_CONVERSATION_ID, epoch = 5),
+        )
+        store.record(MlsLeafProcessingEvent.Processed(deviceId = deviceId, conversationId = LATE_CONVERSATION_ID, epoch = 9))
+        assertEquals(MlsLeafEpochReach.BeforeThisLeafJoined, store.reachFor(LATE_CONVERSATION_ID, epoch = 4))
+        assertEquals(MlsLeafEpochReach.Reachable, store.reachFor(LATE_CONVERSATION_ID, epoch = 5))
+        // A conversation nobody joined here is not answerable either.
+        assertEquals(MlsLeafEpochReach.Unknown, store.reachFor("conversation-z", epoch = 9))
+    }
+
+    @Test
+    fun anUnattributableLocalRowSilencesTheReporterInsteadOfGuessing() = runTest {
+        val metadata = FakeMetadataDao()
+        val store = RoomMlsLeafProcessingStore(metadata) { "owner-a" }
+        store.record(joined(epoch = 5))
+        store.record(
+            MlsLeafProcessingEvent.Joined(deviceId = "device-z", conversationId = CONVERSATION_ID, epoch = 5),
+        )
+        // Both local leaves agree, so the answer stands.
+        assertEquals(MlsLeafEpochReach.BeforeThisLeafJoined, store.reachFor(CONVERSATION_ID, epoch = 2))
+
+        // A row this account does not own makes the whole report untrustworthy, not partially usable.
+        metadata.put(MetadataEntity(name = "mls_leaf_processing/device-x", value = "{\"ownerId\":\"owner-b\"}"))
+        assertEquals(MlsLeafEpochReach.Unknown, store.reachFor(CONVERSATION_ID, epoch = 2))
+    }
+
+    @Test
     fun theUnavailableDefaultChangesNothingAndClaimsNothing() = runTest {
         assertEquals(MlsLeafProcessingMutation.Unavailable, UnavailableMlsLeafProcessingStore.record(joined(epoch = 5)))
         assertEquals(MlsLeafProcessingStatus.Unavailable, UnavailableMlsLeafProcessingStore.status(deviceId))
+        assertEquals(MlsLeafEpochReach.Unknown, UnavailableMlsLeafProcessingStore.reachFor(CONVERSATION_ID, epoch = 5))
     }
 
     private suspend fun leafEntry(store: MlsLeafProcessingStore): MlsLeafConversationProcessing {
@@ -171,5 +216,6 @@ class MlsLeafProcessingStoreTest {
 
     private companion object {
         const val CONVERSATION_ID = "conversation-a"
+        const val LATE_CONVERSATION_ID = "conversation-b"
     }
 }

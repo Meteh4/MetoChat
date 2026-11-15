@@ -125,6 +125,15 @@ public sealed interface MessageError {
     @Serializable
     public data object DecryptionFailed : MessageError
 
+    /**
+     * MLS: this row belongs to a group epoch that predates this device's join (P03-047). The ciphertext
+     * stays sealed and stays in the timeline — it is not a version problem, and no retry, re-send, or
+     * re-encryption makes it this device's to read. Reaching history is the separate recovery decision
+     * of P08 (ADR 0079), never a side effect of adding a leaf.
+     */
+    @Serializable
+    public data object HistoryBeforeThisDevice : MessageError
+
     /** E2EE: the sender's key or claimed role conflicts with locally trusted chat state. */
     @Serializable
     public data object KeyUntrusted : MessageError

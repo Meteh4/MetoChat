@@ -9,7 +9,9 @@ import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.LinkPreview
+import com.metoly.metochat.core.model.message.GroupEpochAccess
 import com.metoly.metochat.core.model.message.Message
+import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
@@ -32,6 +34,15 @@ internal class FakeMessageRepository : MessageRepository {
     var peerKeys: List<String> = emptyList()
     var peerKeyUntrusted: Boolean = false
     var participants: DirectMessageParticipants? = null
+    /**
+     * The P03-047 leaf answer for a group epoch, plus how many opens the use case actually attempted.
+     * A pre-join row must be answered without an attempt, so the counter is part of the assertion.
+     */
+    var epochAccess: GroupEpochAccess = GroupEpochAccess.Unknown
+    var groupOpenedContent: SealedContent.Opened.Content? = null
+    var groupOpenAttempts: Int = 0
+        private set
+
     var observeCalls: Int = 0
         private set
 
@@ -49,6 +60,13 @@ internal class FakeMessageRepository : MessageRepository {
     override suspend fun isPeerKeyUntrusted(conversationId: ConversationId): Boolean = peerKeyUntrusted
 
     override suspend fun directMessageParticipants(conversationId: ConversationId): DirectMessageParticipants? = participants
+
+    override suspend fun groupEpochAccess(conversationId: ConversationId, epoch: Long): GroupEpochAccess = epochAccess
+
+    override suspend fun openGroupMessage(message: Message): SealedContent.Opened.Content? {
+        groupOpenAttempts++
+        return groupOpenedContent
+    }
 
     override suspend fun loadOlderMessages(conversationId: ConversationId): EmptyResult<MessageError> =
         AppResult.Success(Unit)

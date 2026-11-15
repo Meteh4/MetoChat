@@ -15,6 +15,9 @@ import com.metoly.metochat.core.data.e2ee.MlsFailureCode
 import com.metoly.metochat.core.data.e2ee.MlsOutgoingCommitResult
 import com.metoly.metochat.core.data.e2ee.MlsOutgoingMessageSender
 import com.metoly.metochat.core.data.e2ee.mlsFailureCode
+import com.metoly.metochat.core.data.e2ee.MlsLeafEpochReach
+import com.metoly.metochat.core.data.e2ee.MlsLeafProcessingStore
+import com.metoly.metochat.core.data.e2ee.UnavailableMlsLeafProcessingStore
 import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmission
 import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmissionUnavailable
 import com.metoly.metochat.core.data.e2ee.MessageMetadataProtector
@@ -57,6 +60,7 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.Message
+import com.metoly.metochat.core.model.message.GroupEpochAccess
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageDraft
@@ -195,6 +199,11 @@ internal class OfflineFirstMessageRepository(
     private val mlsOutgoing: MlsOutgoingMessageSender? = null,
     private val newClientId: () -> String = { Uuid.random().toString() },
     private val cryptoDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /**
+     * The local per-leaf ledger behind [groupEpochAccess] (P03-046, P03-047). Read to decide whether an
+     * open attempt is this device's to make; never written from the timeline path.
+     */
+    private val mlsLeafProcessing: MlsLeafProcessingStore = UnavailableMlsLeafProcessingStore,
 ) : MessageRepository {
 
     private inner class ConversationStore(val userId: String, val conversationId: ConversationId) {
@@ -691,6 +700,20 @@ internal class OfflineFirstMessageRepository(
      * signature must verify, and the sealed content must name this conversation and client id.
      */
     override suspend fun openGroupContent(message: Message): MessageContent? = openGroupMessage(message)?.content
+
+    /**
+     * Whether this installation's leaf could open one group epoch at all (P03-047), answered from its own
+     * durable ledger and nothing else. `Unknown` when there is no ledger to ask: the row then stays
+     * sealed exactly as it does today, because a missing report is never evidence that history is
+     * readable — and it is never evidence that a message should be re-encrypted for a device either.
+     */
+    override suspend fun groupEpochAccess(conversationId: ConversationId, epoch: Long): GroupEpochAccess =
+        when (mlsLeafProcessing.reachFor(conversationId.value, epoch)) {
+            MlsLeafEpochReach.Reachable -> GroupEpochAccess.Openable
+            MlsLeafEpochReach.BeforeThisLeafJoined -> GroupEpochAccess.BeforeThisDevice
+            MlsLeafEpochReach.OutsideRetainedEpochs -> GroupEpochAccess.OutsideRetainedEpochs
+            MlsLeafEpochReach.Unknown -> GroupEpochAccess.Unknown
+        }
 
     override suspend fun openGroupMessage(message: Message): SealedContent.Opened.Content? {
         // This is the deployed incoming ciphertext release path. A native provider reader may be

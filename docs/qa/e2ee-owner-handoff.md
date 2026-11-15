@@ -11448,5 +11448,64 @@ This is an implementation handoff, not owner validation or task closure. No Kotl
 test execution, Compose render, Android/iOS run, live Supabase behavior, or M03 approval is claimed. In
 particular, no per-device delivery receipt exists: the product reports only the account read cursor for
 other members and this installation's own leaf ledger, which is exactly the boundary P03-046 sets.
-P03-047 (a device added after a message was sent) and P03-048 (no plaintext or legacy fallback while the
-group cannot be resolved) remain open and consume this ledger rather than re-deriving it.
+P03-047 (a device added after a message was sent) is recorded immediately below on this same branch
+and consumes this ledger rather than re-deriving it; P03-048 (no plaintext or legacy fallback while the
+group cannot be resolved) remains open. P03-046 shipped as commit `53962d3` on
+`arena/494d5dd6-metochat`.
+
+### P03-047 — a leaf added after a send, and the history that stays sealed (not closure, 2026-11-15)
+
+Branch: `arena/494d5dd6-metochat`, following P03-046 (`53962d3`). This task fixes one behavior for two
+audiences: what a device added after a message was sent may expect, and what the app may say about it.
+
+- **No durable lie on receive.** `DefaultMlsIncomingMessageProcessor` used to rewrite any cold MLS
+  refusal to `MessageContent.Unsupported`, which (a) tells the user the app version is too old, and
+  (b) *persists* that, so a leaf that joins later can never open the row again. Every refusal inside
+  the installed receive path now keeps the row exactly as sealed as it arrived (`keepSealed`), and
+  `MessageContent.Unsupported` remains only where it is true: an envelope whose `version` byte or
+  ciphersuite this build cannot parse at all (`MlsTransportEnvelopeFailure.UnsupportedVersion` /
+  `UnsupportedCiphersuite`), plus the target-wide `UnavailableMlsIncomingMessageProcessor` default that
+  has no leaf and no receive path whatsoever.
+- **A typed reason, before any open attempt.** `MessageError.HistoryBeforeThisDevice` is produced by
+  `DecryptMessageUseCase` from the new `MessageRepository.groupEpochAccess(conversationId, epoch)`
+  boundary (default `Unknown`, so an implementation without a leaf ledger classifies nothing). The
+  check runs before `openGroupMessage`, so a pre-join epoch costs no native or legacy work, and because
+  the state is not `KeyUnavailable` it never enters `hasPendingDecryption`: no retry loop is offered
+  for a message that cannot become readable by trying again. `ChatViewModel` reports it after the
+  urgent key categories, and `MessageErrorText`/`chat_error_history_before_device` say what it is.
+- **The bound comes from the P03-046 ledger.** `OfflineFirstMessageRepository.groupEpochAccess` maps
+  `MlsLeafProcessingStore.reachFor(conversationId, epoch)` — joined epoch versus the newest epoch this
+  leaf opened, `MaxEpochs(5)` window (ADR 0078) — into `GroupEpochAccess`. `OutsideRetainedEpochs`
+  keeps the ordinary `DecryptionFailed` wording while the ledger stores the precise reason, and an
+  ambiguous, foreign-owned, or unreadable local row answers `Unknown` instead of guessing.
+- **No silent re-encryption, by construction.** No path re-sends or re-encrypts history for a new leaf
+  (checked: nothing in `core:data`/`core/domain` backfills on join), and ADR 0078 §2 now records the
+  new-leaf rule beside the retention cost, pointing historical access at P08/ADR 0079.
+
+Tests added or updated (not run here): `MlsIncomingMessageProcessorTest` — a cold refusal keeps the row
+sealed, an unparsable envelope version is the only upgrade refusal, a pre-join refusal is reported to the
+ledger as `BeforeThisLeafJoined` with `refusedMessages = 1`, and a released message advances
+`lastProcessedEpoch`/`processedMessages`; `MlsLeafProcessingStoreTest` — `reachFor` answers without a
+device id, applies the retention window, and falls silent on an unattributable row;
+`DecryptMessageUseCaseSecurityTest` — the typed refusal happens with **zero** open attempts, and an
+`Openable`/`Unknown` answer still goes through the ordinary open; `MessageErrorTextTest` — the new state
+has its own wording.
+
+Local verification performed in this sandbox (no JDK, no Cargo): `python3 tools/verify-product-claims.py`
+→ OK; `python3 tools/verify-mls-failure-logging.py` → PASS (17 Kotlin files);
+`python3 tools/verify-kotlin-io-imports.py` → OK (1707 files).
+
+Owner commands still required before this task closes:
+
+```
+./gradlew :core:data:jvmTest --tests 'com.metoly.metochat.core.data.message.MlsIncomingMessageProcessorTest' --tests 'com.metoly.metochat.core.data.message.DecryptMessageUseCaseSecurityTest' --tests 'com.metoly.metochat.core.data.e2ee.MlsLeafProcessingStoreTest' --rerun-tasks
+./gradlew :feature:chat:impl:jvmTest --tests 'com.metoly.metochat.feature.chat.impl.ui.MessageErrorTextTest' --tests 'com.metoly.metochat.feature.chat.impl.ui.ChatViewModelTest' --rerun-tasks
+```
+
+A follow-up device check is worth recording with the P03-061 walkthrough rather than assumed here: add a
+second approved device to an account that already has messages, then confirm the older rows show the
+before-you-joined note on the new device, the newer rows open normally, and the sender's timeline never
+gains a duplicate copy of the old messages (which would mean history had been re-encrypted).
+
+This is an implementation handoff, not owner validation or task closure. No Kotlin/Gradle compile, JVM
+test execution, Compose render, Android/iOS run, live Supabase behavior, or M03 approval is claimed.
