@@ -11898,3 +11898,47 @@ at `:100`, the slow path where it belongs. Any statement about file contents in 
 that recovery.
 
 Census unchanged: P03 **96 / 33 / 63**, snapshot **805 / 244 / 559**.
+
+### AUDIT-300: the sixth inherited failure closed — a missing `cryptoDispatcher`, not a lost message (2026-11-15)
+
+**What it was.** `8c597f8` adds one constructor argument to `OfflineFirstMessageRepositoryLinkPreviewTest.createRepository()`:
+`cryptoDispatcher = StandardTestDispatcher(testScheduler)`. No assertion in that file changed, before or after.
+
+**The mechanism, which the probe bought.** `observeMessages` re-opens sealed rows inside `withContext(cryptoDispatcher)` —
+the `mapLatest` at `OfflineFirstMessageRepository.kt:374-385` calls `openEncryptedPolls` only when the frame holds an
+`Encrypted` row. In this test the optimistic frame holds none (the row lives in `outgoing`), so it arrives; the confirmed
+frame holds exactly one, so its emission hops to `Dispatchers.Default`, a real thread pool, which is precisely what
+`runCurrent()` cannot await. The assertion at `:187` therefore read a timeline whose stored list was still the pre-confirm
+one, and reported `NoSuchElementException: List is empty` on `messages.single()`. `OfflineFirstMessageRepositoryTest`
+passes the test dispatcher for this same reason (its `:227`); the link-preview class was written without that line and has
+been red since it exists — which is what AUDIT-296's `git log` attribution predicted and what the base worktree was never
+needed to show.
+
+**Why the alternative readings died, in order.** The MLS-route worry (`outgoingMlsRoute(false, false, false) == Direct`),
+the refused-echo story (`outgoing` can only empty at `:2173` in this test), the poisoned-read story
+(`grep -c Suppressed` = `0`, so the collector never died), the MLS-only-write story (the insert sits on the common confirm
+path, after the `if`-`else if`-`else` chain closes at `:2118`), and the production-write story — `dao=[(00000000-…-01,
+(11111111-…-111, 1000000000))]` showed the stored-first write landing under the right conversation, so the invariant at
+`:2133` held and no message was lost. `frames=[(0,0),(0,0),(0,1),(0,0)]` with `paging=(true,false)` named the single
+missing emission instead.
+
+**Cost accounting, stated plainly.** Closing this took three probe commits (`702a32d`, `7f3a05b`, `c483c5f` plus its
+compile fix `a23c14d`) and three owner runs, because the alternative was to edit either production or the assertion on an
+inference. The tree now contains none of them: `git diff 407b9bf..HEAD` for that file is the constructor argument and its
+comment, nothing else. One of those probes did not compile — a Kotlin `$`-template cannot be split across two string
+literals joined by `+`; that error was found by the owner's compiler because this workspace has no JDK, which is the
+standing limit of every claim here.
+
+**To measure.** Same filtered command, then the module unfiltered:
+
+```
+./gradlew :core:data:jvmTest --tests 'com.metoly.metochat.core.data.message.OfflineFirstMessageRepositoryLinkPreviewTest' --rerun-tasks
+./gradlew :core:data:jvmTest :feature:chat:impl:jvmTest --rerun-tasks --continue
+```
+
+Expected: the class at 3 / 0, and `:core:data` **896 / 0** next to `:feature:chat:impl` **697 / 0** (measured at AUDIT-299).
+If the class instead fails at a *different* line, the hop was not the whole story and this entry is wrong about that; the
+constructor argument stays (it matches the sibling class regardless) and the failure is re-attributed, not tuned away.
+Neither module is called green for device, Compose or live-Supabase behaviour, and M03 stays the owner's call.
+
+Census unchanged: P03 **96 / 33 / 63**, snapshot **805 / 244 / 559** — six inherited failures repaired, no box moved.
