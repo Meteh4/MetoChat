@@ -8,6 +8,7 @@ import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesReposi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -68,7 +69,7 @@ internal class MlsPastEpochSecretCleanupCoordinator(
         // later on the application dispatcher, a handover that happened in between must still be
         // observed as a real transition rather than becoming the collector's initial baseline.
         val ownerAtConstruction = owner.userId.value
-        applicationScope.launch {
+        applicationScope.launch(start = CoroutineStart.UNDISPATCHED) {
             combine(liveUpdates.isAppInForeground, startup.state) { foreground, state ->
                 foreground && state is MlsStartupRecoveryState.Ready
             }
@@ -81,7 +82,7 @@ internal class MlsPastEpochSecretCleanupCoordinator(
                     }
                 }
         }
-        applicationScope.launch {
+        applicationScope.launch(start = CoroutineStart.UNDISPATCHED) {
             // Do not treat StateFlow's initial replay as an owner transition. The registry may be
             // populated before this collector gets its first dispatch; clearing on that replay
             // would make a freshly registered group disappear nondeterministically. Only a real
