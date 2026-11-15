@@ -108,6 +108,13 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
                 override fun now(): Instant = Instant.fromEpochSeconds(0)
             },
             newClientId = { "client-link-1" },
+            // The timeline re-opens a sealed row inside `withContext(cryptoDispatcher)` (see
+            // OfflineFirstMessageRepository.observeMessages: the mapLatest that runs
+            // openEncryptedPolls whenever a frame holds an Encrypted row). Left at its default
+            // Dispatchers.Default, that hop leaves the test scheduler, so runCurrent() cannot await
+            // it and the confirmed row never reaches the timeline the assertions read. The message
+            // repository tests pass the test dispatcher for exactly this reason (their line 227).
+            cryptoDispatcher = StandardTestDispatcher(testScheduler),
         )
 
     /** Link-preview sends use the same pinned direct-chat boundary as the message repository tests. */
@@ -182,19 +189,6 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
         )
         gate.complete(Unit)
         runCurrent()
-
-        // TEMP PROBE (AUDIT-300) - reverted by the commit that carries the real fix; do not ship.
-        // Two rounds of reading killed the other explanations: the confirm path ran (only :2173 can empty
-        // `outgoing` here), the local insert sits on the common path at :2172 rather than in the MLS branch,
-        // and no Suppressed exception was recorded, so `openRow` did not throw. What is left is whether the
-        // row reached the store at all. `dao=[]` means the stored-first write did not land: production.
-        // A row under this conversation means the assertion below outran one emission: the test's harness.
-        val daoRows = messageDao.rows.value.map { (id, row) ->
-            id to (row.conversationId to row.sentAtMicros)
-        }
-        val frameCounts = timelines.map { it.messages.size to it.outgoing.size }
-        val windowFlags = timelines.last().isLoaded to timelines.last().hasOlderMessages
-        error("PROBE2 dao=$daoRows frames=$frameCounts paging=$windowFlags")
 
         // Zero-flicker commit invariant (G-03): optimistic card stays visible at t=0ms before server unfurl lands.
         assertEquals("Kotlin", timelines.last().messages.single().linkPreview?.title)
