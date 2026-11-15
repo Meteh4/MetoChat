@@ -13,6 +13,17 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
+ * The wire tag every stored sender-key record starts with, and the segment its metadata row is named by.
+ *
+ * File-level rather than companion-level because the iOS snapshot selection has to derive its row name and its
+ * value check from this single value: three hand-copied `"v1"` strings - the filter, the sanitizer, and
+ * `iosApp/NotificationServiceExtension/NotificationPreviewCrypto.swift:180` - is how a format bump turns into
+ * silently dead previews instead of an error (AUDIT-308). A bump must move the Swift copy too; that one is
+ * reachable only from the app target.
+ */
+internal const val GROUP_SENDER_KEY_FORMAT_VERSION: String = "v1"
+
+/**
  * Group sender keys in the device-local key store, alongside the identity key (ADR 0048 §2.7).
  *
  * The store offers no enumeration, so one (group, sender, identity) entry keeps only its newest
@@ -113,10 +124,12 @@ internal class PersistentGroupKeySessionStore(
         }
     }
 
-    // `internal` rather than `private` so the iOS snapshot selection can bind to FORMAT_VERSION instead
-    // of copying "v1" (AUDIT-308): a bump must move every reader together or previews go silent.
-    internal companion object {
-        const val FORMAT_VERSION = "v1"
+    // Stays `private` on purpose: `decode`/`encode` are members of this companion and carry the private
+    // `Stored` type in their signatures, so widening the companion makes them internal-with-private-types and
+    // the compiler rejects the file (EXPOSED_FUNCTION_RETURN_TYPE). Readers outside the class bind to
+    // GROUP_SENDER_KEY_FORMAT_VERSION at file level instead (AUDIT-308).
+    private companion object {
+        const val FORMAT_VERSION = GROUP_SENDER_KEY_FORMAT_VERSION
         const val KEY_SIZE = 32
 
         /** Enough epochs to re-read recent history after several membership changes. */

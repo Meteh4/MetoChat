@@ -4,7 +4,7 @@ package com.metoly.metochat.core.data.notification
 
 import com.metoly.metochat.core.crypto.TRUSTED_DEVICES_KEY_NAME
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
-import com.metoly.metochat.core.data.e2ee.PersistentGroupKeySessionStore.FORMAT_VERSION
+import com.metoly.metochat.core.data.e2ee.GROUP_SENDER_KEY_FORMAT_VERSION as FORMAT_VERSION
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull

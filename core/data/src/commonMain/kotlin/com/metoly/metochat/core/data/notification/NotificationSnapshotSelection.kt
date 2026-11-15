@@ -6,7 +6,7 @@ import com.metoly.metochat.core.crypto.IDENTITY_KEY_NAME
 import com.metoly.metochat.core.crypto.TRUSTED_DEVICES_KEY_NAME
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.e2ee.MetadataCryptoKeyStore
-import com.metoly.metochat.core.data.e2ee.PersistentGroupKeySessionStore
+import com.metoly.metochat.core.data.e2ee.GROUP_SENDER_KEY_FORMAT_VERSION
 
 /**
  * Which of the locally held secrets the iOS notification extension is allowed to receive, and in what
@@ -20,7 +20,7 @@ import com.metoly.metochat.core.data.e2ee.PersistentGroupKeySessionStore
  * field below, and the string the Swift extension builds at
  * `iosApp/NotificationServiceExtension/NotificationPreviewCrypto.swift:180` — is how a format bump
  * turns into a silent "no previews" rather than an error. Binding the Kotlin side to
- * [PersistentGroupKeySessionStore.FORMAT_VERSION] removes two of the three; the Swift copy is the
+ * [GROUP_SENDER_KEY_FORMAT_VERSION] removes two of the three; the Swift copy is the
  * residual risk and is recorded as its own candidate box.
  */
 internal fun selectNotificationSnapshotSecrets(entries: Map<String, String>): Map<String, String> =
@@ -38,7 +38,7 @@ internal fun selectNotificationSnapshotSecrets(entries: Map<String, String>): Ma
 /** The extension verifies with the signing PUBLIC key; it must never receive the private one. */
 internal fun sanitizeGroupSession(value: String): String? {
     val fields = value.split('|').toMutableList()
-    if (fields.firstOrNull() != PersistentGroupKeySessionStore.FORMAT_VERSION ||
+    if (fields.firstOrNull() != GROUP_SENDER_KEY_FORMAT_VERSION ||
         (fields.size - 1) % FIELDS_PER_EPOCH != 0
     ) {
         return null
@@ -58,4 +58,4 @@ private val TRUSTED_DEVICES_ROW: String = MetadataCryptoKeyStore.PREFIX + TRUSTE
 private val GROUP_MEMBER_KEY_ROW: String = MetadataCryptoKeyStore.PREFIX + "group-member-key:"
 
 internal val GROUP_SENDER_KEY_ROW: String =
-    MetadataCryptoKeyStore.PREFIX + "group-sender-key:" + PersistentGroupKeySessionStore.FORMAT_VERSION + ":"
+    MetadataCryptoKeyStore.PREFIX + "group-sender-key:" + GROUP_SENDER_KEY_FORMAT_VERSION + ":"

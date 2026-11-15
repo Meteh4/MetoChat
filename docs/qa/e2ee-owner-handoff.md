@@ -12280,3 +12280,42 @@ last cross-language copy. Kotlin cannot fix it from this side without changing t
 **Not verified here, on purpose:** `NotificationSnapshotSelection.kt` and its test are uncompiled — no JDK in the sandbox.
 The two commands that check them are the same pair that worked for AUDIT-306/307: a filtered `jvmTest`, then the iOS compile
 again, since `iosMain` changed.
+
+### AUDIT-309 — the owner's run caught a compile break I introduced: a companion's visibility is not a cosmetic knob
+
+`./gradlew :core:data:jvmTest --tests '*NotificationSnapshotSelectionTest*'` ended **`BUILD FAILED in 25s`**, and the
+failure was not the new test's: `:core:data:compileKotlinJvm` died first with
+
+> `'internal' function exposes its 'private-in-class' return type argument 'Stored'` — `PersistentGroupKeySessionStore.kt:147`, `:163` (`EXPOSED_FUNCTION_RETURN_TYPE`)
+
+**The cause was AUDIT-308's one-word edit.** Widening `PersistentGroupKeySessionStore`'s companion `private` → `internal`
+to reach `FORMAT_VERSION` did not only expose the constant: `decode` and `encode` are *members of that companion*, declared
+without a modifier, so promoting the companion promoted them to `internal` — and both carry the companion-private `Stored`
+type in their signatures. Kotlin rejects that instead of loosening the type's visibility, and because the file is in
+`commonMain`, the break was not iOS-only: it would have stopped the Android and desktop builds too. "Widening visibility is
+safe" is wrong for a companion that owns functions.
+
+**The repair does not widen anything.** A file-level `internal const val GROUP_SENDER_KEY_FORMAT_VERSION: String = "v1"`
+now sits above the class, and the private companion keeps its own name as an alias — `const val FORMAT_VERSION =
+GROUP_SENDER_KEY_FORMAT_VERSION`, legal because both sides are `const`. The class's three internal uses
+(`:158` name building, `:165` decode's version check, `:179` encode's tag) are untouched, while
+`NotificationSnapshotSelection.kt` and its test bind to the file-level constant. The de-duplication AUDIT-308 wanted is
+kept; the mechanism to get it was wrong.
+
+**Two further self-inflicted defects, found while repairing and recorded rather than quietly fixed:**
+
+* My first attempt to relocate the constant computed the block's start by walking upward through lines beginning with ` *`
+  — which walked straight through the **class's own KDoc** and deleted a paragraph out of it. Caught by reading the region
+  back, not by the diff summary. The class doc is now intact; the doubled "The value is a small, strictly validated text
+  record" paragraph visible there is **pre-existing** (`git show 50269b2:…PersistentGroupKeySessionStore.kt | grep -c` → 2),
+  not damage from this session.
+* `git checkout -- <file>` restored the file **to my own commit**, i.e. back into the broken state — an intuition worth
+  remembering on this branch: revert means revert-to-base, `git checkout 50269b2 -- <file>` or an explicit edit. The
+  companion then had to be set back to `private` by hand, and a leftover comment claiming it was `internal` was deleted so
+  the file no longer contradicts itself.
+
+Final state measured with `git diff 50269b2 -- …/PersistentGroupKeySessionStore.kt`: 16 added lines (the constant and its
+doc), and exactly one removed line — `const val FORMAT_VERSION = "v1"` — replaced by the alias. Lints OK (1713 files
+scanned); no stale `PersistentGroupKeySessionStore` reference remains in the notification files. **Nothing here is
+compile-verified** — same as before, this sandbox has no JDK — so the filtered `jvmTest` is the gate again, followed by the
+iOS compile, since `iosMain` also changed in AUDIT-308.
