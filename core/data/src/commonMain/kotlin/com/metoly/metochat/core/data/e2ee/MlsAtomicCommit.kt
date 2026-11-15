@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.data.e2ee
 
+import com.metoly.metochat.core.crypto.MlsTransportEnvelope
 import com.metoly.metochat.core.data.message.MlsOutboxEnvelope
 import com.metoly.metochat.core.data.message.OutboxRecord
 import com.metoly.metochat.core.database.LocalTransactions
@@ -180,10 +181,13 @@ internal class MlsAtomicOutgoingRequest(
     authenticatedData: ByteArray,
     /** Exact Base64url MlsTransportEnvelope retained for network retries. */
     val transport: String,
+    /** SHA-256 of [serializedMessage], supplied by the native candidate and persisted with it. */
+    serializedMessageDigest: ByteArray = ByteArray(0),
 ) {
     private val group = groupId.copyOf()
     private val message = serializedMessage.copyOf()
     private val aad = authenticatedData.copyOf()
+    private val digest = serializedMessageDigest.copyOf()
 
     fun copyGroupId(): ByteArray = group.copyOf()
 
@@ -191,11 +195,14 @@ internal class MlsAtomicOutgoingRequest(
 
     fun copyAuthenticatedData(): ByteArray = aad.copyOf()
 
+    fun copySerializedMessageDigest(): ByteArray = digest.copyOf()
+
     /** Clears the coordinator-owned working copies after the transaction boundary returns. */
     fun clear() {
         group.fill(0)
         message.fill(0)
         aad.fill(0)
+        digest.fill(0)
         serializedGroupState.clear()
     }
 }
@@ -339,6 +346,7 @@ internal class MlsAtomicCommitCoordinator(
         val groupId = request.copyGroupId()
         val message = request.copySerializedMessage()
         val authenticatedData = request.copyAuthenticatedData()
+        val messageDigest = request.copySerializedMessageDigest()
         val serializedGroupState = request.serializedGroupState.copyBytes()
         try {
             if (existing != null && !existing.matches(
@@ -348,6 +356,8 @@ internal class MlsAtomicCommitCoordinator(
                     expectedAuthenticatedData = authenticatedData,
                     expectedTransport = request.transport,
                     expectedSerializedGroupState = serializedGroupState,
+                    expectedClientMessageId = request.clientMessageId,
+                    expectedMessageDigest = messageDigest,
                 )
             ) {
                 return MlsAtomicCommitResult.Refused(
@@ -366,6 +376,8 @@ internal class MlsAtomicCommitCoordinator(
                             message,
                             authenticatedData,
                             request.transport,
+                            request.clientMessageId,
+                            messageDigest,
                             serializedGroupState,
                         ),
                     ),
@@ -405,6 +417,7 @@ internal class MlsAtomicCommitCoordinator(
             groupId.fill(0)
             message.fill(0)
             authenticatedData.fill(0)
+            messageDigest.fill(0)
             serializedGroupState.fill(0)
         }
     }
@@ -659,12 +672,17 @@ internal fun MlsAtomicOutgoingRequest.invalidReason(record: OutboxRecord): MlsAt
     val groupId = copyGroupId()
     val message = copySerializedMessage()
     val authenticatedData = copyAuthenticatedData()
+    val messageDigest = copySerializedMessageDigest()
+    val calculatedMessageDigest = MlsTransportEnvelope.serializedMessageDigest(message)
     val candidateFence = serializedGroupState.copyBytes()
     return try {
         if (localDeviceId.isBlank() || MlsGroupStateAddress.key(localDeviceId, groupId) == null) {
             return MlsAtomicCommitRefusal.InvalidInput
         }
         if (conversationId.isBlank() || clientMessageId.isBlank() || epoch < 0L || transport.isBlank()) {
+            return MlsAtomicCommitRefusal.InvalidInput
+        }
+        if (messageDigest.size != 32 || !messageDigest.contentEquals(calculatedMessageDigest)) {
             return MlsAtomicCommitRefusal.InvalidInput
         }
         if (candidateFence.size != 34 || candidateFence[0] != 1.toByte() || candidateFence[1] != 2.toByte()) {
@@ -684,6 +702,8 @@ internal fun MlsAtomicOutgoingRequest.invalidReason(record: OutboxRecord): MlsAt
                 expectedAuthenticatedData = authenticatedData,
                 expectedTransport = transport,
                 expectedSerializedGroupState = candidateFence,
+                expectedClientMessageId = clientMessageId,
+                expectedMessageDigest = messageDigest,
             )
         ) {
             return MlsAtomicCommitRefusal.Write(
@@ -696,6 +716,8 @@ internal fun MlsAtomicOutgoingRequest.invalidReason(record: OutboxRecord): MlsAt
         groupId.fill(0)
         message.fill(0)
         authenticatedData.fill(0)
+        messageDigest.fill(0)
+        calculatedMessageDigest.fill(0)
         candidateFence.fill(0)
     }
 }

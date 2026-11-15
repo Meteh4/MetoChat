@@ -36,6 +36,7 @@ class MlsIncomingMessageProcessorTest {
                 groupId = byteArrayOf(0, 4, 9),
                 senderDeviceId = "sender-device",
                 clientMessageId = CLIENT,
+                epoch = 0L,
             ),
             message = MlsProtocolBytes(byteArrayOf(7, 8, 9)),
         )
@@ -60,6 +61,34 @@ class MlsIncomingMessageProcessorTest {
     }
 
     @Test
+    fun serializedMessageDigestMismatchNeverReleasesMlsContent() = runTest {
+        val envelope = MlsTransportEnvelope(
+            context = MlsTransportContext(
+                accountId = UserId(OWNER),
+                conversationId = ConversationId(CONVERSATION),
+                groupId = byteArrayOf(0, 4, 9),
+                senderDeviceId = "sender-device",
+                clientMessageId = CLIENT,
+                epoch = 0L,
+            ),
+            message = MlsProtocolBytes(byteArrayOf(7, 8, 9)),
+        )
+        val transport = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(envelope.encode())
+        val processor = DefaultMlsIncomingMessageProcessor(
+            receiver = RecordingReceiver(byteArrayOf()),
+            owner = FakeLocalDataOwner(OWNER),
+            identity = TestIdentity,
+        )
+
+        val message = processor.process(
+            dto(transport).copy(mlsMessageDigest = "A".repeat(43)),
+            existing = null,
+        )
+
+        assertEquals(MessageContent.Unsupported, message.content)
+    }
+
+    @Test
     fun malformedMlsTransportNeverFallsBackToLegacyPlaintext() = runTest {
         val processor = DefaultMlsIncomingMessageProcessor(
             receiver = RecordingReceiver(byteArrayOf()),
@@ -80,6 +109,10 @@ class MlsIncomingMessageProcessorTest {
         kind = "text",
         isEncrypted = true,
         mlsTransport = transport,
+        mlsGroupId = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
+            .encode(byteArrayOf(0, 4, 9)),
+        mlsEpoch = 0L,
+        mlsMessageDigest = "ZqZ1cVH47lXbEncWx-Pc4L6AdLZOIO2lQuXB5GypxB4",
         createdAt = Instant.fromEpochSeconds(1),
     )
 
@@ -115,6 +148,7 @@ private class RecordingReceiver(
         canonicalId: String,
         eventKind: String,
         serializedMessage: ByteArray,
+        expectedEpoch: Long?,
         expectedAuthenticatedData: ByteArray?,
         release: suspend (ByteArray) -> T,
     ): MlsIncomingReceiveResult<T> {

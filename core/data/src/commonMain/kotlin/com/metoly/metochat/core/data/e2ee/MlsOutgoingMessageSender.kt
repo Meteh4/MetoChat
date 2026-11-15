@@ -486,15 +486,18 @@ internal class MlsOutgoingMessageSender(
                     localDeviceId = localDeviceId,
                     clientMessageId = clientMessageId,
                     groupId = groupId,
+                    epoch = candidate.epoch,
                     serializedMessage = candidate.serializedMessage,
                 ) ?: run {
                     if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
                     return@withLock MlsOutgoingCommitResult.Refused
                 }
                 try {
-                    if (!candidate.authenticatedData.contentEquals(exact.authenticatedData)) {
+                    if (!candidate.authenticatedData.contentEquals(exact.authenticatedData) ||
+                        !candidate.contentDigest.contentEquals(exact.serializedMessageDigest)
+                    ) {
                         log.e {
-                            "[MLS-DIAG] native AAD mismatch " +
+                            "[MLS-DIAG] native AAD or serialized-message digest mismatch " +
                                 "code=${MlsFailureCode.InvalidInput.value} operation=${candidate.operationId.mlsDiagId()} " +
                                 "conversation=${conversationId.mlsDiagId()} client=${clientMessageId.mlsDiagId()}"
                         }
@@ -504,6 +507,7 @@ internal class MlsOutgoingMessageSender(
                     exact.transport
                 } finally {
                     exact.authenticatedData.fill(0)
+                    exact.serializedMessageDigest.fill(0)
                 }
             } catch (cancelled: CancellationException) {
                 if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
@@ -527,14 +531,17 @@ internal class MlsOutgoingMessageSender(
                 serializedMessage = candidate.serializedMessage,
                 authenticatedData = candidate.authenticatedData,
                 transport = transport,
+                serializedMessageDigest = candidate.contentDigest,
             )
             val envelope = MlsOutboxEnvelope(
-                groupId,
-                candidate.epoch,
-                candidate.serializedMessage,
-                candidate.authenticatedData,
-                transport,
-                candidate.serializedGroupState,
+                storedGroupId = groupId,
+                epoch = candidate.epoch,
+                storedSerializedMessage = candidate.serializedMessage,
+                storedAuthenticatedData = candidate.authenticatedData,
+                transport = transport,
+                clientMessageId = clientMessageId,
+                serializedMessageDigest = candidate.contentDigest,
+                storedSerializedGroupState = candidate.serializedGroupState,
             )
             // Once native preparation has produced the candidate, finish the local commit and the
             // provider fence as one cancellation-resistant handoff. Otherwise cancellation after
@@ -674,6 +681,7 @@ internal class MlsOutgoingMessageSender(
         val groupId = first.copyGroupId()
         val message = first.copySerializedMessage()
         val authenticatedData = first.copyAuthenticatedData()
+        val messageDigest = first.copySerializedMessageDigest()
         val serializedGroupState = first.copySerializedGroupState()
         return try {
             second.matches(
@@ -683,11 +691,14 @@ internal class MlsOutgoingMessageSender(
                 expectedAuthenticatedData = authenticatedData,
                 expectedTransport = first.transport,
                 expectedSerializedGroupState = serializedGroupState,
+                expectedClientMessageId = first.clientMessageId,
+                expectedMessageDigest = messageDigest,
             )
         } finally {
             groupId.fill(0)
             message.fill(0)
             authenticatedData.fill(0)
+            messageDigest.fill(0)
             serializedGroupState.fill(0)
         }
     }
@@ -708,6 +719,7 @@ internal class MlsOutgoingMessageSender(
         val serializedMessage = existing.copySerializedMessage()
         val storedGroupId = existing.copyGroupId()
         val storedAuthenticatedData = existing.copyAuthenticatedData()
+        val storedMessageDigest = existing.copySerializedMessageDigest()
         var exact: ExactTransport? = null
         return try {
             exact = exactTransport(
@@ -716,9 +728,13 @@ internal class MlsOutgoingMessageSender(
                 localDeviceId = localDeviceId,
                 clientMessageId = clientMessageId,
                 groupId = groupId,
+                epoch = existing.epoch,
                 serializedMessage = serializedMessage,
             )
             exact != null &&
+                existing.clientMessageId == clientMessageId &&
+                storedMessageDigest.size == 32 &&
+                storedMessageDigest.contentEquals(exact.serializedMessageDigest) &&
                 storedGroupId.contentEquals(groupId) &&
                 storedAuthenticatedData.contentEquals(exact.authenticatedData) &&
                 existing.transport == exact.transport
@@ -726,7 +742,9 @@ internal class MlsOutgoingMessageSender(
             serializedMessage.fill(0)
             storedGroupId.fill(0)
             storedAuthenticatedData.fill(0)
+            storedMessageDigest.fill(0)
             exact?.authenticatedData?.fill(0)
+            exact?.serializedMessageDigest?.fill(0)
         }
     }
 
@@ -740,6 +758,7 @@ internal class MlsOutgoingMessageSender(
         localDeviceId: String,
         clientMessageId: String,
         groupId: ByteArray,
+        epoch: Long,
         serializedMessage: ByteArray,
     ): ExactTransport? = try {
         val context = MlsTransportContext(
@@ -748,6 +767,7 @@ internal class MlsOutgoingMessageSender(
             groupId = groupId,
             senderDeviceId = localDeviceId,
             clientMessageId = clientMessageId,
+            epoch = epoch,
         )
         val envelope = MlsTransportEnvelope(
             context = context,
@@ -756,6 +776,7 @@ internal class MlsOutgoingMessageSender(
         ExactTransport(
             transport = base64.encode(envelope.encode()),
             authenticatedData = envelope.authenticatedData(),
+            serializedMessageDigest = envelope.copySerializedMessageDigest(),
         )
     } catch (_: Throwable) {
         null
@@ -777,6 +798,7 @@ internal class MlsOutgoingMessageSender(
     private data class ExactTransport(
         val transport: String,
         val authenticatedData: ByteArray,
+        val serializedMessageDigest: ByteArray,
     )
 
     /**
@@ -869,18 +891,30 @@ internal class MlsOutgoingMessageSender(
             "[MLS-DIAG] sending opaque MLS transport conversation=${conversationId.mlsDiagId()} " +
                 "client=${clientMessageId.mlsDiagId()} kind=$kind transportChars=${envelope.transport.length}"
         }
-        val result = remote.sendMlsMessage(
-            conversationId = conversationId,
-            clientId = clientMessageId,
-            request = SendMlsMessageRequestDto(
-                transport = envelope.transport,
-                kind = kind,
-                replyToId = replyToId,
-            ),
-        )
+        val rpcGroupIdBytes = envelope.copyGroupId()
+        val rpcMessageDigest = envelope.copySerializedMessageDigest()
+        val rpcGroupId = base64.encode(rpcGroupIdBytes)
+        val rpcDigest = base64.encode(rpcMessageDigest)
+        val result = try {
+            remote.sendMlsMessage(
+                conversationId = conversationId,
+                clientId = clientMessageId,
+                request = SendMlsMessageRequestDto(
+                    transport = envelope.transport,
+                    groupId = rpcGroupId,
+                    epoch = envelope.epoch,
+                    messageDigest = rpcDigest,
+                    kind = kind,
+                    replyToId = replyToId,
+                ),
+            )
+        } finally {
+            rpcGroupIdBytes.fill(0)
+            rpcMessageDigest.fill(0)
+        }
         log.i {
             "[MLS-DIAG] opaque MLS transport RPC returned conversation=${conversationId.mlsDiagId()} " +
-                "client=${clientMessageId.mlsDiagId()} rowId=${result.id.mlsDiagId()}"
+                "client=${clientMessageId.mlsDiagId()} epoch=${envelope.epoch} rowId=${result.id.mlsDiagId()}"
         }
         // If cancellation arrives after the RPC has returned, remove the one-shot capability without
         // allowing cleanup cancellation to make a successful network call look pending forever.

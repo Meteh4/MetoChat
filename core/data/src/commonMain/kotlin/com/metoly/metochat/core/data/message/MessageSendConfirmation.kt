@@ -53,7 +53,24 @@ internal fun MessageDto.confirmsMlsDelivery(
     delivery: Delivery,
 ): Boolean {
     val envelope = delivery.mlsEnvelope ?: return false
-    if (envelope.transport.isBlank() ||
+    val expectedGroupIdBytes = envelope.copyGroupId()
+    val expectedMessageDigestBytes = envelope.copySerializedMessageDigest()
+    val validBindingSizes = expectedGroupIdBytes.size in 1..255 && expectedMessageDigestBytes.size == 32
+    val expectedGroupId = try {
+        runCatching { Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(expectedGroupIdBytes) }.getOrNull()
+    } finally {
+        expectedGroupIdBytes.fill(0)
+    }
+    val expectedMessageDigest = try {
+        runCatching { Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(expectedMessageDigestBytes) }.getOrNull()
+    } finally {
+        expectedMessageDigestBytes.fill(0)
+    }
+    if (!validBindingSizes ||
+        envelope.transport.isBlank() ||
+        envelope.clientMessageId != clientMessageId ||
+        expectedGroupId.isNullOrBlank() ||
+        expectedMessageDigest.isNullOrBlank() ||
         this.conversationId != conversationId ||
         this.senderId != senderId ||
         clientId != clientMessageId ||
@@ -66,7 +83,10 @@ internal fun MessageDto.confirmsMlsDelivery(
         senderKeyId != null ||
         signature != null ||
         groupEpoch != null ||
-        mlsTransport != envelope.transport
+        mlsTransport != envelope.transport ||
+        mlsGroupId != expectedGroupId ||
+        mlsEpoch != envelope.epoch ||
+        mlsMessageDigest != expectedMessageDigest
     ) return false
 
     // The opaque string must still be a canonical transport envelope for this exact row. This is
@@ -82,11 +102,13 @@ internal fun MessageDto.confirmsMlsDelivery(
         var parsedGroupId: ByteArray? = null
         var expectedAad: ByteArray? = null
         var parsedAad: ByteArray? = null
+        var parsedMessageDigest: ByteArray? = null
         try {
             val parsed = MlsTransportEnvelope.parse(
                 encoded = encoded,
                 authenticatedAccountId = UserId(senderId),
                 expectedConversationId = ConversationId(conversationId),
+                expectedEpoch = envelope.epoch,
             )
             // Keep every copy inside one cleanup scope. Parsing or copying can refuse before the
             // final comparison; those paths must not leave decoded MLS bytes or AAD in temporary
@@ -97,15 +119,20 @@ internal fun MessageDto.confirmsMlsDelivery(
             parsedGroupId = parsed.context.copyGroupId()
             expectedAad = envelope.copyAuthenticatedData()
             parsedAad = parsed.authenticatedData()
+            parsedMessageDigest = parsed.copySerializedMessageDigest()
             val expectedMessage = checkNotNull(serializedMessage)
             val actualMessage = checkNotNull(parsedMessage)
             val expectedGroup = checkNotNull(expectedGroupId)
             val actualGroup = checkNotNull(parsedGroupId)
             val expectedAuthenticatedData = checkNotNull(expectedAad)
             val actualAuthenticatedData = checkNotNull(parsedAad)
+            val actualMessageDigest = checkNotNull(parsedMessageDigest)
             parsed.context.clientMessageId == clientMessageId &&
+                parsed.context.epoch == envelope.epoch &&
                 actualGroup.contentEquals(expectedGroup) &&
                 actualMessage.contentEquals(expectedMessage) &&
+                Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(actualMessageDigest) ==
+                    expectedMessageDigest &&
                 actualAuthenticatedData.contentEquals(expectedAuthenticatedData)
         } finally {
             serializedMessage?.fill(0)
@@ -114,6 +141,7 @@ internal fun MessageDto.confirmsMlsDelivery(
             parsedGroupId?.fill(0)
             expectedAad?.fill(0)
             parsedAad?.fill(0)
+            parsedMessageDigest?.fill(0)
         }
     } catch (_: Exception) {
         false

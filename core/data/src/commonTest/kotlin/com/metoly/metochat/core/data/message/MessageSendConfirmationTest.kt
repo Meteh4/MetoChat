@@ -126,10 +126,19 @@ class MessageSendConfirmationTest {
         val matching = row.copy(
             isEncrypted = true,
             mlsTransport = envelope.transport,
+            mlsGroupId = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(envelope.copyGroupId()),
+            mlsEpoch = envelope.epoch,
+            mlsMessageDigest = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(envelope.copySerializedMessageDigest()),
         )
 
         assertTrue(confirms(matching, delivery))
         assertFalse(confirms(matching.copy(mlsTransport = envelope.transport + "x"), delivery))
+        assertFalse(confirms(matching.copy(mlsGroupId = null), delivery))
+        assertFalse(confirms(matching.copy(mlsGroupId = "different-group"), delivery))
+        assertFalse(confirms(matching.copy(mlsEpoch = null), delivery))
+        assertFalse(confirms(matching.copy(mlsEpoch = envelope.epoch + 1), delivery))
+        assertFalse(confirms(matching.copy(mlsMessageDigest = null), delivery))
+        assertFalse(confirms(matching.copy(mlsMessageDigest = "different-digest"), delivery))
         assertFalse(confirms(matching.copy(clientId = "different-client"), delivery))
         assertFalse(confirms(matching.copy(conversationId = "another-chat"), delivery))
         assertFalse(confirms(matching.copy(senderId = "another-account"), delivery))
@@ -143,9 +152,43 @@ class MessageSendConfirmationTest {
             byteArrayOf(99, 98, 97),
             envelope.copyAuthenticatedData(),
             envelope.transport,
+            envelope.clientMessageId,
+            envelope.copySerializedMessageDigest(),
             envelope.copySerializedGroupState(),
         )
         assertFalse(confirms(matching, delivery.copy(mlsEnvelope = differentMessage)))
+
+        val incompleteDigest = MlsOutboxEnvelope(
+            envelope.copyGroupId(),
+            envelope.epoch,
+            envelope.copySerializedMessage(),
+            envelope.copyAuthenticatedData(),
+            envelope.transport,
+            envelope.clientMessageId,
+            ByteArray(31),
+            envelope.copySerializedGroupState(),
+        )
+        assertFalse(confirms(matching, delivery.copy(mlsEnvelope = incompleteDigest)))
+
+        val wrongDigest = ByteArray(32) { 42 }
+        val wrongDigestEnvelope = MlsOutboxEnvelope(
+            envelope.copyGroupId(),
+            envelope.epoch,
+            envelope.copySerializedMessage(),
+            envelope.copyAuthenticatedData(),
+            envelope.transport,
+            envelope.clientMessageId,
+            wrongDigest,
+            envelope.copySerializedGroupState(),
+        )
+        assertFalse(
+            confirms(
+                matching.copy(
+                    mlsMessageDigest = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(wrongDigest),
+                ),
+                delivery.copy(mlsEnvelope = wrongDigestEnvelope),
+            ),
+        )
     }
 
     @Test
@@ -164,6 +207,8 @@ class MessageSendConfirmationTest {
             envelope.copySerializedMessage(),
             envelope.copyAuthenticatedData(),
             malformed,
+            envelope.clientMessageId,
+            envelope.copySerializedMessageDigest(),
             envelope.copySerializedGroupState(),
         )
         assertFalse(
@@ -182,16 +227,20 @@ class MessageSendConfirmationTest {
             groupId = groupId,
             senderDeviceId = "device-1",
             clientMessageId = "client-1",
+            epoch = 3L,
         )
         val message = byteArrayOf(4, 5, 6)
         val transportEnvelope = MlsTransportEnvelope(context, MlsProtocolBytes(message))
         return MlsOutboxEnvelope(
-            groupId,
-            3L,
-            message,
-            transportEnvelope.authenticatedData(),
-            Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(transportEnvelope.encode()),
-            byteArrayOf(1, 2) + ByteArray(32) { 4 },
+            storedGroupId = groupId,
+            epoch = 3L,
+            storedSerializedMessage = message,
+            storedAuthenticatedData = transportEnvelope.authenticatedData(),
+            transport = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(transportEnvelope.encode()),
+            clientMessageId = "client-1",
+            serializedMessageDigest = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
+                .decode("eHx5jjmlvBkQNVuubQzYejay4Q_QICqD47trAF2oNHI"),
+            storedSerializedGroupState = byteArrayOf(1, 2) + ByteArray(32) { 4 },
         )
     }
 

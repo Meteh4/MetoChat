@@ -69,7 +69,8 @@ internal data class Delivery(
  * This is deliberately part of [Delivery], so [OutboxPayloadProtector] seals it with the draft and
  * delivery progress. It is not a server DTO and it is never reconstructed by re-encrypting a
  * plaintext draft. Byte arrays are copied at the boundary and compared by content when a retry is
- * admitted to the atomic commit path.
+ * admitted to the atomic commit path. The canonical client-message ID, Group ID, epoch, and message
+ * digest are stored together; a row with any missing or conflicting binding is not a confirmation.
  */
 @Serializable
 internal class MlsOutboxEnvelope(
@@ -80,6 +81,10 @@ internal class MlsOutboxEnvelope(
     @SerialName("authenticatedData") private var storedAuthenticatedData: ByteArray,
     /** Exact Base64url transport submitted to the MLS RPC; empty only for pre-transport tests/rows. */
     @SerialName("transport") val transport: String = "",
+    /** The one canonical client-message ID this envelope is allowed to confirm. */
+    @SerialName("clientMessageId") val clientMessageId: String = "",
+    /** SHA-256 of the exact serialized MLS message, copied from and checked against the native candidate. */
+    @SerialName("serializedMessageDigest") private var storedSerializedMessageDigest: ByteArray = ByteArray(0),
     /** Exact native post-state fence marker used to confirm provider flush after process death. */
     @SerialName("serializedGroupState") private var storedSerializedGroupState: ByteArray = ByteArray(0),
 ) {
@@ -90,6 +95,7 @@ internal class MlsOutboxEnvelope(
         storedGroupId = storedGroupId.copyOf()
         storedSerializedMessage = storedSerializedMessage.copyOf()
         storedAuthenticatedData = storedAuthenticatedData.copyOf()
+        storedSerializedMessageDigest = storedSerializedMessageDigest.copyOf()
         storedSerializedGroupState = storedSerializedGroupState.copyOf()
         require(storedGroupId.isNotEmpty())
         require(storedSerializedMessage.isNotEmpty())
@@ -103,6 +109,8 @@ internal class MlsOutboxEnvelope(
 
     fun copyTransport(): String = transport
 
+    fun copySerializedMessageDigest(): ByteArray = storedSerializedMessageDigest.copyOf()
+
     fun copySerializedGroupState(): ByteArray = storedSerializedGroupState.copyOf()
 
     fun matches(
@@ -112,10 +120,14 @@ internal class MlsOutboxEnvelope(
         expectedAuthenticatedData: ByteArray,
         expectedTransport: String? = null,
         expectedSerializedGroupState: ByteArray? = null,
+        expectedClientMessageId: String? = null,
+        expectedMessageDigest: ByteArray? = null,
     ): Boolean = epoch == expectedEpoch &&
         storedGroupId.contentEquals(expectedGroupId) &&
         storedSerializedMessage.contentEquals(expectedMessage) &&
         storedAuthenticatedData.contentEquals(expectedAuthenticatedData) &&
         (expectedTransport == null || transport == expectedTransport) &&
-        (expectedSerializedGroupState == null || storedSerializedGroupState.contentEquals(expectedSerializedGroupState))
+        (expectedSerializedGroupState == null || storedSerializedGroupState.contentEquals(expectedSerializedGroupState)) &&
+        (expectedClientMessageId == null || clientMessageId == expectedClientMessageId) &&
+        (expectedMessageDigest == null || storedSerializedMessageDigest.contentEquals(expectedMessageDigest))
 }

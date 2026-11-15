@@ -165,6 +165,9 @@ internal class SupabaseMessageRemoteDataSource(
                     put("p_conversation_id", conversationId)
                     put("p_client_id", clientId)
                     put("p_mls_transport", request.transport)
+                    put("p_mls_group_id", request.groupId)
+                    put("p_mls_epoch", request.epoch)
+                    put("p_mls_message_digest", request.messageDigest)
                     put("p_kind", request.kind)
                     put("p_reply_to_id", request.replyToId)
                 },

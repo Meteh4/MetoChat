@@ -21,6 +21,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private val MLS_DIGEST_PATTERN = Regex("^[A-Za-z0-9_-]{43}$")
+
 /**
  * The concrete incoming caller used by message-page, realtime-refresh, and change-sync reads.
  *
@@ -61,8 +63,16 @@ internal class DefaultMlsIncomingMessageProcessor(
             ?: return base
         if (row.deletedAt != null || !row.isEncrypted) return preserveOrRefuse(base, existing)
 
-        val accountId = owner.userId.value?.takeIf { it.isNotBlank() }
+        // A version-2 MLS row is not complete unless the server returned the explicit attempt
+        // projection as well as the opaque transport. A historical/unbound row is never guessed
+        // into this receive path: it cannot prove the same GroupId and epoch that the sender bound.
+        if (owner.userId.value?.isNullOrBlank() != false) return preserveOrRefuse(base, existing)
+        val rowGroupId = row.mlsGroupId?.takeIf { it.isNotBlank() }
             ?: return preserveOrRefuse(base, existing)
+        val rowEpoch = row.mlsEpoch ?: return preserveOrRefuse(base, existing)
+        if (row.mlsMessageDigest?.matches(MLS_DIGEST_PATTERN) != true) {
+            return preserveOrRefuse(base, existing)
+        }
         // Membership events are ordered and authenticated separately from application rows. Catch
         // them up before asking native to decrypt, otherwise a valid message can be evaluated
         // against a stale group epoch after a process restart.
@@ -79,6 +89,7 @@ internal class DefaultMlsIncomingMessageProcessor(
                 // cross-account MLS message fail its sender-AAD check.
                 authenticatedAccountId = UserId(row.senderId),
                 expectedConversationId = ConversationId(row.conversationId),
+                expectedEpoch = rowEpoch,
             )
         } catch (_: Exception) {
             encoded.fill(0)
@@ -89,7 +100,23 @@ internal class DefaultMlsIncomingMessageProcessor(
         // The server-visible row and the authenticated envelope must name the same message. The
         // envelope's client id is part of the MLS AAD, while the canonical journal id is the
         // immutable server message id from this row.
-        if (envelope.context.clientMessageId != row.clientId) {
+        val envelopeGroupId = envelope.context.copyGroupId()
+        val encodedEnvelopeGroupId = try {
+            base64.encode(envelopeGroupId)
+        } finally {
+            envelopeGroupId.fill(0)
+        }
+        val envelopeMessageDigest = envelope.copySerializedMessageDigest()
+        val encodedEnvelopeMessageDigest = try {
+            base64.encode(envelopeMessageDigest)
+        } finally {
+            envelopeMessageDigest.fill(0)
+        }
+        val routeMatches = envelope.context.clientMessageId == row.clientId &&
+            envelope.context.epoch == rowEpoch &&
+            rowGroupId == encodedEnvelopeGroupId &&
+            row.mlsMessageDigest == encodedEnvelopeMessageDigest
+        if (!routeMatches) {
             return preserveOrRefuse(base, existing)
         }
 
@@ -106,6 +133,7 @@ internal class DefaultMlsIncomingMessageProcessor(
                     canonicalId = row.id,
                     eventKind = row.kind,
                     serializedMessage = serializedMessage,
+                    expectedEpoch = envelope.context.epoch,
                     expectedAuthenticatedData = expectedAuthenticatedData,
                     release = { plaintext ->
                         try {

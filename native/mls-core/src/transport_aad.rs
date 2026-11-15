@@ -6,9 +6,10 @@
 //! `MlsTransportContext.authenticatedData()` in `core:crypto`.
 
 const AAD_DOMAIN: &[u8] = b"MetoChat MLS transport AAD\0";
-const VERSION_AND_CIPHERSUITE: [u8; 3] = [1, 0, 1];
+const VERSION_AND_CIPHERSUITE: [u8; 3] = [2, 0, 1];
 const MAX_IDENTIFIER_BYTES: usize = 128;
 const MAX_GROUP_ID_BYTES: usize = 255;
+const EPOCH_BYTES: usize = 8;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AadContextError {
@@ -24,18 +25,21 @@ pub(crate) struct TransportAadContext<'a> {
     pub(crate) group_id: &'a [u8],
     pub(crate) sender_device_id: &'a str,
     pub(crate) client_message_id: &'a str,
+    pub(crate) epoch: i64,
 }
 
 impl TransportAadContext<'_> {
     pub(crate) fn authenticated_data(&self) -> Result<Vec<u8>, AadContextError> {
+        let epoch = self.epoch.to_be_bytes();
         let fields = [
             self.account_id.as_bytes(),
             self.conversation_id.as_bytes(),
             self.group_id,
             self.sender_device_id.as_bytes(),
             self.client_message_id.as_bytes(),
+            &epoch,
         ];
-        if fields.iter().any(|field| field.is_empty()) {
+        if self.epoch < 0 || fields.iter().any(|field| field.is_empty()) {
             return Err(AadContextError::EmptyField);
         }
         if fields[0].len() > MAX_IDENTIFIER_BYTES
@@ -43,6 +47,7 @@ impl TransportAadContext<'_> {
             || fields[2].len() > MAX_GROUP_ID_BYTES
             || fields[3].len() > MAX_IDENTIFIER_BYTES
             || fields[4].len() > MAX_IDENTIFIER_BYTES
+            || fields[5].len() != EPOCH_BYTES
         {
             return Err(AadContextError::FieldTooLarge);
         }
@@ -122,12 +127,14 @@ mod tests {
             group_id: &[0x01],
             sender_device_id: "d",
             client_message_id: "m",
+            epoch: 0,
         };
         let expected = [
             0x4d, 0x65, 0x74, 0x6f, 0x43, 0x68, 0x61, 0x74, 0x20, 0x4d, 0x4c, 0x53, 0x20, 0x74,
-            0x72, 0x61, 0x6e, 0x73, 0x70, 0x6f, 0x72, 0x74, 0x20, 0x41, 0x41, 0x44, 0x00, 0x01,
+            0x72, 0x61, 0x6e, 0x73, 0x70, 0x6f, 0x72, 0x74, 0x20, 0x41, 0x41, 0x44, 0x00, 0x02,
             0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x61, 0x00, 0x00, 0x00, 0x01, 0x63, 0x00, 0x00,
             0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x01, 0x64, 0x00, 0x00, 0x00, 0x01, 0x6d,
+            0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         ];
         assert_eq!(context.authenticated_data().unwrap(), expected);
     }
@@ -182,6 +189,7 @@ mod tests {
             group_id: &group_id,
             sender_device_id: "device-a",
             client_message_id: "message-a",
+            epoch: 0,
         };
         let expected_aad = sender_context
             .authenticated_data()
@@ -211,6 +219,7 @@ mod tests {
         // OpenMLS authentication succeeds, but the adapter's gate refuses to expose its plaintext.
         let second_context = TransportAadContext {
             client_message_id: "message-b",
+            epoch: 0,
             ..sender_context
         };
         alice_group.set_aad(expected_aad.clone());

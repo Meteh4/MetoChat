@@ -690,6 +690,8 @@ impl MlsNativeOutgoingProcessor {
             crate::native_mls_diag("outgoing.fence.compare.ok");
         }
 
+        let epoch = i64::try_from(group.epoch().as_u64())
+            .map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
         crate::native_mls_diag("outgoing.aad.build.begin");
         let authenticated_data = TransportAadContext {
             account_id: &account_id,
@@ -697,6 +699,7 @@ impl MlsNativeOutgoingProcessor {
             group_id: &group_id,
             sender_device_id: &local_device_id,
             client_message_id: &client_message_id,
+            epoch,
         }
         .authenticated_data()
         .map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
@@ -739,8 +742,6 @@ impl MlsNativeOutgoingProcessor {
         })?;
         crate::native_mls_diag("outgoing.pre-fence.write.ok");
 
-        let epoch = i64::try_from(group.epoch().as_u64())
-            .map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
         let operation_id = format!(
             "{}-{}",
             self.bound_device_id,
@@ -1214,6 +1215,7 @@ mod tests {
             group_id: &group_id,
             sender_device_id: "account-a-device-a",
             client_message_id: "client-multi-device",
+            epoch: 0,
         }
         .authenticated_data()
         .expect("valid multi-device transport context");
@@ -1268,6 +1270,7 @@ mod tests {
             group_id: &group_id,
             sender_device_id: "device-a",
             client_message_id: "client-a",
+            epoch: 0,
         }
         .authenticated_data()
         .expect("valid context");
@@ -1441,6 +1444,7 @@ mod tests {
             group_id: &[1, 2, 3],
             sender_device_id: "device-a",
             client_message_id: "client-a",
+            epoch: 0,
         };
         let aad = context.authenticated_data().expect("valid context");
         assert!(!aad.is_empty());

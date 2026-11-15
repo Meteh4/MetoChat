@@ -444,6 +444,8 @@ class MlsAtomicCommitTest {
                     MLS_MESSAGE,
                     MLS_AAD,
                     "",
+                    CLIENT_ID,
+                    ByteArray(32) { 1 },
                     byteArrayOf(1, 2) + ByteArray(32) { 1 },
                 ),
             ),
@@ -477,7 +479,7 @@ class MlsAtomicCommitTest {
                 serializedGroupState = exact.copySerializedGroupState(),
                 preStateDigest = ByteArray(32) { 1 },
                 postStateDigest = ByteArray(32) { 9 },
-                contentDigest = ByteArray(32) { 3 },
+                contentDigest = exact.copySerializedMessageDigest(),
             )
         }
         val sender = MlsOutgoingMessageSender(
@@ -543,7 +545,7 @@ class MlsAtomicCommitTest {
                 serializedGroupState = exact.copySerializedGroupState(),
                 preStateDigest = ByteArray(32) { 1 },
                 postStateDigest = ByteArray(32) { 8 },
-                contentDigest = ByteArray(32) { 3 },
+                contentDigest = exact.copySerializedMessageDigest(),
             )
         }
         val sender = MlsOutgoingMessageSender(
@@ -578,7 +580,7 @@ class MlsAtomicCommitTest {
             serializedGroupState = exact.copySerializedGroupState(),
             preStateDigest = ByteArray(32) { 1 },
             postStateDigest = ByteArray(32) { 8 },
-            contentDigest = ByteArray(32) { 3 },
+            contentDigest = exact.copySerializedMessageDigest(),
         )
         val native = RecordingOutgoingAdapter(confirm = true).also { it.candidate = candidate }
         val remote = FakeMessageRemoteDataSource()
@@ -617,6 +619,8 @@ class MlsAtomicCommitTest {
             committed.envelope.copySerializedMessage(),
             committed.envelope.copyAuthenticatedData(),
             "tampered-transport",
+            committed.envelope.clientMessageId,
+            committed.envelope.copySerializedMessageDigest(),
             committed.envelope.copySerializedGroupState(),
         )
         val tamperedFailure = try {
@@ -646,7 +650,7 @@ class MlsAtomicCommitTest {
                 serializedGroupState = exact.copySerializedGroupState(),
                 preStateDigest = ByteArray(32) { 1 },
                 postStateDigest = ByteArray(32) { 8 },
-                contentDigest = ByteArray(32) { 3 },
+                contentDigest = exact.copySerializedMessageDigest(),
             )
         }
         val lifecycle = RecordingOutgoingLifecycle(opaqueGroupId)
@@ -730,7 +734,7 @@ class MlsAtomicCommitTest {
                 serializedGroupState = exact.copySerializedGroupState(),
                 preStateDigest = ByteArray(32) { 1 },
                 postStateDigest = ByteArray(32) { 8 },
-                contentDigest = ByteArray(32) { 3 },
+                contentDigest = exact.copySerializedMessageDigest(),
             )
             it.commitResult = false
         }
@@ -756,6 +760,8 @@ class MlsAtomicCommitTest {
             exact.copySerializedMessage(),
             exact.copyAuthenticatedData(),
             exact.transport,
+            exact.clientMessageId,
+            exact.copySerializedMessageDigest(),
             changedState,
         )
         val changed = sender.prepareAndCommit(outgoingRecord(changedEnvelope), byteArrayOf(9), "text")
@@ -828,6 +834,8 @@ class MlsAtomicCommitTest {
             exact.copySerializedMessage(),
             exact.copyAuthenticatedData(),
             "tampered-transport",
+            exact.clientMessageId,
+            exact.copySerializedMessageDigest(),
             exact.copySerializedGroupState(),
         )
         val result = sender.prepareAndCommit(
@@ -838,6 +846,19 @@ class MlsAtomicCommitTest {
 
         assertIs<MlsOutgoingCommitResult.ProviderPending>(result)
         assertEquals(0, native.confirmCalls)
+    }
+
+    @Test
+    fun outgoingAtomicCommitRejectsAStoredDigestThatDoesNotMatchSerializedBytes() = runTest {
+        val result = coordinator(
+            RecordingTransactions(mutableListOf()),
+            RecordingAtomicStore(mutableListOf()),
+        ).commitOutgoing(
+            outgoingRequest(serializedMessageDigest = ByteArray(32) { 42 }),
+            outgoingRecord(),
+        )
+
+        assertEquals(MlsAtomicCommitResult.Refused(MlsAtomicCommitRefusal.InvalidInput), result)
     }
 
     @Test
@@ -877,7 +898,10 @@ class MlsAtomicCommitTest {
         outbox = outbox,
     )
 
-    private fun outgoingRequest(message: ByteArray = MLS_MESSAGE) = MlsAtomicOutgoingRequest(
+    private fun outgoingRequest(
+        message: ByteArray = MLS_MESSAGE,
+        serializedMessageDigest: ByteArray = MlsTransportEnvelope.serializedMessageDigest(message),
+    ) = MlsAtomicOutgoingRequest(
         localDeviceId = "device-a",
         groupId = GROUP_ID,
         serializedGroupState = MlsSerializedGroupState(MLS_STATE),
@@ -887,6 +911,7 @@ class MlsAtomicCommitTest {
         serializedMessage = message,
         authenticatedData = MLS_AAD,
         transport = "transport",
+        serializedMessageDigest = serializedMessageDigest,
     )
 
     private fun outgoingRecord(envelope: MlsOutboxEnvelope? = null) = OutboxRecord(
@@ -910,6 +935,7 @@ class MlsAtomicCommitTest {
             groupId = groupId,
             senderDeviceId = "device-a",
             clientMessageId = CLIENT_ID,
+            epoch = 9L,
         )
         val transportEnvelope = MlsTransportEnvelope(context, MlsProtocolBytes(MLS_MESSAGE))
         val transport = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(transportEnvelope.encode())
@@ -919,6 +945,8 @@ class MlsAtomicCommitTest {
             MLS_MESSAGE,
             transportEnvelope.authenticatedData(),
             transport,
+            CLIENT_ID,
+            MlsTransportEnvelope.serializedMessageDigest(MLS_MESSAGE),
             MLS_STATE,
         )
     }

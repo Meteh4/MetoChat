@@ -21,6 +21,9 @@ public enum class MlsTransportEnvelopeFailure {
 
     /** The envelope's conversation does not match the receiver's requested conversation. */
     WrongConversation,
+
+    /** The envelope's epoch does not match the caller's expected committed epoch. */
+    WrongEpoch,
 }
 
 /** Stable, payload-free failure thrown by [MlsTransportEnvelope.parse] and [MlsTransportEnvelope.encode]. */
@@ -34,7 +37,8 @@ public class MlsTransportEnvelopeException(
  * [accountId] is the authenticated sender/account identity bound by the caller and is deliberately
  * not carried in the transport envelope. The receiver must supply that identity from its
  * authenticated message row, as well as its expected [conversationId], while parsing; an
- * unauthenticated caller-provided account is not a substitute for either value.
+ * unauthenticated caller-provided account is not a substitute for either value. [epoch] is the
+ * committed MLS application-message epoch and is part of both the wire envelope and AAD.
  */
 public class MlsTransportContext(
     public val accountId: UserId,
@@ -42,6 +46,7 @@ public class MlsTransportContext(
     groupId: ByteArray,
     public val senderDeviceId: String,
     public val clientMessageId: String,
+    public val epoch: Long,
 ) {
     private val groupIdBytes: ByteArray = groupId.copyOf()
 
@@ -60,6 +65,7 @@ public class MlsTransportContext(
                 groupIdBytes,
                 senderDeviceId.encodeToByteArray(),
                 clientMessageId.encodeToByteArray(),
+                epochBytes(epoch),
             ),
         )
     }
@@ -71,7 +77,8 @@ public class MlsTransportContext(
             conversationId == other.conversationId &&
             groupIdBytes.contentEquals(other.groupIdBytes) &&
             senderDeviceId == other.senderDeviceId &&
-            clientMessageId == other.clientMessageId
+            clientMessageId == other.clientMessageId &&
+            epoch == other.epoch
 
     override fun hashCode(): Int {
         var result = accountId.hashCode()
@@ -79,21 +86,25 @@ public class MlsTransportContext(
         result = 31 * result + groupIdBytes.contentHashCode()
         result = 31 * result + senderDeviceId.hashCode()
         result = 31 * result + clientMessageId.hashCode()
+        result = 31 * result + epoch.hashCode()
         return result
     }
 }
 
 /**
- * Version 1 binary transport envelope for one MLS wire message.
+ * Version 2 binary transport envelope for one MLS wire message.
  *
- * Layout: `MTCM` magic, one-byte envelope version, two-byte ciphersuite ID, then five
+ * Layout: `MTCM` magic, one-byte envelope version, two-byte ciphersuite ID, then six
  * length-prefixed fields in order: UTF-8 conversation ID, MLS GroupId bytes, UTF-8 sender device
- * ID, UTF-8 client-message ID, and the opaque MLS message bytes. Lengths are unsigned 32-bit
- * big-endian values. This type is MLS-only; legacy ciphertext must use its own explicit decoder.
+ * ID, UTF-8 client-message ID, unsigned big-endian eight-byte epoch, and the opaque MLS message
+ * bytes. Lengths are unsigned 32-bit big-endian values. This type is MLS-only; legacy ciphertext
+ * must use its own explicit decoder.
  *
  * Parsing is bounded before any variable-size field is copied. The envelope is limited to 1 MiB;
  * conversation, sender-device, and client-message identifiers are limited to 128 UTF-8 bytes each;
  * MLS GroupId is limited to 1–255 bytes. Parsing rejects unknown versions/suites and trailing data.
+ * Version 2 is intentionally incompatible with the earlier five-field projection: an old transport
+ * cannot be accepted as an attempt whose epoch is known.
  */
 public class MlsTransportEnvelope(
     public val context: MlsTransportContext,
@@ -114,6 +125,7 @@ public class MlsTransportEnvelope(
             context.copyGroupId(),
             context.senderDeviceId.encodeToByteArray(),
             context.clientMessageId.encodeToByteArray(),
+            epochBytes(context.epoch),
             messageBytes,
         )
         return encodeFields(
@@ -135,6 +147,7 @@ public class MlsTransportEnvelope(
             encoded: ByteArray,
             authenticatedAccountId: UserId,
             expectedConversationId: ConversationId,
+            expectedEpoch: Long? = null,
         ): MlsTransportEnvelope {
             if (encoded.size > MAX_ENVELOPE_BYTES) oversized()
             if (encoded.size < HEADER_SIZE + FIELD_LENGTH_BYTES * MIN_FIELD_COUNT + 1) malformed()
@@ -162,10 +175,14 @@ public class MlsTransportEnvelope(
             }
             val senderDeviceId = readTextField(reader, MAX_IDENTIFIER_BYTES)
             val clientMessageId = readTextField(reader, MAX_IDENTIFIER_BYTES)
+            val epoch = readEpochField(reader)
             val message = readField(reader, MAX_ENVELOPE_BYTES).also {
                 if (it.isEmpty()) malformed()
             }
             if (!reader.exhausted()) malformed()
+            if (expectedEpoch != null && epoch != expectedEpoch) {
+                throw MlsTransportEnvelopeException(MlsTransportEnvelopeFailure.WrongEpoch)
+            }
 
             val context = MlsTransportContext(
                 accountId = authenticatedAccountId,
@@ -173,20 +190,30 @@ public class MlsTransportEnvelope(
                 groupId = groupId,
                 senderDeviceId = senderDeviceId,
                 clientMessageId = clientMessageId,
+                epoch = epoch,
             )
             validateContext(context)
             return MlsTransportEnvelope(context, MlsProtocolBytes(message))
         }
+
+        /** Returns the SHA-256 binding of the exact serialized MLS message bytes. */
+        public fun serializedMessageDigest(serializedMessage: ByteArray): ByteArray =
+            CryptoPrimitives.sha256(serializedMessage)
     }
+
+    /** Returns the SHA-256 binding of this envelope's exact serialized MLS message bytes. */
+    public fun copySerializedMessageDigest(): ByteArray =
+        Companion.serializedMessageDigest(messageBytes)
 }
 
-private const val ENVELOPE_VERSION: Int = 1
+private const val ENVELOPE_VERSION: Int = 2
 private const val MLS_CIPHERSUITE_ID: Int = 0x0001
 private const val MAX_ENVELOPE_BYTES: Int = 1_048_576
 private const val MAX_IDENTIFIER_BYTES: Int = 128
 private const val MAX_GROUP_ID_BYTES: Int = 255
 private const val FIELD_LENGTH_BYTES: Int = 4
-private const val MIN_FIELD_COUNT: Int = 5
+private const val EPOCH_BYTES: Int = 8
+private const val MIN_FIELD_COUNT: Int = 6
 private const val HEADER_SIZE: Int = 7
 private val ENVELOPE_MAGIC: ByteArray = byteArrayOf(0x4d, 0x54, 0x43, 0x4d) // MTCM
 private val AAD_DOMAIN: ByteArray = "MetoChat MLS transport AAD\u0000".encodeToByteArray()
@@ -203,6 +230,7 @@ private fun validateContext(context: MlsTransportContext) {
     val clientMessageId = context.clientMessageId.encodeToByteArray()
     val groupId = context.copyGroupId()
     if (accountId.isEmpty() || conversationId.isEmpty() || senderDeviceId.isEmpty() || clientMessageId.isEmpty()) malformed()
+    if (context.epoch < 0L) malformed()
     if (accountId.size > MAX_IDENTIFIER_BYTES ||
         conversationId.size > MAX_IDENTIFIER_BYTES ||
         senderDeviceId.size > MAX_IDENTIFIER_BYTES ||
@@ -229,6 +257,24 @@ private fun readField(reader: EnvelopeReader, maximumBytes: Int): ByteArray {
     if (length > maximumBytes.toLong()) oversized()
     if (length > reader.remaining().toLong()) malformed()
     return reader.readBytes(length.toInt()) ?: malformed()
+}
+
+private fun readEpochField(reader: EnvelopeReader): Long {
+    val raw = readField(reader, EPOCH_BYTES)
+    if (raw.size != EPOCH_BYTES) malformed()
+    var value = 0L
+    for (byte in raw) {
+        if (value > (Long.MAX_VALUE ushr 8)) malformed()
+        value = (value shl 8) or (byte.toLong() and 0xffL)
+    }
+    return value
+}
+
+private fun epochBytes(epoch: Long): ByteArray {
+    if (epoch < 0L) malformed()
+    return ByteArray(EPOCH_BYTES) { index ->
+        (epoch ushr ((EPOCH_BYTES - 1 - index) * 8)).toByte()
+    }
 }
 
 /** Emits domain and fixed prefix bytes, then length-prefixed fields in network byte order. */

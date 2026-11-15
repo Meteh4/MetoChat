@@ -61,10 +61,11 @@ public interface MessageRemoteDataSource {
     ): MessageDto
 
     /**
-     * Stores one opaque MLS application message for an enabled group. The server never decodes the
-     * Base64url transport envelope; it validates only authenticated membership/rollout and returns
-     * the stored row. The caller must invoke this only after the local MLS state-plus-outbox commit.
-     * Implementations that do not ship the MLS transport remain explicitly unsupported.
+     * Stores one opaque MLS application message for an enabled group. The request carries the
+     * canonical GroupId, epoch, and serialized-message digest alongside the versioned transport;
+     * the server checks that projection before returning the exact stored row. The caller must
+     * invoke this only after the local MLS state-plus-outbox commit. Implementations that do not
+     * ship the MLS transport remain explicitly unsupported.
      */
     public suspend fun sendMlsMessage(
         conversationId: String,

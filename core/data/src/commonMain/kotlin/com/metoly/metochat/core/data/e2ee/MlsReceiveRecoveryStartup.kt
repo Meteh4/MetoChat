@@ -246,6 +246,8 @@ internal interface MlsNativeApplicationReceiver {
         canonicalId: String,
         eventKind: String,
         serializedMessage: ByteArray,
+        /** Epoch projected by the authenticated transport envelope, when the caller has one. */
+        expectedEpoch: Long? = null,
         /** AAD projected by the authenticated transport envelope, when the caller has one. */
         expectedAuthenticatedData: ByteArray? = null,
         release: suspend (ByteArray) -> T,
@@ -293,6 +295,7 @@ internal class MlsIncomingReceivePath(
         canonicalId: String,
         eventKind: String,
         serializedMessage: ByteArray,
+        expectedEpoch: Long?,
         expectedAuthenticatedData: ByteArray?,
         release: suspend (ByteArray) -> T,
     ): MlsIncomingReceiveResult<T> = startup.withReadyReceive {
@@ -329,6 +332,17 @@ internal class MlsIncomingReceivePath(
                 ),
             )
             candidate = preparedCandidate
+            val epochMatches = expectedEpoch == null || preparedCandidate.epoch == expectedEpoch
+            if (!epochMatches) {
+                preparedCandidate.plaintext.fill(0)
+                nativeAdapter.discard(preparedCandidate.operationId)
+                return@withReadyReceive MlsIncomingReceiveResult.Refused(
+                    MlsAtomicCommitRefusal.Write(
+                        MlsAtomicCommitPart.CanonicalMessage,
+                        MlsAtomicCommitWriteRefusal.ConstraintViolation,
+                    ),
+                )
+            }
             val expectedAad = expectedAuthenticatedData?.copyOf()
             val authenticatedDataMatches = try {
                 expectedAad == null ||

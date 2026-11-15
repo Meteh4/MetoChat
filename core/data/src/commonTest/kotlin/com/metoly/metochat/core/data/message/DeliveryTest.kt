@@ -50,6 +50,8 @@ class DeliveryTest {
                 serializedMessage,
                 authenticatedData,
                 "opaque-transport",
+                "client-delivery",
+                ByteArray(32) { 7 },
                 serializedGroupState,
             ),
         )

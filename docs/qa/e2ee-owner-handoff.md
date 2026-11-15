@@ -11355,3 +11355,45 @@ Owner validation reported:
 - The separately attempted exact focused filter ran **0 tests** because it omitted the module-qualified test name; it is not treated as a focused pass. The full validator did execute and pass the named regression.
 
 This closes P03-036 implementation validation only. It does not claim live Supabase behavior, Android/iOS end-to-end behavior, complete OpenMLS interoperability, interruption procedures, or M03 approval; those remain separate validation work.
+
+### P03-037 — canonical MLS send-attempt binding handoff (not closure, 2026-11-09)
+
+The P03-037 implementation now makes one outbound MLS attempt a single binding projection from the
+native candidate through the protected outbox and RPC confirmation:
+
+- `MlsTransportEnvelope` version 2 carries the unsigned epoch as a bounded binary field. The epoch is
+  included in the canonical MLS AAD projection, alongside account, conversation, opaque GroupId,
+  sender device, and client-message ID. The Rust transport-AAD encoder uses the same versioned field
+  order, so the OpenMLS-authenticated AAD and the network envelope cannot name different epochs.
+- `MlsOutboxEnvelope` persists the client-message ID, GroupId, epoch, exact serialized MLS message,
+  exact AAD, exact transport string, serialized-message SHA-256, and provider fence together under
+  the encrypted outbox payload. The sender and atomic commit coordinator recompute SHA-256 over the
+  exact serialized bytes and refuse a missing or conflicting digest/client binding before writing the
+  state-plus-outbox transaction.
+- `SendMlsMessageRequestDto` and `send_mls_message` carry explicit GroupId, epoch, and serialized
+  message digest fields in addition to the opaque transport. The new migration
+  `supabase/migrations/20270118124800_mls_message_attempt_binding.sql` validates the version-2
+  envelope projection server-side (without decrypting MLS content), stores the binding fields, and
+  compares all of them plus the opaque transport on an idempotent retry. The previous unbound RPC
+  overload is removed; historical opaque rows remain non-confirmable rather than being guessed into
+  the new contract. The later migration also appends the three binding columns to `message_details`
+  for page/change reads, makes live binding fields immutable, and clears them with the opaque
+  transport when a message becomes a tombstone.
+- `MessageSendConfirmation` requires the exact client ID, transport/message bytes, GroupId, epoch,
+  digest, conversation, sender, kind, and reply target. It recomputes the digest from the parsed
+  serialized MLS bytes, so a row cannot self-consistently claim a different digest. A response with
+  different ciphertext, GroupId, epoch, digest, or client ID remains pending/unknown; it cannot
+  consume the durable outbox. Incoming processing likewise recomputes the digest from the parsed
+  envelope and compares it before the staged native receive commit/release gate, in addition to
+  comparing the envelope epoch with the row epoch.
+
+This is an implementation handoff, not owner validation or task closure. The sandbox has no JDK or
+Cargo, and the new migration has not been deployed, so no Kotlin/Rust build, native binding
+generation, execution of the new migration/RPC, live MLS route, or M03 approval is claimed. A
+read-only owner-project inspection confirmed that the deployed migration history currently stops at
+`20270118124200_mls_outgoing_transport`; it also confirmed that the existing PostgreSQL accepts the
+`select m.* into saved` composite-row form used by the new function and exposes the `extensions.digest`
+SHA-256 primitive. Static SQL parsing passed for all 123 repository migrations (1,691 statements),
+and the new trigger/delete PL/pgSQL bodies parsed with the locally installed parser; that is only
+grammar evidence. P03-036's one-leaf-per-device/no-shared-account-private-key design and no-legacy-
+fallback gate are unchanged.
