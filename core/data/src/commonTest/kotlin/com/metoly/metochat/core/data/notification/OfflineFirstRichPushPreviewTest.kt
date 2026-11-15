@@ -110,6 +110,12 @@ class OfflineFirstRichPushPreviewTest {
                     SealedContent.Context(message.conversationId.value, message.clientId.value),
                 ) as? SealedContent.Opened.Content)?.content
             }
+
+            // `MessageRepository by fake` delegates openGroupMessage to the fake instance, whose
+            // default implementation cannot see the override above. Re-bind the composed method
+            // so the real decrypt use case exercises this signed group opener.
+            override suspend fun openGroupMessage(message: Message): SealedContent.Opened.Content? =
+                openGroupContent(message)?.let { SealedContent.Opened.Content(it) }
         }
         val access = OfflineFirstPushMessageAccess(repository, DecryptMessageUseCase(CryptoPlatform(), repository))
         assertEquals("group text", resolver(access).open(CHAT, MESSAGE_ID))

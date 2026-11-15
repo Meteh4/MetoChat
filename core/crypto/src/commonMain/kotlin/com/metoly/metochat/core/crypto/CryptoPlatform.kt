@@ -2,7 +2,12 @@
 
 package com.metoly.metochat.core.crypto
 
+import com.metoly.metochat.core.model.media.AttachmentManifest
+import com.metoly.metochat.core.model.media.AttachmentManifestException
+import com.metoly.metochat.core.model.media.AttachmentManifestLimits
+import com.metoly.metochat.core.model.media.AttachmentManifestProblem
 import com.metoly.metochat.core.model.media.FileKey
+import dev.whyoleg.cryptography.operations.HashFunction
 import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlinx.coroutines.sync.Mutex
@@ -116,16 +121,48 @@ public class CryptoPlatform(
      */
     public suspend fun ensureIdentity(): DeviceIdentity = identityMutex.withLock {
         cachedIdentity?.let { return@withLock it }
+        completeLoad(loadOrCreateIdentity())
+    }
 
+    /**
+     * The same load, but allowed to say **no** (P01-012).
+     *
+     * [ensureIdentity] cannot tell `Absent` from `Locked`, because [CryptoKeyStore.read] answers `null` for both — and it then does the only thing a caller can do
+     * with `null`: creates an identity. Against a store that can tell the difference ([StatefulCryptoKeyStore]) this method refuses instead, so a locked device
+     * keeps the key that seals its history rather than being handed a replacement that cannot open it. **A record that does not parse is also refused**, because an
+     * unreadable identity is not a fresh install.
+     */
+    public suspend fun ensureIdentityOrRefuse(): IdentityLoad = identityMutex.withLock {
+        cachedIdentity?.let { return@withLock IdentityLoad.Loaded(it) }
+        val stateful = keyStore as? StatefulCryptoKeyStore ?: return@withLock IdentityLoad.Loaded(completeLoad(loadOrCreateIdentity()))
+
+        when (val read = stateful.readState(IDENTITY_KEY)) {
+            is KeyStoreRead.Unreadable -> IdentityLoad.Refused(read.reason)
+            KeyStoreRead.Absent -> IdentityLoad.Loaded(completeLoad(createStoredIdentity()))
+            is KeyStoreRead.Value -> {
+                val decoded = runCatching { json.decodeFromString(DeviceIdentity.serializer(), read.value) }.getOrNull()
+                    ?: return@withLock IdentityLoad.Refused(KeyStoreUnreadable.Corrupt)
+                IdentityLoad.Loaded(completeLoad(decoded))
+            }
+        }
+    }
+
+    /** The pre-vault load: `null` means "create one", because this store cannot mean anything else. */
+    private suspend fun loadOrCreateIdentity(): DeviceIdentity {
         val stored = keyStore.read(IDENTITY_KEY)
             ?.let { value -> runCatching { json.decodeFromString(DeviceIdentity.serializer(), value) }.getOrNull() }
-        val identity = stored ?: createIdentity().also { fresh ->
-            keyStore.write(IDENTITY_KEY, json.encodeToString(DeviceIdentity.serializer(), fresh))
-        }
+        return stored ?: createStoredIdentity()
+    }
 
+    private suspend fun createStoredIdentity(): DeviceIdentity = createIdentity().also { fresh ->
+        val encoded = json.encodeToString(DeviceIdentity.serializer(), fresh)
+        (keyStore as? StatefulCryptoKeyStore)?.writeState(IDENTITY_KEY, encoded) ?: keyStore.write(IDENTITY_KEY, encoded)
+    }
+
+    private suspend fun completeLoad(identity: DeviceIdentity): DeviceIdentity {
         loadTrustRecords()
         cachedIdentity = identity
-        identity
+        return identity
     }
 
     /** Load trust on both normal sign-in and key import, never treating a damaged record as TOFU. */
@@ -526,6 +563,48 @@ public class CryptoPlatform(
         return CryptoPrimitives.hkdf(secret, salt = iv, info = SELF_INFO, sizeBytes = KEY_SIZE + IV_SIZE)
     }
 
+    /** Bytes from the platform's cryptographically secure generator, for an IV that is stored beside a record (P01-006). */
+    public fun randomBytes(size: Int): ByteArray = CryptoPrimitives.randomBytes(size)
+
+    /**
+     * AES-256-GCM over an arbitrary record, with [associatedData] authenticated (P01-006, ADR 0066 §3).
+     *
+     * The IV is the caller's because it is **stored with the record**: unlike a message key, a record key is not used once, so the caller
+     * owns the "never reuse a nonce under one key" rule and the storage that makes it auditable. The AAD binds the record to its owner,
+     * label, key name, schema generation and envelope version, so a row copied to another owner or another purpose fails to open.
+     */
+    public fun sealRecord(key: ByteArray, iv: ByteArray, plaintext: ByteArray, associatedData: ByteArray): ByteArray {
+        require(key.size == KEY_SIZE) { "record key must be $KEY_SIZE bytes" }
+        require(iv.size == IV_SIZE) { "record iv must be $IV_SIZE bytes" }
+        return try {
+            CryptoPrimitives.seal(key, iv, plaintext, associatedData)
+        } catch (error: Exception) {
+            throw CryptoException(CryptoError.EncryptionFailed)
+        }
+    }
+
+    /**
+     * A per-record key derived from the owner record master key (L3 in ADR 0066 §2): HKDF-SHA256 with [info] as the domain separation.
+     *
+     * No salt, because the master key is already uniform and the separation lives in [info]; the caller names the record, and a record
+     * asking under another name derives a different key rather than being opened. Deriving rather than storing means a per-record key is
+     * never written anywhere.
+     */
+    public fun deriveRecordKey(masterKey: ByteArray, info: String): ByteArray {
+        require(masterKey.size == KEY_SIZE) { "the record master key must be $KEY_SIZE bytes" }
+        return CryptoPrimitives.hkdf(masterKey, salt = ByteArray(0), info = info, sizeBytes = KEY_SIZE)
+    }
+
+    /**
+     * Opens a record sealed by [sealRecord], or answers `null` when it does not authenticate — tampered, truncated, written under another
+     * key, or **another context**: there is no partial plaintext and no exception for the caller to mistake for a retryable failure
+     * (ADR 0066 §3 and §4).
+     */
+    public fun openRecord(key: ByteArray, iv: ByteArray, ciphertext: ByteArray, associatedData: ByteArray): ByteArray? {
+        if (key.size != KEY_SIZE || iv.size != IV_SIZE) return null
+        return runCatching { CryptoPrimitives.open(key, iv, ciphertext, associatedData) }.getOrNull()
+    }
+
     /**
      * A fresh key for one media file (ADR 0048 §2.6), ready to travel inside a sealed message.
      *
@@ -587,6 +666,134 @@ public class CryptoPlatform(
         val chunk = fileKey.chunkSizeBytes.toLong()
         return if (plainSizeBytes <= 0L) 1 else ((plainSizeBytes + chunk - 1L) / chunk).toInt()
     }
+
+    /**
+     * A running SHA-256: feed [update] with the bytes as they are written, read [hex] once at the end.
+     *
+     * The manifest's `cipher_sha256` covers the **stored ciphertext**, which for a 50 MiB video must never be held in memory
+     * twice. Callers update it while sealing, so the digest costs no extra pass over the file.
+     */
+    public fun newSha256Digest(): Sha256Digest = Sha256Digest(CryptoPrimitives.sha256Stream())
+
+    /**
+     * SHA-256 of [bytes] as 64 lower-case hex characters.
+     *
+     * This is the digest a manifest carries over the **ciphertext as stored**, so a receiver can refuse substituted bytes before
+     * decrypting any of them. It is not a substitute for the per-chunk GCM tags: those authenticate each chunk on its own, this
+     * pins the whole object to one value the sender committed to inside the sealed message.
+     */
+    public fun sha256Hex(bytes: ByteArray): String = Bytes.hex(CryptoPrimitives.sha256(bytes))
+
+    /**
+     * Builds the manifest for a file that has just been sealed, before it is uploaded (P06-012).
+     *
+     * [cipherSha256] is the digest of the stored ciphertext — the caller computes it while writing the file, so a 50 MiB video is
+     * never read back into memory to be hashed here. [plainSizeBytes] and [fileKey.chunkSizeBytes] decide the chunk count and the
+     * ciphertext size: the caller states neither.
+     *
+     * The result is refused (throws [AttachmentManifestException]) if the file it describes could never be admissible, so the
+     * silliest possible bug — a sender producing a manifest its own receiver will reject — fails here instead of at the peer.
+     */
+    public fun buildAttachmentManifest(
+        fileKey: FileKey,
+        objectPath: String,
+        plainSizeBytes: Long,
+        cipherSha256: String,
+        context: String? = null,
+    ): AttachmentManifest {
+        val chunkSize = fileKey.chunkSizeBytes
+        val draft = AttachmentManifest(
+            // The version follows from what is being authenticated: a manifest that names its conversation is v2, and one that does not
+            // is the v1 shape this app still reads. Asking the caller to pick a version would let the two disagree.
+            version = if (context == null) AttachmentManifestLimits.MIN_VERSION else AttachmentManifestLimits.VERSION,
+            objectPath = objectPath,
+            plainSizeBytes = plainSizeBytes,
+            chunkSizeBytes = chunkSize,
+            chunkCount = AttachmentManifestLimits.chunkCountFor(plainSizeBytes, chunkSize),
+            cipherSizeBytes = AttachmentManifestLimits.cipherSizeFor(plainSizeBytes, chunkSize),
+            cipherSha256 = cipherSha256,
+            finalTag = "",
+            context = context,
+        )
+        // The draft has no tag yet; that field is the only thing this shape check may not judge.
+        AttachmentManifestLimits.problem(draft.copy(finalTag = ZERO_TAG))?.let { throw AttachmentManifestException(it) }
+        return draft.copy(finalTag = Bytes.hex(manifestTag(fileKey, draft)))
+    }
+
+    /**
+     * Verifies a manifest from a received message, in the order the specification fixes (steps 1–7), and returns it unchanged.
+     *
+     * Steps 1–5 are pure arithmetic ([AttachmentManifestLimits.problem]) and run **before any byte is fetched**: a manifest claiming
+     * 10^9 chunks is refused without allocating or decrypting anything (P06-021). Step 6 binds the manifest to [expectedObjectPath];
+     * step 7 is the keyed tag, which is what makes a truncated object detectable rather than merely inconsistent — without it a
+     * server could lower [AttachmentManifest.chunkCount] and the smaller file would be a perfectly valid shorter one.
+     */
+    public fun verifyAttachmentManifest(
+        fileKey: FileKey,
+        manifest: AttachmentManifest,
+        expectedObjectPath: String? = null,
+        expectedContext: String? = null,
+    ): AttachmentManifest {
+        AttachmentManifestLimits.problem(manifest)?.let { throw AttachmentManifestException(it) }
+        if (expectedObjectPath != null && manifest.objectPath != expectedObjectPath) {
+            throw AttachmentManifestException(AttachmentManifestProblem.ObjectMismatch)
+        }
+        // P06-014, before the tag: the same object offered to a different conversation is refused on the manifest's own word. A caller
+        // that does not know its conversation passes `null` and keeps the pre-v2 behaviour, which the spec states rather than hides.
+        if (expectedContext != null && manifest.context != null && manifest.context != expectedContext) {
+            throw AttachmentManifestException(AttachmentManifestProblem.ContextMismatch)
+        }
+        val key = Bytes.decodeOrNull(fileKey.key)
+            ?: throw AttachmentManifestException(AttachmentManifestProblem.BadFinalTag, "file key is not decodable")
+        // Hex, not Base64: `decodeOrNull` would accept this string and return 48 nonsense bytes, which is how the first real download
+        // failed with BadFinalTag.
+        val tag = Bytes.unhex(manifest.finalTag)
+            ?: throw AttachmentManifestException(AttachmentManifestProblem.BadFinalTag)
+        if (!CryptoPrimitives.hmacSha256Verifies(key, canonicalManifestBytes(manifest), tag)) {
+            throw AttachmentManifestException(AttachmentManifestProblem.BadFinalTag)
+        }
+        return manifest
+    }
+
+    /**
+     * Step 8: the bytes on hand are exactly the ones the manifest describes — size and digest.
+     *
+     * A caller that streams to disk computes the digest over the stream instead of holding it in memory; this overload exists for
+     * the paths that already have the bytes, and for tests that must be able to state the property.
+     */
+    public fun verifyManifestContent(manifest: AttachmentManifest, ciphertext: ByteArray) {
+        if (ciphertext.size.toLong() != manifest.cipherSizeBytes) {
+            throw AttachmentManifestException(AttachmentManifestProblem.ContentMismatch, "size differs from the manifest")
+        }
+        if (sha256Hex(ciphertext) != manifest.cipherSha256) {
+            throw AttachmentManifestException(AttachmentManifestProblem.ContentMismatch, "digest differs from the manifest")
+        }
+    }
+
+    /**
+     * The HMAC-SHA256 tag over the canonical encoding, under the file key.
+     *
+     * Every field is length-prefixed, so `("ab","c")` and `("a","bc")` cannot collide; numbers are encoded as their ASCII decimal
+     * plus a length prefix, so no field is ever reinterpreted as a different type. The tag field itself is excluded — it is the
+     * output. The domain string is what stops this value from being usable as any other tag in the protocol.
+     */
+    private fun manifestTag(fileKey: FileKey, manifest: AttachmentManifest): ByteArray {
+        val key = Bytes.decodeOrNull(fileKey.key) ?: throw CryptoException(CryptoError.EncryptionFailed)
+        return CryptoPrimitives.hmacSha256(key, canonicalManifestBytes(manifest))
+    }
+
+    private fun canonicalManifestBytes(manifest: AttachmentManifest): ByteArray = Bytes.concat(
+        Bytes.lengthPrefixed(MANIFEST_DOMAIN.encodeToByteArray()),
+        Bytes.lengthPrefixed(manifest.objectPath.encodeToByteArray()),
+        Bytes.lengthPrefixed(manifest.plainSizeBytes.toString().encodeToByteArray()),
+        Bytes.lengthPrefixed(manifest.chunkSizeBytes.toString().encodeToByteArray()),
+        Bytes.lengthPrefixed(manifest.chunkCount.toString().encodeToByteArray()),
+        Bytes.lengthPrefixed(manifest.cipherSizeBytes.toString().encodeToByteArray()),
+        Bytes.lengthPrefixed(manifest.cipherSha256.encodeToByteArray()),
+        // v2 only, and appended rather than inserted: a v1 manifest's tag must keep verifying byte for byte, because those manifests were
+        // sealed before this change and are in flight and in archives (P06-014).
+        manifest.context?.let { Bytes.lengthPrefixed(it.encodeToByteArray()) } ?: ByteArray(0),
+    )
 
     /** The 12-byte nonce of chunk [index]: an 8-byte random prefix and a 4-byte counter. */
     private fun fileNonce(fileKey: FileKey, index: Int): ByteArray? {
@@ -676,8 +883,8 @@ public class CryptoPlatform(
     )
 
     private companion object {
-        const val IDENTITY_KEY = "e2ee_identity"
-        const val TRUSTED_KEY = "e2ee_trusted_devices"
+        const val IDENTITY_KEY = IDENTITY_KEY_NAME
+        const val TRUSTED_KEY = TRUSTED_DEVICES_KEY_NAME
         const val TRUST_RECORD_PREFIX = "v2:"
         const val REJECTED_RECORD_PREFIX = "rejected:"
         const val MESSAGE_INFO = "MetoChat E2EE v1 message"
@@ -694,6 +901,13 @@ public class CryptoPlatform(
         const val SAFETY_NUMBER_LENGTH = 32
 
         const val FILE_INFO = "MetoChat E2EE v1 file"
+        /** Domain separation for the manifest tag, so it cannot be replayed as any other tag in the protocol. */
+        private const val MANIFEST_DOMAIN = "mc-manifest-v1"
+
+        /** 32 zero bytes as hex: the draft tag's placeholder, present only so the shape check sees a well-formed field. */
+        private const val ZERO_TAG =
+            "0000000000000000000000000000000000000000000000000000000000000000"
+
         const val FILE_CHUNK_SIZE = 4 * 1024 * 1024
         const val MIN_FILE_CHUNK = 64 * 1024
         const val MAX_FILE_CHUNK = 16 * 1024 * 1024
@@ -704,5 +918,55 @@ public class CryptoPlatform(
         // serializer it does not get from a `@Serializable` companion, and an untyped `val` here
         // made every use of it (`decodeFromString`, `encodeToString`) fail to infer.
         val TRUSTED_LIST: KSerializer<List<String>> = ListSerializer(serializer<String>())
+    }
+}
+
+/**
+ * A running SHA-256, fed as ciphertext is written (P06-012). [hex] finalises it and must be called once.
+ *
+ * It lives outside [CryptoPlatform] because the platform has no state to lend it: the digest belongs to one upload, and a caller
+ * that has to hold a 50 MiB file in memory to hash it has already lost.
+ */
+public class Sha256Digest internal constructor(
+    private val function: HashFunction,
+) : AutoCloseable {
+    private var finalised: String? = null
+    private var closed = false
+
+    /**
+     * Feeds more bytes into the digest.
+     *
+     * Refuses to run once the digest has been finalised or closed. Silently ignoring the bytes would produce a digest that does not
+     * describe what the caller thinks it does — a data-integrity bug, not an ordering one — so this is the one place the class is strict.
+     */
+    public fun update(bytes: ByteArray) {
+        check(!closed && finalised == null) {
+            "this digest is already finalised; feed bytes before asking for the result"
+        }
+        function.update(bytes)
+    }
+
+    /**
+     * The 64 lower-case hex characters of everything fed so far. Finalises the digest.
+     *
+     * Asking twice returns the same value. The first version of this class threw "Already closed" when a caller finalised the digest on
+     * the line *after* the block that closed it — a mistake that only showed up on a device, in an error that said nothing about the
+     * cause. Finalising means the work is done, so [hex] stays quiet about ordering; [update] is where being wrong still matters.
+     */
+    public fun hex(): String {
+        finalised?.let { return it }
+        check(!closed) { "this digest was closed before its result was taken" }
+        return Bytes.hex(function.hashToByteArray()).also { finalised = it }
+    }
+
+    /**
+     * Releases the hasher. Finalises first if nobody asked for the result yet, so closing early and reading afterwards still works: the
+     * cost of an unused finalisation is a few microseconds, and the alternative is a crash on a path that had no bug.
+     */
+    override fun close() {
+        if (closed) return
+        if (finalised == null) finalised = Bytes.hex(function.hashToByteArray())
+        closed = true
+        function.close()
     }
 }

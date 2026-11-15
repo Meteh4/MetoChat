@@ -141,6 +141,13 @@ That is acceptable semantics for a chat message and unacceptable semantics for a
 
 This asymmetry between message FS and media FS must be stated in the security claims (SR-19, SR-35, P09) rather than hidden behind a generic "forward secrecy" label. It is a deliberate consequence of choosing usability for media, not an oversight.
 
+It is now stated in its own place — [`docs/security/media-forward-secrecy.md`](../security/media-forward-secrecy.md) — with
+the conjunction that actually removes media access: deleting the **local message record** and its wrapped content key
+**together with** the P06 remote-object lifecycle erasing the ciphertext. Neither half means "the media is gone". Two gates
+enforce the wording rather than trusting it: `verify-product-claims.py` rejects copy that ties key or epoch deletion to media
+erasure (`media-fs`, `media-fs-tr`) or calls media itself forward secret, and it fails if this section stops containing the
+sentence above; `tools/test_media_fs_claims.py` proves both rules fire on the sentences they forbid.
+
 ### Alternatives rejected
 
 - **Exporter-derived keys:** rejected for the retention coupling above, and because epoch-wide derivation gives all attachments in an epoch a shared key ancestry.

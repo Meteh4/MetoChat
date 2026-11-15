@@ -2,7 +2,10 @@
 
 package com.metoly.metochat.core.data.e2ee
 
+import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.crypto.CryptoKeyStore
+import com.metoly.metochat.core.crypto.KeyStoreRead
+import com.metoly.metochat.core.crypto.StatefulCryptoKeyStore
 import com.metoly.metochat.core.domain.group.GroupKeySessionStore
 import com.metoly.metochat.core.domain.group.GroupSenderKeyMaterial
 import kotlin.io.encoding.Base64
@@ -17,7 +20,13 @@ import kotlinx.coroutines.sync.withLock
  * the oldest epochs means an epoch this device never held is unreadable rather than guessed.
  *
  * The value is a small, strictly validated text record rather than a serialized object graph, so a
- * corrupted or truncated row reads as missing instead of as a partly trusted key. Only unpadded
+ * **A locked vault is not an empty one** (P01-014). The store reads through [KeyStoreRead] when its key store can answer with a
+ * state, and a vault that is merely locked neither mints a new epoch nor writes over the one it cannot see: the epoch this device
+ * already holds is the only thing that can decrypt the messages already sent under it, so `null` on a lock screen would be a
+ * re-key the user never asked for.
+ *
+ * The value is a small, strictly validated text record rather than a serialized object graph, so a corrupted or truncated row
+ * reads as missing instead of as a partly trusted key. Only unpadded
  * URL-safe Base64 fields appear (never `|`), and every size, epoch and duplicate is checked on both
  * sides.
  */
@@ -27,6 +36,8 @@ internal class PersistentGroupKeySessionStore(
 
     private val mutex = Mutex()
 
+    private val log = Logger.withTag("GroupKeySessionStore")
+
     override suspend fun read(
         groupId: String,
         epoch: Long,
@@ -34,7 +45,7 @@ internal class PersistentGroupKeySessionStore(
         identityKeyId: String,
     ): GroupSenderKeyMaterial? {
         val name = entryName(groupId, epoch, senderId, identityKeyId) ?: return null
-        val stored = decode(keyStore.read(name))?.get(epoch) ?: return null
+        val stored = decode(readState(name).valueOrNull())?.get(epoch) ?: return null
         return stored.toMaterial()
     }
 
@@ -57,7 +68,13 @@ internal class PersistentGroupKeySessionStore(
             signingPrivateKey = signingPrivateKey,
         )
         mutex.withLock {
-            val kept = ((decode(keyStore.read(name)) ?: emptyMap()) + (epoch to added))
+            val existing = readState(name)
+            if (existing is KeyStoreRead.Unreadable) {
+                // Writing here would replace an epoch this device cannot see with one it just invented; the messages already sent under the old epoch would stop opening.
+                log.w { "Not writing a group sender key while the vault is unreadable code=${MlsFailureCode.StorageUnavailable.value}" }
+                return@withLock
+            }
+            val kept = ((decode(existing.valueOrNull()) ?: emptyMap()) + (epoch to added))
                 .entries
                 .sortedByDescending { it.key }
                 .take(MAX_EPOCHS)
@@ -65,6 +82,18 @@ internal class PersistentGroupKeySessionStore(
             keyStore.write(name, encode(kept))
         }
     }
+
+    /** The state-aware read, or the plain one when the store cannot answer with a state. */
+    private suspend fun readState(name: String): KeyStoreRead {
+        val store = keyStore
+        return if (store is StatefulCryptoKeyStore) {
+            store.readState(name)
+        } else {
+            store.read(name)?.let { KeyStoreRead.Value(it) } ?: KeyStoreRead.Absent
+        }
+    }
+
+    private fun KeyStoreRead.valueOrNull(): String? = (this as? KeyStoreRead.Value)?.value
 
     private class Stored(
         val encryptionKey: String,

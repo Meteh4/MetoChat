@@ -6,8 +6,8 @@ object from the bucket; it orphans the bytes while destroying the path index tha
 findable. INC-001 lost an unknown number of objects this way. INC-002 found the same pattern
 in the live erasure paths, where it silently defeats the right-to-erasure claim.
 
-This gate is a RATCHET, not a clean-bill-of-health. The three functions still carrying the
-pattern are recorded in KNOWN_UNSAFE with the task that must retire them. The gate fails when:
+This gate is a RATCHET, not a clean-bill-of-health. Every function that ever carried the
+pattern has been retired, so KNOWN_UNSAFE is now EMPTY. It stays a ratchet: the gate fails when:
 
   * a NEW function introduces the pattern,
   * a known-unsafe function's count INCREASES,
@@ -45,10 +45,30 @@ MIGRATIONS = ROOT / "supabase" / "migrations"
 # The live inventory verified against the project catalog on 2026-11-09 (INC-002).
 # Counts are (storage_delete_statements, allow_delete_query_bypasses).
 # Retiring an entry REQUIRES the fixing task to be named in the commit.
+#
+# RETIRED 2026-11-11 by P06-036: `public.delete_account` was (2, 1) — it deleted catalog rows after
+# lifting `storage.protect_delete`. Migration 20270118122100_account_deletion_registry_queue.sql
+# removed both statements and the bypass and routes the account's objects through the registry queue
+# instead, so the entry was removed from this list rather than loosened, and the gate above now
+# requires the function to stay clean. That is the only legitimate way an entry leaves this list:
+# the latest definition stops matching the pattern. Editing a count would hide the defect instead.
+#
+# RETIRED 2026-11-11 by P06-038: `public.reconcile_user_data_export_jobs` was (1, 1) — it expired DSAR
+# export archives by deleting their catalog rows after lifting `storage.protect_delete`. Migration
+# 20270118122200_dsar_export_cleanup_registry_queue.sql releases the job's reference and queues the
+# archive as `deletion_eligible`, so the P06-024 worker erases it through the Storage API and
+# `record_attachment_deletion_outcome` writes the result. Entry removed, the function must stay clean.
+#
+# RETIRED 2026-11-11 by P06-061 — the list is now empty, which is a different claim from "erasure works".
+# `public.purge_expired_link_previews` was (1, 1): it expired link-preview cache rows and then deleted the
+# thumbnails' catalog rows after lifting `storage.protect_delete`. Migration
+# 20270118122300_link_preview_cleanup_registry_queue.sql derives each thumbnail's path with
+# `attachment_path_from_public_url`, releases the cache reference explicitly, and queues the thumbnails
+# nothing references as `deletion_eligible`. An empty baseline means no SQL path in the repository erases a
+# Storage object any more. It does NOT mean any object has been erased: that is the P06-024 worker's job, and
+# until it is scheduled and its knob opened, queued rows keep their bytes. Read the summary line as
+# "no offenders left to baseline", never as "erasure verified" — the line itself still says so.
 KNOWN_UNSAFE: dict[str, tuple[int, int, str]] = {
-    "public.delete_account": (2, 1, "P06-036"),
-    "public.reconcile_user_data_export_jobs": (1, 1, "P06-038"),
-    "public.purge_expired_link_previews": (1, 1, "P06-061"),
 }
 
 FUNCTION_START = re.compile(
@@ -126,14 +146,40 @@ def strip_comments(sql: str) -> str:
     """Remove -- and nested /* */ comments, preserving newlines and dollar-quoted bodies.
 
     A `--` inside a dollar-quoted body is still a plpgsql comment, so it is stripped too.
-    String literals are preserved: a literal containing the pattern would be a real finding
-    only if executed, and none exists today.
+    String literals are preserved **and skipped as comment candidates**: a literal containing
+    `--` or `/*` is data, so it neither hides nor fakes a finding. A literal that really does
+    contain an executable `delete from storage.objects` would be missed by this gate, and none
+    exists; the scan is a ratchet over real statements, not a SQL interpreter.
     """
     out: list[str] = []
     i = 0
     n = len(sql)
     while i < n:
-        if sql.startswith("--", i):
+        if sql.startswith("'", i):
+            # A single-quoted literal is copied verbatim: a comment marker INSIDE a string is data, not
+            # a comment. Without this, a legitimate literal such as '%/*' (matching a wildcard MIME
+            # pattern like 'image/*') opens a block comment that never closes and silently swallows the
+            # rest of the file, so every function after it goes unscanned. Found 2026-11-10 by
+            # 20270118121100_upload_reservation.sql, whose wildcard-aware content-type check needs
+            # exactly that literal. '' is the escaped quote inside a literal. A backslash is copied as
+            # data, which is correct while standard_conforming_strings is on -- as it is by default and in
+            # every migration here (20261018120000:80 builds '\' , '\\', '\%' literals and depends on
+            # that). E-strings, which would give a backslash meaning, are not modelled and none exists in
+            # this repository (checked 2026-11-10).
+            out.append("'")
+            i += 1
+            while i < n:
+                if sql[i] == "'":
+                    if i + 1 < n and sql[i + 1] == "'":
+                        out.append("''")
+                        i += 2
+                        continue
+                    out.append("'")
+                    i += 1
+                    break
+                out.append(sql[i])
+                i += 1
+        elif sql.startswith("--", i):
             end = sql.find("\n", i)
             i = n if end < 0 else end
         elif sql.startswith("/*", i):

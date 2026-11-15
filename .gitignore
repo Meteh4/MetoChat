@@ -22,6 +22,10 @@ captures
 **/xcshareddata/WorkspaceSettings.xcsettings
 node_modules/
 
+# Rust build artifacts for the MLS core.
+/native/mls-core/target/
+/core/crypto/src/androidMain/jniLibs/
+
 # Local Python tool and test bytecode.
 .venv/
 __pycache__/
@@ -38,3 +42,7 @@ supabase/.temp/
 # in case an evidence directory is ever created inside the working tree.
 MetoChatEvidence/
 **/EV-*/
+
+# Local UniFFI iOS XCFramework and generated Swift bindings.
+/iosApp/Frameworks/MetoChatMlsCore.xcframework/
+/iosApp/iosApp/Generated/MlsCore/

@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.domain.media.repository
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.model.media.AttachmentManifest
 import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaFileKind
@@ -44,6 +45,9 @@ public interface MediaFileRepository {
      * @param key the key of a sealed object (ADR 0048 §2.6): the download is ciphertext and is
      *   opened into the copy, so what ends up on the device is the plain file and what Storage
      *   holds never is.
+     * @param manifest the sealed object's manifest (P06-012), or `null` for a message that predates it. When present it is
+     *   verified **before** the first byte is fetched: a manifest claiming an absurd chunk count, naming another object, or
+     *   forged under a different key is refused with no network request at all (P06-021).
      * @param onProgress the fraction downloaded, 0..1, or `null` while the size is unknown. Called
      *   on the download's dispatcher, so it must not block.
      */
@@ -54,13 +58,20 @@ public interface MediaFileRepository {
         mimeType: String? = null,
         sizeBytes: Long? = null,
         key: FileKey? = null,
+        manifest: AttachmentManifest? = null,
         onProgress: (Float?) -> Unit = {},
     ): AppResult<String, MediaError>
 
     /** Deletes the copy of the file at [path] and forgets it. A file that is not there is ignored. */
     public suspend fun delete(path: String)
 
-    /** Deletes every copy and forgets them all: the storage list's "free the space". */
+    /**
+     * Deletes every copy and forgets them all: the storage list's "free the space".
+     *
+     * Includes the cache of decrypted copies this device rendered — the plaintext of protected photos and poster frames that
+     * an image loader needed and kept (P06-017). They are not copies the app promises to keep, so nothing is lost but a
+     * re-fetch, and leaving them would mean "free the space" freed everything except what was protected.
+     */
     public suspend fun deleteAll()
 
     /** Records that the file at [path] was saved to the device gallery, so it is not offered again. */

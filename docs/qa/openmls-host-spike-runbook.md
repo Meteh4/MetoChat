@@ -59,26 +59,38 @@ Note the distinction: Homebrew's **`rustup` formula** (keg-only, `/opt/homebrew/
 honour the pin, because those binaries are rustup's own proxies. Either install route below is fine;
 what matters is which `cargo` wins on `PATH`.
 
-```bash
-# Option 1 — rustup.rs installer (installs proxies into ~/.cargo/bin)
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+**Option 1** is the rustup.rs installer, which puts its proxies in `~/.cargo/bin`; **option 2** is
+Homebrew's `rustup` formula (keg-only — *not* the `rust` formula). Run one option, not both. The blocks in
+this runbook have **no comments on purpose**: interactive zsh treats a pasted `#` as an argument, so the
+command aborts instead of running (see AUDIT-080).
 
-# Option 2 — Homebrew's rustup formula (keg-only; not the `rust` formula)
+Option 1:
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+Option 2:
+
+```bash
 brew install rustup
 rustup-init -y --default-toolchain 1.91.0 --profile minimal
 ```
 
 Then make sure the proxy wins, and **verify rather than assume**:
 
-```bash
-# rustup.rs layout:
-export PATH="$HOME/.cargo/bin:$PATH"
-# Homebrew rustup layout instead:
-# export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
+Put the proxy directory first on `PATH`. Which line that is depends on the install route you chose:
+`export PATH="$HOME/.cargo/bin:$PATH"` for the rustup.rs layout, or
+`export PATH="/opt/homebrew/opt/rustup/bin:$PATH"` for the Homebrew `rustup` layout.
 
+Then install the pinned toolchain and check the result. `which cargo` must print a **rustup proxy path, not
+`/opt/homebrew/bin/cargo`**, and `cargo --version` must print **1.91.0** with **no `(Homebrew)`** in it:
+
+```bash
+export PATH="$HOME/.cargo/bin:$PATH"
 rustup toolchain install 1.91.0 --profile minimal
-which cargo          # must be a rustup proxy path, NOT /opt/homebrew/bin/cargo
-cargo --version      # must print 1.91.0 and must NOT contain "(Homebrew)"
+which cargo
+cargo --version
 ```
 
 If `cargo --version` still prints `(Homebrew)`, stop: the pin is not in effect and any build result
@@ -135,8 +147,10 @@ fn main() {
 
 Build and capture:
 
+`cargo --version` is expected to print **1.91.0** with no `(Homebrew)`; the rest is recorded as-is:
+
 ```bash
-cargo --version                              # expect 1.91.0, no "(Homebrew)"
+cargo --version
 rustc --version
 cargo build
 cargo tree -e features --depth 1
@@ -178,7 +192,7 @@ Sanity-check the assertion before trusting it — append a known-bad line and co
 ```bash
 cp features.txt /tmp/features-probe.txt
 echo 'openmls_basic_credential feature "clonable"' >> /tmp/features-probe.txt
-grep -cE 'feature "(clonable|crypto-debug|test-utils)"' /tmp/features-probe.txt   # expect >= 1
+grep -cE 'feature "(clonable|crypto-debug|test-utils)"' /tmp/features-probe.txt
 ```
 
 A check that cannot fail is not evidence. If the probe returns `0`, the pattern is wrong.

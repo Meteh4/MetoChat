@@ -10,6 +10,7 @@ import com.metoly.metochat.core.model.auth.AuthState
 import com.metoly.metochat.core.model.auth.AuthUser
 import com.metoly.metochat.core.network.message.MessageRemoteDataSource
 import com.metoly.metochat.core.network.message.dto.AttachmentDto
+import com.metoly.metochat.core.network.message.dto.ConfirmMlsMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.EncryptedPollBallotDto
 import com.metoly.metochat.core.network.message.dto.CreatePollRequestDto
 import com.metoly.metochat.core.network.message.dto.LinkPreviewDto
@@ -17,6 +18,7 @@ import com.metoly.metochat.core.network.message.dto.MessageChangesDto
 import com.metoly.metochat.core.network.message.dto.MessageCursorDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
 import com.metoly.metochat.core.network.message.dto.MessageKindDto
+import com.metoly.metochat.core.network.message.dto.MlsMessageConfirmationDto
 import com.metoly.metochat.core.network.message.dto.PollDto
 import com.metoly.metochat.core.network.message.dto.PollOptionDto
 import com.metoly.metochat.core.network.message.dto.ReactionDto
@@ -24,6 +26,7 @@ import com.metoly.metochat.core.network.message.dto.ReplyPreviewDto
 import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendGroupEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
+import com.metoly.metochat.core.network.message.dto.SendMlsMessageRequestDto
 import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
@@ -48,9 +51,16 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
     val sentClientIds = mutableListOf<String>()
     val sentRequests = mutableListOf<SendMessageRequestDto>()
     val sentDirectRequests = mutableListOf<SendEncryptedMessageRequestDto>()
+    val sentMlsRequests = mutableListOf<SendMlsMessageRequestDto>()
+    val committedMlsConfirmations = mutableListOf<MlsMessageConfirmationDto>()
+    val confirmedMlsRequests = mutableListOf<ConfirmMlsMessageRequestDto>()
     var fetchCount = 0
     var fetchError: Throwable? = null
     var sendError: Throwable? = null
+    /** Authenticated principal represented by the MLS ledger fake. */
+    var mlsSenderId: String = ME
+    var mlsCommitError: Throwable? = null
+    var mlsConfirmationError: Throwable? = null
 
     /** What `get_message_changes` answers (each call returns them again). */
     var pendingChanges: List<MessageDto> = emptyList()
@@ -122,6 +132,79 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
 
     /** Group sends the fake accepted, in order, so a test can inspect epoch/signature transport. */
     val sentGroupRequests = mutableListOf<SendGroupEncryptedMessageRequestDto>()
+
+    override suspend fun sendMlsMessage(
+        conversationId: String,
+        clientId: String,
+        request: SendMlsMessageRequestDto,
+    ): MessageDto {
+        sendGate?.await()
+        sendError?.let { throw it }
+        sentClientIds += clientId
+        sentMlsRequests += request
+        stored.firstOrNull { it.clientId == clientId }?.let { return it }
+        checkReply(conversationId, request.replyToId)
+        return MessageDto(
+            id = uuid(stored.size + 1),
+            conversationId = conversationId,
+            senderId = ME,
+            clientId = clientId,
+            kind = request.kind,
+            mlsTransport = request.transport,
+            mlsGroupId = request.groupId,
+            mlsEpoch = request.epoch,
+            mlsMessageDigest = request.messageDigest,
+            isEncrypted = true,
+            replyToId = request.replyToId,
+            createdAt = Instant.fromEpochSeconds(clock++),
+        ).also { stored += it }
+    }
+
+    override suspend fun commitMlsMessage(
+        conversationId: String,
+        clientId: String,
+        request: ConfirmMlsMessageRequestDto,
+    ): MlsMessageConfirmationDto {
+        mlsCommitError?.let { throw it }
+        committedMlsConfirmations.firstOrNull {
+            it.conversationId == conversationId &&
+                it.clientId == clientId &&
+                it.groupId == request.groupId &&
+                it.epoch == request.epoch &&
+                it.transport == request.transport &&
+                it.messageDigest == request.messageDigest
+        }?.let { return it }
+        val confirmation = MlsMessageConfirmationDto(
+            id = "mls-confirmation-${committedMlsConfirmations.size + 1}",
+            conversationId = conversationId,
+            senderId = mlsSenderId,
+            groupId = request.groupId,
+            epoch = request.epoch,
+            clientId = clientId,
+            transport = request.transport,
+            messageDigest = request.messageDigest,
+            acceptedAt = Instant.fromEpochSeconds(clock++),
+        )
+        committedMlsConfirmations += confirmation
+        return confirmation
+    }
+
+    override suspend fun confirmMlsMessage(
+        conversationId: String,
+        clientId: String,
+        request: ConfirmMlsMessageRequestDto,
+    ): MlsMessageConfirmationDto? {
+        confirmedMlsRequests += request
+        mlsConfirmationError?.let { throw it }
+        return committedMlsConfirmations.firstOrNull {
+            it.conversationId == conversationId &&
+                it.clientId == clientId &&
+                it.groupId == request.groupId &&
+                it.epoch == request.epoch &&
+                it.transport == request.transport &&
+                it.messageDigest == request.messageDigest
+        }
+    }
 
     override suspend fun sendGroupEncryptedMessage(
         conversationId: String,

@@ -59,7 +59,9 @@ internal class SupabaseKeyBackupRepository(
         val fresh = runCatching { remote.loadBackup() }.fold(
             onSuccess = { dto -> if (dto != null) BackupState.HasBackup else BackupState.NoBackup },
             onFailure = { error ->
-                log.w(error) { "Reading the key backup state failed" }
+                log.w {
+                    "Reading the key backup state failed code=${error.mlsFailureCode().value}"
+                }
                 BackupState.Unknown
             },
         )

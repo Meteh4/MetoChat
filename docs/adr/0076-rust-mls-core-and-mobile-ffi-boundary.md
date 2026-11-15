@@ -55,7 +55,7 @@ Useful as feasibility examples only. These are not maintained protocol dependenc
 | --- | --- | --- | --- |
 | Rust toolchain | `1.91.0` (OpenMLS workspace `rust-version` at `v0.9.2`) | Per-component | Pinned via `rust-toolchain.toml`; MSRV is a floor, not a recommendation to float |
 | `mozilla/uniffi-rs` | tag `v0.32.2` | MPL-2.0 | Binding generator |
-| `java-native-access/jna` | pin at integration | `Apache-2.0 OR LGPL-2.1-or-later` | Kotlin/JVM native loading; **Apache-2.0 elected** |
+| `java-native-access/jna` | `5.19.1` (tag/release observed 2026-06-12) | `Apache-2.0 OR LGPL-2.1-or-later` | Kotlin/JVM native loading; Android consumes the AAR to package `jnidispatch`; **Apache-2.0 elected** |
 | `bbqsrc/cargo-ndk` | `v4.1.2` (2025-08-09) | Apache-2.0 | Owner-run Android cross-compilation |
 | Apple targets + Xcode | Owner's installed toolchain | Apple SDK terms | iOS device/simulator XCFramework |
 
@@ -79,7 +79,7 @@ These are the substance of the decision. UniFFI generates marshalling; it does n
 
 All builds are **owner-run**. No CI/CD, no hosted runner, no automated release gate is introduced.
 
-- Android: `cargo-ndk` produces per-ABI libraries; the ABI list and Android 16 KB page-size compatibility must be recorded by the owner rather than assumed.
+- Android: UniFFI-generated Kotlin/JNA code is isolated in `core:crypto:mls-bindings` so upstream helper declarations do not weaken `core:crypto`'s strict `explicitApi()` checks. `cargo-ndk` produces per-ABI libraries; the ABI list and Android 16 KB page-size compatibility must be recorded by the owner rather than assumed.
 - iOS: device and simulator slices combined into an XCFramework on the owner's Mac.
 - **Desktop: full MLS participation** (owner selection, 2026-11-08, P00-015). A desktop installation is a leaf like any mobile device and can read and write MLS messages. This requires a JVM-loadable native build of the same Rust core per host OS/architecture, packaged with the application and loaded through the JNA path. The owner builds these manually (P00-085); packaging/loading is P03-089.
 - The resolved Cargo lockfile and the enabled-feature graph are recorded at P00-083, because Cargo features are additive and a transitive crate could otherwise re-enable a debug or draft feature.

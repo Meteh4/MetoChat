@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Runs the P01 vault/secrets tests of :core:data (JVM-hosted Android target) plus :core:database's migration-chain tests, and prints the counts itself.
+#
+# Two things this script does that a typed gradle command cannot be trusted to do:
+#   * `--no-build-cache` + `cleanTest…` forces the test task to actually execute, so "BUILD SUCCESSFUL" with everything up-to-date cannot be
+#     mistaken for a green run;
+#   * the totals are read from the JUnit XML, not from Gradle's log, so a run that produced no results says so in as many words.
+#
+# Known gap, recorded rather than hidden: the `core.data.notification` package is **not** in the filter below — only the one class this loop added (P01-031) is.
+# Four notification classes therefore run nowhere in this loop.
+#
+# Deliberately no dot in the file name: a path like `scripts/e2ee-tests.sh` is turned into a markdown link by some clients before it reaches a
+# shell, and a mangled filter matches nothing.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+RESULTS="core/data/build/test-results/testAndroidHostTest"
+# The migration chain is proved in its own module (P01-039), against a real in-memory SQLite through Room's own Migration objects.
+# Deliberately the **jvm** target and not the Android host one: the bundled SQLite driver loads its JNI library on the desktop JVM, while an Android unit
+# test runs on the host JVM without Android's native-library mechanism, so `sqliteJni` is not found there (AUDIT-240).
+DB_RESULTS="core/database/build/test-results/jvmTest"
+
+status=0
+./gradlew :core:data:cleanTestAndroidHostTest :core:data:testAndroidHostTest \
+    --tests "com.metoly.metochat.core.data.e2ee.*" \
+    --tests "com.metoly.metochat.core.data.media.*" \
+    --tests "*OfflineFirstComposerDraftRepositoryTest" \
+    --tests "com.metoly.metochat.core.data.local.*" \
+    --tests "com.metoly.metochat.core.data.device.*" \
+    --tests "*OwnerScopedAnnouncementsTest" \
+    --tests "com.metoly.metochat.core.data.widget.*" \
+    --tests "*OutboxWriterTest" \
+    --tests "*OfflineFirstMessageRepositoryTest.aFailedMediaSendKeepsItsWorkDirectoryForTheRetry" \
+    --tests "*OfflineFirstMessageRepositoryTest.theRetryRemovesTheWorkDirectoryOnceTheSendSucceeds" \
+    --tests "*OfflineFirstMessageRepositoryTest.discardingAFailedMediaSendRemovesItsWorkDirectory" \
+    --tests "*OfflineFirstMessageRepositoryTest.anOwnerSwitchRemovesTheWorkDirectoryOfACancelledSend" \
+    --tests "*OfflineFirstMessageRepositoryTest.aPermanentFailureDeletesTheWorkDirectory" \
+    --tests "*OfflineFirstMessageRepositoryTest.anOwnerChangeSweepsAWorkDirectoryNobodyClaims" \
+    --no-build-cache \
+    "$@" || status=$?
+
+./gradlew :core:database:cleanJvmTest :core:database:jvmTest \
+    --tests "*MetoDatabaseMigrationTest" \
+    --tests "*LocalDatabaseStateTest" \
+    --no-build-cache \
+    "$@" || status=$?
+
+# The blocked screen (P01-037) lives in :shared, which neither test task compiles. Without this step a UI break would not be seen by any run in this loop.
+./gradlew :shared:compileKotlinMetadata \
+    --no-build-cache \
+    "$@" || status=$?
+
+# iosMain is compiled by nothing in this loop either, and the iOS half of the vault (P01-004) is written there. Kotlin/Native needs the Apple toolchain, so
+# this step runs only on the macOS host the owner builds on.
+if [ "$(uname -s)" = "Darwin" ]; then
+    ./gradlew :core:data:compileKotlinIosSimulatorArm64 \
+        --no-build-cache \
+        "$@" || status=$?
+fi
+
+# The desktop target of the same module (P01-057/058) is compiled by nothing here either, and it is the other half of the vault story.
+./gradlew :core:data:compileKotlinJvm \
+    --no-build-cache \
+    "$@" || status=$?
+
+# The Android panel (P01-031) lives in :androidApp, which no test task compiles either.
+./gradlew :androidApp:compileDebugKotlin \
+    --no-build-cache \
+    "$@" || status=$?
+
+python3 - "$RESULTS" "$DB_RESULTS" "$status" <<'PY'
+import glob, os, sys
+import xml.etree.ElementTree as ET
+
+results, db_results, status = sys.argv[1], sys.argv[2], int(sys.argv[3])
+
+def first_line(text):
+    for line in (text or "").strip().splitlines():
+        if line.strip():
+            return line.strip()[:220]
+    return "(no message)"
+
+
+def suites(directory):
+    rows = []
+    for path in sorted(glob.glob(os.path.join(directory, "TEST-*.xml"))):
+        suite = ET.parse(path).getroot()
+        t, f, e, s = (int(suite.get(k, 0)) for k in ("tests", "failures", "errors", "skipped"))
+        failures = []
+        for case in suite.iter("testcase"):
+            for bad in list(case.findall("failure")) + list(case.findall("error")):
+                failures.append((case.get("name", "?"), first_line(bad.get("message") or bad.text)))
+        rows.append((suite.get("name", os.path.basename(path)).rsplit(".", 1)[-1], t, f, e, s, failures))
+    return rows
+
+groups = [("e2ee + media results", suites(results)), ("database migration results", suites(db_results))]
+total = failures = errors = skipped = counted = 0
+for title, rows in groups:
+    print("\n== %s ==" % title)
+    if not rows:
+        print("  NOTHING WRITTEN — this section says nothing about any box.")
+    for name, t, f, e, s, reds in rows:
+        flag = "" if f == e == 0 else "  <-- FAILED"
+        print(f"{name:<32} {t:>3} tests  {f} failed  {e} errors  {s} skipped{flag}")
+        for case, message in reds:
+            print(f"    - {case}: {message}")
+        total += t; failures += f; errors += e; skipped += s; counted += 1
+if counted == 0:
+    print("\n== NO TEST RESULTS ==")
+    print("Nothing was written to %s or %s." % (results, db_results))
+    print("The build did not execute the test tasks, so it says nothing about any box. Gradle exit status: %d" % status)
+    sys.exit(2 if status == 0 else status)
+print(f"{'TOTAL':<32} {total:>3} tests  {failures} failed  {errors} errors  {skipped} skipped  ({counted} classes)")
+sys.exit(0 if (failures == 0 and errors == 0 and status == 0) else 1)
+PY

@@ -21,6 +21,9 @@ kotlin {
             implementation(libs.cryptography.core)
             implementation(libs.cryptography.provider.optimal)
         }
+        androidMain.dependencies {
+            implementation(projects.core.crypto.mlsBindings)
+        }
         commonTest.dependencies {
             implementation(libs.kotlinx.coroutines.test)
         }

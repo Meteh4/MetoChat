@@ -17,6 +17,7 @@ import com.metoly.metochat.core.network.media.StorageRejectedException
  */
 internal fun Throwable.toMessageError(): MessageError = when (this) {
     is MessagePreparationException -> error
+    is DeliveryUnknownException -> MessageError.DeliveryUnknown
     is StorageRejectedException -> when (reason) {
         StorageRejectedException.Reason.TooLarge -> MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES)
         StorageRejectedException.Reason.UnsupportedType -> MessageError.UnsupportedFile
@@ -33,13 +34,19 @@ internal fun Throwable.toMessageError(): MessageError = when (this) {
  * reason directly. The diagnostic log belongs to `Throwable.toMessageError()`, not here.
  */
 internal fun RemoteFailure.toMessageError(): MessageError = when (this) {
-    is RemoteFailure.Domain -> when (code) {
-        RemoteErrorCodes.CONVERSATION_NOT_FOUND,
-        RemoteErrorCodes.E2EE_CONVERSATION_NOT_FOUND,
-        -> MessageError.ConversationNotFound
-        RemoteErrorCodes.MESSAGE_ACTION_NOT_ALLOWED -> MessageError.ActionNotAllowed
-        RemoteErrorCodes.MESSAGE_NOT_FOUND -> MessageError.MessageNotFound
-        RemoteErrorCodes.USER_BLOCKED -> MessageError.Blocked
+    is RemoteFailure.Domain -> when {
+        code == RemoteErrorCodes.CONVERSATION_NOT_FOUND ||
+            code == RemoteErrorCodes.E2EE_CONVERSATION_NOT_FOUND -> MessageError.ConversationNotFound
+        code == RemoteErrorCodes.MESSAGE_ACTION_NOT_ALLOWED -> MessageError.ActionNotAllowed
+        code == RemoteErrorCodes.MESSAGE_NOT_FOUND -> MessageError.MessageNotFound
+        // P06-010: the commit boundary refused an attachment. Typed rather than generic, because the
+        // sender has an action: nothing was sent, and a held path needs a fresh reservation.
+        code == RemoteErrorCodes.ATTACHMENT_NOT_COMMITTABLE -> MessageError.AttachmentNotReady
+        code == RemoteErrorCodes.USER_BLOCKED -> MessageError.Blocked
+        code == RemoteErrorCodes.MLS_MESSAGE_CONFLICT -> MessageError.ConfirmationUnknown
+        // Every EM refusal belongs to the canonical MLS boundary. Do not turn a definitive
+        // validation/epoch/membership answer into a fresh encryption attempt under this client id.
+        code.startsWith("EM") -> MessageError.ConfirmationUnknown
         // The client validates messages before sending, and re-uploads missing files once
         // (MC009), so a rejection here is unexpected.
         else -> MessageError.Unknown

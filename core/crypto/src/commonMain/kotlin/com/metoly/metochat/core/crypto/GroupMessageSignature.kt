@@ -70,11 +70,13 @@ public class GroupMessageSignature {
     public fun verify(context: GroupMessageSignatureContext, ciphertext: String, nonce: String, signature: String, publicKey: String): Boolean {
         val data = signedBytes(context, ciphertext, nonce) ?: return false
         if (signature.isBlank() || signature.length > MAX_SIGNATURE_CHARS || publicKey.isBlank() || publicKey.length > MAX_KEY_CHARS) return false
+        val encodedSignature = runCatching { Bytes.decode(signature) }.getOrNull() ?: return false
+        if (!P256EcdsaDerSignature.hasCanonicalStructure(encodedSignature)) return false
         return runCatching {
             val key = ecdsa.publicKeyDecoder(EC.Curve.P256)
                 .decodeFromByteArrayBlocking(EC.PublicKey.Format.DER, Bytes.decode(publicKey))
             key.signatureVerifier(SHA256, ECDSA.SignatureFormat.DER)
-                .tryVerifySignatureBlocking(data, Bytes.decode(signature))
+                .tryVerifySignatureBlocking(data, encodedSignature)
         }.getOrDefault(false)
     }
 

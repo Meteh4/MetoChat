@@ -21,6 +21,12 @@ dependencies {
 
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.startup.runtime)
+    // FileKit's App Startup provider runs in the default process only; initialize it explicitly
+    // before Koin so the debug process-death probe can create Room in its secondary process too.
+    implementation(libs.filekit.core)
+    // Supabase Auth's no-arg Settings provider is also process-local; initialize it before Koin.
+    implementation(libs.multiplatform.settings.no.arg)
     implementation(libs.koin.android)
     implementation(libs.firebase.messaging)
     // Home-screen widgets: Jetpack Glance AppWidget (ADR 0049). Android-only, so it is declared on
@@ -29,6 +35,10 @@ dependencies {
     // Logging: the push service reports what FCM delivered, so a missing notification can be traced
     // with `adb logcat` (R-*: logging uses Kermit, never println).
     implementation(libs.kermit)
+
+    androidTestImplementation(project(":core:crypto"))
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.junit)
 }
 
 android {
@@ -41,6 +51,7 @@ android {
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = 1
         versionName = "1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     packaging {
         resources {

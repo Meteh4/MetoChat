@@ -1,0 +1,112 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.e2ee
+
+import com.metoly.metochat.core.data.common.RemoteFailure
+import com.metoly.metochat.core.data.common.toRemoteFailure
+import com.metoly.metochat.core.data.message.DeliveryUnknownException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+
+/**
+ * Stable, payload-free codes used by MLS diagnostics.
+ *
+ * The value is an intentionally small allow-list, not an exception class name or a server/backend
+ * message. MLS logs may include one of these codes and bounded diagnostic identifiers only; they must
+ * never attach a Throwable to a Kermit call.
+ */
+internal enum class MlsFailureCode(
+    val value: String,
+) {
+    Cancelled("cancelled"),
+    Timeout("timeout"),
+    InvalidInput("invalid_input"),
+    OwnerUnavailable("owner_unavailable"),
+    OwnerChanged("owner_changed"),
+    DeviceIdentityUnavailable("device_identity_unavailable"),
+    StaleBinding("stale_binding"),
+    ProviderUnavailable("provider_unavailable"),
+    StorageUnavailable("storage_unavailable"),
+    StorageInvalidInput("storage_invalid_input"),
+    StorageCorrupt("storage_corrupt"),
+    GroupUnavailable("group_unavailable"),
+    GroupDeleted("group_deleted"),
+    GroupStateMissing("group_state_missing"),
+    CredentialUnavailable("credential_unavailable"),
+    OwnLeafMissing("own_leaf_missing"),
+    SigningKeyMissing("signing_key_missing"),
+    GroupAlreadyExists("group_already_exists"),
+    WrongGroup("wrong_group"),
+    MessageInvalid("message_invalid"),
+    UnsupportedContent("unsupported_content"),
+    OperationUnavailable("operation_unavailable"),
+    AlreadyExists("already_exists"),
+    ConstraintViolation("constraint_violation"),
+    StaleEpoch("stale_epoch"),
+    NotAMember("not_a_member"),
+    MemberKeyUnavailable("member_key_unavailable"),
+    SealFailed("seal_failed"),
+    ConfirmationUnknown("confirmation_unknown"),
+    DeliveryUnknown("delivery_unknown"),
+    RemoteRefused("remote_refused"),
+    SessionExpired("session_expired"),
+    NetworkUnavailable("network_unavailable"),
+    NativeLibraryUnavailable("native_library_unavailable"),
+    BindingContractMismatch("binding_contract_mismatch"),
+    AbiVersionMismatch("abi_version_mismatch"),
+    UnexpectedFailure("unexpected_failure"),
+    InternalFailure("internal_failure"),
+}
+
+/**
+ * Converts an arbitrary MLS-adjacent failure to the bounded diagnostic vocabulary.
+ *
+ * This function deliberately does not inspect [Throwable.message], its class name, a cause, or a
+ * stack trace. Remote domain codes are collapsed to [MlsFailureCode.RemoteRefused] because server
+ * error text/codes are not part of this local logging contract.
+ */
+internal fun Throwable.mlsFailureCode(): MlsFailureCode = when {
+    this is DeliveryUnknownException -> MlsFailureCode.DeliveryUnknown
+    this is TimeoutCancellationException -> MlsFailureCode.Timeout
+    this is CancellationException -> MlsFailureCode.Cancelled
+    this is IllegalArgumentException -> MlsFailureCode.InvalidInput
+    else -> when (toRemoteFailure()) {
+        is RemoteFailure.Domain -> MlsFailureCode.RemoteRefused
+        RemoteFailure.SessionExpired -> MlsFailureCode.SessionExpired
+        RemoteFailure.Network -> MlsFailureCode.NetworkUnavailable
+        RemoteFailure.Unknown -> MlsFailureCode.UnexpectedFailure
+    }
+}
+
+internal fun GroupMessageRefusal.mlsFailureCode(): MlsFailureCode = when (this) {
+    GroupMessageRefusal.STALE_EPOCH -> MlsFailureCode.StaleEpoch
+    GroupMessageRefusal.NOT_A_MEMBER -> MlsFailureCode.NotAMember
+    GroupMessageRefusal.MEMBER_KEY_UNAVAILABLE -> MlsFailureCode.MemberKeyUnavailable
+    GroupMessageRefusal.ALREADY_PUBLISHED -> MlsFailureCode.AlreadyExists
+    GroupMessageRefusal.INVALID -> MlsFailureCode.MessageInvalid
+    GroupMessageRefusal.FAILED -> MlsFailureCode.SealFailed
+}
+
+internal fun MlsStorageRefusal.mlsFailureCode(): MlsFailureCode = when (this) {
+    MlsStorageRefusal.OwnerUnavailable -> MlsFailureCode.OwnerUnavailable
+    MlsStorageRefusal.NoMasterKey -> MlsFailureCode.StorageUnavailable
+    is MlsStorageRefusal.Vault -> MlsFailureCode.StorageUnavailable
+    MlsStorageRefusal.Unreadable -> MlsFailureCode.StorageCorrupt
+    MlsStorageRefusal.NotAuthenticated -> MlsFailureCode.StorageCorrupt
+    is MlsStorageRefusal.UnknownSchemaGeneration -> MlsFailureCode.StorageCorrupt
+    MlsStorageRefusal.InvalidAddress -> MlsFailureCode.StorageInvalidInput
+}
+
+internal fun MlsAtomicCommitWriteRefusal.mlsFailureCode(): MlsFailureCode = when (this) {
+    MlsAtomicCommitWriteRefusal.AlreadyExists -> MlsFailureCode.AlreadyExists
+    MlsAtomicCommitWriteRefusal.ConstraintViolation -> MlsFailureCode.ConstraintViolation
+    MlsAtomicCommitWriteRefusal.OwnerChanged -> MlsFailureCode.OwnerChanged
+    is MlsAtomicCommitWriteRefusal.GroupState -> reason.mlsFailureCode()
+    MlsAtomicCommitWriteRefusal.Unavailable -> MlsFailureCode.StorageUnavailable
+}
+
+internal fun MlsAtomicCommitRefusal.mlsFailureCode(): MlsFailureCode = when (this) {
+    MlsAtomicCommitRefusal.InvalidInput -> MlsFailureCode.InvalidInput
+    is MlsAtomicCommitRefusal.GroupState -> reason.mlsFailureCode()
+    is MlsAtomicCommitRefusal.Write -> reason.mlsFailureCode()
+}

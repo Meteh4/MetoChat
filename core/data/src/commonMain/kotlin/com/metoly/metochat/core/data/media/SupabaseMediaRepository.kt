@@ -7,6 +7,9 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
+import com.metoly.metochat.core.model.media.AttachmentManifest
+import com.metoly.metochat.core.model.media.AttachmentManifestException
+import com.metoly.metochat.core.model.media.AttachmentManifestProblem
 import com.metoly.metochat.core.model.media.AuthorizedUrl
 import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaError
@@ -50,6 +53,10 @@ internal class SupabaseMediaRepository(
     private class SigningLock(val mutex: Mutex = Mutex(), var users: Int = 0)
     private val signingLocks = mutableMapOf<String, SigningLock>()
     private val signingLocksGuard = Mutex()
+    // P06-017: the age bound for the decrypted copies. A mutex and an interval, so a burst of downloads pays for one
+    // directory read rather than one each.
+    private val cacheSweepGuard = Mutex()
+    private var lastCacheSweepAt: Instant? = null
 
     override fun authorizedUrl(path: String): AuthorizedUrl =
         AuthorizedUrl(url = remote.authenticatedUrl(path), headers = remote.authorizationHeaders())
@@ -110,6 +117,8 @@ internal class SupabaseMediaRepository(
             key = key,
             // The declared plaintext size, so a stream cut on a chunk boundary is refused.
             expectedPlaintextBytes = source.sizeBytes,
+            // P06-012: verified before the object is fetched.
+            manifest = source.manifest,
         )
     }
 
@@ -122,6 +131,7 @@ internal class SupabaseMediaRepository(
                     fileName = source.path.substringAfterLast('/'),
                     key = source.key,
                     expectedPlaintextBytes = source.sizeBytes,
+                    manifest = source.manifest,
                 )
             ) {
                 is AppResult.Success -> downloaded.data
@@ -145,6 +155,28 @@ internal class SupabaseMediaRepository(
     }
 
     /**
+     * Deletes the decrypted copies last written more than [DecryptedCopyRetention.MAX_AGE] before now (P06-017).
+     *
+     * Signing out and "free the space" empty this cache, but neither runs on a device that stays signed in and never
+     * frees space — where a decrypted copy of a protected photo used to live until the OS happened to evict it. This
+     * runs at most once per [DecryptedCopyRetention.SWEEP_INTERVAL], on a cache write, and never fails the download it
+     * precedes: a sweep that cannot list the directory costs a re-fetch of something, not a message that will not open.
+     */
+    private suspend fun sweepExpiredCopies() {
+        cacheSweepGuard.withLock {
+            val now = clock.now()
+            val last = lastCacheSweepAt
+            if (last != null && now - last < DecryptedCopyRetention.SWEEP_INTERVAL) return@withLock
+            lastCacheSweepAt = now
+            suspendRunCatching {
+                val cutoff = (now - DecryptedCopyRetention.MAX_AGE).toEpochMilliseconds()
+                val deleted = files.evictDecryptedCopiesOlderThan(cutoff, log)
+                if (deleted > 0) log.i { "Deleted $deleted decrypted cache copies older than ${DecryptedCopyRetention.MAX_AGE}" }
+            }.onFailure { log.w(it) { "Sweeping the decrypted copies in the cache failed" } }
+        }
+    }
+
+    /**
      * Copies a stored file into the cache once, so reading it again is a file read.
      *
      * A sealed object ([key]) is downloaded as ciphertext into a partial file and opened into the
@@ -158,8 +190,12 @@ internal class SupabaseMediaRepository(
         // The plaintext size the sealed message declares, where the caller has it: a sealed
         // stream cut on a chunk boundary opens cleanly but short, and only the size notices.
         expectedPlaintextBytes: Long? = null,
+        manifest: AttachmentManifest? = null,
     ): AppResult<String, MediaError> =
         withContext(ioDispatcher) {
+            // P06-017: give the copies already in this cache an age before adding to it — the moment the app is already
+            // paying for disk, and the only moment a device that stays signed in ever spends anything on retention.
+            sweepExpiredCopies()
             // One download per file; a second request waits and then finds the finished copy.
             lockFor(path).withLock {
                 val directory = files.child(files.downloadsDirectory(), path.replace('/', '_'))
@@ -172,7 +208,18 @@ internal class SupabaseMediaRepository(
                     if (key == null) {
                         remote.download(path, files.create(partial))
                     } else {
+                        // Steps 1–7 before the first byte: an absurd, misdirected or forged manifest is refused with no request.
+                        val verified = manifest?.let { crypto.verifyAttachmentManifest(key, it, expectedObjectPath = path) }
                         remote.download(path, files.create(sealedCopy))
+                        if (verified != null) {
+                            // Step 8: the bytes on disk are the ones the sender committed to, before any of them is decrypted.
+                            if (ciphertextSha256(crypto, files, sealedCopy) != verified.cipherSha256) {
+                                throw AttachmentManifestException(
+                                    AttachmentManifestProblem.ContentMismatch,
+                                    "the downloaded ciphertext is not the object the manifest describes",
+                                )
+                            }
+                        }
                         files.open(sealedCopy).use { source ->
                             files.create(partial).use { sink ->
                                 EncryptedFiles.open(
@@ -180,7 +227,7 @@ internal class SupabaseMediaRepository(
                                     key = key,
                                     source = source,
                                     sink = sink,
-                                    expectedPlaintextBytes = expectedPlaintextBytes,
+                                    expectedPlaintextBytes = manifest?.plainSizeBytes ?: expectedPlaintextBytes,
                                 )
                             }
                         }
@@ -219,6 +266,7 @@ internal class SupabaseMediaRepository(
         /** A cached URL is only handed out when it stays valid at least this long. */
         val MIN_REMAINING_VALIDITY: Duration = 30.minutes
 
+        /** Read size for the ciphertext digest: bounded so a 50 MiB object is never held in memory. */
         private const val PARTIAL_SUFFIX = ".part"
         private const val SEALED_SUFFIX = ".sealed"
         private const val MAX_STICKER_RENDER_BYTES = 5 * 1024 * 1024

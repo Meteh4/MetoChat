@@ -1,0 +1,186 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.message
+
+import com.metoly.metochat.core.crypto.MlsTransportEnvelope
+import com.metoly.metochat.core.data.e2ee.MlsIncomingLifecycle
+import com.metoly.metochat.core.data.e2ee.MlsIncomingReceiveResult
+import com.metoly.metochat.core.data.e2ee.MlsNativeApplicationReceiver
+import com.metoly.metochat.core.data.e2ee.UnavailableMlsIncomingLifecycle
+import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.user.DeviceIdentity
+import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.message.Message
+import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.SealedContent
+import com.metoly.metochat.core.model.message.withOpenedContent
+import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.network.message.dto.MessageDto
+import kotlin.io.encoding.Base64
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private val MLS_DIGEST_PATTERN = Regex("^[A-Za-z0-9_-]{43}$")
+
+/**
+ * The concrete incoming caller used by message-page, realtime-refresh, and change-sync reads.
+ *
+ * The server row carries one Base64url [MlsTransportEnvelope]. This boundary authenticates the
+ * account/conversation/client routing in that envelope, obtains this installation's device id,
+ * and passes the opaque GroupId and serialized OpenMLS bytes to the staged receive path. A row that
+ * advertises MLS transport is never retried through the legacy application-ciphertext opener.
+ */
+internal interface MlsIncomingMessageProcessor {
+    suspend fun process(row: MessageDto, existing: Message?): Message
+}
+
+/** Safe default for tests/targets that do not install the native OpenMLS receive path. */
+internal object UnavailableMlsIncomingMessageProcessor : MlsIncomingMessageProcessor {
+    override suspend fun process(row: MessageDto, existing: Message?): Message {
+        val base = row.toDomain()
+        return if (row.mlsTransport.isNullOrBlank()) {
+            base
+        } else {
+            base.copy(content = MessageContent.Unsupported)
+        }
+    }
+}
+
+internal class DefaultMlsIncomingMessageProcessor(
+    private val receiver: MlsNativeApplicationReceiver,
+    private val owner: LocalDataOwner,
+    private val identity: DeviceIdentity,
+    private val identityDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val lifecycle: MlsIncomingLifecycle = UnavailableMlsIncomingLifecycle,
+) : MlsIncomingMessageProcessor {
+
+    private val base64 = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
+
+    override suspend fun process(row: MessageDto, existing: Message?): Message {
+        val base = row.toDomain()
+        val transport = row.mlsTransport?.takeIf { it.isNotBlank() }
+            ?: return base
+        if (row.deletedAt != null || !row.isEncrypted) return preserveOrRefuse(base, existing)
+
+        // A version-2 MLS row is not complete unless the server returned the explicit attempt
+        // projection as well as the opaque transport. A historical/unbound row is never guessed
+        // into this receive path: it cannot prove the same GroupId and epoch that the sender bound.
+        if (owner.userId.value?.isNullOrBlank() != false) return preserveOrRefuse(base, existing)
+        val rowGroupId = row.mlsGroupId?.takeIf { it.isNotBlank() }
+            ?: return preserveOrRefuse(base, existing)
+        val rowEpoch = row.mlsEpoch ?: return preserveOrRefuse(base, existing)
+        if (row.mlsMessageDigest?.matches(MLS_DIGEST_PATTERN) != true) {
+            return preserveOrRefuse(base, existing)
+        }
+        // Membership events are ordered and authenticated separately from application rows. Catch
+        // them up before asking native to decrypt, otherwise a valid message can be evaluated
+        // against a stale group epoch after a process restart.
+        if (!lifecycle.synchronizeAcceptedEvents(row.conversationId)) {
+            return preserveOrRefuse(base, existing)
+        }
+        val encoded = runCatching { base64.decode(transport) }.getOrNull()
+            ?: return preserveOrRefuse(base, existing)
+        val envelope = try {
+            MlsTransportEnvelope.parse(
+                encoded = encoded,
+                // The sender account is not repeated in the opaque envelope. The authenticated
+                // server row supplies it; using the receiver's own account here would make every
+                // cross-account MLS message fail its sender-AAD check.
+                authenticatedAccountId = UserId(row.senderId),
+                expectedConversationId = ConversationId(row.conversationId),
+                expectedEpoch = rowEpoch,
+            )
+        } catch (_: Exception) {
+            encoded.fill(0)
+            return preserveOrRefuse(base, existing)
+        }
+        encoded.fill(0)
+
+        // The server-visible row and the authenticated envelope must name the same message. The
+        // envelope's client id is part of the MLS AAD, while the canonical journal id is the
+        // immutable server message id from this row.
+        val envelopeGroupId = envelope.context.copyGroupId()
+        val encodedEnvelopeGroupId = try {
+            base64.encode(envelopeGroupId)
+        } finally {
+            envelopeGroupId.fill(0)
+        }
+        val envelopeMessageDigest = envelope.copySerializedMessageDigest()
+        val encodedEnvelopeMessageDigest = try {
+            base64.encode(envelopeMessageDigest)
+        } finally {
+            envelopeMessageDigest.fill(0)
+        }
+        val routeMatches = envelope.context.clientMessageId == row.clientId &&
+            envelope.context.epoch == rowEpoch &&
+            rowGroupId == encodedEnvelopeGroupId &&
+            row.mlsMessageDigest == encodedEnvelopeMessageDigest
+        if (!routeMatches) {
+            return preserveOrRefuse(base, existing)
+        }
+
+        val localDeviceId = withContext(identityDispatcher) { identity.deviceInfo().deviceId }
+        val groupId = envelope.context.copyGroupId()
+        val serializedMessage = envelope.copyMessage().copyBytes()
+        val expectedAuthenticatedData = envelope.authenticatedData()
+        return try {
+            when (
+                val received = receiver.processNativeApplication(
+                    localDeviceId = localDeviceId,
+                    groupId = groupId,
+                    conversationId = row.conversationId,
+                    canonicalId = row.id,
+                    eventKind = row.kind,
+                    serializedMessage = serializedMessage,
+                    expectedEpoch = envelope.context.epoch,
+                    expectedAuthenticatedData = expectedAuthenticatedData,
+                    release = { plaintext ->
+                        try {
+                            when (val opened = SealedContent.open(
+                                plaintext,
+                                SealedContent.Context(
+                                    conversationId = row.conversationId,
+                                    clientId = row.clientId,
+                                ),
+                            )) {
+                                is SealedContent.Opened.Content -> base.withOpenedContent(opened)
+                                is SealedContent.Opened.RawText -> base.copy(content = MessageContent.Text(opened.text))
+                                is SealedContent.Opened.Refused -> preserveOrRefuse(base, existing)
+                            }
+                        } catch (_: Exception) {
+                            preserveOrRefuse(base, existing)
+                        } finally {
+                            plaintext.fill(0)
+                        }
+                    },
+                )
+            ) {
+                is MlsIncomingReceiveResult.Released -> received.value
+                // A replay has no plaintext release by design. Keep an already released local row;
+                // on a cold replay the encrypted event remains hidden until a safe re-fetch path is
+                // available rather than advancing the UI from unauthenticated bytes.
+                is MlsIncomingReceiveResult.Replayed,
+                is MlsIncomingReceiveResult.Refused,
+                MlsIncomingReceiveResult.RecoveryNotReady -> preserveOrRefuse(base, existing)
+            }
+        } finally {
+            groupId.fill(0)
+            serializedMessage.fill(0)
+            expectedAuthenticatedData.fill(0)
+        }
+    }
+
+    private fun preserveOrRefuse(base: Message, existing: Message?): Message =
+        if (existing != null) {
+            // Server-side reactions/edit/deletion metadata still wins; only retain the last
+            // locally released content when this receive is a replay or is temporarily fenced.
+            base.copy(
+                content = if (base.content is MessageContent.Deleted) base.content else existing.content,
+                replyTo = if (base.content is MessageContent.Deleted) base.replyTo else existing.replyTo,
+                linkPreview = if (base.content is MessageContent.Deleted) base.linkPreview else existing.linkPreview,
+            )
+        } else {
+            base.copy(content = MessageContent.Unsupported)
+        }
+}

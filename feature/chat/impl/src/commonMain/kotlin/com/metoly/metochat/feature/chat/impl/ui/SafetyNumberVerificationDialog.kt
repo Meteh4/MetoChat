@@ -31,6 +31,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_hint
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_hint_rejected
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_hint_unidentified
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_hint_verified
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_comparison_open
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_mark_compared
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_mismatch
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_number_caption
@@ -38,6 +39,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_qr_capti
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_report_mismatch
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_scan
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_title
+import com.metoly.metochat.feature.chat.impl.resources.chat_mls_safety_number_qr_a11y
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -61,6 +63,7 @@ internal fun SafetyNumberVerificationDialog(
     onMismatch: () -> Unit,
     canScan: Boolean = false,
     onScan: () -> Unit = {},
+    onOpenMlsComparisons: () -> Unit = {},
 ) {
     val peerNumber = if (isMismatch && isPeerIdentified) rememberPeerNumber(safetyNumber) else null
     val confirmPeerNumber = {
@@ -99,6 +102,10 @@ internal fun SafetyNumberVerificationDialog(
             onClick = onDismiss,
         ),
         alternatives = listOfNotNull(
+            MetoDialogAction(
+                text = stringResource(Res.string.chat_mls_comparison_open),
+                onClick = onOpenMlsComparisons,
+            ),
             if (canScan && isPeerIdentified) MetoDialogAction(
                 text = stringResource(Res.string.chat_e2ee_verify_scan),
                 onClick = onScan,
@@ -129,7 +136,7 @@ internal fun SafetyNumberVerificationDialog(
  * the QR: the user must scan the peer's own screen, not a code copied from this chat.
  */
 @Composable
-internal fun SafetyNumberQr(safetyNumber: String) {
+internal fun SafetyNumberQr(safetyNumber: String, isMls: Boolean = false) {
     val code = remember(safetyNumber) {
         val payload = safetyNumber.filter { char -> char.isLetterOrDigit() }.uppercase()
         if (payload.isEmpty()) null else runCatching { QrCodeEncoder.encode(payload) }.getOrNull()
@@ -147,7 +154,9 @@ internal fun SafetyNumberQr(safetyNumber: String) {
     MetoQrCode(
         matrixSize = code.size,
         darkModules = darkModules,
-        contentDescription = stringResource(Res.string.chat_e2ee_safety_number_qr_a11y),
+        contentDescription = stringResource(
+            if (isMls) Res.string.chat_mls_safety_number_qr_a11y else Res.string.chat_e2ee_safety_number_qr_a11y,
+        ),
         maxSize = MetoSpacing.qrCodeSize / 2,
     )
 }

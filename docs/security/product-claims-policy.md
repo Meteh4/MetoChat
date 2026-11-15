@@ -1,5 +1,13 @@
 # Product claims and residual-metadata disclosure policy
 
+
+> **Method correction, 2026-11-09:** References below to the project S3-compatible listing or S3
+> diff as an independent/authoritative physical-backend inventory are superseded. Upstream Storage
+> source routes S3 listing through a database listing; the deployed version is not established.
+> The old P00-092 procedure must not be run or used to infer physical erasure or recoverability.
+> A documented independent method is needed; until then physical status remains Unknown. See the
+> STOP notice in `docs/qa/storage-orphan-reconciliation-runbook.md`.
+
 - **Roadmap task:** P00-017 (owner decision, decided 2026-11-08)
 - **Date:** 2026-11-08
 - **Status:** Approved policy. This document defines what the product may say. It does **not** assert that any listed claim is currently true — every claim is gated on the evidence column, and no M-gate has been passed.
@@ -108,8 +116,12 @@ What this decision does **not** change:
 This policy was previously advisory: P09-022 and P09-079 corrected specific wording by hand, and
 nothing prevented it from drifting back. `tools/verify-product-claims.py` now checks it:
 
+The first form checks all `strings.xml` locales plus the README; the second prints the rule table; the third
+runs the tool's own unit tests. The block has **no comments on purpose** — interactive zsh treats a pasted `#`
+as an argument, not a comment (see AUDIT-080).
+
 ```bash
-python3 tools/verify-product-claims.py            # all strings.xml locales + README
+python3 tools/verify-product-claims.py
 python3 tools/verify-product-claims.py --list-rules
 python3 -m unittest discover -s tools -p 'test_*.py'
 ```

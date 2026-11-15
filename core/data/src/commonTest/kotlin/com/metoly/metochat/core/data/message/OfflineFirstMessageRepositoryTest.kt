@@ -14,6 +14,8 @@ import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
 import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
 import com.metoly.metochat.core.data.e2ee.GroupSenderKeyDistributor
+import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmission
+import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmissionUnavailable
 import com.metoly.metochat.core.data.e2ee.PersistentGroupKeySessionStore
 import com.metoly.metochat.core.data.e2ee.PersistentGroupMemberKeyPins
 import com.metoly.metochat.core.domain.group.GroupSenderKeyEnvelopeCodec
@@ -22,6 +24,14 @@ import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeMessageDao
 import com.metoly.metochat.core.data.fake.FakeMetadataDao
 import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
+import com.metoly.metochat.core.data.e2ee.OutboxOpen
+import com.metoly.metochat.core.data.e2ee.MessageMetadataProtector
+import com.metoly.metochat.core.data.e2ee.OutboxPayloadProtector
+import com.metoly.metochat.core.data.e2ee.OutboxStoredPayload
+import com.metoly.metochat.core.data.e2ee.ProtectedRecordStore
+import com.metoly.metochat.core.data.e2ee.RecordTestVault
+import com.metoly.metochat.core.data.e2ee.VaultForTest
+import com.metoly.metochat.core.data.e2ee.WrappingKeyVault
 import com.metoly.metochat.core.data.fake.FakeOutboxDao
 import com.metoly.metochat.core.data.fake.FakePagingStateDao
 import com.metoly.metochat.core.data.fake.ImmediateTransactions
@@ -29,9 +39,11 @@ import com.metoly.metochat.core.data.local.LocalJson
 import com.metoly.metochat.core.data.media.EncryptedFiles
 import com.metoly.metochat.core.data.media.ImageCompressor
 import com.metoly.metochat.core.data.media.NoVideoTranscoder
+import com.metoly.metochat.core.data.media.ScratchFiles
 import com.metoly.metochat.core.data.media.VideoDetails
 import com.metoly.metochat.core.data.media.VideoInspector
 import com.metoly.metochat.core.data.media.VideoTranscoder
+import com.metoly.metochat.core.data.paging.REALTIME_REFRESH_DEBOUNCE_MILLIS
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.CONVERSATION
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.ME
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.PEER
@@ -60,6 +72,7 @@ import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.database.entity.MetadataEntity
 import com.metoly.metochat.core.network.e2ee.GroupEncryptionStateDto
+import com.metoly.metochat.core.network.media.StorageRejectedException
 import com.metoly.metochat.core.network.e2ee.GroupKeyDeliveryDto
 import com.metoly.metochat.core.network.e2ee.GroupKeyDeliveryWriteDto
 import com.metoly.metochat.core.network.e2ee.GroupKeyRemoteDataSource
@@ -108,6 +121,10 @@ class OfflineFirstMessageRepositoryTest {
     private val pagingStates = FakePagingStateDao()
     private val metadata = FakeMetadataDao()
     private val owner = FakeLocalDataOwner(ME)
+    private val recordVault = RecordTestVault.store()
+    private val recordStore = ProtectedRecordStore(WrappingKeyVault(VaultForTest(recordVault), recordVault), CryptoPlatform())
+    private val outboxProtector = OutboxPayloadProtector(recordStore)
+    private val metadataProtector = MessageMetadataProtector(recordStore)
     private val cryptoPlatform = CryptoPlatform()
     private val deviceKeys = FakeDeviceKeyRemoteDataSource()
     private val network = FakeNetworkMonitor()
@@ -170,6 +187,13 @@ class OfflineFirstMessageRepositoryTest {
         videoInspector: VideoInspector = FakeVideoInspector(),
         groupGate: GroupEncryptionGate? = null,
         groupSession: GroupMessageCipherSession? = null,
+        mlsReceiveAdmission: MlsReceiveAdmission =
+            if (groupSession == null) MlsReceiveAdmissionUnavailable else object : MlsReceiveAdmission {
+                override suspend fun <T> withReadyReceive(operation: suspend () -> T): T? = operation()
+            },
+        clock: Clock = object : Clock {
+            override fun now(): Instant = Instant.fromEpochSeconds(0)
+        },
     ): OfflineFirstMessageRepository {
         var nextClientId = 0
         return OfflineFirstMessageRepository(
@@ -190,15 +214,15 @@ class OfflineFirstMessageRepositoryTest {
             pagingStates = pagingStates,
             metadata = metadata,
             transactions = ImmediateTransactions,
-            outbox = OutboxWriter(outboxDao, owner, scope),
+            outbox = OutboxWriter(outboxDao, owner, outboxProtector, scope),
+            metadataProtector = metadataProtector,
             owner = owner,
             network = network,
             applicationScope = scope,
-            clock = object : Clock {
-                override fun now(): Instant = Instant.fromEpochSeconds(0)
-            },
+            clock = clock,
             groupGate = groupGate,
             groupSession = groupSession,
+            mlsReceiveAdmission = mlsReceiveAdmission,
             newClientId = { "client-${++nextClientId}" },
             cryptoDispatcher = StandardTestDispatcher(testScheduler),
         )
@@ -206,6 +230,12 @@ class OfflineFirstMessageRepositoryTest {
 
     private fun TestScope.observe(repository: OfflineFirstMessageRepository) {
         backgroundScope.launch { repository.observeMessages(conversationId).collect { results += it } }
+        runCurrent()
+    }
+
+    /** The production pager coalesces realtime bursts into a 200ms quiet window. */
+    private fun TestScope.settleMessageChange() {
+        advanceTimeBy(REALTIME_REFRESH_DEBOUNCE_MILLIS)
         runCurrent()
     }
 
@@ -425,7 +455,7 @@ class OfflineFirstMessageRepositoryTest {
 
         remote.storeFromPeer("New")
         remote.changes.emit(Unit)
-        runCurrent()
+        settleMessageChange()
 
         assertEquals(listOf("New"), latest.texts())
     }
@@ -609,7 +639,7 @@ class OfflineFirstMessageRepositoryTest {
         })
         assertTrue(album.images.all { (it.source as MediaSource.Remote).key != null })
         assertEquals(3, media.uploadedPaths.size)
-        assertTrue(files.files.keys.none { it.startsWith(files.outboxDirectory("client-1")) })
+        assertTrue(files.files.keys.none { it.startsWith(files.outboxRoot()) })
     }
 
     @Test
@@ -775,8 +805,7 @@ class OfflineFirstMessageRepositoryTest {
         first.sendMessage(conversationId, MessageDraft.Text("same ciphertext after restart"))
         runCurrent()
 
-        val saved = LocalJson.decodeFromString(Delivery.serializer(),
-            requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson)
+        val saved = storedDelivery()
         val sealed = assertNotNull(saved.sealedContent, "ciphertext must be durable before the RPC")
         assertEquals(peerKey, saved.encryptedForPeerKey)
         firstRun.cancel()
@@ -813,8 +842,7 @@ class OfflineFirstMessageRepositoryTest {
 
         assertEquals(listOf("client-1"), remote.sentClientIds)
         assertEquals(OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown), latest.outgoing.single().status)
-        val saved = LocalJson.decodeFromString(Delivery.serializer(),
-            requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson)
+        val saved = storedDelivery()
         assertNotNull(saved.sealedContent)
         assertEquals("old plaintext", remote.stored.single().body)
 
@@ -824,7 +852,7 @@ class OfflineFirstMessageRepositoryTest {
 
         // A subsequent page refresh must not hide the warning behind the older plaintext row.
         remote.changes.emit(Unit)
-        runCurrent()
+        settleMessageChange()
         assertEquals("old plaintext", (latest.messages.single().content as MessageContent.Text).body)
         assertEquals(OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown), latest.outgoing.single().status)
 
@@ -877,7 +905,9 @@ class OfflineFirstMessageRepositoryTest {
         assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
         assertTrue(media.uploadedPaths.isEmpty())
         assertTrue(remote.sentClientIds.isEmpty())
-        assertTrue(groupRemote.calls >= 2)
+        // A guarded rollout read establishes that the group is unavailable; it never authorizes a
+        // Storage upload or a plaintext message RPC. Implementations may retry the state read.
+        assertTrue(groupRemote.calls >= 1)
     }
 
     @Test
@@ -1010,8 +1040,7 @@ class OfflineFirstMessageRepositoryTest {
 
         assertEquals(1, remote.sentGroupRequests.size)
         assertEquals(OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown), latest.outgoing.single().status)
-        val saved = LocalJson.decodeFromString(Delivery.serializer(),
-            requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson)
+        val saved = storedDelivery()
         assertTrue(saved.sealedGroupIntent)
         assertNotNull(saved.sealedContent)
         assertEquals("legacy group text", remote.stored.single().body)
@@ -1100,9 +1129,7 @@ class OfflineFirstMessageRepositoryTest {
         assertEquals(listOf("application/octet-stream"), media.uploadedTypes)
         assertEquals(1, media.objects.size)
         assertTrue(remote.sentClientIds.isEmpty())
-        val attempted = LocalJson.decodeFromString(
-            Delivery.serializer(), requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson,
-        )
+        val attempted = storedDelivery()
         assertTrue(attempted.sealedGroupIntent)
         assertTrue(attempted.mediaKeys.isNotEmpty())
     }
@@ -1165,7 +1192,7 @@ class OfflineFirstMessageRepositoryTest {
         assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
         assertEquals(listOf("application/octet-stream"), media.uploadedTypes)
         val stored = requireNotNull(outboxDao.rows.value["client-1"])
-        val attempted = LocalJson.decodeFromString(Delivery.serializer(), stored.deliveryJson)
+        val attempted = storedDelivery()
         assertTrue(attempted.sealedGroupIntent)
         assertTrue(remote.sentClientIds.isEmpty())
         firstRun.cancel()
@@ -1198,11 +1225,18 @@ class OfflineFirstMessageRepositoryTest {
         runCurrent()
 
         val savedEntity = requireNotNull(outboxDao.rows.value["client-1"])
-        val attempted = LocalJson.decodeFromString(Delivery.serializer(), savedEntity.deliveryJson)
+        val attempted = storedDelivery()
         assertNotNull(attempted.sealedContent)
-        outboxDao.rows.value = outboxDao.rows.value + ("client-1" to savedEntity.copy(
-            deliveryJson = LocalJson.encodeToString(Delivery.serializer(), attempted.copy(sealedContent = null)),
-        ))
+        val resealed = assertNotNull(
+            outboxProtector.seal(
+                ME,
+                "client-1",
+                storedPayload().copy(
+                    deliveryJson = LocalJson.encodeToString(Delivery.serializer(), attempted.copy(sealedContent = null)),
+                ),
+            ),
+        )
+        outboxDao.rows.value = outboxDao.rows.value + ("client-1" to savedEntity.copy(contentJson = resealed))
         firstRun.cancel()
         runCurrent()
         remote.sendGate = null
@@ -1230,7 +1264,7 @@ class OfflineFirstMessageRepositoryTest {
         first.sendMessage(conversationId, MessageDraft.Text("not safe to retarget"))
         runCurrent()
         val attempted = assertNotNull(outboxDao.rows.value["client-1"])
-        assertTrue(attempted.deliveryJson.contains(firstKey), "recipient binding must be durable before the RPC")
+        assertTrue(storedPayload().deliveryJson.contains(firstKey), "recipient binding must be durable before the RPC")
         firstRun.cancel()
         runCurrent()
         gate.complete(Unit)
@@ -1245,8 +1279,7 @@ class OfflineFirstMessageRepositoryTest {
         assertEquals(OutgoingMessageStatus.Failed(MessageError.KeyChangedDuringSend), latest.outgoing.single().status)
         assertTrue(remote.stored.isEmpty())
         assertTrue(remote.sentClientIds.isEmpty())
-        assertEquals(firstKey, LocalJson.decodeFromString(Delivery.serializer(),
-            requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson).encryptedForPeerKey)
+        assertEquals(firstKey, storedDelivery().encryptedForPeerKey)
     }
 
     @Test
@@ -1260,8 +1293,7 @@ class OfflineFirstMessageRepositoryTest {
         first.sendMessage(conversationId, MessageDraft.Text("do not replay from another identity"))
         runCurrent()
         val originalSender = cryptoPlatform.identityOrNull()!!.keyId
-        val attempted = LocalJson.decodeFromString(Delivery.serializer(),
-            requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson)
+        val attempted = storedDelivery()
         assertEquals(originalSender, attempted.encryptedSenderKeyId)
         firstRun.cancel()
         runCurrent()
@@ -1351,7 +1383,7 @@ class OfflineFirstMessageRepositoryTest {
 
         // The ciphertext scratch copy is gone; the picked file stays for the outgoing bubble only
         // until the message is stored, and the work directory is cleaned with it.
-        assertTrue(files.files.keys.none { it.startsWith(files.outboxDirectory("client-1")) })
+        assertTrue(files.files.keys.none { it.startsWith(files.outboxRoot()) })
     }
 
     /**
@@ -1643,8 +1675,7 @@ class OfflineFirstMessageRepositoryTest {
 
         first.sendMessage(conversationId, MessageDraft.Text("Answer"), replyTo = reply)
         runCurrent()
-        val saved = LocalJson.decodeFromString(Delivery.serializer(),
-            requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson)
+        val saved = storedDelivery()
         assertEquals(reply, saved.replyTo)
         val sealed = assertNotNull(saved.sealedContent)
         firstRun.cancel()
@@ -1926,7 +1957,7 @@ class OfflineFirstMessageRepositoryTest {
         val peerBallot = assertNotNull(EncryptedPollBallotCodec(peer).seal(context, listOf(option), cryptoPlatform.identityOrNull()!!.publicKey))
         remote.encryptedBallots += EncryptedPollBallotDto(poll.id.value, PEER, peerBallot.ciphertext, peerBallot.nonce, peerBallot.senderKeyId)
         remote.changes.emit(Unit)
-        runCurrent()
+        settleMessageChange()
         assertEquals(listOf(2, 0), latest.messages.single().pollOptions().map { it.votes })
         assertEquals(AppResult.Success(Unit), repository.voteOnPoll(conversationId, poll.id, emptyList()))
         runCurrent()
@@ -1938,13 +1969,13 @@ class OfflineFirstMessageRepositoryTest {
         val realPeerBallot = remote.encryptedBallots[peerIndex]
         remote.encryptedBallots[peerIndex] = realPeerBallot.copy(senderKeyId = cryptoPlatform.identityOrNull()!!.keyId)
         remote.changes.emit(Unit)
-        runCurrent()
+        settleMessageChange()
         assertFalse((latest.messages.single().content as MessageContent.Poll).poll.votesAvailable)
         remote.encryptedBallots[peerIndex] = realPeerBallot
 
         remote.ballotFetchError = rejected
         remote.changes.emit(Unit)
-        runCurrent()
+        settleMessageChange()
         assertFalse((latest.messages.single().content as MessageContent.Poll).poll.votesAvailable)
     }
 
@@ -1964,7 +1995,7 @@ class OfflineFirstMessageRepositoryTest {
         )
         remote.pendingRemovedIds = listOf(second.id)
         remote.changes.emit(Unit)
-        runCurrent()
+        settleMessageChange()
 
         assertEquals(listOf("First, edited"), latest.texts())
         assertEquals(1, messageDao.rows.value.size)
@@ -1980,7 +2011,7 @@ class OfflineFirstMessageRepositoryTest {
         }.value
 
         remote.changes.emit(Unit)
-        runCurrent()
+        settleMessageChange()
 
         assertEquals(Instant.parse(storedCursor) - OfflineFirstMessageRepository.CHANGES_OVERLAP, remote.changesRequests.last())
     }
@@ -2049,6 +2080,139 @@ class OfflineFirstMessageRepositoryTest {
         assertEquals(emptyList(), latest.messages.single().reactions)
     }
 
+    // ---- P01-021 / P01-022: what the work directory does when a send does not finish ----
+
+    /** Every file a send wrote under the outbox root, however it was addressed. */
+    private fun scratchPaths(): List<String> = files.files.keys.filter { it.startsWith(files.outboxRoot()) }
+
+    private fun aPickedPhoto(): LocalFile {
+        files.files["picked/1.jpg"] = ByteArray(100) { 1 }
+        return LocalFile("picked/1.jpg", "1.jpg", 100, "image/jpeg")
+    }
+
+    @Test
+    fun aFailedMediaSendKeepsItsWorkDirectoryForTheRetry() = runTest {
+        verifyDirectChat()
+        val repository = repository()
+        observe(repository)
+        val photo = aPickedPhoto()
+        media.uploadError = rejected
+
+        repository.sendMessage(conversationId, MessageDraft.Images(listOf(photo)))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.Unknown), latest.outgoing.single().status)
+        assertTrue(
+            scratchPaths().isNotEmpty(),
+            "a failure a retry can change keeps the sealed copy it will reuse: ${scratchPaths()}",
+        )
+    }
+
+    @Test
+    fun theRetryRemovesTheWorkDirectoryOnceTheSendSucceeds() = runTest {
+        verifyDirectChat()
+        val repository = repository()
+        observe(repository)
+        val photo = aPickedPhoto()
+        media.uploadError = rejected
+
+        repository.sendMessage(conversationId, MessageDraft.Images(listOf(photo)))
+        runCurrent()
+        assertTrue(scratchPaths().isNotEmpty())
+
+        media.uploadError = null
+        repository.retryMessage(conversationId, ClientMessageId("client-1"))
+        runCurrent()
+
+        assertTrue(latest.outgoing.isEmpty())
+        assertEquals(emptyList(), scratchPaths(), "a delivered send leaves nothing under the outbox root")
+    }
+
+    @Test
+    fun discardingAFailedMediaSendRemovesItsWorkDirectory() = runTest {
+        verifyDirectChat()
+        val repository = repository()
+        observe(repository)
+        val photo = aPickedPhoto()
+        media.uploadError = rejected
+
+        repository.sendMessage(conversationId, MessageDraft.Images(listOf(photo)))
+        runCurrent()
+        assertTrue(scratchPaths().isNotEmpty())
+
+        repository.discardMessage(conversationId, ClientMessageId("client-1"))
+        runCurrent()
+
+        assertEquals(emptyList(), scratchPaths(), "a discarded send leaves nothing under the outbox root")
+    }
+
+    @Test
+    fun anOwnerSwitchRemovesTheWorkDirectoryOfACancelledSend() = runTest {
+        verifyDirectChat()
+        val repository = repository()
+        observe(repository)
+        val photo = aPickedPhoto()
+        // The upload never returns, so the send is mid-flight when the owner changes underneath it.
+        media.uploadGate = CompletableDeferred()
+
+        repository.sendMessage(conversationId, MessageDraft.Images(listOf(photo)))
+        runCurrent()
+        assertTrue(scratchPaths().isNotEmpty(), "the send is mid-flight: ${scratchPaths()}")
+
+        owner.userId.value = null
+        runCurrent()
+
+        assertEquals(
+            emptyList(),
+            scratchPaths(),
+            "a cancelled send leaves nothing behind for the next owner: ${scratchPaths()}",
+        )
+    }
+
+    @Test
+    fun aPermanentFailureDeletesTheWorkDirectory() = runTest {
+        verifyDirectChat()
+        val repository = repository()
+        observe(repository)
+        val photo = aPickedPhoto()
+        // Storage refuses the object for a reason no retry changes: the mapper turns this into FileTooLarge, not into the retryable Unknown.
+        media.uploadError = StorageRejectedException(StorageRejectedException.Reason.TooLarge, "media/1.jpg")
+
+        repository.sendMessage(conversationId, MessageDraft.Images(listOf(photo)))
+        runCurrent()
+
+        assertEquals(
+            OutgoingMessageStatus.Failed(MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES)),
+            latest.outgoing.single().status,
+        )
+        assertEquals(emptyList(), scratchPaths(), "a failure no retry can fix must not hold the plaintext: ${scratchPaths()}")
+    }
+
+    @Test
+    fun anOwnerChangeSweepsAWorkDirectoryNobodyClaims() = runTest {
+        verifyDirectChat()
+        // A clock that has moved on: the sweep's window is measured against it, not against a timestamp written into the fake.
+        val late = Instant.fromEpochSeconds(30L * 24 * 60 * 60)
+        val repository = repository(clock = object : Clock {
+            override fun now(): Instant = late
+        })
+        observe(repository)
+        val abandoned = ScratchFiles.directoryFor(files.outboxRoot(), ME, "client-abandoned")
+        files.files["$abandoned/photo.jpg"] = ByteArray(10)
+        files.modifiedAtMillis["$abandoned/photo.jpg"] = 0
+
+        owner.userId.value = null
+        runCurrent()
+        owner.userId.value = ME
+        runCurrent()
+
+        assertEquals(
+            emptyList(),
+            files.files.keys.filter { it.startsWith(abandoned) },
+            "a work directory nobody claims and nobody touched for a month is swept on the next owner",
+        )
+    }
+
     private class StubGroupRemote : GroupKeyRemoteDataSource {
         var state: GroupEncryptionStateDto? = null
         var snapshot: List<GroupKeySnapshotMemberDto> = emptyList()
@@ -2063,6 +2227,16 @@ class OfflineFirstMessageRepositoryTest {
         override suspend fun publishDeliveries(groupId: String, epoch: Int, deliveries: List<GroupKeyDeliveryWriteDto>) = Unit
         override suspend fun fetchDeliveries(groupId: String, epoch: Int): List<GroupKeyDeliveryDto> = emptyList()
     }
+
+    /** The sealed payload of a stored outbox row, opened the way a retry opens it. */
+    private suspend fun storedPayload(clientId: String = "client-1"): OutboxStoredPayload {
+        val row = requireNotNull(outboxDao.rows.value[clientId]) { "no outbox row for $clientId" }
+        val opened = outboxProtector.open(ME, clientId, row.contentJson)
+        return (opened as? OutboxOpen.Sealed)?.payload ?: error("the outbox row is not sealed: $opened")
+    }
+
+    private suspend fun storedDelivery(clientId: String = "client-1"): Delivery =
+        LocalJson.decodeFromString(Delivery.serializer(), storedPayload(clientId).deliveryJson)
 
     private companion object {
         const val AUDIO_DURATION_MILLIS = 95_000L

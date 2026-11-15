@@ -5,24 +5,34 @@ package com.metoly.metochat.core.data.message
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.getOrNull
 import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.crypto.DeviceFingerprint
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.fake.FakeDeviceKeyRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeMessageDao
 import com.metoly.metochat.core.data.fake.FakeMetadataDao
 import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
+import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.PEER
+import com.metoly.metochat.core.data.e2ee.MessageMetadataProtector
+import com.metoly.metochat.core.data.e2ee.OutboxPayloadProtector
+import com.metoly.metochat.core.data.e2ee.ProtectedRecordStore
+import com.metoly.metochat.core.data.e2ee.RecordTestVault
+import com.metoly.metochat.core.data.e2ee.VaultForTest
+import com.metoly.metochat.core.data.e2ee.WrappingKeyVault
 import com.metoly.metochat.core.data.fake.FakeOutboxDao
 import com.metoly.metochat.core.data.fake.FakePagingStateDao
 import com.metoly.metochat.core.data.fake.ImmediateTransactions
 import com.metoly.metochat.core.data.media.NoVideoTranscoder
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.CONVERSATION
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.ME
+import com.metoly.metochat.core.database.entity.MetadataEntity
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
+import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.message.dto.LinkPreviewDto
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -52,6 +62,10 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
     private val pagingStates = FakePagingStateDao()
     private val metadata = FakeMetadataDao()
     private val owner = FakeLocalDataOwner(ME)
+    private val recordVault = RecordTestVault.store()
+    private val recordStore = ProtectedRecordStore(WrappingKeyVault(VaultForTest(recordVault), recordVault), CryptoPlatform())
+    private val outboxProtector = OutboxPayloadProtector(recordStore)
+    private val metadataProtector = MessageMetadataProtector(recordStore)
     private val cryptoPlatform = CryptoPlatform()
     private val deviceKeys = FakeDeviceKeyRemoteDataSource()
     private val network = FakeNetworkMonitor()
@@ -85,7 +99,8 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
             pagingStates = pagingStates,
             metadata = metadata,
             transactions = ImmediateTransactions,
-            outbox = OutboxWriter(outboxDao, owner, backgroundScope),
+            outbox = OutboxWriter(outboxDao, owner, outboxProtector, backgroundScope),
+            metadataProtector = metadataProtector,
             owner = owner,
             network = network,
             applicationScope = backgroundScope,
@@ -94,6 +109,18 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
             },
             newClientId = { "client-link-1" },
         )
+
+    /** Link-preview sends use the same pinned direct-chat boundary as the message repository tests. */
+    private suspend fun verifyDirectChat() {
+        val peerKey = CryptoPlatform().ensureIdentity().publicKey
+        deviceKeys.peerKeys.value = mapOf(PEER to peerKey)
+        metadata.put(MetadataEntity(E2eeKeyManager.PEER_ACCOUNT_PREFIX + CONVERSATION, PEER))
+        metadata.put(MetadataEntity(E2eeKeyManager.PEER_KEY_PREFIX + CONVERSATION, peerKey))
+        metadata.put(MetadataEntity(E2eeKeyManager.IDENTITY_OWNER_KEY, ME))
+        cryptoPlatform.ensureIdentity()
+        val safetyNumber = requireNotNull(cryptoPlatform.safetyNumberOf(peerKey))
+        cryptoPlatform.setDeviceTrusted(DeviceFingerprint(UserId(PEER), "", safetyNumber), trusted = true)
+    }
 
     @Test
     fun `unfurlLink caches server result in memory and clears cache on sign-out`() = runTest {
@@ -119,6 +146,7 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
 
     @Test
     fun `sending with dismissed preview suppresses background unfurl while optimistic preview populates immediately`() = runTest {
+        verifyDirectChat()
         val repository = createRepository()
         backgroundScope.launch {
             repository.observeMessages(conversationId).collect { result ->
@@ -171,6 +199,7 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
 
     @Test
     fun `suppressLinkPreview forwards flag to send_message and skips background unfurl trigger`() = runTest {
+        verifyDirectChat()
         val repository = createRepository()
         backgroundScope.launch {
             repository.observeMessages(conversationId).collect { result ->
@@ -189,7 +218,9 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
         advanceTimeBy(3_000)
         runCurrent()
 
-        assertTrue(remote.sentRequests.single().suppressLinkPreview)
+        // Sealed sends do not expose the composer flag to the server; the repository applies it
+        // locally by skipping the background unfurl trigger.
+        assertEquals(1, remote.sentDirectRequests.size)
         assertTrue(remote.unfurledMessageIds.isEmpty())
     }
 }

@@ -4,12 +4,14 @@ package com.metoly.metochat.core.data.common
 
 import com.metoly.metochat.core.data.conversation.toConversationError
 import com.metoly.metochat.core.data.friend.toFriendError
+import com.metoly.metochat.core.data.message.DeliveryUnknownException
 import com.metoly.metochat.core.data.message.toMessageError
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.message.MessageError
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
@@ -37,6 +39,35 @@ class BlockedRefusalMapperTest {
     }
 
     @Test
+    fun `MC032 becomes the typed attachment refusal, not a generic failure`() {
+        // P06-010: the commit boundary refuses a message whose attachment cannot be published. The
+        // sender has an action (nothing was sent; a held path needs a fresh reservation), so this must
+        // not collapse into `Unknown` — and it must not be mistaken for a block either.
+        val refused = RemoteFailure.Domain(RemoteErrorCodes.ATTACHMENT_NOT_COMMITTABLE)
+        assertEquals(MessageError.AttachmentNotReady, refused.toMessageError())
+        assertNotEquals(MessageError.Unknown, refused.toMessageError())
+        assertNotEquals(MessageError.Blocked, refused.toMessageError())
+    }
+
+    @Test
+    fun `the attachment refusal is distinct from every other message error code`() {
+        // A code that aliases another diagnosis would hide the one case the server is telling us about.
+        val codes = listOf(
+            RemoteErrorCodes.INVALID_MESSAGE,
+            RemoteErrorCodes.MESSAGE_NOT_FOUND,
+            RemoteErrorCodes.MESSAGE_ACTION_NOT_ALLOWED,
+            RemoteErrorCodes.ATTACHMENT_MISSING,
+        )
+        for (code in codes) {
+            assertNotEquals(
+                MessageError.AttachmentNotReady,
+                RemoteFailure.Domain(code).toMessageError(),
+                "MC032 must not share a meaning with $code",
+            )
+        }
+    }
+
+    @Test
     fun `actionable infrastructure failures keep their own reason`() {
         assertEquals(MessageError.Network, RemoteFailure.Network.toMessageError())
         assertEquals(MessageError.SessionExpired, RemoteFailure.SessionExpired.toMessageError())
@@ -44,6 +75,14 @@ class BlockedRefusalMapperTest {
         assertEquals(ConversationError.SessionExpired, RemoteFailure.SessionExpired.toConversationError())
         assertEquals(FriendError.Network, RemoteFailure.Network.toFriendError())
         assertEquals(FriendError.SessionExpired, RemoteFailure.SessionExpired.toFriendError())
+    }
+
+    @Test
+    fun `an uncertain MLS response becomes DeliveryUnknown rather than Network`() {
+        assertEquals(
+            MessageError.DeliveryUnknown,
+            DeliveryUnknownException(IllegalStateException("response not observed")).toMessageError(),
+        )
     }
 
     @Test

@@ -41,6 +41,8 @@ import com.metoly.metochat.core.domain.message.usecase.IsSealedConversationUseCa
 import com.metoly.metochat.core.domain.message.usecase.UnfurlLinkUseCase
 import com.metoly.metochat.core.domain.message.usecase.VerifySafetyNumberUseCase
 import com.metoly.metochat.core.domain.message.usecase.VoteOnPollUseCase
+import com.metoly.metochat.core.domain.device.GetMlsDeviceComparisonsUseCase
+import com.metoly.metochat.core.domain.device.MarkMlsDeviceComparedUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SetActiveConversationUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SetConversationMutedUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
@@ -92,6 +94,9 @@ internal class ChatUseCases(
      * from the key state.
      */
     val sealed: IsSealedConversationUseCase? = null,
+    /** MLS directory comparison and the explicit local attestation path, separate from legacy chat-key trust. */
+    val getMlsDeviceComparisons: GetMlsDeviceComparisonsUseCase? = null,
+    val markMlsDeviceCompared: MarkMlsDeviceComparedUseCase? = null,
 )
 
 /**

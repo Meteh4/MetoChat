@@ -1,5 +1,13 @@
 # INC-001 — Live retention sweep is deleting referenced E2EE media
 
+
+> **Method correction, 2026-11-09:** References below to the project S3-compatible listing or S3
+> diff as an independent/authoritative physical-backend inventory are superseded. Upstream Storage
+> source routes S3 listing through a database listing; the deployed version is not established.
+> The old P00-092 procedure must not be run or used to infer physical erasure or recoverability.
+> A documented independent method is needed; until then physical status remains Unknown. See the
+> STOP notice in `docs/qa/storage-orphan-reconciliation-runbook.md`.
+
 **Status:** Historical data loss confirmed; **containment now live and verified** (see §6). Recovery of the 72 still Unknown.
 **Finding:** MC-001. **Requirements:** SR-18, SR-20. **Tasks:** P00-028…P00-039, P00-086…P00-091, P06.
 **Observation clock:** `2026-11-09 11:17:56 UTC` (database `now()`, not the analyst's local date).

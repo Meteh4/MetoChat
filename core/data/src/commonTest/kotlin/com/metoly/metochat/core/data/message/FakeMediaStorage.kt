@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.data.message
 
 import com.metoly.metochat.core.data.media.ImageCompressor
+import com.metoly.metochat.core.data.media.LocalFileEntry
 import com.metoly.metochat.core.data.media.LocalFileStore
 import com.metoly.metochat.core.data.media.VideoDetails
 import com.metoly.metochat.core.data.media.VideoInspector
@@ -59,6 +60,17 @@ internal class FakeLocalFileStore : LocalFileStore {
         files.keys.removeAll { it == path || it.startsWith("$path/") }
     }
 
+    /** When each file was last written (epoch milliseconds). A file with no entry here cannot be dated and is not listed. */
+    val modifiedAtMillis = mutableMapOf<String, Long>()
+
+    override suspend fun entries(directory: String, recursive: Boolean): List<LocalFileEntry> {
+        val prefix = "$directory/"
+        return files.keys
+            .filter { it.startsWith(prefix) }
+            .filter { recursive || !it.removePrefix(prefix).contains('/') }
+            .mapNotNull { path -> modifiedAtMillis[path]?.let { LocalFileEntry(path, it) } }
+    }
+
     override fun outboxDirectory(clientId: String): String = "${outboxRoot()}/$clientId"
 
     override fun outboxRoot(): String = "files/outbox"
@@ -89,6 +101,9 @@ internal class FakeMediaRemoteDataSource : MediaRemoteDataSource {
     /** Writes downloads in pieces of this many bytes, so progress can be watched moving. */
     var downloadChunkSize: Int = 0
 
+    /** How many downloads were actually started: a manifest refused before the fetch must leave this at zero. */
+    var downloadAttempts: Int = 0
+
     override fun authenticatedUrl(path: String): String = "https://storage.test/$path"
 
     override fun authorizationHeaders(): Map<String, String> = mapOf("Authorization" to "Bearer test")
@@ -109,6 +124,7 @@ internal class FakeMediaRemoteDataSource : MediaRemoteDataSource {
         "https://storage.test/signed/$path?expiresIn=${expiresIn.inWholeSeconds}"
 
     override suspend fun download(path: String, destination: RawSink) {
+        downloadAttempts++
         val bytes = objects[path] ?: throw StorageRejectedException(StorageRejectedException.Reason.NotFound, path)
         destination.use { sink ->
             if (downloadChunkSize <= 0) {

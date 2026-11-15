@@ -33,6 +33,22 @@ class EncryptedFilesTest {
     }
 
     @Test
+    fun theSealResultDigestIsTheDigestOfTheCiphertextItWrote() {
+        // P06-012's whole chain rests on this one equality: the sender's `cipher_sha256` is taken while sealing, and the receiver
+        // compares it against a digest of the bytes it downloaded. If these two ever disagree, every manifest fails verification for
+        // a reason nobody would guess — so the equality is asserted rather than assumed.
+        val key = crypto.newFileKey(chunkSizeBytes = chunkSize)
+        val plaintext = bytes(chunkSize * 2 + 1234)
+        val sink = Buffer()
+        val result = EncryptedFiles.seal(crypto, key, Buffer().apply { write(plaintext) }, sink)
+        val ciphertext = sink.readByteArray()
+
+        assertEquals(ciphertext.size.toLong(), result.writtenBytes)
+        assertEquals(crypto.sha256Hex(ciphertext), result.cipherSha256)
+        assertEquals(64, result.cipherSha256.length)
+    }
+
+    @Test
     fun roundTripsAPayloadAcrossSeveralChunks() {
         val key = crypto.newFileKey(chunkSizeBytes = chunkSize)
         // Two full chunks and a short third one: the boundary cases of the walk.
@@ -69,6 +85,40 @@ class EncryptedFilesTest {
         val truncated = Buffer().apply { write(sealedBytes.copyOfRange(0, chunkSize + 5)) }
         assertFailsWith<CryptoException> {
             EncryptedFiles.open(crypto, key, truncated, Buffer())
+        }
+    }
+
+    @Test
+    fun reorderedChunksDoNotOpen() {
+        // P06-015: the chunk index is bound **both** in the nonce and in the associated data, so a chunk that is a perfectly valid
+        // ciphertext in the wrong place fails its tag instead of decrypting into the wrong position of the file.
+        val key = crypto.newFileKey(chunkSizeBytes = chunkSize)
+        val sealedBytes = seal(key, bytes(chunkSize * 2)).readByteArray()
+        val sealedChunk = chunkSize + 16
+        assertEquals(2 * sealedChunk, sealedBytes.size)
+
+        val swapped = Buffer().apply {
+            write(sealedBytes.copyOfRange(sealedChunk, sealedBytes.size))
+            write(sealedBytes.copyOfRange(0, sealedChunk))
+        }
+        assertFailsWith<CryptoException> {
+            EncryptedFiles.open(crypto, key, swapped, Buffer())
+        }
+    }
+
+    @Test
+    fun aDuplicatedChunkDoesNotOpen() {
+        // P06-015: the same chunk twice keeps the object's length right, which is exactly why length alone cannot be the check.
+        val key = crypto.newFileKey(chunkSizeBytes = chunkSize)
+        val sealedBytes = seal(key, bytes(chunkSize * 2)).readByteArray()
+        val sealedChunk = chunkSize + 16
+
+        val duplicated = Buffer().apply {
+            write(sealedBytes.copyOfRange(0, sealedChunk))
+            write(sealedBytes.copyOfRange(0, sealedChunk))
+        }
+        assertFailsWith<CryptoException> {
+            EncryptedFiles.open(crypto, key, duplicated, Buffer())
         }
     }
 
