@@ -11978,3 +11978,36 @@ Scope of all of this, unchanged: JVM unit tests on the owner's Mac. No Android o
 live Supabase behaviour, and the P03 manual acceptance (`P03-057`…`P03-065`) plus M03 remain the owner's.
 
 Census unchanged: P03 **96 / 33 / 63**, snapshot **805 / 244 / 559** — six inherited failures repaired without moving a box.
+
+### AUDIT-302: both modules measured green unfiltered — the six inherited failures are closed (2026-11-15)
+
+**The run.** `./gradlew :core:data:jvmTest :feature:chat:impl:jvmTest --rerun-tasks --continue` at `5b31240` returned
+**BUILD SUCCESSFUL in 52s, 78 actionable tasks: 78 executed**, with no `FAILED` task and no failure line. Both JVM test
+tasks executed on a full rerun of both modules' sources.
+
+**What that proves, and how it was checked rather than assumed.** Gradle prints the `N tests completed, M failed` line
+only on failure, so this paste carries no totals — the totals stay 896 and 697 from the earlier counts of the same
+suites, and `failures = 0` is carried by the build result. That inference is only sound if a failing test actually fails
+the task, and here it is evidenced rather than assumed: the identical command minutes earlier ended in
+`> Task :core:data:jvmTest FAILED` with `896 tests completed, 1 failed`. There is no `ignoreFailures` in this build, so
+success means zero failing tests in both modules.
+
+**Closed ledger.** Six inherited failures, all repaired, none boxed:
+* `MessageArrivals.publish` — production. `retired = null` on the typing-only fast path made `retire()`'s matching fast
+  path unreachable, so every typing toggle paid the history-wide key rebuild the pair of branches exists to skip.
+* `ChatItemIndexCacheTest`, `UnreadSummaryCacheTest` — expectation. Both forbade the one-per-list read the unversioned
+  structural fallback must perform to compare index facts (`updateItems` swaps a reference, so that pass is the entire
+  cost of a rebuild).
+* `ChatHeaderPresenceStateTest` — expectation. It asked `relevantOnlineUserIds` to carry `onlineMemberCount`'s viewer
+  exclusion; applying it there would under-report every other consumer of the projection.
+* `VideoPlaybackWatchTest` — harness. A `mutableStateOf` write reaches `follow()`'s `snapshotFlow` only after
+  `Snapshot.sendApplyNotifications()`.
+* `OfflineFirstMessageRepositoryLinkPreviewTest` — harness. `createRepository()` omitted `cryptoDispatcher`, so the
+  sealed-row re-open hopped to `Dispatchers.Default` and `runCurrent()` could not await it; the fix is one constructor
+  argument and no assertion moved.
+
+`:core:data` and `:feature:chat:impl` can now be described as green **for jvmTest**. That is the whole of the claim: no
+Android or iOS device run, no Compose render, no live Supabase behaviour. P03's remaining boxes are the owner's manual
+acceptance (`P03-057`…`P03-065`) and M03 itself.
+
+Census unchanged: P03 **96 / 33 / 63**, snapshot **805 / 244 / 559**.
