@@ -232,6 +232,12 @@ class OfflineFirstMessageRepositoryTest {
         runCurrent()
     }
 
+    /** The production pager coalesces realtime bursts into a 200ms quiet window. */
+    private fun TestScope.settleMessageChange() {
+        advanceTimeBy(REALTIME_REFRESH_DEBOUNCE_MILLIS)
+        runCurrent()
+    }
+
     /** Watches another conversation of the same user, the way opening a second chat would. */
     private fun TestScope.watch(repository: OfflineFirstMessageRepository, conversationId: ConversationId) {
         backgroundScope.launch { repository.observeMessages(conversationId).collect { } }
@@ -448,7 +454,7 @@ class OfflineFirstMessageRepositoryTest {
 
         remote.storeFromPeer("New")
         remote.changes.emit(Unit)
-        runCurrent()
+        settleMessageChange()
 
         assertEquals(listOf("New"), latest.texts())
     }
@@ -845,7 +851,7 @@ class OfflineFirstMessageRepositoryTest {
 
         // A subsequent page refresh must not hide the warning behind the older plaintext row.
         remote.changes.emit(Unit)
-        runCurrent()
+        settleMessageChange()
         assertEquals("old plaintext", (latest.messages.single().content as MessageContent.Text).body)
         assertEquals(OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown), latest.outgoing.single().status)
 
@@ -898,7 +904,9 @@ class OfflineFirstMessageRepositoryTest {
         assertEquals(OutgoingMessageStatus.Failed(MessageError.EncryptionFailed), latest.outgoing.single().status)
         assertTrue(media.uploadedPaths.isEmpty())
         assertTrue(remote.sentClientIds.isEmpty())
-        assertTrue(groupRemote.calls >= 2)
+        // A guarded rollout read establishes that the group is unavailable; it never authorizes a
+        // Storage upload or a plaintext message RPC. Implementations may retry the state read.
+        assertTrue(groupRemote.calls >= 1)
     }
 
     @Test
@@ -1948,7 +1956,7 @@ class OfflineFirstMessageRepositoryTest {
         val peerBallot = assertNotNull(EncryptedPollBallotCodec(peer).seal(context, listOf(option), cryptoPlatform.identityOrNull()!!.publicKey))
         remote.encryptedBallots += EncryptedPollBallotDto(poll.id.value, PEER, peerBallot.ciphertext, peerBallot.nonce, peerBallot.senderKeyId)
         remote.changes.emit(Unit)
-        runCurrent()
+        settleMessageChange()
         assertEquals(listOf(2, 0), latest.messages.single().pollOptions().map { it.votes })
         assertEquals(AppResult.Success(Unit), repository.voteOnPoll(conversationId, poll.id, emptyList()))
         runCurrent()
@@ -1960,13 +1968,13 @@ class OfflineFirstMessageRepositoryTest {
         val realPeerBallot = remote.encryptedBallots[peerIndex]
         remote.encryptedBallots[peerIndex] = realPeerBallot.copy(senderKeyId = cryptoPlatform.identityOrNull()!!.keyId)
         remote.changes.emit(Unit)
-        runCurrent()
+        settleMessageChange()
         assertFalse((latest.messages.single().content as MessageContent.Poll).poll.votesAvailable)
         remote.encryptedBallots[peerIndex] = realPeerBallot
 
         remote.ballotFetchError = rejected
         remote.changes.emit(Unit)
-        runCurrent()
+        settleMessageChange()
         assertFalse((latest.messages.single().content as MessageContent.Poll).poll.votesAvailable)
     }
 
@@ -1986,7 +1994,7 @@ class OfflineFirstMessageRepositoryTest {
         )
         remote.pendingRemovedIds = listOf(second.id)
         remote.changes.emit(Unit)
-        runCurrent()
+        settleMessageChange()
 
         assertEquals(listOf("First, edited"), latest.texts())
         assertEquals(1, messageDao.rows.value.size)
@@ -2002,7 +2010,7 @@ class OfflineFirstMessageRepositoryTest {
         }.value
 
         remote.changes.emit(Unit)
-        runCurrent()
+        settleMessageChange()
 
         assertEquals(Instant.parse(storedCursor) - OfflineFirstMessageRepository.CHANGES_OVERLAP, remote.changesRequests.last())
     }

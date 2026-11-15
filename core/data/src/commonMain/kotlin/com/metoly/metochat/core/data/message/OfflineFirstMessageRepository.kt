@@ -212,6 +212,13 @@ internal class OfflineFirstMessageRepository(
         /** The exact sealed RPC payload lives in each [Delivery], including across restarts. */
         val deliveries = MutableStateFlow<Map<ClientMessageId, Delivery>>(emptyMap())
         /**
+         * Direct poll ballots are sealed to the peer, so this device cannot open its own server
+         * echo to rebuild the optimistic tally. Keep the authenticated local choice only for this
+         * process; the server row remains ciphertext and the value is discarded with the owner
+         * store.
+         */
+        val localPollVotes = MutableStateFlow<Map<MessageId, List<String>>>(emptyMap())
+        /**
          * A confirmed own MLS echo cannot be decrypted by the standard OpenMLS client that just
          * consumed its sender generation. Keep the already-authenticated local content in memory
          * only, keyed by the exact server transport; the Room row remains ciphertext. This cache is
@@ -376,11 +383,25 @@ internal class OfflineFirstMessageRepository(
      * A group poll is sealed with its group key, so it is opened, voted and counted in its own pass;
      * a direct poll keeps the pinned-peer-key path. Neither pass ever looks at the other's rows.
      */
-    private suspend fun openEncryptedPolls(conversationId: ConversationId, viewerId: String, timeline: MessageTimeline): MessageTimeline =
-        openGroupPolls(conversationId, viewerId, openDirectEncryptedPolls(conversationId, viewerId, timeline))
+    private suspend fun openEncryptedPolls(conversationId: ConversationId, viewerId: String, timeline: MessageTimeline): MessageTimeline {
+        // A direct ballot is encrypted for the peer, not for the sender's own device. The local
+        // choice is therefore an authenticated session overlay until the peer (or a later server
+        // projection) supplies a ballot this device can open.
+        val localVotes = existingStore(conversationId)?.localPollVotes?.value.orEmpty()
+        return openGroupPolls(
+            conversationId,
+            viewerId,
+            openDirectEncryptedPolls(conversationId, viewerId, timeline, localVotes),
+        )
+    }
 
     /** The direct-chat pass: a poll sealed for the conversation's pinned peer key. */
-    private suspend fun openDirectEncryptedPolls(conversationId: ConversationId, viewerId: String, timeline: MessageTimeline): MessageTimeline {
+    private suspend fun openDirectEncryptedPolls(
+        conversationId: ConversationId,
+        viewerId: String,
+        timeline: MessageTimeline,
+        localVotes: Map<MessageId, List<String>>,
+    ): MessageTimeline {
         val encrypted = timeline.messages.filter { message ->
             val content = message.content as? MessageContent.Encrypted
             content != null && content.groupEpoch == null && (content.kindHint == null || content.kindHint == MessageKind.Poll)
@@ -414,13 +435,34 @@ internal class OfflineFirstMessageRepository(
             val rows = ballotRows?.filter { it.messageId == message.id.value }
             val ballots = mutableListOf<AuthenticatedPollVote>()
             var valid = rows != null
+            val localVote = localVotes[message.id]
+            var usedLocalVote = false
             rows?.forEach { row ->
+                // The sender's direct ballot is encrypted to the peer, so the local device cannot
+                // decrypt its own server echo. Use the choice recorded immediately after the
+                // authenticated write, but still refuse an own row whose sender key no longer
+                // belongs to this device.
+                if (row.voterId == viewerId && localVote != null) {
+                    if (row.senderKeyId == crypto.fingerprintOf(ownKey)) {
+                        ballots += AuthenticatedPollVote(viewerId, localVote)
+                        usedLocalVote = true
+                    } else {
+                        valid = false
+                    }
+                    return@forEach
+                }
                 val key = when (row.voterId) { viewerId -> ownKey; peerId -> peerKey; else -> null }
                 val ballot = key?.let {
                     codec.open(EncryptedMessage(row.ciphertext, row.nonce, row.senderKeyId),
                         PollBallotContext(conversationId.value, message.id.value, row.voterId), it)
                 }
                 if (ballot == null) valid = false else ballots += ballot
+            }
+            // A successful local vote can be visible before the backend projection arrives. Do
+            // not fabricate it when a row is present: a malformed/replayed row must keep the
+            // whole tally unavailable instead of being hidden by the optimistic overlay.
+            if (valid && rows != null && rows.none { it.voterId == viewerId } && localVote != null && !usedLocalVote) {
+                ballots += AuthenticatedPollVote(viewerId, localVote)
             }
             val result = if (valid && ballots.map { it.voterId }.distinct().size == ballots.size) {
                 tallyEncryptedPoll(poll, ballots, participants, viewerId)?.copy(votesAvailable = true)
@@ -1024,7 +1066,12 @@ internal class OfflineFirstMessageRepository(
         if (!e2ee.canSendToPinnedKey(conversationId, key)) return AppResult.Failure(MessageError.VerificationRequired)
         return suspendRunCatching {
             remote.setEncryptedPollBallot(message.id.value, ballot.ciphertext, ballot.nonce, ballot.senderKeyId)
-            existingStore(conversationId)?.ballotRefresh?.update { it + 1 }
+            existingStore(conversationId)?.let { store ->
+                // The ballot is encrypted for the peer. Keep the just-authenticated choice only
+                // as a render overlay until a decryptable participant projection is available.
+                store.localPollVotes.update { current -> current + (message.id to optionIds.toList()) }
+                store.ballotRefresh.update { it + 1 }
+            }
             AppResult.Success(Unit)
         }.getOrElse { error -> AppResult.Failure(error.toMessageError()) }
     }
@@ -2061,6 +2108,10 @@ internal class OfflineFirstMessageRepository(
             outbox.remove(store.userId, clientId)
             scheduleMessageUnfurlIfNeeded(
                 message = storedDomain,
+                // The stored row is intentionally opaque for sealed sends. The plaintext plan is
+                // used only to decide whether a URL exists; it is never written to the message row
+                // or sent as a preview payload.
+                contentForLinkScan = plan.content,
                 suppressLinkPreview = plan.request.suppressLinkPreview,
                 optimisticFallback = outgoingPreview,
             )
@@ -2072,14 +2123,19 @@ internal class OfflineFirstMessageRepository(
      * When a newly committed or edited text message carries a previewable URL whose server unfurl
      * has not yet populated `link_preview` (for example before `pg_net` finishes or in environments
      * without Vault webhook secrets), nudges `unfurl-link` in the background and stores the result.
+     *
+     * For a sealed message [message.content] is opaque, so [contentForLinkScan] may be the already
+     * authenticated in-memory send plan. It is used only for URL detection; the stored entity stays
+     * encrypted and the background response is sealed as metadata before it is persisted.
      */
     private fun scheduleMessageUnfurlIfNeeded(
         message: Message,
         suppressLinkPreview: Boolean,
         optimisticFallback: LinkPreview? = null,
+        contentForLinkScan: MessageContent = message.content,
     ) {
         if (suppressLinkPreview || message.linkPreview != null) return
-        val textContent = message.content as? MessageContent.Text ?: return
+        val textContent = contentForLinkScan as? MessageContent.Text ?: return
         if (MessageLinks.firstPreviewableUrl(textContent.body) == null) return
         var claimed = false
         attemptedUnfurlMessageIds.update { current ->

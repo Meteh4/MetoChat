@@ -78,10 +78,16 @@ internal class MlsPastEpochSecretCleanupCoordinator(
                 }
         }
         applicationScope.launch {
-            // StateFlow already suppresses equal values; applying distinctUntilChanged here is
-            // deprecated in the pinned coroutines version and adds no owner-transition safety.
-            owner.userId.collect {
-                groupsMutex.withLock { clearGroupsLocked() }
+            // Do not treat StateFlow's initial replay as an owner transition. The registry may be
+            // populated before this collector gets its first dispatch; clearing on that replay
+            // would make a freshly registered group disappear nondeterministically. Only a real
+            // handover (including sign-out) invalidates the opaque group ids.
+            var observedOwner = owner.userId.value
+            owner.userId.collect { userId ->
+                if (userId != observedOwner) {
+                    groupsMutex.withLock { clearGroupsLocked() }
+                    observedOwner = userId
+                }
             }
         }
     }
