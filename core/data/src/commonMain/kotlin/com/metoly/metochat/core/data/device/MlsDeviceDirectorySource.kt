@@ -2,11 +2,14 @@
 
 package com.metoly.metochat.core.data.device
 
+import com.metoly.metochat.core.data.e2ee.MlsKeyPackageAttempt
+import com.metoly.metochat.core.data.e2ee.MlsRemoteRejection
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.data.e2ee.MlsFailureCode
 import com.metoly.metochat.core.data.e2ee.mlsFailureCode
+import com.metoly.metochat.core.data.e2ee.published
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Columns
@@ -223,6 +226,19 @@ internal interface MlsDeviceDirectorySource {
         ciphersuite: String,
         keyPackage: String,
     ): AppResult<Unit, String> = AppResult.Failure("MLS KeyPackage publication unavailable")
+
+    /**
+     * The same publication as [publishKeyPackage], typed (P03-011). Prefer it wherever the caller has to
+     * decide *what to do next*, because the `String` error of [publishKeyPackage] says only that it failed.
+     * The default refuses as unclassified — a fake or absent source never reports a permanent reason, which
+     * is the safe direction: uncertainty stays retryable.
+     */
+    suspend fun publishKeyPackageAttempt(
+        deviceId: String,
+        keyVersion: Int,
+        ciphersuite: String,
+        keyPackage: String,
+    ): MlsKeyPackageAttempt = MlsKeyPackageAttempt.Refused(MlsRemoteRejection.Unclassified)
 
     suspend fun claimKeyPackage(
         deviceId: String,
@@ -516,7 +532,32 @@ internal class SupabaseMlsDeviceDirectorySource(
         keyVersion: Int,
         ciphersuite: String,
         keyPackage: String,
-    ): AppResult<Unit, String> =
+    ): AppResult<Unit, String> {
+        val attempt = publishKeyPackageAttempt(
+            deviceId = deviceId,
+            keyVersion = keyVersion,
+            ciphersuite = ciphersuite,
+            keyPackage = keyPackage,
+        )
+        // The prose is unchanged on purpose: some caller compares it. Only the typed path gained detail.
+        return if (attempt.published) {
+            AppResult.Success(Unit)
+        } else {
+            AppResult.Failure("MLS KeyPackage publication failed")
+        }
+    }
+
+    /**
+     * The single place this RPC's exception is seen, and therefore the only place its SQLSTATE can be read —
+     * the reason the typed path lives here rather than being reconstructed downstream. Classification adds no
+     * server text to a log; it turns the code into one of this module's own [MlsFailureCode]s.
+     */
+    override suspend fun publishKeyPackageAttempt(
+        deviceId: String,
+        keyVersion: Int,
+        ciphersuite: String,
+        keyPackage: String,
+    ): MlsKeyPackageAttempt =
         suspendRunCatching {
             supabase.postgrest.rpc(
                 "publish_mls_key_package",
@@ -528,8 +569,12 @@ internal class SupabaseMlsDeviceDirectorySource(
                 },
             )
         }.fold(
-            onSuccess = { AppResult.Success(Unit) },
-            onFailure = { AppResult.Failure("MLS KeyPackage publication failed") },
+            onSuccess = { MlsKeyPackageAttempt.Published },
+            onFailure = {
+                MlsKeyPackageAttempt.Refused(
+                    MlsRemoteRejection.fromThrowable(rpc = "publish_mls_key_package", throwable = it),
+                )
+            },
         )
 
     override suspend fun claimKeyPackage(

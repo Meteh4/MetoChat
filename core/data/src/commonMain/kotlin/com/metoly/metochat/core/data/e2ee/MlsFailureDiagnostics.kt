@@ -45,6 +45,17 @@ internal enum class MlsFailureCode(
     StaleEpoch("stale_epoch"),
     NotAMember("not_a_member"),
     MemberKeyUnavailable("member_key_unavailable"),
+    /** The DS refused a claim or a commit because the KeyPackage is consumed, or past its lifetime. */
+    KeyPackageUnavailable("key_package_unavailable"),
+    /** The DS refused a publication because the device's live mailbox is at its ceiling (ADR 0078 §1). */
+    KeyPackageQuotaExceeded("key_package_quota_exceeded"),
+    /** The DS refused an Add because the group is at the 150-leaf ceiling (P03-021b). */
+    GroupLeafLimitExceeded("group_leaf_limit_exceeded"),
+    /**
+     * Two commits were accepted for one epoch, so this device's view of the group may have diverged. Named
+     * apart from `already_exists` because the recovery differs: this one means catch up from the ledger.
+     */
+    ForkSuspected("fork_suspected"),
     SealFailed("seal_failed"),
     ConfirmationUnknown("confirmation_unknown"),
     DeliveryUnknown("delivery_unknown"),

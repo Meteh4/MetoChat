@@ -178,14 +178,19 @@ internal class MlsDeviceLifecycleCoordinator(
                     return@withLifecycleLock null
                 }
             }
-            val published = source.publishKeyPackage(
+            val published = source.publishKeyPackageAttempt(
                 deviceId = deviceId,
                 keyVersion = keyVersion,
                 ciphersuite = DeviceBindingFormat.SUPPORTED_CIPHERSUITES.single(),
                 keyPackage = transportBase64.encode(material.keyPackage),
             )
-            if (published is AppResult.Failure) {
-                log.w { "[MLS-DIAG] KeyPackage publication refused code=${MlsFailureCode.RemoteRefused.value}" }
+            if (!published.published) {
+                // `retryable=false` here is an instruction, not a detail: the credential, the suite or the
+                // quota is wrong, and no resume will change that, so the owner has to read which.
+                log.w {
+                    "[MLS-DIAG] KeyPackage publication refused code=${published.refusalCode.value} " +
+                        "retryable=${!published.permanent}"
+                }
                 return@withLifecycleLock null
             }
             // Authentication/registration never activates a device. An owner-approved pairing or
@@ -583,7 +588,7 @@ internal class MlsDeviceLifecycleCoordinator(
         // only when this event targets the installation; existing members must instead process the
         // authenticated Commit against their current group state, and a non-target device must not
         // manufacture a package merely to probe an unrelated Welcome.
-        if (targetedToThisDevice && localEpoch == null && !ensureLocalKeyPackage(accountId, deviceId)) {
+        if (targetedToThisDevice && localEpoch == null && !ensureLocalKeyPackage(accountId, deviceId).published) {
             return@withContext false
         }
 
@@ -791,14 +796,17 @@ internal class MlsDeviceLifecycleCoordinator(
     ) {
         val known = packageRows.count { it.deviceId == deviceId }
         if (known >= MlsKeyPackageLowStockThreshold) return
-        val published = topUpOwnKeyPackagesLocked(accountId, deviceId, known)
-        if (published == 0) {
+        val topUp = topUpOwnKeyPackagesLocked(accountId, deviceId, known)
+        if (topUp.published == 0) {
+            // Before this split both causes logged `provider_unavailable`: a device awaiting approval and a
+            // network that had not come back yet were indistinguishable from the log alone.
             log.w {
                 "[MLS-DIAG] KeyPackage mailbox low and replenishment unavailable stock=$known " +
-                    "code=${MlsFailureCode.ProviderUnavailable.value}"
+                    "code=${topUp.refusalCode.value} retryable=${!topUp.permanent}"
             }
             return
         }
+        val published = topUp.published
         val verified = when (val result = source.loadKeyPackages(conversationId)) {
             is AppResult.Success -> result.data.count { it.deviceId == deviceId }.toString()
             is AppResult.Failure -> "unavailable"
@@ -814,13 +822,18 @@ internal class MlsDeviceLifecycleCoordinator(
      * publications that were accepted; a refusal ends the pass rather than retrying inside it, because the
      * only refusals worth having (lifetime, quota) are the server's and repeating them adds load.
      */
-    private suspend fun topUpOwnKeyPackagesLocked(accountId: String, deviceId: String, known: Int): Int {
+    private suspend fun topUpOwnKeyPackagesLocked(accountId: String, deviceId: String, known: Int): MlsKeyPackageTopUp {
         var published = 0
+        var refusal: MlsKeyPackageAttempt? = null
         while (published < MlsKeyPackageReplenishRoundsPerPass && known + published < MlsKeyPackageStockTarget) {
-            if (!ensureLocalKeyPackage(accountId, deviceId)) break
+            val attempt = ensureLocalKeyPackage(accountId, deviceId)
+            if (attempt !is MlsKeyPackageAttempt.Published) {
+                refusal = attempt
+                break
+            }
             published++
         }
-        return published
+        return MlsKeyPackageTopUp(published = published, refusal = refusal)
     }
 
     /**
@@ -847,10 +860,20 @@ internal class MlsDeviceLifecycleCoordinator(
                 }
             }
             if (known >= MlsKeyPackageLowStockThreshold) return@withLifecycleLock
-            val published = topUpOwnKeyPackagesLocked(accountId, deviceId, known)
-            log.i {
-                "[MLS-DIAG] KeyPackage foreground top-up stock=$known published=$published " +
-                    "target=$MlsKeyPackageStockTarget"
+            val topUp = topUpOwnKeyPackagesLocked(accountId, deviceId, known)
+            // A permanent refusal repeats on every resume, so it is the one case worth naming: 25 publishes
+            // per foreground over a mailbox that will never accept one is wasted traffic and a false sense of
+            // recovery. Retryable stays at info — the next resume is a genuine second chance.
+            if (topUp.permanent) {
+                log.w {
+                    "[MLS-DIAG] KeyPackage foreground top-up refused stock=$known published=${topUp.published} " +
+                        "code=${topUp.refusalCode.value} retryable=false"
+                }
+            } else {
+                log.i {
+                    "[MLS-DIAG] KeyPackage foreground top-up stock=$known published=${topUp.published} " +
+                        "target=$MlsKeyPackageStockTarget"
+                }
             }
         }
     }
@@ -870,19 +893,29 @@ internal class MlsDeviceLifecycleCoordinator(
         topUpOwnKeyPackagesLocked(accountId, deviceId, known)
     }
 
-    private suspend fun ensureLocalKeyPackage(accountId: String, deviceId: String): Boolean {
+    /**
+     * Provision and publish exactly one package for this installation.
+     *
+     * Every early return used to be the same `false`, which is why a mailbox that could not be filled was
+     * indistinguishable from one that must not be filled. A refusal that reads the directory or asks for a
+     * challenge is transport uncertainty and stays retryable; a refusal about this device's own credential —
+     * no active row, a fingerprint that disagrees with the directory — is permanent and says so.
+     */
+    private suspend fun ensureLocalKeyPackage(accountId: String, deviceId: String): MlsKeyPackageAttempt {
         val entries = when (val result = source.loadDirectory(accountId)) {
             is AppResult.Success -> result.data
-            is AppResult.Failure -> return false
+            is AppResult.Failure ->
+                return MlsKeyPackageAttempt.BlockedLocally(MlsFailureCode.RemoteRefused, retryable = true)
         }
         val own = entries
             .filter { it.binding.deviceId == deviceId }
             .maxByOrNull { it.version }
             ?.takeIf { it.lifecycle == DeviceLifecycle.Active }
-            ?: return false
+            ?: return MlsKeyPackageAttempt.BlockedLocally(MlsFailureCode.CredentialUnavailable, retryable = false)
         val challenge = when (val result = source.requestChallenge(deviceId)) {
             is AppResult.Success -> result.data
-            is AppResult.Failure -> return false
+            is AppResult.Failure ->
+                return MlsKeyPackageAttempt.BlockedLocally(MlsFailureCode.RemoteRefused, retryable = true)
         }
         val material = try {
             native.provisionDevice(accountId, deviceId, own.version.toLong(), challenge)
@@ -890,22 +923,19 @@ internal class MlsDeviceLifecycleCoordinator(
             throw cancelled
         } catch (_: Throwable) {
             null
-        } ?: return false
+        } ?: return MlsKeyPackageAttempt.BlockedLocally(MlsFailureCode.ProviderUnavailable, retryable = false)
         return try {
             val fingerprint = material.fingerprint.decodeToString().takeIf { it.isNotBlank() }
-                ?: return false
-            if (own.binding.signingKeyFingerprint != fingerprint) return false
-            when (
-                source.publishKeyPackage(
-                    deviceId = deviceId,
-                    keyVersion = own.version,
-                    ciphersuite = DeviceBindingFormat.SUPPORTED_CIPHERSUITES.single(),
-                    keyPackage = transportBase64.encode(material.keyPackage),
-                )
-            ) {
-                is AppResult.Success -> true
-                is AppResult.Failure -> false
+                ?: return MlsKeyPackageAttempt.BlockedLocally(MlsFailureCode.InvalidInput, retryable = false)
+            if (own.binding.signingKeyFingerprint != fingerprint) {
+                return MlsKeyPackageAttempt.BlockedLocally(MlsFailureCode.BindingContractMismatch, retryable = false)
             }
+            source.publishKeyPackageAttempt(
+                deviceId = deviceId,
+                keyVersion = own.version,
+                ciphersuite = DeviceBindingFormat.SUPPORTED_CIPHERSUITES.single(),
+                keyPackage = transportBase64.encode(material.keyPackage),
+            )
         } finally {
             material.clear()
         }

@@ -12878,3 +12878,52 @@ the work became: prove it from the live schema, and lock it.
   (two-session single-winner claim test, which also needs `last_resort` from P03-012a/P03-022 to cover the full
   clause). Highest existing P03 box is `P03-090`, so both numbers are free; neither is added to the box list here.
 * Census after the tick, counted in the same edit: **P03 96 / 36 / 60** — open `[IMPL]` 37, open `[OWNER]` 23.
+
+### AUDIT-324 — P03-011: the type had to be born at the `fold`, because that is where the code dies
+
+* Why the shape. The box asks for *typed* MLS failures. The honest reading of the tree said: `PostgrestException`
+  appears in no file under `core/` except `RemoteFailure.kt`, every MLS RPC folds its exception into
+  `AppResult.Failure("… failed")`, and a `String` error cannot answer "retry or stop". Classification therefore
+  belongs in `SupabaseMlsDeviceDirectorySource`, at the single `fold` where the throwable is still in scope; any
+  mapping attempted downstream would be reconstructing a fact that was thrown away. The new `MlsKeyPackageAttempt`
+  is what the fold now hands up, and `publishKeyPackage` keeps its old signature by delegating to
+  `publishKeyPackageAttempt` — no caller was forced to change, and the prose of the old error is byte-identical
+  because something somewhere is certain to compare it.
+* The measurement that changed the design. Drafting a `SQLSTATE → meaning` table looked mechanical until the raise
+  inventory was read: `EE023` carries three different meanings across three functions
+  (`invalid_mls_key_package` / `invalid_mls_device_id` / *key history is append-only*) and `EE022` two
+  (`device_not_registered` for publish, *no such row* for `revoke_mls_device`). A code-keyed map must choose one
+  and would then log a "bad KeyPackage" for a caller that asked about a malformed device id. Every entry of
+  `MlsRemoteRejection` names the `rpc` that raises it and the classifier only matches when the call site says it
+  called that RPC — the call site always knows, and this is the only way the mapping stays true.
+* A false entry caught before it shipped. The first draft mapped `EE007 conversation_not_found` onto
+  `claim_mls_key_package`, which reads perfectly and is **wrong**: per-function extraction of the raise
+  statements shows claim raises exactly two codes (`EE024`, `EE401`) while `EE007` belongs to
+  `accept_mls_group_commit` and `acknowledge_mls_group_commit`. The bogus entry was deleted and
+  `AcceptConversationGone` added in its place, so the table's membership is now asserted against
+  `raise exception '…' using errcode = '…'` per function, not against a memory of the vocabulary. This is the
+  same trap as "grep hit ⇒ box done", one level down: a mapping is only as true as its least plausible row.
+* The class that cannot be typed yet, and why it was not faked. `unsupported suite` is in the box's own list, but
+  `register_mls_device` raises it as `raise exception 'EE020 ciphersuite_unsupported'` — code embedded in the
+  message, **no `errcode` clause** — so PostgREST reports the default `P0001` and no client can distinguish it.
+  Writing an entry for it would mean matching on server prose, which is both the fragile thing and the thing
+  P03-034 exists to keep out of logs. Recorded as **P03-093** (raise MLS refusals with `errcode`, publish-side
+  first) rather than silently marked done.
+* What stayed collapsed on purpose. `Throwable.mlsFailureCode()` still folds `RemoteFailure.Domain` to
+  `RemoteRefused`, and this audit did not touch that line: the logging contract is about not laundering
+  server-supplied text into diagnostics, and `MlsRemoteRejection` is not a log field — it is control flow that
+  happens to expose a local `MlsFailureCode`. `retryable` is deliberately *not* wired into an in-band retry on
+  the send path: the `EE024` blast radius was measured in AUDIT-323 (refusal → `ProviderPending` + durable row
+  kept = deferral, not loss), so a retry loop would only add latency to the hottest path in the app.
+* Traps met while writing, recorded because Gradle never saw them. (1) A `when` over the new sealed interface with
+  two of three branches compiles as an *expression* only if exhaustive — both the delegating `publishKeyPackage`
+  and the registration log were rewritten to the `published` extension instead of adding a fake branch.
+  (2) Top-level `internal val MlsKeyPackageAttempt.published` is not visible in `core.data.device` without an
+  explicit `import …e2ee.published`; extensions are not in scope by package. (3) `MlsDeviceDirectorySource` is
+  `internal`, which is what let an internal type appear in its members at all — checked before writing, not
+  after. (4) Three new `MlsFailureCode` values were verified against the enum's 41 existing names
+  (`grep -o '...("...")'`) so no name was invented.
+* This module has no `commonTest` file for the coordinator (AUDIT-321), so `MlsRemoteRejection` ships with a
+  classification table and two consumers but no unit tests of its own; the first owner-side compile is the gate,
+  and the functional evidence is a log line only a real resume can produce.
+* Census after the tick, counted in the same edit: **P03 96 / 37 / 59 — open `[IMPL]` 36, open `[OWNER]` 23**.
