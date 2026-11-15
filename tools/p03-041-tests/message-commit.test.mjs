@@ -207,7 +207,7 @@ await failsWithCode(
 // epoch rather than an older one. Epoch zero is valid only before the first commit event.
 await db.query(
   "insert into public.mls_group_commit_events(conversation_id, group_id, epoch) values ($1, $2, 1)",
-  [conversation, groupId],
+  [conversation, storedGroupId],
 );
 await as(alice);
 await failsWithCode(commit({ clientId: clientD }), "EM020");

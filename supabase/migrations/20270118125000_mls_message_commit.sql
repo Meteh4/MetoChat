@@ -10,7 +10,7 @@
 -- reject a second insert; P03-042 owns returning the original confirmation, and P03-043 owns the
 -- conflicting-payload behavior.
 
-create function public.commit_mls_message(
+create or replace function public.commit_mls_message(
     p_conversation_id uuid,
     p_client_id uuid,
     p_mls_transport text,
@@ -308,7 +308,7 @@ begin
       into current_epoch
       from public.mls_group_commit_events e
      where e.conversation_id = p_conversation_id
-       and e.group_id = p_mls_group_id;
+       and e.group_id = current_group_id;
     if p_mls_epoch <> current_epoch then
         raise exception 'mls_epoch_conflict' using errcode = 'EM020';
     end if;
