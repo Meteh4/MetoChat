@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
 class MlsPastEpochSecretCleanupTest {
@@ -37,13 +37,13 @@ class MlsPastEpochSecretCleanupTest {
         val owner = CleanupFakeOwner("owner-a")
         val startup = readyStartup()
         val coordinator = coordinator(cleanup, live, owner, startup)
-        advanceUntilIdle()
+        runCurrent()
 
         repeat(300) { index ->
             coordinator.registerGroup(byteArrayOf((index ushr 8).toByte(), index.toByte()))
         }
         live.foreground.value = true
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals(256, cleanup.calls.size)
         assertTrue(cleanup.calls.first().contentEquals(byteArrayOf(0, 44)))
