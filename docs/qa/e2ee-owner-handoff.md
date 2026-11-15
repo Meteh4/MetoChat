@@ -12193,3 +12193,43 @@ new snapshot process or any neighbouring write picks the rotation up. This is no
 sealing there was **no** re-publication at all, since the observed table had nothing left to change — but it is
 not full reactivity either, and it is the reason not to describe this change as "rotations propagate
 immediately".
+
+### AUDIT-307 — AUDIT-306 measured green on the owner's machine; the repair still needs a device line and a box of its own (2026-11-15)
+
+The owner ran `./gradlew :core:data:jvmTest --tests '*VaultNotificationSecretsTest*'` → **`BUILD SUCCESSFUL` in 52s**,
+`30 actionable tasks: 11 executed, 19 up-to-date`. That carries two facts, not one. Because a `--tests` filter that
+matches nothing fails Gradle with *"No tests found for given includes"*, a successful filtered run proves the four
+`VaultNotificationSecretsTest` cases were compiled **and executed**, and `compileKotlinJvm` + `compileTestKotlinJvm`
+recompiling cleanly proves the `commonMain` helper compiles. The warnings the run printed (opt-in notices in
+`LiveSignalsTest`, `RealtimeLiveUpdatesRepositoryTest`, `MlsPastEpochSecretCleanupTest`, `MlsReceiveRecoveryStartupTest`,
+`StickerLibraryBackupSynchronizerTest`; redundant casts in `device/*`, `MlsWelcomeAcknowledgementStoreTest`,
+`DataExportRepositoryTest`; the `MlsOutgoingMessageSender.kt:466` always-true condition) are all in **pre-existing**
+files — none of them points at `VaultNotificationSecrets.kt` or its test.
+
+**What is still unverified, and it is the part that ships:** the `iosMain` rewiring. `IosNotificationSnapshotPublisher.kt`
+and `PlatformDataModule.ios.kt` were edited blind here — no JDK in the sandbox, and the iOS targets need macOS. The
+repository already treats `:core:data:compileKotlinIosSimulatorArm64` as the loop gate for `iosMain` ("Loop coverage now
+includes `iosMain`… macOS-only because Kotlin/Native", this file, the AUDIT-265 sequence), so that task is the next check,
+not a new invention. And a successful compile still will not show a preview appearing: **only a device run tells whether
+the extension now gets a snapshot it can open.**
+
+**No open box covers this defect, so it needs one.** Grepping the open set for it returns only link-preview work
+(P05-019, P05-028, P05-030, P05-031, P05-045, P06-063), none of which is about the notification snapshot seam. Rather
+than invent numbering on a roadmap whose registry the owner keeps, the two boxes this audit would open, in the roadmap's
+own form, for the owner to number:
+
+* `[IMPL]` — *"Publish the iOS notification snapshot from vault-held key material, not from the plaintext metadata
+  table."* **Acceptance:** a fresh install with the identity and trusted-device keys sealed in the vault publishes a
+  snapshot, an `Unreadable` (locked or corrupt) vault publishes nothing, and no secret outside `IDENTITY_KEY_NAME`,
+  `TRUSTED_DEVICES_KEY_NAME` and `GROUP_SECRET_PREFIXES` is read for the snapshot. The `commonMain` half is met and
+  measured by this audit pair; the `[IMPL]` closes on the device line.
+* `[IMPL]` — *"Give `core:data`'s `iosMain` a test source set, or move its security-relevant logic to `commonMain`."*
+  **Why:** the defect survived the entire P01 sealing campaign because `core/data/src` ships
+  `androidMain commonMain commonTest iosMain jvmMain` and **no `iosTest`** — nothing on any host can run a test over an
+  `iosMain` file. That is a structural blind spot, not bad luck, and the second option (this turn's shape) is the one
+  that has already worked twice: `VaultNotificationSecrets` and `NotificationSnapshotSanitizer`-style logic are now
+  `commonMain` + `commonTest` and were checkable in one `jvmTest` run.
+* A third, smaller follow-up named here so it is not lost: reactivity. `recordVaultName` upserts only on a *new* name, so
+  rotating a secret under an already-listed name emits nothing on its own. Either the manifest row gains a touched value
+  per sealed write, or the sealed classes get a change signal the publisher observes. Until then the correct claim is
+  "previews work and refresh on the next emission", **not** "rotations propagate immediately".
