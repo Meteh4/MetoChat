@@ -189,12 +189,12 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
         // and no Suppressed exception was recorded, so `openRow` did not throw. What is left is whether the
         // row reached the store at all. `dao=[]` means the stored-first write did not land: production.
         // A row under this conversation means the assertion below outran one emission: the test's harness.
-        error(
-            "PROBE2 dao=${messageDao.rows.value.map { (id, row) ->" +
-                " id to (row.conversationId to row.sentAtMicros) }}" +
-                " frames=${timelines.map { it.messages.size to it.outgoing.size }}" +
-                " paging=${timelines.last().isLoaded to timelines.last().hasOlderMessages}",
-        )
+        val daoRows = messageDao.rows.value.map { (id, row) ->
+            id to (row.conversationId to row.sentAtMicros)
+        }
+        val frameCounts = timelines.map { it.messages.size to it.outgoing.size }
+        val windowFlags = timelines.last().isLoaded to timelines.last().hasOlderMessages
+        error("PROBE2 dao=$daoRows frames=$frameCounts paging=$windowFlags")
 
         // Zero-flicker commit invariant (G-03): optimistic card stays visible at t=0ms before server unfurl lands.
         assertEquals("Kotlin", timelines.last().messages.single().linkPreview?.title)
