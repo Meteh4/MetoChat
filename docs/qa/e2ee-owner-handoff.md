@@ -12058,3 +12058,51 @@ box was left as it stands rather than marked down from a partial reading.
 **Generalised rule for this campaign, from two hits in one day:** the roadmap's prose describes the gap as of when it was
 written, and it decays in both directions. Re-measure a box before accepting its gap — here, one box's stated leak was gone
 and another's stated absence was already built.
+
+### AUDIT-304 — AUDIT-303 corroborated on the owner's machine; P01-003 has no host-testable residue; P08-064's is a missing product (2026-11-15)
+
+**AUDIT-303 confirmed by an independent read.** The owner ran
+`grep -n "sealedNames = setOf" -A2 core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/di/DataModule.kt`
+in their own checkout and got `446: sealedNames = setOf(IDENTITY_KEY_NAME, TRUSTED_DEVICES_KEY_NAME),` /
+`447: plain = MetadataCryptoKeyStore(metadata = get()),` / `448: journal = get(),` — the binding block cited as
+`DataModule.kt:441-455`. The sealing chain is bound, on both machines, at the line the audit said it was.
+
+**P01-003's acceptance is also already tested, so nothing host-testable remains.** *"errors remain typed"* is
+asserted in `WrappingKeyVaultTest.kt:47-50` (a locked vault reads as `VaultState.Locked` and writes as
+`ProtectedSecretWrite.Refused(VaultState.Locked)`) and `:67` (`VaultState.Corrupt`), and `VaultCryptoKeyStoreTest.kt:66`
+catches the `IllegalStateException` that a refused seal raises while `:164,:170` drive the fake vault into
+`Failed(Locked)`/`Refused(Locked)`. The open half is the device half and only the owner can run it: real
+non-exportability, whether StrongBox backed the key or the documented TEE fallback did, behaviour with the screen locked.
+**Recommendation, not an edit: the owner should move P01-003 from `[IMPL]` to `[OWNER]`.** No box was moved here.
+
+**P08-064 measured: its residue is an absent product, not absent wiring.** A repo-wide search for the history-backup
+product — `grep -rl "HistoryBackup|HistoryPackage|history_package|RecoverySecret" --include=*.kt --include=*.kts
+--include=*.swift .` — returns **zero** files, which matches ADR 0079 §3.1's framing of history access as *"its own
+opt-in product with its own lifetime, its own consent, and its own loss consequences"*: there is no toggle to gate because
+the product has not been built, client or format. Its second acceptance clause is nonetheless already satisfied on both
+sides of the wire — the only secret material the client uploads is `encryptedKeyBundle`
+(`SupabaseKeyBackupRepository.kt:36,78`), and the server's archive comment at
+`supabase/functions/export-user-data/index.ts:419-424` states the opposite of a readable export: the E2EE material is
+*"sealed on the device with a password-derived key, so the server exports it without ever being able to read it"*,
+*"what the service stores rather than a readable copy of the messages"* (ADR 0048 §2.9).
+
+**Retraction.** The previous turn closed by proposing to gate `RequestDataExportUseCase` on a backup opt-in as P08-064's
+"client half". That was a category error and is withdrawn: that path is the **DSAR personal-data archive** under ADR 0037,
+a different consent domain with a different purpose, and gating it behind a backup switch would weaken a right-of-access
+path while doing nothing for history backup. Recorded here so no one picks it up as work.
+
+**Two measurement artifacts found and corrected during this turn, both worth remembering:**
+
+* `grep -rl "<symbol>" core --include=*.kt | grep -c test` printed `test=0` for every vault class, which reads like a
+  coverage hole. It is a filter bug: the paths are `commonTest` with a capital `T`, so a lowercase `test` matched nothing.
+  The vault chain has suites — `VaultCryptoKeyStoreTest`, `WrappingKeyVaultTest`, `VaultStorageTest`, `VaultEraserTest`,
+  `GroupSecretVaultBindingTest`, `MetadataSecretOwnerBindingTest`, with `RecordTestVault` as the shared harness. Count with
+  `-i` or list the files before ever claiming a gap.
+* `ls | head -20` truncated the repository root alphabetically and made `supabase/` look absent, which nearly produced a
+  false claim that the export path could not be inspected here. The directory exists with `config.toml`, `functions`,
+  `migrations`, `templates`. Never conclude absence from a truncated listing.
+
+**One roadmap-wide measure from the same turn:** of all open `[IMPL]` boxes, only **4** name class-like symbols in
+backticks, and every one of those symbols exists in app code (`core feature desktopApp androidApp iosApp build-logic`).
+"the box is open ⇒ the code is missing" is therefore not a usable heuristic on this roadmap; each box has to be read
+against the tree, which is what AUDIT-303 and this entry did.
