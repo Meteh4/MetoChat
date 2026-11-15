@@ -12475,6 +12475,10 @@ because neither box closes: the client still cannot publish a last-resort packag
 
 ### AUDIT-314 — the expiry migration read against production, and the live number that reorders P03
 
+> **CORRECTION 2026-11-15 (owner, AUDIT-315):** the app is not published. `wflcfgmqwymgqnuuxwqc` is the
+> project the owner develops against, not a live production deployment. Everything below is still true as a *measurement
+> of that project*; only the word "production" was wrong, and `supabase db push` against it is routine, not a deploy.
+
 `supabase db reset` ended `failed to inspect service` on the owner's Mac: the local Supabase stack is not running, so
 there is no container to inspect. Nothing about the migration is implicated — the rehearsal environment is simply
 absent. Rather than wait on Docker, the premise was checked **read-only against the live project** through the
@@ -12503,3 +12507,37 @@ first wave of expiry.** Blast radius is small in the meantime: one device in the
 Also relevant to P03-014's acceptance: `get_mls_key_packages` / `claim_mls_key_package` / `publish_mls_key_package`
 grants and RLS are untouched by the migration, and production's column set matching the base migration exactly means
 no out-of-band schema drift has accumulated on this table.
+
+### AUDIT-315 — what `supabase db push` would actually apply, measured against the migration history
+
+Asked whether `db push` was safe, the answer was measured rather than assumed, because `db push` applies **every**
+pending file, not just the one just written. `list_migrations` on `wflcfgmqwymgqnuuxwqc` returns **128** rows against
+**129** files in `supabase/migrations`:
+
+* Pending: `20270118125200_mls_message_conflict`, `20270118125300_mls_message_confirmation`,
+  `20270118130000_mls_key_package_lifetime_expiry`.
+* The first two are **renumbered twins** of `20261115120754_mls_message_conflict` and
+  `20261115122050_mls_message_confirmation`, which the project already applied; those original filenames no longer
+  exist in the repo (`git log --name-status --diff-filter=AR` shows the new paths as `A`dded at the base commit
+  `50269b2`). Replaying them is therefore only safe if their content is not *older* than what later migrations left
+  live — checked two ways:
+  - Neither file contains non-idempotent DDL (`add column` without `if not exists`, `create table`, triggers): each
+    is a single `CREATE OR REPLACE FUNCTION`, so a second run cannot error.
+  - Live `pg_get_functiondef` for `commit_mls_message` and `confirm_mls_message` already contains `EM027` and **not**
+    `23505` — i.e. the database already holds the renumbered files' content (the typed-conflict state P03-043 wanted),
+    so the replay rewrites the same body. **No hardening is reverted.**
+* The repo's sort order is deliberate and worth keeping: `125200` sits *after* `125000`/`125100` (commit +
+  idempotency), and its body supersedes `125100`'s (`Preserve the existing unique-violation boundary…` → `EM027`), so
+  the final live definition is the newest one. Renumbering these two files *below* the commit chain would have
+  silently downgraded it.
+* For this session's file, the divergence risk between repo and database was tested directly: the live
+  `claim_mls_key_package` body (via `pg_get_functiondef`) is **28 statement lines, diff = 0** against
+  `20261114143539`'s body — the only differences are `pg_get_functiondef`'s own formatting (one-line signature,
+  `SET search_path TO ''` vs `= ''`, `$function$` tag). No out-of-band dashboard edit exists on this table's RPCs.
+  `has_expires_at` is false in all four functions, so both predicates are genuinely new.
+* Net effect of the push, measured: **one behavioural change** — `mls_key_packages.expires_at` plus the two
+  predicates. Grants/RLS untouched (`CREATE OR REPLACE` keeps the function OID; the file ends with
+  `notify pgrst, 'reload schema'`). The 5 existing unclaimed rows get stamped `push time + 28 days`.
+* Standing hazard recorded for the next migration author: the project's history and the repo's file set have already
+  diverged by renumbering, so **`ls supabase/migrations` and the remote history must both be read before naming a new
+  file** — a name that reuses or undercuts an applied version is what turns a routine push into a replay of old code.
