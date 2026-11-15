@@ -756,9 +756,14 @@ internal class OfflineFirstMessageRepository(
             val failed = current.firstOrNull { it.clientId == clientId && it.status is OutgoingMessageStatus.Failed }
             // A pre-upgrade send may already exist on the server, but its exact ciphertext is
             // gone. Another attempt under this id could misreport success or duplicate content.
+            // DeliveryUnknown is different: the protected MLS envelope is retained and the next
+            // delivery path must perform P03-044 confirmation before reusing it.
             val failure = (failed?.status as? OutgoingMessageStatus.Failed)?.error
+            val delivery = store.deliveries.value[clientId]
+            val hasExactRecoveryEnvelope = failure != MessageError.DeliveryUnknown ||
+                delivery?.mlsEnvelope != null
             retried = failed != null && failure != MessageError.ConfirmationUnknown &&
-                clientId in store.deliveries.value
+                hasExactRecoveryEnvelope && clientId in store.deliveries.value
             if (!retried || failed == null) {
                 current
             } else {
@@ -1898,6 +1903,11 @@ internal class OfflineFirstMessageRepository(
                                 envelope = committed.envelope,
                                 kind = plan.request.kind,
                                 replyToId = prior.replyTo?.messageId?.value,
+                                // An existing durable envelope means the public RPC response may have
+                                // been lost. P03-044 confirmation is mandatory before this exact
+                                // transport is submitted again; the sender never prepares a new
+                                // native message for this client ID.
+                                confirmBeforeSubmit = prior.mlsEnvelope != null,
                             )
                         }
                         is MlsOutgoingCommitResult.ProviderPending -> {
@@ -2196,8 +2206,26 @@ internal class OfflineFirstMessageRepository(
     }
 
     private fun fail(store: ConversationStore, clientId: ClientMessageId, error: MessageError) {
-        // The server rejected it (or it never got there): it may be discarded again.
-        store.updateDelivery(clientId) { it.copy(committing = false) }
+        // A non-retryable failure normally releases plaintext scratch immediately. If preparation
+        // completed before a later encryption/rollout gate refused the attempt, its plan points at
+        // that scratch and would make an explicit retry fail with FileUnreadable after the cleanup.
+        // No object has reached Storage in this branch, so the original draft is still the safe retry
+        // authority: drop the derived plan and any unused media keys, then prepare it again later.
+        val resetPreparedPlan = error == MessageError.EncryptionFailed &&
+            store.deliveries.value[clientId]?.uploadedPaths.isNullOrEmpty() &&
+            store.deliveries.value[clientId]?.plan?.uploads?.isNotEmpty() == true
+        store.updateDelivery(clientId) { delivery ->
+            if (resetPreparedPlan) {
+                delivery.copy(
+                    committing = false,
+                    plan = null,
+                    mediaKeys = emptyMap(),
+                    mediaManifests = emptyMap(),
+                )
+            } else {
+                delivery.copy(committing = false)
+            }
+        }
         store.updateOutgoing(clientId) { it.copy(status = OutgoingMessageStatus.Failed(error)) }
         persist(store, clientId)
         if (ScratchFiles.decide(ScratchOutcome.Failed(retryable = isRetryableAfterFailure(error))) == ScratchDisposition.Delete) {
@@ -2272,7 +2300,11 @@ internal class OfflineFirstMessageRepository(
      * decision — too large, unreadable, the key changed mid-send — and keeping its plaintext would only hold on to a message that cannot go.
      */
     private fun isRetryableAfterFailure(error: MessageError): Boolean = when (error) {
-        MessageError.Network, MessageError.SessionExpired, MessageError.Unknown -> true
+        MessageError.Network,
+        MessageError.SessionExpired,
+        MessageError.Unknown,
+        MessageError.DeliveryUnknown,
+        -> true
         else -> false
     }
 
@@ -2445,6 +2477,9 @@ internal fun timelineOf(
         confirmedIds = if (outgoing.isEmpty()) emptySet() else confirmedStoredClientIds(viewerId, stored.items),
     )
 
+private fun MessageError?.isDisputedDelivery(): Boolean =
+    this == MessageError.ConfirmationUnknown || this == MessageError.DeliveryUnknown
+
 private fun timelineOf(
     viewerId: String,
     stored: PagedList<Message>,
@@ -2453,13 +2488,13 @@ private fun timelineOf(
 ): MessageTimeline {
     val hasConfirmationCollision = outgoing.any { message ->
         message.clientId in confirmedIds &&
-            (message.status as? OutgoingMessageStatus.Failed)?.error != MessageError.ConfirmationUnknown
+            !((message.status as? OutgoingMessageStatus.Failed)?.error).isDisputedDelivery()
     }
     val visibleOutgoing = if (!hasConfirmationCollision) outgoing else outgoing.filter { message ->
         // A colliding row did not confirm this attempt. Preserve the failed bubble even when
         // that older row is fetched, so the security warning survives a timeline refresh.
         message.clientId !in confirmedIds ||
-            (message.status as? OutgoingMessageStatus.Failed)?.error == MessageError.ConfirmationUnknown
+            ((message.status as? OutgoingMessageStatus.Failed)?.error).isDisputedDelivery()
     }
     return MessageTimeline(
         viewerId = UserId(viewerId),
