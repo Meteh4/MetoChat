@@ -64,6 +64,10 @@ internal class MlsPastEpochSecretCleanupCoordinator(
     private val groups = LinkedHashSet<RegisteredMlsGroup>()
 
     init {
+        // Capture the owner synchronously with coordinator construction. If the collector starts
+        // later on the application dispatcher, a handover that happened in between must still be
+        // observed as a real transition rather than becoming the collector's initial baseline.
+        val ownerAtConstruction = owner.userId.value
         applicationScope.launch {
             combine(liveUpdates.isAppInForeground, startup.state) { foreground, state ->
                 foreground && state is MlsStartupRecoveryState.Ready
@@ -82,7 +86,7 @@ internal class MlsPastEpochSecretCleanupCoordinator(
             // populated before this collector gets its first dispatch; clearing on that replay
             // would make a freshly registered group disappear nondeterministically. Only a real
             // handover (including sign-out) invalidates the opaque group ids.
-            var observedOwner = owner.userId.value
+            var observedOwner = ownerAtConstruction
             owner.userId.collect { userId ->
                 if (userId != observedOwner) {
                     groupsMutex.withLock { clearGroupsLocked() }
