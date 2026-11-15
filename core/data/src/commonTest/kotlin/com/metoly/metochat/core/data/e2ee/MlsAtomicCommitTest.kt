@@ -504,6 +504,70 @@ class MlsAtomicCommitTest {
     }
 
     @Test
+    fun unapprovedCredentialCheckpointStopsBeforeNativeApplicationEncryption() = runTest {
+        val native = RecordingOutgoingAdapter(confirm = true)
+        val sender = MlsOutgoingMessageSender(
+            native = native,
+            atomicCommit = coordinator(
+                RecordingTransactions(mutableListOf()),
+                RecordingAtomicStore(mutableListOf()),
+                RecordingAtomicOutbox(mutableListOf()),
+            ),
+            remote = FakeMessageRemoteDataSource(),
+            owner = FakeLocalDataOwner("owner-a"),
+            identity = TestOutgoingIdentity,
+            lifecycle = RecordingOutgoingLifecycle(
+                groupId = CONVERSATION_ID.encodeToByteArray(),
+                credentialReview = true,
+            ),
+        )
+        val plaintext = byteArrayOf(29, 30)
+
+        assertEquals(
+            MlsOutgoingCommitResult.CredentialChangeBlocked,
+            sender.prepareAndCommit(outgoingRecord(), plaintext, "text"),
+        )
+        assertTrue(plaintext.all { it == 0.toByte() })
+        assertEquals(0, native.prepareCalls)
+    }
+
+    @Test
+    fun outgoingCandidateWithStaleEpochIsDiscardedBeforeTheAtomicWrite() = runTest {
+        val exact = withExactEnvelope()
+        val native = RecordingOutgoingAdapter(confirm = true).also {
+            it.candidate = MlsNativeOutgoingCandidate(
+                operationId = "operation-stale-epoch",
+                serializedMessage = exact.copySerializedMessage(),
+                authenticatedData = exact.copyAuthenticatedData(),
+                epoch = exact.epoch - 1,
+                serializedGroupState = exact.copySerializedGroupState(),
+                preStateDigest = ByteArray(32) { 1 },
+                postStateDigest = ByteArray(32) { 8 },
+                contentDigest = ByteArray(32) { 3 },
+            )
+        }
+        val sender = MlsOutgoingMessageSender(
+            native = native,
+            atomicCommit = coordinator(
+                RecordingTransactions(mutableListOf()),
+                RecordingAtomicStore(mutableListOf()),
+                RecordingAtomicOutbox(mutableListOf()),
+            ),
+            remote = FakeMessageRemoteDataSource(),
+            owner = FakeLocalDataOwner("owner-a"),
+            identity = TestOutgoingIdentity,
+            lifecycle = RecordingOutgoingLifecycle(CONVERSATION_ID.encodeToByteArray()),
+        )
+
+        assertEquals(
+            MlsOutgoingCommitResult.Refused,
+            sender.prepareAndCommit(outgoingRecord(), byteArrayOf(27, 28), "text"),
+        )
+        assertEquals(1, native.prepareCalls)
+        assertEquals(1, native.discardCalls)
+    }
+
+    @Test
     fun outgoingPreparationCopiesTheCandidateBeforeItsFfiBuffersAreCleared() = runTest {
         val exact = withExactEnvelope()
         val candidate = MlsNativeOutgoingCandidate(
@@ -1051,12 +1115,27 @@ private class ConcurrentAtomicStore : MlsAtomicCommitStore {
 
 private class RecordingOutgoingLifecycle(
     private val groupId: ByteArray,
+    private val credentialReview: Boolean = false,
 ) : MlsOutgoingLifecycle {
     var calls: Int = 0
 
-    override suspend fun ensureConversation(conversationId: String): ByteArray? {
+    override suspend fun ensureConversation(conversationId: String): MlsOutgoingConversation {
         calls++
-        return groupId.copyOf()
+        return MlsOutgoingConversation(
+            groupId = groupId,
+            checkpoint = MlsCommittedLeafSetCheckpoint(
+                epoch = 9L,
+                leaves = listOf(
+                    MlsCommittedLeaf(
+                        accountId = "owner-a",
+                        deviceId = "device-a",
+                        keyVersion = 1,
+                        signingKeyFingerprint = "test-fingerprint",
+                    ),
+                ),
+                credentialReviewDeviceIds = if (credentialReview) setOf("device-a") else emptySet(),
+            ),
+        )
     }
 }
 

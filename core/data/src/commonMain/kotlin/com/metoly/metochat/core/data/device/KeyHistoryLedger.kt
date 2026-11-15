@@ -132,6 +132,28 @@ internal class KeyHistoryLedger {
         return current.approved[current.keyVersion] == current.signingKeyFingerprint
     }
 
+    /**
+     * Whether a directory identity conflicts with an accepted checkpoint or has not been approved
+     * after the checkpoint was established. A device never seen by this installation is a first
+     * contact, not an unexplained change; the caller may decide whether first contact is allowed by
+     * its product policy without turning it into a false rotation alarm.
+     */
+    fun hasUnapprovedChange(incoming: DeviceKeyRecord): Boolean {
+        val current = checkpoints.value[key(incoming.accountId, incoming.deviceId)] ?: return false
+        if (
+            current.keyVersion == incoming.keyVersion &&
+            current.signingKeyFingerprint == incoming.signingKeyFingerprint
+        ) {
+            // First contact and an unchanged checkpoint are both allowed by the existing TOFU
+            // policy. Only a changed credential needs an approval entry for its new version.
+            return false
+        }
+        // A rollback is stale directory state even when that older fingerprint was once approved;
+        // the caller must not encrypt against it while the accepted checkpoint is newer.
+        if (incoming.keyVersion < current.keyVersion) return true
+        return current.approved[incoming.keyVersion] != incoming.signingKeyFingerprint
+    }
+
     internal companion object {
         /**
          * The one place that formats a device's identity for a map key.

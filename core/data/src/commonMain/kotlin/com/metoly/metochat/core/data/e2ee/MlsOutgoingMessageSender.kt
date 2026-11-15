@@ -203,6 +203,9 @@ internal sealed interface MlsOutgoingCommitResult {
 
     /** Preparation, AAD binding, or the local atomic write was refused. */
     data object Refused : MlsOutgoingCommitResult
+
+    /** The committed directory contains an unapproved credential change; no ciphertext was made durable. */
+    data object CredentialChangeBlocked : MlsOutgoingCommitResult
 }
 
 /**
@@ -287,7 +290,7 @@ internal class MlsOutgoingMessageSender(
                 "kind=$kind plaintextBytes=${plaintext.size}"
         }
         val existing = record.delivery.mlsEnvelope
-        val groupId = try {
+        val conversation = try {
             lifecycle.ensureConversation(conversationId)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -308,6 +311,19 @@ internal class MlsOutgoingMessageSender(
             } else {
                 MlsOutgoingCommitResult.Refused
             }
+        }
+        val groupId = conversation.copyGroupId()
+        if (conversation.checkpoint.hasCredentialReview() && existing == null) {
+            log.w {
+                "[MLS-DIAG] outgoing blocked by unapproved credential change " +
+                    "code=${MlsFailureCode.CredentialUnavailable.value} " +
+                    "conversation=${conversationId.mlsDiagId()} " +
+                    "devices=${conversation.checkpoint.credentialReviewDeviceIds.size}"
+            }
+            groupId.fill(0)
+            conversation.clear()
+            plaintext.fill(0)
+            return@withLock MlsOutgoingCommitResult.CredentialChangeBlocked
         }
         var candidateForCleanup: MlsNativeOutgoingCandidate? = null
         var candidateNeedsDiscard = false
@@ -423,6 +439,44 @@ internal class MlsOutgoingMessageSender(
                 }
                 if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
                 return@withLock MlsOutgoingCommitResult.Refused
+            }
+            if (existing == null) {
+                if (candidate.epoch != conversation.checkpoint.epoch) {
+                    log.e {
+                        "[MLS-DIAG] native epoch differs from committed leaf checkpoint " +
+                            "code=${MlsFailureCode.StaleEpoch.value} operation=${candidate.operationId.mlsDiagId()} " +
+                            "candidateEpoch=${candidate.epoch} checkpointEpoch=${conversation.checkpoint.epoch}"
+                    }
+                    if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
+                    return@withLock MlsOutgoingCommitResult.Refused
+                }
+                val checkpointGroupId = groupId.copyOf()
+                val checkpointValid = try {
+                    lifecycle.validateCommittedLeafSet(
+                        conversationId = conversationId,
+                        groupId = checkpointGroupId,
+                        checkpoint = conversation.checkpoint,
+                        candidateEpoch = candidate.epoch,
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    log.w {
+                        "[MLS-DIAG] committed leaf checkpoint recheck failed " +
+                            "code=${error.mlsFailureCode().value} conversation=${conversationId.mlsDiagId()}"
+                    }
+                    false
+                } finally {
+                    checkpointGroupId.fill(0)
+                }
+                if (!checkpointValid) {
+                    log.e {
+                        "[MLS-DIAG] committed leaf checkpoint changed before atomic write " +
+                            "code=${MlsFailureCode.StaleEpoch.value} conversation=${conversationId.mlsDiagId()}"
+                    }
+                    if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
+                    return@withLock MlsOutgoingCommitResult.Refused
+                }
             }
 
             val transport = try {
@@ -556,6 +610,7 @@ internal class MlsOutgoingMessageSender(
             }
             candidateForCleanup?.clear()
             groupId.fill(0)
+            conversation.clear()
         }
             }
         } finally {

@@ -86,6 +86,9 @@ pub(crate) struct PreparedGroupLifecycle {
     /// Exact public KeyPackage encodings represented by this commit. The DS must claim only these
     /// packages; a mailbox row that was already present in the local tree is not consumed again.
     pub(crate) selected_key_packages: Vec<OwnedKeyPackageBytes>,
+    /// Bounded public BasicCredential projection of the committed tree before any application
+    /// message is encrypted. It contains no provider state or private key material.
+    pub(crate) committed_leaf_set: Vec<u8>,
     pub(crate) pending: Option<PendingGroupCommit>,
 }
 
@@ -310,6 +313,7 @@ pub(crate) fn prepare_group(
         if new_packages.is_empty() {
             // A fresh owner-only group has no DS membership mutation to authorize. Persist that
             // epoch-0 bootstrap, but never flush a group that contains an unaccepted Add commit.
+            let committed_leaf_set = encode_committed_leaf_set(&group)?;
             if group_was_new {
                 staged
                     .flush()
@@ -322,6 +326,7 @@ pub(crate) fn prepare_group(
                 commit_hash: Vec::new(),
                 welcomes: Vec::new(),
                 selected_key_packages,
+                committed_leaf_set,
                 pending: None,
             });
         }
@@ -346,6 +351,7 @@ pub(crate) fn prepare_group(
             .ok_or(MlsNativeOutgoingError::ProviderUnavailable)?
             .epoch()
             .as_u64();
+        let committed_leaf_set = encode_committed_leaf_set(&group)?;
         let pending = PendingGroupCommit {
             group,
             storage: staged,
@@ -360,6 +366,7 @@ pub(crate) fn prepare_group(
             commit_hash,
             welcomes: vec![welcome_bytes],
             selected_key_packages,
+            committed_leaf_set,
             pending: Some(pending),
         })
     })
@@ -583,6 +590,7 @@ pub(crate) fn join_group(
             commit_confirmation_tag.fill(0);
             return Err(MlsNativeOutgoingError::WrongGroup);
         }
+        let mut committed_leaf_set = encode_committed_leaf_set(&group)?;
         let encoded = encode_group_result(
             3,
             group.epoch().as_u64(),
@@ -592,10 +600,12 @@ pub(crate) fn join_group(
             &[],
             &sender_binding,
             &[],
+            &committed_leaf_set,
         );
         sender_binding.fill(0);
         group_confirmation_tag.fill(0);
         commit_confirmation_tag.fill(0);
+        committed_leaf_set.fill(0);
         let encoded = encoded?;
         staged_storage
             .flush()
@@ -748,6 +758,7 @@ fn already_applied_group_commit(
         group_tag.fill(0);
         return Err(MlsNativeOutgoingError::WrongGroup);
     }
+    let mut committed_leaf_set = encode_committed_leaf_set(&group)?;
     let encoded = encode_group_result(
         3,
         group.epoch().as_u64(),
@@ -757,10 +768,12 @@ fn already_applied_group_commit(
         &[],
         &sender_binding,
         &[],
+        &committed_leaf_set,
     );
     sender_binding.fill(0);
     accepted_tag.fill(0);
     group_tag.fill(0);
+    committed_leaf_set.fill(0);
     encoded
 }
 
@@ -892,6 +905,7 @@ fn apply_existing_group_commit(
         accepted_tag.fill(0);
         return Err(MlsNativeOutgoingError::WrongGroup);
     }
+    let mut committed_leaf_set = encode_committed_leaf_set(&group)?;
     let encoded = encode_group_result(
         3,
         group.epoch().as_u64(),
@@ -901,10 +915,12 @@ fn apply_existing_group_commit(
         &[],
         &sender_binding,
         &[],
+        &committed_leaf_set,
     );
     sender_binding.fill(0);
     group_tag.fill(0);
     accepted_tag.fill(0);
+    committed_leaf_set.fill(0);
     let encoded = encoded?;
     staged_storage
         .flush()
@@ -989,7 +1005,7 @@ fn validate_group_input(
     Ok(())
 }
 
-fn parse_device_binding(binding: &[u8]) -> Option<ParsedDeviceBinding> {
+pub(crate) fn parse_device_binding(binding: &[u8]) -> Option<ParsedDeviceBinding> {
     if binding.len() < DEVICE_BINDING_LABEL.len()
         || &binding[..DEVICE_BINDING_LABEL.len()] != DEVICE_BINDING_LABEL
     {
@@ -1019,6 +1035,8 @@ fn parse_device_binding(binding: &[u8]) -> Option<ParsedDeviceBinding> {
     Some(ParsedDeviceBinding {
         account_id: account.to_vec(),
         device_id: device.to_vec(),
+        key_version,
+        fingerprint: fingerprint.to_vec(),
     })
 }
 
@@ -1088,9 +1106,11 @@ struct DecodedKeyPackage {
 /// The identity projection carried by a BasicCredential. It is parsed once at the native boundary
 /// so the DS-selected mailbox cannot cause duplicate leaves for one approved account/device pair or
 /// smuggle a different credential type into an Add commit.
-struct ParsedDeviceBinding {
-    account_id: Vec<u8>,
-    device_id: Vec<u8>,
+pub(crate) struct ParsedDeviceBinding {
+    pub(crate) account_id: Vec<u8>,
+    pub(crate) device_id: Vec<u8>,
+    pub(crate) key_version: u32,
+    pub(crate) fingerprint: Vec<u8>,
 }
 
 fn decode_key_packages(bytes: &[u8]) -> Result<Vec<DecodedKeyPackage>, MlsNativeOutgoingError> {
@@ -1143,6 +1163,58 @@ fn decode_key_packages(bytes: &[u8]) -> Result<Vec<DecodedKeyPackage>, MlsNative
     Ok(packages)
 }
 
+/// Encodes only the public BasicCredential identity projection of a committed OpenMLS tree.
+/// This is deliberately separate from provider serialization: the host uses it for directory
+/// equality and never persists or logs it as group state.
+fn encode_committed_leaf_set(group: &MlsGroup) -> Result<Vec<u8>, MlsNativeOutgoingError> {
+    const VERSION: u8 = 1;
+    const MAX_LEAVES: usize = 64;
+    const MAX_FINGERPRINT_BYTES: usize = 128;
+
+    let mut leaves: Vec<(Vec<u8>, Vec<u8>, u32, Vec<u8>)> = Vec::new();
+    for member in group.members() {
+        if member.credential.credential_type() != CredentialType::Basic {
+            return Err(MlsNativeOutgoingError::MessageInvalid);
+        }
+        let basic = BasicCredential::try_from(member.credential.clone())
+            .map_err(|_| MlsNativeOutgoingError::MessageInvalid)?;
+        let binding = parse_device_binding(basic.identity())
+            .ok_or(MlsNativeOutgoingError::MessageInvalid)?;
+        if binding.fingerprint.len() > MAX_FINGERPRINT_BYTES {
+            return Err(MlsNativeOutgoingError::InvalidInput);
+        }
+        leaves.push((
+            binding.account_id,
+            binding.device_id,
+            binding.key_version,
+            binding.fingerprint,
+        ));
+    }
+    if leaves.is_empty() || leaves.len() > MAX_LEAVES {
+        return Err(MlsNativeOutgoingError::WrongGroup);
+    }
+    leaves.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+    if leaves
+        .windows(2)
+        .any(|window| window[0].0 == window[1].0 && window[0].1 == window[1].1)
+    {
+        return Err(MlsNativeOutgoingError::WrongGroup);
+    }
+
+    let epoch = i64::try_from(group.epoch().as_u64())
+        .map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
+    let mut output = vec![VERSION];
+    output.extend_from_slice(&epoch.to_be_bytes());
+    output.extend_from_slice(&(leaves.len() as u32).to_be_bytes());
+    for (account_id, device_id, key_version, fingerprint) in leaves {
+        frame_into_checked(&mut output, &account_id)?;
+        frame_into_checked(&mut output, &device_id)?;
+        output.extend_from_slice(&key_version.to_be_bytes());
+        frame_into_checked(&mut output, &fingerprint)?;
+    }
+    Ok(output)
+}
+
 pub(crate) fn encode_group_result(
     kind: u8,
     epoch: u64,
@@ -1152,6 +1224,7 @@ pub(crate) fn encode_group_result(
     welcomes: &[Vec<u8>],
     sender_binding: &[u8],
     selected_key_packages: &[OwnedKeyPackageBytes],
+    committed_leaf_set: &[u8],
 ) -> Result<Vec<u8>, MlsNativeOutgoingError> {
     if operation_id.as_bytes().len() > MAX_OPERATION_ID_BYTES {
         return Err(MlsNativeOutgoingError::InvalidInput);
@@ -1183,6 +1256,10 @@ pub(crate) fn encode_group_result(
         }
         frame_into_checked(&mut output, &package.0)?;
     }
+    if committed_leaf_set.is_empty() {
+        return Err(MlsNativeOutgoingError::InvalidInput);
+    }
+    frame_into_checked(&mut output, committed_leaf_set)?;
     Ok(output)
 }
 
@@ -1282,7 +1359,7 @@ mod tests {
             .map(|_| OwnedKeyPackageBytes(vec![1]))
             .collect::<Vec<_>>();
         assert!(matches!(
-            encode_group_result(1, 1, "operation", &[], &[0; 32], &[], &[], &packages),
+            encode_group_result(1, 1, "operation", &[], &[0; 32], &[], &[], &packages, &[1]),
             Err(MlsNativeOutgoingError::InvalidInput),
         ));
     }

@@ -39,6 +39,8 @@ internal class KeyHistoryRepository(
 
     fun isVerified(accountId: String, deviceId: String): Boolean = ledger.isVerified(accountId, deviceId)
 
+    fun hasUnapprovedChange(record: DeviceKeyRecord): Boolean = ledger.hasUnapprovedChange(record)
+
     fun observe(record: DeviceKeyRecord): KeyHistoryDecision {
         val decision = ledger.observe(record)
         persistIfAccepted()

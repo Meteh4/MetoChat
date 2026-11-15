@@ -114,6 +114,21 @@ class KeyHistoryLedgerTest {
     }
 
     @Test
+    fun unapprovedChangeCheckMatchesTheAcceptedCheckpointWithoutBlockingFirstContact() {
+        val ledger = KeyHistoryLedger()
+        ledger.observe(record(1, "SHA256:A"))
+
+        assertFalse(ledger.hasUnapprovedChange(record(1, "SHA256:A")))
+        assertTrue(ledger.hasUnapprovedChange(record(2, "SHA256:B")))
+
+        ledger.approve(account, device, 2, "SHA256:B")
+        assertFalse(ledger.hasUnapprovedChange(record(2, "SHA256:B")))
+
+        // A previously approved older key is still stale after the checkpoint advanced.
+        assertTrue(ledger.hasUnapprovedChange(record(1, "SHA256:A")))
+    }
+
+    @Test
     fun twoDevicesOfOneAccountKeepSeparateHistories() {
         val ledger = KeyHistoryLedger()
         val other = "9a8b7c6d-5e4f-4a3b-8c1d-2e3f4a5b6c7d"

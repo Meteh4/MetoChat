@@ -1873,6 +1873,10 @@ internal class OfflineFirstMessageRepository(
                             fail(store, clientId, MessageError.EncryptionFailed)
                             return
                         }
+                        MlsOutgoingCommitResult.CredentialChangeBlocked -> {
+                            fail(store, clientId, MessageError.VerificationRequired)
+                            return
+                        }
                     }
                 } else if (e2eeState.isE2ee) {
                     val peerKey = e2eeState.peerKey

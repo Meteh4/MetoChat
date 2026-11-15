@@ -5,7 +5,10 @@ package com.metoly.metochat.core.data.e2ee
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.data.device.DeviceBindingFormat
+import com.metoly.metochat.core.data.device.DeviceKeyRecord
 import com.metoly.metochat.core.data.device.DeviceLifecycle
+import com.metoly.metochat.core.data.device.KeyHistoryRepository
+import com.metoly.metochat.core.data.device.MlsConversationDeviceEntry
 import com.metoly.metochat.core.data.device.MlsDeviceDirectorySource
 import com.metoly.metochat.core.data.device.MlsGroupCommitEvent
 import com.metoly.metochat.core.data.local.LocalDataOwner
@@ -28,6 +31,7 @@ internal class MlsDeviceLifecycleCoordinator(
     private val native: MlsNativeOutgoingAdapter,
     private val owner: LocalDataOwner,
     private val identity: DeviceIdentity,
+    private val keyHistory: KeyHistoryRepository,
     private val acknowledgements: MlsWelcomeAcknowledgementStore,
     private val ioDispatcher: CoroutineDispatcher,
 ) : MlsOutgoingLifecycle, MlsIncomingLifecycle {
@@ -60,7 +64,7 @@ internal class MlsDeviceLifecycleCoordinator(
         fun clear() = commitHash.fill(0)
     }
 
-    override suspend fun ensureConversation(conversationId: String): ByteArray? = withContext(ioDispatcher) {
+    override suspend fun ensureConversation(conversationId: String): MlsOutgoingConversation? = withContext(ioDispatcher) {
         withLifecycleLock {
         val accountId = owner.userId.value?.takeIf { it.isNotBlank() } ?: return@withLifecycleLock null
         val deviceId = runCatching { identity.deviceInfo().deviceId }
@@ -233,7 +237,12 @@ internal class MlsDeviceLifecycleCoordinator(
                 // No membership mutation means the owner-only group is already locally durable.
                 if (group.operationId.isBlank()) {
                     return@withLifecycleLock if (group.commit.isEmpty() && group.welcomes.isEmpty()) {
-                        groupId.copyOf()
+                        resolveOutgoingConversationLocked(
+                            conversationId = conversationId,
+                            accountId = accountId,
+                            deviceId = deviceId,
+                            groupId = groupId,
+                        )
                     } else {
                         null
                     }
@@ -293,7 +302,12 @@ internal class MlsDeviceLifecycleCoordinator(
                     return@withLifecycleLock null
                 }
                 localHash.fill(0)
-                groupId.copyOf()
+                resolveOutgoingConversationLocked(
+                    conversationId = conversationId,
+                    accountId = accountId,
+                    deviceId = deviceId,
+                    groupId = groupId,
+                )
             } finally {
                 group.clear()
                 groupId.fill(0)
@@ -301,6 +315,145 @@ internal class MlsDeviceLifecycleCoordinator(
         } finally {
             material.clear()
         }
+        }
+    }
+
+    private fun observeDirectoryKeyHistory(
+        directory: List<MlsConversationDeviceEntry>,
+    ): Set<String> {
+        val currentEntries = directory
+            .groupBy { it.accountId to it.deviceId }
+            .values
+            .mapNotNull { rows -> rows.maxByOrNull { it.keyVersion } }
+        currentEntries.forEach { entry ->
+            keyHistory.observe(
+                DeviceKeyRecord(
+                    accountId = entry.accountId,
+                    deviceId = entry.deviceId,
+                    keyVersion = entry.keyVersion,
+                    signingKeyFingerprint = entry.signingKeyFingerprint,
+                ),
+            )
+        }
+        return currentEntries
+            .filter { entry ->
+                keyHistory.hasUnapprovedChange(
+                    DeviceKeyRecord(
+                        accountId = entry.accountId,
+                        deviceId = entry.deviceId,
+                        keyVersion = entry.keyVersion,
+                        signingKeyFingerprint = entry.signingKeyFingerprint,
+                    ),
+                )
+            }
+            .mapTo(linkedSetOf()) { it.deviceId }
+    }
+
+    /**
+     * Resolves the committed leaf set only after native lifecycle work has caught up. The native
+     * BasicCredential projection and epoch are compared with the current conversation directory;
+     * a revoked/pending leaf therefore cannot be hidden by simply filtering the next KeyPackage.
+     */
+    private suspend fun resolveOutgoingConversationLocked(
+        conversationId: String,
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+    ): MlsOutgoingConversation? {
+        val checkpointGroupId = groupId.copyOf()
+        val nativeLifecycle = try {
+            // Re-enter native lifecycle with no packages. This is a read/validation operation for
+            // an existing group and returns the exact public leaf projection from the same provider
+            // that will encrypt the application message; it never consumes a mailbox package.
+            native.ensureGroup(
+                accountId = accountId,
+                deviceId = deviceId,
+                groupId = checkpointGroupId,
+                memberKeyPackages = emptyList(),
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            null
+        } finally {
+            checkpointGroupId.fill(0)
+        }
+        nativeLifecycle ?: run {
+            log.w { "[MLS-DIAG] committed leaf checkpoint unavailable code=${MlsFailureCode.ProviderUnavailable.value}" }
+            return null
+        }
+        val nativeLeafSet = try {
+            MlsNativeCommittedLeafSetCodec.parse(nativeLifecycle.committedLeafSet)
+                ?.takeIf { it.epoch == nativeLifecycle.epoch }
+        } finally {
+            nativeLifecycle.clear()
+        } ?: run {
+            log.w { "[MLS-DIAG] native committed leaf projection malformed code=${MlsFailureCode.InvalidInput.value}" }
+            return null
+        }
+        val directory = when (val result = source.loadConversationDevices(conversationId)) {
+            is AppResult.Success -> result.data
+            is AppResult.Failure -> {
+                log.w { "[MLS-DIAG] committed leaf directory unavailable code=${MlsFailureCode.RemoteRefused.value}" }
+                return null
+            }
+        }
+        val credentialReviewDeviceIds = try {
+            observeDirectoryKeyHistory(directory)
+        } catch (_: Throwable) {
+            log.w { "[MLS-DIAG] committed leaf key history unavailable code=${MlsFailureCode.CredentialUnavailable.value}" }
+            return null
+        }
+        val checkpoint = resolveCommittedLeafSet(
+            directory = directory,
+            native = nativeLeafSet,
+            credentialReviewDeviceIds = credentialReviewDeviceIds,
+        ) ?: run {
+            log.w { "[MLS-DIAG] committed leaf set does not match active directory code=${MlsFailureCode.InvalidInput.value}" }
+            return null
+        }
+        return MlsOutgoingConversation(groupId, checkpoint)
+    }
+
+    /** Rechecks the directory/epoch checkpoint after native preparation and before the atomic write. */
+    override suspend fun validateCommittedLeafSet(
+        conversationId: String,
+        groupId: ByteArray,
+        checkpoint: MlsCommittedLeafSetCheckpoint,
+        candidateEpoch: Long,
+    ): Boolean = withContext(ioDispatcher) {
+        withLifecycleLock {
+            val accountId = owner.userId.value?.takeIf { it.isNotBlank() } ?: return@withLifecycleLock false
+            val deviceId = runCatching { identity.deviceInfo().deviceId }.getOrNull()?.takeIf { it.isNotBlank() }
+                ?: return@withLifecycleLock false
+            val epochGroupId = groupId.copyOf()
+            val currentEpoch = try {
+                when (val epoch = native.currentGroupEpoch(accountId, deviceId, epochGroupId)) {
+                    is MlsNativeGroupEpoch.Present -> epoch.value
+                    MlsNativeGroupEpoch.Missing,
+                    MlsNativeGroupEpoch.Unavailable,
+                    -> return@withLifecycleLock false
+                }
+            } finally {
+                epochGroupId.fill(0)
+            }
+            val directory = when (val result = source.loadConversationDevices(conversationId)) {
+                is AppResult.Success -> result.data
+                is AppResult.Failure -> return@withLifecycleLock false
+            }
+            val credentialReviewDeviceIds = try {
+                observeDirectoryKeyHistory(directory)
+            } catch (_: Throwable) {
+                return@withLifecycleLock false
+            }
+            val refreshed = directoryLeafSet(
+                directory = directory,
+                epoch = currentEpoch,
+                credentialReviewDeviceIds = credentialReviewDeviceIds,
+            ) ?: return@withLifecycleLock false
+            refreshed.epoch == candidateEpoch &&
+                refreshed.sameMembership(checkpoint) &&
+                !refreshed.hasCredentialReview()
         }
     }
 
@@ -647,9 +800,17 @@ internal class MlsDeviceLifecycleCoordinator(
 internal interface MlsOutgoingLifecycle {
     /**
      * Ensures native state for the conversation and returns the exact server-issued opaque GroupId
-     * used for that bootstrap. The caller owns and must clear the returned byte array.
+     * together with the committed leaf-set checkpoint used to authorize preparation.
      */
-    suspend fun ensureConversation(conversationId: String): ByteArray?
+    suspend fun ensureConversation(conversationId: String): MlsOutgoingConversation?
+
+    /** Rechecks the checkpoint after native preparation and before the atomic state/outbox write. */
+    suspend fun validateCommittedLeafSet(
+        conversationId: String,
+        groupId: ByteArray,
+        checkpoint: MlsCommittedLeafSetCheckpoint,
+        candidateEpoch: Long,
+    ): Boolean = true
 }
 
 internal interface MlsIncomingLifecycle {
@@ -657,7 +818,7 @@ internal interface MlsIncomingLifecycle {
 }
 
 internal object UnavailableMlsOutgoingLifecycle : MlsOutgoingLifecycle {
-    override suspend fun ensureConversation(conversationId: String): ByteArray? = null
+    override suspend fun ensureConversation(conversationId: String): MlsOutgoingConversation? = null
 }
 
 internal object UnavailableMlsIncomingLifecycle : MlsIncomingLifecycle {

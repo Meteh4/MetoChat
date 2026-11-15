@@ -246,6 +246,7 @@ impl MlsNativeOutgoingProcessor {
                 &prepared.welcomes,
                 &[],
                 &prepared.selected_key_packages,
+                &prepared.committed_leaf_set,
             )?;
             if let Some(pending) = prepared.pending.take() {
                 self.pending_group_commits

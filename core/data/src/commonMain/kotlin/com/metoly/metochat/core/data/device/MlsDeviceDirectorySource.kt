@@ -54,12 +54,32 @@ internal data class MlsKeyPackageRowDto(
     @SerialName("key_package") val keyPackage: String,
 )
 
+@Serializable
+internal data class MlsConversationDeviceRowDto(
+    @SerialName("user_id") val userId: String,
+    @SerialName("device_id") val deviceId: String,
+    @SerialName("key_version") val keyVersion: Int,
+    @SerialName("ciphersuite") val ciphersuite: String,
+    @SerialName("signing_key_fingerprint") val signingKeyFingerprint: String,
+    @SerialName("lifecycle") val lifecycle: String,
+)
+
 internal data class MlsKeyPackageEntry(
     val accountId: String,
     val deviceId: String,
     val keyVersion: Int,
     val ciphersuite: String,
     val keyPackage: String,
+)
+
+/** All registered device identities in one MLS-enabled conversation, including non-active rows. */
+internal data class MlsConversationDeviceEntry(
+    val accountId: String,
+    val deviceId: String,
+    val keyVersion: Int,
+    val ciphersuite: String,
+    val signingKeyFingerprint: String,
+    val lifecycle: DeviceLifecycle,
 )
 
 @Serializable
@@ -137,6 +157,14 @@ internal interface MlsDeviceDirectorySource {
     /** Public, unclaimed KeyPackages for active devices in one conversation. */
     suspend fun loadKeyPackages(conversationId: String): AppResult<List<MlsKeyPackageEntry>, String> =
         AppResult.Success(emptyList())
+
+    /**
+     * All directory identities participating in one MLS-enabled conversation. The result includes
+     * non-active rows so a committed group leaf cannot be silently treated as active after revoke,
+     * replacement, or a pending approval.
+     */
+    suspend fun loadConversationDevices(conversationId: String): AppResult<List<MlsConversationDeviceEntry>, String> =
+        AppResult.Failure("MLS conversation directory unavailable")
 
     suspend fun loadOrCreateGroupId(conversationId: String): AppResult<String, String> =
         AppResult.Failure("MLS group directory unavailable")
@@ -283,6 +311,23 @@ internal class SupabaseMlsDeviceDirectorySource(
             onFailure = { failure ->
                 log.w { "mls KeyPackage read failed code=${failure.mlsFailureCode().value}" }
                 AppResult.Failure("mls KeyPackage read failed")
+            },
+        )
+
+    override suspend fun loadConversationDevices(conversationId: String): AppResult<List<MlsConversationDeviceEntry>, String> =
+        suspendRunCatching {
+            supabase.postgrest
+                .rpc(
+                    "get_mls_conversation_devices",
+                    buildJsonObject { put("p_conversation_id", conversationId) },
+                )
+                .decodeList<MlsConversationDeviceRowDto>()
+                .mapNotNull(::toConversationDeviceEntry)
+        }.fold(
+            onSuccess = { AppResult.Success(it) },
+            onFailure = { failure ->
+                log.w { "MLS conversation device directory read failed code=${failure.mlsFailureCode().value}" }
+                AppResult.Failure("MLS conversation device directory read failed")
             },
         )
 
@@ -489,6 +534,29 @@ internal class SupabaseMlsDeviceDirectorySource(
  * sendable would make an unknown state a sender. Neither guess is worth making, so the row is reported and left out — the directory read is not the authority on whether
  * the device exists, only on what state it is in.
  */
+internal fun toConversationDeviceEntry(row: MlsConversationDeviceRowDto): MlsConversationDeviceEntry? {
+    val lifecycle = parseLifecycle(row.lifecycle)
+    if (
+        row.userId.isBlank() ||
+        row.deviceId.isBlank() ||
+        row.keyVersion < 1 ||
+        row.signingKeyFingerprint.isBlank() ||
+        row.ciphersuite !in DeviceBindingFormat.SUPPORTED_CIPHERSUITES ||
+        lifecycle == null
+    ) {
+        log.w { "invalid MLS conversation device row skipped code=${MlsFailureCode.InvalidInput.value}" }
+        return null
+    }
+    return MlsConversationDeviceEntry(
+        accountId = row.userId,
+        deviceId = row.deviceId,
+        keyVersion = row.keyVersion,
+        ciphersuite = row.ciphersuite,
+        signingKeyFingerprint = row.signingKeyFingerprint,
+        lifecycle = lifecycle,
+    )
+}
+
 internal fun toDirectoryEntry(row: MlsDeviceRowDto): DeviceDirectoryEntry? {
     val lifecycle = parseLifecycle(row.lifecycle)
     if (lifecycle == null) {

@@ -253,6 +253,7 @@ public val dataModule: Module = module {
             native = get<MlsNativeOutgoingAdapter>(),
             owner = get(),
             identity = get(),
+            keyHistory = get(),
             acknowledgements = get(),
             ioDispatcher = get(named(IO_DISPATCHER)),
         )

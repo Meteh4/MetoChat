@@ -38,6 +38,7 @@ internal class MlsNativeGroupLifecycle(
     welcomes: List<ByteArray>,
     senderBinding: ByteArray = ByteArray(0),
     selectedKeyPackages: List<ByteArray> = emptyList(),
+    committedLeafSet: ByteArray = ByteArray(0),
 ) {
     enum class Kind { CreatedOrChanged, AlreadyPresent, Joined }
 
@@ -47,6 +48,8 @@ internal class MlsNativeGroupLifecycle(
     /** Authenticated BasicCredential identity of a joined Welcome's sender; empty for create/add. */
     val senderBinding: ByteArray = senderBinding.copyOf()
     val selectedKeyPackages: List<ByteArray> = selectedKeyPackages.map { it.copyOf() }
+    /** Bounded public BasicCredential projection of the native committed tree. */
+    val committedLeafSet: ByteArray = committedLeafSet.copyOf()
 
     fun clear() {
         commit.fill(0)
@@ -54,6 +57,7 @@ internal class MlsNativeGroupLifecycle(
         welcomes.forEach { it.fill(0) }
         senderBinding.fill(0)
         selectedKeyPackages.forEach { it.fill(0) }
+        committedLeafSet.fill(0)
     }
 }
 
@@ -118,6 +122,8 @@ internal object MlsNativeLifecycleCodec {
         val selectedKeyPackages = List(packageCount) { reader.frame() }
         if (selectedKeyPackages.any { it.isEmpty() }) return null
         if (kind == MlsNativeGroupLifecycle.Kind.Joined && selectedKeyPackages.isNotEmpty()) return null
+        val committedLeafSet = reader.frame()
+        if (committedLeafSet.isEmpty()) return null
         if (!reader.exhausted()) return null
         MlsNativeGroupLifecycle(
             kind,
@@ -128,6 +134,7 @@ internal object MlsNativeLifecycleCodec {
             welcomes,
             senderBinding,
             selectedKeyPackages,
+            committedLeafSet,
         )
     }.getOrNull()
 
