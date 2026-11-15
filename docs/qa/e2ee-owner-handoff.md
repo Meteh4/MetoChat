@@ -12437,3 +12437,38 @@ I would be inventing the latter while touching a production-adjacent schema. Say
 repo's own gates run before handing it over (`verify-migration-schemas.py`, `verify-retention-config-privileges.py`, the
 `tools/p03-0NN-tests/` node harness convention) — or point me at one of the other 39 `[IMPL]` boxes and I will measure that
 one the same way.
+
+### AUDIT-313 — P03: KeyPackage stock now expires (additive `expires_at`, both claim paths filtered)
+
+P03's next boxes measured as blocked on absent producers (AUDIT-312), so the work landed where a real hole exists
+and no new contract is needed. `supabase/migrations/20261114143539_mls_key_package_mailbox.sql` gave
+`public.mls_key_packages` no expiry at all: `get_mls_key_packages` listed every unclaimed package **regardless of
+age** (`:120-127`) and `claim_mls_key_package` consumed them (`:152-166`). Since a claim is single-use, every
+attempt against an aged-out package both fails the Welcome (ADR 0078:19, :46) *and deletes the row*, so the peer
+device ends up with less stock than before the attempt.
+
+* `20270118130000_mls_key_package_lifetime_expiry.sql` — `add column if not exists expires_at timestamptz not
+  null default (now() + interval '28 days')`. A per-row expression default, so the DB—not a scattered constant—
+  carries ADR 0078 §1's standard lifetime, and legacy rows are stamped from the migration moment (the later of the
+  two readings), which keeps a cutover mid-flight from losing rows it may still be resolving: P03-014's
+  "legacy key exchange remains readable during expansion".
+* Both RPCs gained exactly one predicate: `expires_at + interval '1 hour' > now()`. The hour is OpenMLS's own
+  clock-skew margin (ADR 0078:19), so this never rejects a package the joiner would have accepted.
+* Bodies were **reproduced from the source migration by script**, not retyped, and verified afterwards: stripping
+  comment lines, the only added code line in either function is the predicate. Single-use guard, `EE024`
+  `key_package_unavailable`, `p.user_id <> me`, the conversation-participant join and `d.lifecycle = 'active'` are
+  byte-identical. `CREATE OR REPLACE` keeps the function OID, so the existing `revoke`/`grant` lines still apply.
+* Deliberately NOT touched: the second consumption site, `20261114144144_mls_group_lifecycle_runtime_hardening.sql:130`,
+  which marks packages claimed inside the group-commit path. Filtering *there* would let a package be used by a
+  Welcome yet left unclaimed — a double-claim. It needs no filter because the read path can no longer offer an
+  expired package in the first place.
+* Deliberately NOT added: a `last_resort` flag. It has no producer (`P03-012a`, `P03-022`), and an always-false
+  column would be a second source of truth that the exemption logic would trust. Same for `key_package_ref`: no
+  publisher computes one (`publish_mls_key_package(text, integer, text, text)` at `:212` of the client interface
+  carries no reference), so reference uniqueness stays unverifiable.
+
+**Verified with the repository's own gates, run here:** `verify-retention-config-privileges.py` replays the whole
+history and now reports `129 migrations replayed … PASS` (was 128), and `verify-migration-schemas.py`,
+`verify-storage-erasure.py`, `verify-manifest-limits.py`, `verify-mls-failure-logging.py` are OK. No claim is made
+about a live database — the migration is not applied anywhere by this session. Census unchanged: P03 96 / 33 / 63,
+because neither box closes: the client still cannot publish a last-resort package or name a reference.
