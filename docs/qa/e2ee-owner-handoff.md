@@ -12472,3 +12472,34 @@ history and now reports `129 migrations replayed … PASS` (was 128), and `verif
 `verify-storage-erasure.py`, `verify-manifest-limits.py`, `verify-mls-failure-logging.py` are OK. No claim is made
 about a live database — the migration is not applied anywhere by this session. Census unchanged: P03 96 / 33 / 63,
 because neither box closes: the client still cannot publish a last-resort package or name a reference.
+
+### AUDIT-314 — the expiry migration read against production, and the live number that reorders P03
+
+`supabase db reset` ended `failed to inspect service` on the owner's Mac: the local Supabase stack is not running, so
+there is no container to inspect. Nothing about the migration is implicated — the rehearsal environment is simply
+absent. Rather than wait on Docker, the premise was checked **read-only against the live project** through the
+connected Supabase app (`wflcfgmqwymgqnuuxwqc`, Postgres 17, `ACTIVE_HEALTHY`). No DDL was run against production; the
+two statements were SELECTs.
+
+* `information_schema.columns` for `public.mls_key_packages` → `id, user_id, device_id, key_version, ciphersuite,
+  key_package, claimed_at, created_at`. **`expires_at` is absent in production**, which confirms both halves of the
+  claim at once: the hole is real on the live schema (not just in the migration files), and this session's migration
+  is pending, not applied.
+* `count(*)` = 5 rows, all `claimed_at is null`, created `2026-11-14 19:41:35` → `19:58:52`; the derived
+  `expired_but_still_claimable` count is 0 — the packages are one day old. So the defect has no visible damage yet
+  and will have all of it later: nothing in the database will ever retire these rows.
+* Grouped by device, the mailbox holds **one** device (`828878c8-436d…`, `key_version 1`) with **5 unclaimed
+  packages**. ADR 0078 §1 sets the low-stock threshold at **10** and the target at **25**. Stock is below the
+  threshold and ~17 hours after publication nothing replenished it, so **P03-019 (low-stock replenishment from the
+  owning device) is measurably not running on the live project** — that is a production number, not an inference from
+  the roadmap.
+
+Consequence for ordering, stated plainly: once `expires_at` lands, those five packages retire on ~2026-12-12. This
+session's change does not create the risk — ADR 0078:46 already forbids adding a device through an aged-out standard
+package — but it converts "silently offered, doomed to fail, and destroyed by the claim" into "not offered", which
+makes the missing replenishment user-visible. **P03-019 should therefore ship with, or before, the expiry migration's
+first wave of expiry.** Blast radius is small in the meantime: one device in the mailbox.
+
+Also relevant to P03-014's acceptance: `get_mls_key_packages` / `claim_mls_key_package` / `publish_mls_key_package`
+grants and RLS are untouched by the migration, and production's column set matching the base migration exactly means
+no out-of-band schema drift has accumulated on this table.
