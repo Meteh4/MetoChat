@@ -11626,3 +11626,51 @@ first one, and `:core:data` now compiles so its suites finally run):
 
 This is a fix handoff, not owner validation or task closure. No Kotlin/Gradle compile, JVM test execution,
 Compose render, Android/iOS run, live Supabase behavior, or M03 approval is claimed.
+
+**Resolved 2026-11-15:** both command sets below passed on the fixed tree; the closure entry that follows
+records what that did and did not validate.
+### P03-046 / P03-047 / P03-048 — owner-validated implementation closure (2026-11-15)
+
+The owner ran both recorded command sets on macOS against the tree at `a5147ee` (fix `fa0e2f3` plus the two
+documentation commits) and both returned **BUILD SUCCESSFUL**:
+
+- `:core:data:jvmTest` with `MlsLeafProcessingStoreTest`, `MlsIncomingMessageProcessorTest`,
+  `DecryptMessageUseCaseSecurityTest`, `OutgoingMlsRouteTest`, `MlsAtomicCommitTest` and
+  `OfflineFirstMessageRepositoryTest` — 30 actionable tasks executed, 1m 2s.
+- `:feature:chat:impl:jvmTest` with `ChatItemsMapperTest`, `MessageErrorTextTest` and `ChatViewModelTest` —
+  68 actionable tasks executed, 51s, after `:feature:chat:impl:compileKotlinJvm` and
+  `compileTestKotlinJvm` both succeeded.
+
+That closes the gap the previous two runs left: the `ad275ea` run never compiled `:core:data`, so not one test in
+that module had executed, and the `feature:chat` suite carried one red assertion. Both are fixed and now green.
+
+**One limit on what a filtered run proves.** A `--tests` filter fails the task when *no* pattern matches, not
+when one of several patterns matches nothing, so this build alone does not individually confirm that all six
+`core:data` classes ran. Per-class counts are in `core/data/build/reports/tests/jvmTest/index.html` (and the
+`feature:chat` equivalent); a glance there is enough to turn "the build passed" into "these six suites passed".
+
+**Diagnostics, because the earlier run asked a question that is now answered.** The
+`OfflineFirstMessageRepository.kt:713:39 Condition is always 'true'` notice that appeared while the module
+carried three compile errors is **gone** from this clean run, which is consistent with it being output of an
+analysis that had unresolved types in the same compilation unit — the four-way enum mapping in `groupEpochAccess`
+has no constant branch, and nothing in that file changed between the two runs except the helper signature in the
+processor. The notices that remain point at lines this work did not add: `MlsOutgoingMessageSender.kt:466:17`
+(condition always true), `ChatItemsMapper.kt:99:27` plus two test files (`set(...)`/`add(...)` deprecations),
+`StarredMessagesViewModel.kt:196:75` (unnecessary safe call), `MessageActionsMenu.kt:85:25`, and the
+`ExperimentalCoroutinesApi` opt-in notices across unrelated `core:data` tests. No warning names
+`MlsLeafProcessingStore.kt`, `MlsLeafProcessingStoreTest.kt`, or `MlsIncomingMessageProcessor.kt`.
+
+**Behaviour worth re-reading once, not re-litigating.** A malformed or mismatched MLS row now stays sealed
+instead of rendering "needs a newer version"; only an envelope whose version or ciphersuite this build cannot
+parse at all may say that. `MlsIncomingMessageProcessorTest` pins both halves, including the deliberately
+rewritten pre-existing assertions, and the run above is what validates that choice.
+
+**Not covered by this closure, deliberately:** the rest of `:core:data` and `:feature:chat:impl` (the run was
+filtered), any iOS/Android build or Compose render, live Supabase or Delivery Service behavior, and the
+owner-only manual acceptance items P03-057…P03-065 — including the pre-join bubble walkthrough, which has no
+automated test on the `ChatViewModel` priority branch. Per the roadmap rule, no device check is inferred from a
+green JVM suite.
+
+Recount consequence: P03-046, P03-047 and P03-048 are checked `[x]` as owner-validated **implementation** work;
+the roadmap P03 row moves to 96/33/63 and the Total to 805/244/559, with two pre-existing snapshot drifts
+corrected in the same edit and noted beside the table. M03 remains unapproved.
