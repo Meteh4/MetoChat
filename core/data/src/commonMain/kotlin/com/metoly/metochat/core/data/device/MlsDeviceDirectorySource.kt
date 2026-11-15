@@ -159,6 +159,14 @@ internal interface MlsDeviceDirectorySource {
         AppResult.Success(emptyList())
 
     /**
+     * How many of this device's own packages the mailbox would currently offer: unclaimed, inside their
+     * lifetime, on an active device row (ADR 0078 §1's refill input). Conversation-free by design, because
+     * the ADR's foreground trigger has no conversation to ask about.
+     */
+    suspend fun loadKeyPackageStock(deviceId: String): AppResult<Int, String> =
+        AppResult.Failure("MLS KeyPackage stock unavailable")
+
+    /**
      * All directory identities participating in one MLS-enabled conversation. The result includes
      * non-active rows so a committed group leaf cannot be silently treated as active after revoke,
      * replacement, or a pending approval.
@@ -478,6 +486,29 @@ internal class SupabaseMlsDeviceDirectorySource(
         }.fold(
             onSuccess = { AppResult.Success(Unit) },
             onFailure = { AppResult.Failure("MLS device registration failed") },
+        )
+
+    override suspend fun loadKeyPackageStock(deviceId: String): AppResult<Int, String> =
+        suspendRunCatching {
+            supabase.postgrest
+                .rpc(
+                    "get_mls_key_package_stock",
+                    buildJsonObject { put("p_device_id", deviceId) },
+                )
+                .decodeAs<JsonElement>()
+        }.fold(
+            // A missing count stays a failure. Guessing 0 would fire a publish burst on every resume and
+            // guessing "stocked" would let a device run dry, so neither default is allowed; 0 itself is a
+            // legitimate answer and is returned unchanged.
+            onSuccess = { value ->
+                val count = (value as? JsonPrimitive)?.contentOrNull?.trim()?.toIntOrNull()
+                if (count == null || count < 0) {
+                    AppResult.Failure("get_mls_key_package_stock returned no count")
+                } else {
+                    AppResult.Success(count)
+                }
+            },
+            onFailure = { AppResult.Failure("MLS KeyPackage stock unavailable") },
         )
 
     override suspend fun publishKeyPackage(

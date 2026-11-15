@@ -402,6 +402,7 @@ public val dataModule: Module = module {
             applicationScope = get(named(APPLICATION_SCOPE)),
             ioDispatcher = get(named(IO_DISPATCHER)),
             groupStateDeletion = get(),
+            keyPackageTopUp = { get<MlsDeviceLifecycleCoordinator>().replenishKeyPackagesOnForeground() },
         )
     }
     // The platform module supplies the native state reader where the generated bridge exists; other

@@ -673,6 +673,7 @@ internal class MlsDeviceLifecycleCoordinator(
                 // later "was this mine to read?" question needs, and a lost RPC must not lose it.
                 recordLeafJoin(expectedAcknowledgement)
                 acknowledgeWelcome(joinedReceipt)
+                replenishAfterWelcome(accountId, deviceId)
             }
             MlsWelcomeAcknowledgementMutation.Conflict,
             MlsWelcomeAcknowledgementMutation.InvalidInput,
@@ -783,11 +784,7 @@ internal class MlsDeviceLifecycleCoordinator(
     ) {
         val known = packageRows.count { it.deviceId == deviceId }
         if (known >= MlsKeyPackageLowStockThreshold) return
-        var published = 0
-        while (published < MlsKeyPackageReplenishRoundsPerPass && known + published < MlsKeyPackageStockTarget) {
-            if (!ensureLocalKeyPackage(accountId, deviceId)) break
-            published++
-        }
+        val published = topUpOwnKeyPackagesLocked(accountId, deviceId, known)
         if (published == 0) {
             log.w {
                 "[MLS-DIAG] KeyPackage mailbox low and replenishment unavailable stock=$known " +
@@ -803,6 +800,67 @@ internal class MlsDeviceLifecycleCoordinator(
             "[MLS-DIAG] KeyPackage replenishment stock=$known published=$published verified=$verified " +
                 "target=$MlsKeyPackageStockTarget"
         }
+    }
+
+    /**
+     * The publish loop, shared by both of ADR 0078 §1's replenishment triggers. Returns the number of
+     * publications that were accepted; a refusal ends the pass rather than retrying inside it, because the
+     * only refusals worth having (lifetime, quota) are the server's and repeating them adds load.
+     */
+    private suspend fun topUpOwnKeyPackagesLocked(accountId: String, deviceId: String, known: Int): Int {
+        var published = 0
+        while (published < MlsKeyPackageReplenishRoundsPerPass && known + published < MlsKeyPackageStockTarget) {
+            if (!ensureLocalKeyPackage(accountId, deviceId)) break
+            published++
+        }
+        return published
+    }
+
+    /**
+     * ADR 0078 §1's foreground trigger, driven by the existing foreground collector in
+     * `MlsPastEpochSecretCleanupCoordinator`. Unlike the send path there is no conversation whose mailbox
+     * can be counted for free here, so this is the consumer of the device-scoped count RPC — one
+     * round-trip per resume is exactly why that RPC exists instead of reusing `get_mls_key_packages`.
+     * Runs under the lifecycle lock: a resume racing an outgoing send must not interleave two
+     * provisioning passes for the same device.
+     */
+    suspend fun replenishKeyPackagesOnForeground(): Unit = withContext(ioDispatcher) {
+        val accountId = owner.userId.value?.takeIf { it.isNotBlank() } ?: return@withContext
+        val deviceId = runCatching { identity.deviceInfo().deviceId }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: return@withContext
+        withLifecycleLock {
+            val known = when (val result = source.loadKeyPackageStock(deviceId)) {
+                is AppResult.Success -> result.data
+                is AppResult.Failure -> {
+                    log.w {
+                        "[MLS-DIAG] KeyPackage stock unreadable, foreground top-up skipped " +
+                            "code=${MlsFailureCode.RemoteRefused.value}"
+                    }
+                    return@withLifecycleLock
+                }
+            }
+            if (known >= MlsKeyPackageLowStockThreshold) return@withLifecycleLock
+            val published = topUpOwnKeyPackagesLocked(accountId, deviceId, known)
+            log.i {
+                "[MLS-DIAG] KeyPackage foreground top-up stock=$known published=$published " +
+                    "target=$MlsKeyPackageStockTarget"
+            }
+        }
+    }
+
+    /**
+     * ADR 0078 §1's second trigger: a processed Welcome consumed one of this device's packages, and the
+     * single replacement above only keeps the device joinable, not stocked. Best-effort on purpose — the
+     * join and its acknowledgement are already durable, so a refused or unreachable top-up must never turn
+     * a completed Welcome into a failure; the next resume, send, or Welcome retries it.
+     */
+    private suspend fun replenishAfterWelcome(accountId: String, deviceId: String) {
+        val known = when (val result = source.loadKeyPackageStock(deviceId)) {
+            is AppResult.Success -> result.data
+            is AppResult.Failure -> return
+        }
+        if (known >= MlsKeyPackageLowStockThreshold) return
+        topUpOwnKeyPackagesLocked(accountId, deviceId, known)
     }
 
     private suspend fun ensureLocalKeyPackage(accountId: String, deviceId: String): Boolean {
