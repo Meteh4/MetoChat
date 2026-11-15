@@ -12026,8 +12026,8 @@ tree that is false, and the correction matters because the sentence invites a re
 working wiring.
 
 * The provider is bound per platform: `core/data/src/androidMain/.../di/PlatformDataModule.android.kt:58`
-  `single<WrappingKeyProvider> { AndroidWrappingKeyProvider() }`, `…iosMain/…/PlatformDataModule.ios.kt:51` the
-  same, and `…jvmMain/…/PlatformDataModule.jvm.kt:56` `UnprovisionedWrappingKeyProvider` (an `internal object`, so it is bound without a constructor call) — which answers
+  `single<WrappingKeyProvider> { AndroidWrappingKeyProvider() }`, `…iosMain/…/PlatformDataModule.ios.kt:51`
+  `single<WrappingKeyProvider> { IosWrappingKeyProvider() }`, and `…jvmMain/…/PlatformDataModule.jvm.kt:56` `UnprovisionedWrappingKeyProvider` (an `internal object`, so it is bound without a constructor call) — which answers
   `Unavailable` rather than inventing a key, which is the honest shape for a host test.
 * The vault chain is bound in common: `DataModule.kt:239` `single<ProtectedSecretVault> { WrappingKeyVault(provider = get()) }`
   and `DataModule.kt:441-455` `single<CryptoKeyStore> { VaultCryptoKeyStore(vault = get(), sealedNames = setOf(IDENTITY_KEY_NAME, TRUSTED_DEVICES_KEY_NAME), plain = MetadataCryptoKeyStore(metadata = get()), journal = get(), sealedPrefixes = GROUP_SECRET_PREFIXES, recorded = VaultNameRecorder { … }) }`.
