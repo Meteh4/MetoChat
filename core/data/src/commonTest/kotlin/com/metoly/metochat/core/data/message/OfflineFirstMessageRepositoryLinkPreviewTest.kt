@@ -183,28 +183,6 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
         gate.complete(Unit)
         runCurrent()
 
-        // TEMP PROBE for AUDIT-297 — reverted by the commit that carries the real fix; do not ship.
-        // Three mechanisms can leave `messages` empty at the assertion below, and their cures differ,
-        // so this prints which one it is instead of letting the next change guess: (a) the delivery job
-        // had not finished its confirm yet (outgoing still holds the row as Sending), (b) the confirmed
-        // row is in Room but outside the pager's window (outgoing empty, window flags off), (c) the
-        // confirm path refused the echo (outgoing holds it as Failed with a typed reason).
-        val probeFrame = timelines.last()
-        error(
-            "PROBE timelines=${timelines.size}" +
-                " messages=${probeFrame.messages.size}" +
-                " outgoing=${probeFrame.outgoing.map { it.clientId.value to it.status.toString() }}" +
-                " isLoaded=${probeFrame.isLoaded} hasOlder=${probeFrame.hasOlderMessages}" +
-                " fetches=${remote.fetchCount} serverRows=${remote.stored.size}" +
-                " sent=${remote.sentClientIds}" +
-                // The discriminator: is the confirmed row in the local store at all, and under which
-                // conversation? Absent -> the "stored first" write did not land. Present with another
-                // conversationId -> the row is written but the window filters it out. Present and
-                // correct -> the emission never reached the timeline, which is a harness question.
-                " frames=${timelines.map { it.messages.size to it.outgoing.size }}" +
-                " dao=${messageDao.rows.value.map { (_, row) -> row.conversationId to row.sentAtMicros }}",
-        )
-
         // Zero-flicker commit invariant (G-03): optimistic card stays visible at t=0ms before server unfurl lands.
         assertEquals("Kotlin", timelines.last().messages.single().linkPreview?.title)
 

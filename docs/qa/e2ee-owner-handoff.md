@@ -11808,3 +11808,55 @@ suites now failing on a *different* line, means that diagnosis was wrong and the
 
 Census unchanged by this entry: P03 **96 / 33 / 63**, snapshot **805 / 244 / 559** — a repair of inherited failures moves
 no task box.
+
+### AUDIT-298: the six-red round closes at five; the sixth stays red with its evidence recorded (2026-11-15)
+
+**Disposition.** The repair round ends here rather than chasing the last failure through another probe cycle. The two
+temporary probe commits (`702a32d`, `7f3a05b`) are reverted, so `OfflineFirstMessageRepositoryLinkPreviewTest` is
+byte-identical to the tree before them: nothing diagnostic survives in the branch, and the test is neither adjusted,
+nor `@Ignore`d, nor reported as passing. `:core:data` stays **896 / 1** and the remaining failure is this one test.
+
+**What round one settled, so it does not have to be re-derived.** The XML gave the throw site: `:187`,
+`messages.single()` — `java.util.NoSuchElementException: List is empty`, while `:175`'s
+`outgoing.single().linkPreview` passed. The probe printed
+`timelines=4 messages=0 outgoing=[] isLoaded=true hasOlder=false fetches=1 serverRows=1 sent=[client-link-1]`.
+Read together: the RPC returned, the fake server holds the row, and `outgoing` was emptied — which in this test only
+`OfflineFirstMessageRepository.kt:2173` can do (`discardMessage` at `:817` is never called here, and `retryMessage`
+does not reach it), so the confirm path ran to completion and the echo was accepted. That rules out a missing scheduler
+settle, a refused echo, P03-048's route (`outgoingMlsRoute(false, false, false) == Direct`), and the frozen `clock`
+(the green `sentMessageShowsAtOnceAndIsNeverDuplicated` builds its repository with the same epoch-0 clock).
+
+**The hypothesis that fits and was left unproven on purpose.** At `:2155-2163` the confirmed row is
+`withReply.copy(linkPreview = outgoingPreview)` — it differs from the row the passing test writes by exactly that one
+field. If `openRow` cannot re-open a sealed row whose preview metadata is set, the pager's window stops updating while
+`store.outgoing` keeps driving frames: the message vanishes for one step at the moment of confirm, which is precisely
+what the "Stored first: the timeline never shows the message twice or not at all" comment at `:2133` forbids. A missing
+local write and a poisoned read look identical from the timeline, so the discriminator is the store itself — one field:
+whether `messageDao.rows` holds the row under this `conversationId`. Whoever picks this up adds that to the probe and
+runs the class alone; `dao=[]` means the write did not land, `dao=[(other, …)]` means a wrong conversation id, and a
+correct row in `dao` points at the seal/open side. Deciding without that is fitting a change to a guess, which is what
+this campaign's discipline rejects.
+
+**Verification status, stated without inflation.** The five repairs in `3048906` have never been tested. In both owner
+runs `:feature:chat:impl:jvmTest` produced no task line and the executed-task count stayed at 78/78, i.e. the module's
+tests did not run — the only claim these runs support is that all five edits **compile** (`:feature:chat:impl:compileTestKotlinJvm`
+succeeded twice). The aggregate that closes this out:
+
+```
+grep -ho 'tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' \
+  feature/chat/impl/build/test-results/jvmTest/TEST-*.xml |
+  awk -F'"' '{t+=$2;s+=$4;f+=$6;e+=$8} END{print "tests="t" skipped="s" failures="f" errors="e}'
+grep -l "<failure" feature/chat/impl/build/test-results/jvmTest/TEST-*.xml
+```
+
+`tests≈697 … failures=0 errors=0` with the second command silent closes the round. Any of the four test-side suites
+failing on a *different* line than before means my diagnosis for it was wrong and that edit reverts, per AUDIT-297.
+`MessageArrivalsTest` counts separately, since it is the one file where production changed.
+
+**Environment note for the owner.** `git pull` on the Mac failed with `remote: Repository not found. / fatal:
+Authentication failed for 'https://github.com/Meteh4/MetoChat.git/'`, yet the probe ran — the session keeps the working
+tree in sync, so commits arrived regardless. The credential helper for that HTTPS remote still needs fixing before a
+pull works on its own; nothing in this campaign depends on it.
+
+Census unchanged: P03 **96 / 33 / 63**, snapshot **805 / 244 / 559** — no box moves for a repair round that closed at
+five of six.
