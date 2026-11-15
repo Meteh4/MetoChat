@@ -11400,8 +11400,8 @@ fallback gate are unchanged.
 
 ### P03-046 — per-leaf processing status and account-cursor receipts handoff (not closure, 2026-11-15)
 
-Branch: `arena/494d5dd6-metochat` (this handoff ships in the same commit as the code; the owner records
-the commit hash when the commands below pass).
+Branch: `arena/494d5dd6-metochat`; implemented in commit `53962d3` (pushed). The owner records the
+result when the commands below pass.
 
 This task separates the two facts the product is allowed to state about a group message: what the
 Delivery Service recorded, and what one leaf actually processed.
@@ -11455,8 +11455,9 @@ group cannot be resolved) remains open. P03-046 shipped as commit `53962d3` on
 
 ### P03-047 — a leaf added after a send, and the history that stays sealed (not closure, 2026-11-15)
 
-Branch: `arena/494d5dd6-metochat`, following P03-046 (`53962d3`). This task fixes one behavior for two
-audiences: what a device added after a message was sent may expect, and what the app may say about it.
+Branch: `arena/494d5dd6-metochat`, following P03-046 (`53962d3`); implemented in commit `a869e21`
+(pushed). This task fixes one behavior for two audiences: what a device added after a message was sent
+may expect, and what the app may say about it.
 
 - **No durable lie on receive.** `DefaultMlsIncomingMessageProcessor` used to rewrite any cold MLS
   refusal to `MessageContent.Unsupported`, which (a) tells the user the app version is too old, and
@@ -11512,8 +11513,8 @@ test execution, Compose render, Android/iOS run, live Supabase behavior, or M03 
 
 ### P03-048 — no plaintext or legacy fallback while the group is unresolved (not closure, 2026-11-15)
 
-Branch: `arena/494d5dd6-metochat`, following P03-046 (`53962d3`) and P03-047 (`a869e21`). This commit is
-the third and last P03-D item; its own hash is recorded by the owner together with the results below.
+Branch: `arena/494d5dd6-metochat`, following P03-046 (`53962d3`) and P03-047 (`a869e21`); implemented in
+commit `be2045b` (pushed). This is the third and last P03-D item.
 
 - **One decision table.** `outgoingMlsRoute(mlsBound, mlsAvailable, groupSealed)`
   (`core/data/src/commonMain/.../message/OutgoingMlsRoute.kt`) answers "what may this outbox row be sent
