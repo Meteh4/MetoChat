@@ -12401,3 +12401,39 @@ the `@Upsert`-invalidates-the-table half is stated as Room's documented behaviou
 this change carries is `VaultEraserTest.aNameIsRecordedBeforeTheSecretExists`, which records the same name twice — it
 asserts on the resulting **content**, so it should still pass, and if it fails, exactly one failure appears and the guard
 was load-bearing in a way this reading missed.
+
+### AUDIT-312 — my "P03 has no `[IMPL]` left" claim was wrong; measured census, and the real P03 blocking order
+
+Asked to return to P03, I re-derived the open set from the file instead of from the summary I had been carrying, and the
+summary was wrong. **Measured now, in this tree:** `grep -o '^- \[ \] \*\*P03-[0-9]*[a-z]* \[[A-Z0-9-]*\]' | … | sort | uniq -c` →
+**40 open `[IMPL]` boxes and 23 open `[OWNER]` boxes** in P03. What is true — and what my earlier sentences actually said — is
+narrower: `P03-057`…`P03-065` are all `[OWNER]` (verified tag by tag), and those are the *manual acceptance* items. I had
+silently widened that into "P03's open set is `[OWNER]`-only", and that widening is what sent the session to P01-003. The
+correction is recorded here because a false census is worse than no census: it makes the next agent skip real work.
+
+**The P03 finding from this turn, measured rather than inferred.** Taking the next box in sequence (P03-013, the ADR 0078 §1
+KeyPackage values), the residue is **not** in this module:
+
+* `supabase/migrations/20261114143539_mls_key_package_mailbox.sql:7-26` — `public.mls_key_packages` has `id, user_id, device_id,
+  key_version, ciphersuite, key_package, claimed_at, created_at` and four CHECKs. **No `key_package_ref`, no `expires_at`, no
+  `last_resort` flag**, so the 28-day/84-day lifetimes have nowhere to live and uniqueness of references cannot be asserted
+  server-side (`unique (user_id, device_id, key_version, key_package)` dedupes the blob, not the reference).
+* `MlsDeviceDirectorySource.kt:66-71` (`MlsKeyPackageEntry`) mirrors that: `accountId, deviceId, keyVersion, ciphersuite, keyPackage`.
+* `:212` `publishKeyPackage(deviceId, keyVersion, ciphersuite, keyPackage)` and `:219` `claimKeyPackage(deviceId, keyVersion, keyPackage)`
+  carry no reference and no expiry, so a client-side policy value would be **unread by anything**.
+* The ADR 0078 §1 numbers occur nowhere in Kotlin (`grep` for the lifetimes/thresholds → 0 files). So the acceptance clause
+  *"the values are configuration rather than scattered constants"* has no scattered constants to gather yet.
+
+Refusing to land a lone policy object for that reason is the decision, and it is the same rule this file has enforced all
+session: an abstraction with no consumer is not progress, it is a second source of truth waiting to drift. **P03-014 is the
+unblocking box** — the additive, public-only-field migration — and P03-019/P03-020 (low-stock replenishment, rotation before
+expiry) sit behind it together with the native side.
+
+**Why P03-014 was not written in this turn, stated plainly:** it is a migration over `mls_key_packages`, whose access is
+`revoke all … from anon, authenticated` + RLS (`:28-29`), and the acceptance turns on *legacy key exchange remaining readable
+during expansion* — i.e. the column set, its defaults for existing rows, and the grant surface are exactly the choices this
+repository reserves for ADR/owner sign-off. The ADR fixes the **values** (28 d / 84 d / 25 / 10) but not the column list, and
+I would be inventing the latter while touching a production-adjacent schema. Say the word and I will draft it — with the
+repo's own gates run before handing it over (`verify-migration-schemas.py`, `verify-retention-config-privileges.py`, the
+`tools/p03-0NN-tests/` node harness convention) — or point me at one of the other 39 `[IMPL]` boxes and I will measure that
+one the same way.
