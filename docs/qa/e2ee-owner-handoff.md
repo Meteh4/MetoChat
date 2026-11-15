@@ -12794,3 +12794,49 @@ marks packages claimed at commit time, and a committer that dies after that UPDA
 package destroyed. AUDIT-313 deliberately left that path unfiltered for exactly this reason: filtering it would have
 asserted "consumed but not marked". It is server-side, so it lands as a migration and can be validated against the
 live schema the way 130100 and 130200 were.
+
+### AUDIT-322 — P03-017 was already true, so what shipped is the ratchet that keeps it true
+
+Picked because AUDIT-321 had measured its defect site twice (the commit-time claim). Reading the box's three clauses
+against the tree changed the shape of the work, so the measurements come first:
+
+* **Clause 1 (irrevocable, never returned to stock)** — `grep` for writes to `mls_key_packages.claimed_at` over all
+  132 migrations: **4 sites, all `set claimed_at = now()`** (`20261114143539` claim RPC, `20261114143610` and
+  `20261114144144` per-package claims inside `accept_mls_group_commit`, `20270118130000` the lifetime-filtered
+  redefinition). No un-claim, no restore. The clause holds today *by accident* — nothing prevented the next migration
+  from "fixing" a stuck add by handing a package back, which ADR 0078 §1 forbids for a credential reason (a returned
+  package lets a second committer add the same leaf under the same `init_key`, forking the tree).
+* **The box's own title case (committer never delivers a Welcome)** — `accept_mls_group_commit` claims each package
+  and then `get diagnostics updated = row_count; if updated <> 1 then raise … 'EE024'`. Its body has **no transaction
+  control**: 4 `commit` matches are all identifiers (`p_commit`, `commit_hash`, the event table), and `savepoint`,
+  `rollback`, `dblink` are absent — and a PL/pgSQL *function* cannot COMMIT anyway. So the claim, the event insert and
+  the `leaf_count` bump roll back as one unit: a partial state where a package is burned but no Welcome was ever
+  promised is not reachable through the RPC. The refusal is per package, not per batch, so one already-taken package
+  aborts the whole commit rather than adding a subset of members — which is the correct direction for a group add.
+* **Observability** — the same loop does `recipient_device_ids := array_append(recipient_device_ids, claimed_device_id)`
+  and persists `key_packages` on `mls_group_commit_events`, i.e. *which* devices and *which* bytes the claim burned is
+  recorded, which is the only form of "lease" the ADR permits.
+* **Replaced by replenishment, not reissuance** — that is AUDIT-317/319's work; a peer whose package was burned by
+  someone else's commit recovers stock at the next foreground, send, or Welcome pass, and reissuance (un-claiming) is
+  now structurally impossible under the rules below.
+
+**Delivered:** `tools/verify-key-package-claim-semantics.py`, following the repo's ratchet convention
+(`evaluate(files) -> findings`, empty = pass, no baseline list — none was needed since the tree is already clean).
+R1 assignment must be `now()`; R2 the guard must be in the same statement (a claim that can re-consume a taken package
+is the double-add path); R3 an `EE024` must follow the claim **inside its own function** (a silent 0-row claim is the
+"promised a Welcome nobody burned" bug); R4 no insert may *name* `claimed_at`, because delete-and-reinsert-as-unclaimed
+is the one restore route R1 alone misses; R5 no lease/restore-shaped function; and a pass with **zero** claim sites is
+itself a finding, so deleting the claim path cannot quietly turn the ratchet green. It reproduces the hand-measured
+count exactly: `132 migrations scanned, 4 claim site(s) → PASS`.
+
+**Companion test, same convention as the other checkers** (`tools/test_verify_key_package_claim_semantics.py`, 10
+cases, `OK` in 0.095s): un-claim, missing guard, silent zero-row claim, insert smuggling, restore-shaped function,
+lost claim path, and — the case that proves it reads the right text — a commented-out `set claimed_at = null` that
+must **not** be reported. Two of the cases are fixtures-of-the-fixtures: they assert the mailbox migration still has
+one guard line and one claim, so a future refactor makes the doctored cases fail loudly instead of testing nothing.
+
+Roadmap: **P03-017 ticked**; census is now **96 / 35 / 61** (open `[IMPL]` 38, open `[OWNER]` 23), counted in the
+same edit rather than recalled. Honest limit of this entry: the ratchet reads SQL text, so it enforces what migrations
+say — not what a running database does. A hand-edit in the dashboard could still violate it, and nothing here detects
+that; the `direct_table_grants = 0` read-back in AUDIT-321 is the current evidence that the table is unreachable
+except through these functions.
