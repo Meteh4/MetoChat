@@ -106,7 +106,7 @@ class MlsCommittedLeafSetTest {
             credentialReviewDeviceIds = setOf("device-a"),
         )
 
-        assertTrue(checkpoint?.hasCredentialReview())
+        assertTrue(checkpoint?.hasCredentialReview() == true)
         assertEquals(setOf("device-a"), checkpoint?.credentialReviewDeviceIds)
     }
 

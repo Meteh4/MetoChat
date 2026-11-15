@@ -1178,8 +1178,8 @@ fn encode_committed_leaf_set(group: &MlsGroup) -> Result<Vec<u8>, MlsNativeOutgo
         }
         let basic = BasicCredential::try_from(member.credential.clone())
             .map_err(|_| MlsNativeOutgoingError::MessageInvalid)?;
-        let binding = parse_device_binding(basic.identity())
-            .ok_or(MlsNativeOutgoingError::MessageInvalid)?;
+        let binding =
+            parse_device_binding(basic.identity()).ok_or(MlsNativeOutgoingError::MessageInvalid)?;
         if binding.fingerprint.len() > MAX_FINGERPRINT_BYTES {
             return Err(MlsNativeOutgoingError::InvalidInput);
         }
