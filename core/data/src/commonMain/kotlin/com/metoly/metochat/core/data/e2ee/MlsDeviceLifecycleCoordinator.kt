@@ -672,8 +672,15 @@ internal class MlsDeviceLifecycleCoordinator(
                 // Report the join before the network acknowledgement: the durable local fact is what a
                 // later "was this mine to read?" question needs, and a lost RPC must not lose it.
                 recordLeafJoin(expectedAcknowledgement)
-                acknowledgeWelcome(joinedReceipt)
+                // The branch must keep evaluating to the acknowledgement's Boolean: this `when` is the
+                // function's return value, and appending a Unit call after it silently widens the branch
+                // to Any. Naming the result and ending with it keeps the type, and keeps the top-up
+                // strictly after the network acknowledgement so a slow mailbox write never delays the ack.
+                val acknowledged = acknowledgeWelcome(joinedReceipt)
+                // ADR 0078 §1's second replenishment trigger: the Welcome consumed one of this device's
+                // packages, so the mailbox is topped up now rather than on the next send.
                 replenishAfterWelcome(accountId, deviceId)
+                acknowledged
             }
             MlsWelcomeAcknowledgementMutation.Conflict,
             MlsWelcomeAcknowledgementMutation.InvalidInput,

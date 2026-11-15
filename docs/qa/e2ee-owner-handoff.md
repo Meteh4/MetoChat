@@ -12720,3 +12720,33 @@ single replacement package. A box should not be judged against a requirement inv
 * Still open: the client is uncompiled here (no Gradle in this sandbox), and ADR line 19's *last-resort* rotation
   ("immediately after any use, at least every 28 days while online") remains unimplementable — the `last_resort`
   field has no producer, which is P03-012a/P03-022, not this box.
+
+### AUDIT-320 — my own compile break, and the rule that prevents its whole class
+
+`./gradlew :core:data:compileKotlinJvm` came back **FAILED**: `MlsDeviceLifecycleCoordinator.kt:669:9 Return type
+mismatch: expected 'Boolean', actual 'Any'`. That was my AUDIT-319 edit, not a pre-existing defect.
+
+**Mechanism, so it is not guessed at next time.** The `when (acknowledgements.markJoined(...))` at the durable-join
+site is the *return value* of `joinAcceptedEventInternal`. Its `Applied`/`AlreadyExists` branch ended with
+`acknowledgeWelcome(joinedReceipt)`, a `Boolean`, so the branch type was `Boolean` and the `when` typed `Boolean`.
+Appending the new `replenishAfterWelcome(...)`, a `Unit` call, made the branch's last expression `Unit`; Kotlin then
+takes the least upper bound across branches (`Unit` vs `false`) and lands on **`Any`**, which no longer satisfies the
+function's declared `Boolean`. The compiler message pointed at the `when`, not at my added line — a reader who
+"only added a statement" would not expect that.
+
+**Fix, applied at the site:** name the result and end with it —
+`val acknowledged = acknowledgeWelcome(joinedReceipt)`, then the top-up, then `acknowledged` as the branch's final
+expression. This also encodes the ordering that matters: the network acknowledgement is issued *before* the mailbox
+write, so a slow publish cannot delay a Welcome ack, while the top-up still runs unconditionally at that point.
+
+Checked the other three insertions for the same shape rather than trusting the single error line: the send-path call
+(:228) sits mid-block with the conversation object as the block's value; `replenishAfterWelcome`'s own last statement
+is in a **block-bodied** `Unit` function, where a discarded `Int` widens nothing; the foreground collector's call is
+inside a `try`, and its `catch` arms end with a throw/Unit as required. Only an *expression* position (a `when`/`if`
+whose value is consumed, or an expression-body function) turns a trailing Unit into a type bug — which is the rule to
+apply when inserting a call into existing control flow.
+
+Lints after the fix: `mls-failure-logging` PASS, `kotlin-io-imports`, `product-claims`, `storage-erasure`,
+`migration-schemas` OK. Standing lesson from this chain, restated because it bit twice: **a `commonMain` edit I ship
+uncompiled can break every target**, so the compile-owning command goes out in the same turn as the edit, and a
+`BUILD FAILED` pasted at me is treated as my regression until proven otherwise.
