@@ -23,9 +23,6 @@ private const val PROVIDER_STORAGE_VERSION: Byte = 1
 private fun providerFenceKey(groupId: ByteArray): ByteArray =
     groupId + byteArrayOf(0, PROVIDER_STORAGE_VERSION)
 
-private fun Throwable.providerDiagnostic(): String =
-    javaClass.name.substringAfterLast('.') + (message?.takeIf { it.isNotBlank() }?.let { ": ${it.take(160)}" } ?: "")
-
 /** Maps native storage labels to fixed names; opaque serialized keys are never logged. */
 private fun ByteArray.providerDiagnosticLabel(): String = when (decodeToString()) {
     "MetoChatReceiveFence" -> "receive-fence"
@@ -49,16 +46,6 @@ private fun ByteArray.providerDiagnosticLabel(): String = when (decodeToString()
     "ResumptionPsk" -> "resumption-psk"
     "MessageSecrets" -> "message-secrets"
     else -> "other"
-}
-
-private fun MlsStorageRefusal.providerDiagnosticReason(): String = when (this) {
-    MlsStorageRefusal.OwnerUnavailable -> "owner-unavailable"
-    MlsStorageRefusal.NoMasterKey -> "no-master-key"
-    is MlsStorageRefusal.Vault -> "vault"
-    MlsStorageRefusal.Unreadable -> "unreadable"
-    MlsStorageRefusal.NotAuthenticated -> "not-authenticated"
-    is MlsStorageRefusal.UnknownSchemaGeneration -> "unknown-schema"
-    MlsStorageRefusal.InvalidAddress -> "invalid-address"
 }
 
 private fun scopedStorageKey(deviceId: String, key: ByteArray): ByteArray {
@@ -161,7 +148,8 @@ internal class AndroidMlsProviderStateReaderFactory(
     ): MlsNativeOutgoingProcessor? {
         if (ownerId.isBlank() || localDeviceId.isBlank() || this.ownerId() != ownerId) {
             log.e {
-                "[MLS-DIAG] outgoing processor refused before native construction: " +
+                "[MLS-DIAG] outgoing processor refused before native construction " +
+                    "code=${MlsFailureCode.InvalidInput.value} " +
                     "ownerBlank=${ownerId.isBlank()} deviceBlank=${localDeviceId.isBlank()} " +
                     "ownerBindingMatches=${this.ownerId() == ownerId}"
             }
@@ -169,21 +157,27 @@ internal class AndroidMlsProviderStateReaderFactory(
         }
         val initialization = AndroidMlsCoreRuntime.initialize()
         if (initialization !is MlsCoreInitializationResult.Ready) {
-            log.e { "[MLS-DIAG] Android MLS core initialization failed: $initialization" }
+            log.e {
+                "[MLS-DIAG] Android MLS core initialization failed " +
+                    "code=${initialization.failureCode()?.value ?: MlsFailureCode.UnexpectedFailure.value}"
+            }
             return null
         }
         log.i { "[MLS-DIAG] Android MLS core ready abi=${initialization.abiVersion}; opening outgoing processor" }
         return try {
             val backend = openStorageBackend(ownerId, localDeviceId) ?: run {
-                log.e { "[MLS-DIAG] outgoing processor refused: storage backend unavailable" }
+                log.e {
+                    "[MLS-DIAG] outgoing processor refused " +
+                        "code=${MlsFailureCode.StorageUnavailable.value}"
+                }
                 return null
             }
             MlsNativeOutgoingProcessor(backend, localDeviceId)
                 .also { log.i { "[MLS-DIAG] native outgoing processor constructed" } }
         } catch (error: Throwable) {
-            log.e(error) {
+            log.e {
                 "[MLS-DIAG] native outgoing processor construction failed " +
-                    "error=${error.providerDiagnostic()}"
+                    "code=${error.androidMlsFailureCode().value}"
             }
             null
         }
@@ -270,7 +264,7 @@ private class OwnerBoundMlsStorageBackend(
             is MlsStorageRead.Refused -> {
                 log.e {
                     "[MLS-DIAG] provider.read.outcome=refused label=${label.providerDiagnosticLabel()} " +
-                        "reason=${result.reason.providerDiagnosticReason()}"
+                        "code=${result.reason.mlsFailureCode().value}"
                 }
                 throw result.toBridgeException()
             }
@@ -293,7 +287,7 @@ private class OwnerBoundMlsStorageBackend(
             is MlsStorageListRead.Refused -> {
                 log.e {
                     "[MLS-DIAG] provider.read-list.outcome=refused label=${label.providerDiagnosticLabel()} " +
-                        "reason=${result.reason.providerDiagnosticReason()}"
+                        "code=${result.reason.mlsFailureCode().value}"
                 }
                 throw result.toBridgeException()
             }
@@ -310,7 +304,7 @@ private class OwnerBoundMlsStorageBackend(
                     is MlsStorageMutation.Refused -> {
                         log.e {
                             "[MLS-DIAG] provider.write.outcome=refused label=${label.providerDiagnosticLabel()} " +
-                                "reason=${result.reason.providerDiagnosticReason()}"
+                                "code=${result.reason.mlsFailureCode().value}"
                         }
                         throw result.toBridgeException()
                     }
@@ -331,7 +325,7 @@ private class OwnerBoundMlsStorageBackend(
                     is MlsStorageMutation.Refused -> {
                         log.e {
                             "[MLS-DIAG] provider.append.outcome=refused label=${label.providerDiagnosticLabel()} " +
-                                "reason=${result.reason.providerDiagnosticReason()}"
+                                "code=${result.reason.mlsFailureCode().value}"
                         }
                         throw result.toBridgeException()
                     }
@@ -351,7 +345,7 @@ private class OwnerBoundMlsStorageBackend(
                 is MlsStorageMutation.Refused -> {
                     log.e {
                         "[MLS-DIAG] provider.delete.outcome=refused label=${label.providerDiagnosticLabel()} " +
-                            "reason=${result.reason.providerDiagnosticReason()}"
+                            "code=${result.reason.mlsFailureCode().value}"
                     }
                     throw result.toBridgeException()
                 }
@@ -369,7 +363,7 @@ private class OwnerBoundMlsStorageBackend(
                     is MlsStorageMutation.Refused -> {
                         log.e {
                             "[MLS-DIAG] provider.delete-list.outcome=refused label=${label.providerDiagnosticLabel()} " +
-                                "reason=${result.reason.providerDiagnosticReason()}"
+                                "code=${result.reason.mlsFailureCode().value}"
                         }
                         throw result.toBridgeException()
                     }
@@ -404,13 +398,13 @@ private class OwnerBoundMlsStorageBackend(
         } catch (failure: MlsStorageBridgeException) {
             log.e {
                 "[MLS-DIAG] provider.$operationName.refused label=$diagnosticLabel " +
-                    "error=${failure.javaClass.simpleName}"
+                    "code=${failure.androidMlsFailureCode().value}"
             }
             throw failure
         } catch (failure: Throwable) {
             log.e {
                 "[MLS-DIAG] provider.$operationName.failed label=$diagnosticLabel " +
-                    "error=${failure.javaClass.simpleName}"
+                    "code=${failure.androidMlsFailureCode().value}"
             }
             throw MlsStorageBridgeException.Unavailable()
         }

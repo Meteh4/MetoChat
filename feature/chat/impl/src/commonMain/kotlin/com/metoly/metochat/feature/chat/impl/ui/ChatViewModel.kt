@@ -151,6 +151,12 @@ import kotlinx.datetime.TimeZone
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.UseSerializers
 
+private fun Throwable.mlsUiFailureCode(): String = when (this) {
+    is kotlinx.coroutines.CancellationException -> "cancelled"
+    is IllegalArgumentException -> "invalid_input"
+    else -> "unexpected_failure"
+}
+
 /** What is known about the conversation itself. */
 @Serializable
 private sealed interface ConversationState {
@@ -1417,7 +1423,7 @@ internal class ChatViewModel(
         viewModelScope.launch {
             val result: AppResult<List<MlsDeviceComparison>, MlsDeviceComparisonFailure> =
                 suspendRunCatching { useCase(peerId.value) }.getOrElse { error ->
-                    log.w(error) { "Loading MLS peer comparisons failed" }
+                    log.w { "Loading MLS peer comparisons failed code=${error.mlsUiFailureCode()}" }
                     AppResult.Failure(MlsDeviceComparisonFailure.Unexpected)
                 }
             val activePeerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
@@ -1484,7 +1490,7 @@ internal class ChatViewModel(
                     safetyNumber = action.safetyNumber,
                 )
             }.getOrElse { error ->
-                log.w(error) { "Recording MLS peer comparison failed" }
+                log.w { "Recording MLS peer comparison failed code=${error.mlsUiFailureCode()}" }
                 AppResult.Failure(MlsDeviceComparisonFailure.Unexpected)
             }
             when (result) {
@@ -1515,7 +1521,7 @@ internal class ChatViewModel(
         viewModelScope.launch {
             val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
             val resolved = suspendRunCatching { securityOf(peerId) }.getOrElse { error ->
-                log.w(error) { "Loading the first safety number failed" }
+                log.w { "Loading the first safety number failed code=${error.mlsUiFailureCode()}" }
                 null
             }
             if (resolved == null) {
@@ -1588,7 +1594,7 @@ internal class ChatViewModel(
             val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
             val security = useCases.security ?: return@launch
             val revoked = suspendRunCatching { security.reportMismatch(conversationId, peerId) }.getOrElse { error ->
-                log.w(error) { "Revoking a mismatched safety number failed" }
+                log.w { "Revoking a mismatched safety number failed code=${error.mlsUiFailureCode()}" }
                 emit(ChatEffect.ShowMessageError(MessageError.Unknown))
                 false
             }
@@ -1622,7 +1628,7 @@ internal class ChatViewModel(
             val saved = suspendRunCatching {
                 security.recordManualComparison(conversationId, peerId, shownSafetyNumber)
             }.getOrElse { error ->
-                log.w(error) { "Recording the user's safety-number comparison failed" }
+                log.w { "Recording the user's safety-number comparison failed code=${error.mlsUiFailureCode()}" }
                 emit(ChatEffect.ShowMessageError(MessageError.Unknown))
                 return@launch
             }
@@ -1651,7 +1657,7 @@ internal class ChatViewModel(
             val verify = useCases.verifySafetyNumber ?: return@launch
             val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
             val current = suspendRunCatching { security.stateOf(conversationId, peerId) }.getOrElse { error ->
-                log.w(error) { "Refreshing the safety number before a peer comparison failed" }
+                log.w { "Refreshing the safety number before a peer comparison failed code=${error.mlsUiFailureCode()}" }
                 emit(ChatEffect.ShowMessageError(MessageError.Unknown))
                 return@launch
             } ?: return@launch
@@ -1666,7 +1672,7 @@ internal class ChatViewModel(
             when (verify.verify(fingerprint, entered)) {
                 TrustDecision.Trusted -> {
                     val saved = suspendRunCatching { verify.trustDevice(fingerprint, entered) }.getOrElse { error ->
-                        log.w(error) { "Saving safety-number verification failed" }
+                        log.w { "Saving safety-number verification failed code=${error.mlsUiFailureCode()}" }
                         emit(ChatEffect.ShowMessageError(MessageError.Unknown))
                         return@launch
                     }
@@ -1745,7 +1751,7 @@ internal class ChatViewModel(
             )
         } catch (error: Exception) {
             scanActive = false
-            log.w(error) { "Opening the scanner for an MLS comparison failed" }
+            log.w { "Opening the scanner for an MLS comparison failed code=${error.mlsUiFailureCode()}" }
             _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
         }
     }
@@ -1796,7 +1802,7 @@ internal class ChatViewModel(
         } catch (error: Exception) {
             // Service lookup and native presentation can both fail synchronously.
             scanActive = false
-            log.w(error) { "Opening the scanner for a safety number failed" }
+            log.w { "Opening the scanner for a safety number failed code=${error.mlsUiFailureCode()}" }
             _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
         }
     }
@@ -1813,7 +1819,7 @@ internal class ChatViewModel(
             val accepted = suspendRunCatching {
                 security.acceptKeyChange(conversationId, peerId, shownSafetyNumber, entered)
             }.getOrElse { error ->
-                log.w(error) { "Saving the verified peer key failed; keeping the comparison open" }
+                log.w { "Saving the verified peer key failed; keeping the comparison open code=${error.mlsUiFailureCode()}" }
                 emit(ChatEffect.ShowMessageError(MessageError.Unknown))
                 return@launch
             }

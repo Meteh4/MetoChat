@@ -5,6 +5,8 @@ package com.metoly.metochat.core.data.device
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.suspendRunCatching
+import com.metoly.metochat.core.data.e2ee.MlsFailureCode
+import com.metoly.metochat.core.data.e2ee.mlsFailureCode
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Columns
@@ -218,8 +220,8 @@ internal class SupabaseMlsDeviceDirectorySource(
         }.fold(
             onSuccess = { AppResult.Success(it) },
             onFailure = { failure ->
-                log.w(failure) { "mls_devices read failed" }
-                AppResult.Failure(failure.message ?: "mls_devices read failed")
+                log.w { "mls_devices read failed code=${failure.mlsFailureCode().value}" }
+                AppResult.Failure("mls_devices read failed")
             },
         )
 
@@ -246,8 +248,8 @@ internal class SupabaseMlsDeviceDirectorySource(
         }.fold(
             onSuccess = { AppResult.Success(it) },
             onFailure = { failure ->
-                log.w(failure) { "mls_device_key_history read failed" }
-                AppResult.Failure(failure.message ?: "mls_device_key_history read failed")
+                log.w { "mls_device_key_history read failed code=${failure.mlsFailureCode().value}" }
+                AppResult.Failure("mls_device_key_history read failed")
             },
         )
 
@@ -264,7 +266,7 @@ internal class SupabaseMlsDeviceDirectorySource(
                         row.userId.isBlank() || row.deviceId.isBlank() || row.keyPackage.isBlank() ||
                         row.ciphersuite !in DeviceBindingFormat.SUPPORTED_CIPHERSUITES
                     ) {
-                        log.w { "invalid MLS KeyPackage row skipped" }
+                        log.w { "invalid MLS KeyPackage row skipped code=${MlsFailureCode.InvalidInput.value}" }
                         null
                     } else {
                         MlsKeyPackageEntry(
@@ -279,8 +281,8 @@ internal class SupabaseMlsDeviceDirectorySource(
         }.fold(
             onSuccess = { AppResult.Success(it) },
             onFailure = { failure ->
-                log.w(failure) { "mls KeyPackage read failed" }
-                AppResult.Failure(failure.message ?: "mls KeyPackage read failed")
+                log.w { "mls KeyPackage read failed code=${failure.mlsFailureCode().value}" }
+                AppResult.Failure("mls KeyPackage read failed")
             },
         )
 
@@ -326,8 +328,8 @@ internal class SupabaseMlsDeviceDirectorySource(
         }.fold(
             onSuccess = { AppResult.Success(it) },
             onFailure = { failure ->
-                log.w(failure) { "MLS commit acceptance failed" }
-                AppResult.Failure(failure.message ?: "MLS commit acceptance failed")
+                log.w { "MLS commit acceptance failed code=${failure.mlsFailureCode().value}" }
+                AppResult.Failure("MLS commit acceptance failed")
             },
         )
 
@@ -348,7 +350,7 @@ internal class SupabaseMlsDeviceDirectorySource(
                     row.welcome.isBlank() || row.senderDeviceId.isBlank() || row.senderUserId.isBlank() ||
                     row.receiptId.isBlank()
                 ) {
-                    log.w { "invalid MLS group commit event skipped" }
+                    log.w { "invalid MLS group commit event skipped code=${MlsFailureCode.InvalidInput.value}" }
                     null
                 } else {
                     MlsGroupCommitEvent(
@@ -370,8 +372,8 @@ internal class SupabaseMlsDeviceDirectorySource(
         }.fold(
             onSuccess = { AppResult.Success(it) },
             onFailure = { failure ->
-                log.w(failure) { "MLS group commit event read failed" }
-                AppResult.Failure(failure.message ?: "MLS group commit event read failed")
+                log.w { "MLS group commit event read failed code=${failure.mlsFailureCode().value}" }
+                AppResult.Failure("MLS group commit event read failed")
             },
         )
 
@@ -396,8 +398,8 @@ internal class SupabaseMlsDeviceDirectorySource(
         }.fold(
             onSuccess = { AppResult.Success(Unit) },
             onFailure = { failure ->
-                log.w(failure) { "MLS Welcome acknowledgement failed" }
-                AppResult.Failure(failure.message ?: "MLS Welcome acknowledgement failed")
+                log.w { "MLS Welcome acknowledgement failed code=${failure.mlsFailureCode().value}" }
+                AppResult.Failure("MLS Welcome acknowledgement failed")
             },
         )
 
@@ -430,7 +432,7 @@ internal class SupabaseMlsDeviceDirectorySource(
             )
         }.fold(
             onSuccess = { AppResult.Success(Unit) },
-            onFailure = { failure -> AppResult.Failure(failure.message ?: "MLS device registration failed") },
+            onFailure = { AppResult.Failure("MLS device registration failed") },
         )
 
     override suspend fun publishKeyPackage(
@@ -451,7 +453,7 @@ internal class SupabaseMlsDeviceDirectorySource(
             )
         }.fold(
             onSuccess = { AppResult.Success(Unit) },
-            onFailure = { failure -> AppResult.Failure(failure.message ?: "MLS KeyPackage publication failed") },
+            onFailure = { AppResult.Failure("MLS KeyPackage publication failed") },
         )
 
     override suspend fun claimKeyPackage(
@@ -476,7 +478,7 @@ internal class SupabaseMlsDeviceDirectorySource(
                 val text = (value as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
                 if (text == null) AppResult.Failure("$function returned no text") else AppResult.Success(text)
             },
-            onFailure = { failure -> AppResult.Failure(failure.message ?: "$function failed") },
+            onFailure = { AppResult.Failure("$function failed") },
         )
 }
 
@@ -490,15 +492,15 @@ internal class SupabaseMlsDeviceDirectorySource(
 internal fun toDirectoryEntry(row: MlsDeviceRowDto): DeviceDirectoryEntry? {
     val lifecycle = parseLifecycle(row.lifecycle)
     if (lifecycle == null) {
-        log.w { "unknown device lifecycle '${row.lifecycle}' for ${row.deviceId}; row skipped" }
+        log.w { "unknown device lifecycle row skipped code=${MlsFailureCode.InvalidInput.value}" }
         return null
     }
     if (row.ciphersuite !in DeviceBindingFormat.SUPPORTED_CIPHERSUITES) {
-        log.w { "unsupported device ciphersuite '${row.ciphersuite}' for ${row.deviceId}; row skipped" }
+        log.w { "unsupported device ciphersuite row skipped code=${MlsFailureCode.InvalidInput.value}" }
         return null
     }
     if (row.signingKeyFingerprint.isBlank() || row.deviceId.isBlank()) {
-        log.w { "incomplete directory row for '${row.deviceId}'; row skipped" }
+        log.w { "incomplete directory row skipped code=${MlsFailureCode.InvalidInput.value}" }
         return null
     }
     return DeviceDirectoryEntry(
@@ -518,7 +520,7 @@ internal fun toHistoryEntry(row: MlsDeviceHistoryRowDto): DeviceKeyHistoryEntry?
         "rotated" -> KeyChangeKind.Rotated
         "updated" -> KeyChangeKind.Updated
         else -> {
-            log.w { "unknown change_kind '${row.changeKind}' for ${row.deviceId}; row skipped" }
+            log.w { "unknown change_kind row skipped code=${MlsFailureCode.InvalidInput.value}" }
             return null
         }
     }

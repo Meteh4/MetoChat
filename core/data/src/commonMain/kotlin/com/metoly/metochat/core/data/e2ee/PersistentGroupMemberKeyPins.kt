@@ -35,7 +35,7 @@ internal class PersistentGroupMemberKeyPins(
             val state = readState(name)
             if (state is KeyStoreRead.Unreadable) {
                 // A pin this device cannot open is not an absent one: pinning here would accept a key sight-unseen.
-                log.w { "Not pinning a group member key while the vault is unreadable (${state.reason}): $name" }
+                log.w { "Not pinning a group member key while the vault is unreadable code=${MlsFailureCode.StorageUnavailable.value}" }
                 return@withLock false
             }
             when (val existing = state.valueOrNull()?.takeIf { it.validKey() }) {
@@ -56,7 +56,7 @@ internal class PersistentGroupMemberKeyPins(
         mutex.withLock {
             val state = readState(name)
             if (state is KeyStoreRead.Unreadable) {
-                log.w { "Not replacing a group member key while the vault is unreadable (${state.reason}): $name" }
+                log.w { "Not replacing a group member key while the vault is unreadable code=${MlsFailureCode.StorageUnavailable.value}" }
                 return@withLock
             }
             keyStore.write(name, key)

@@ -100,7 +100,7 @@ internal class MlsDeviceLifecycleCoordinator(
         val entries = when (val result = source.loadDirectory(accountId)) {
             is AppResult.Success -> result.data
             is AppResult.Failure -> {
-                log.w { "[MLS-DIAG] lifecycle directory unavailable" }
+                log.w { "[MLS-DIAG] lifecycle directory unavailable code=${MlsFailureCode.RemoteRefused.value}" }
                 return@withLifecycleLock null
             }
         }
@@ -111,7 +111,7 @@ internal class MlsDeviceLifecycleCoordinator(
         val challenge = when (val result = source.requestChallenge(deviceId)) {
             is AppResult.Success -> result.data
             is AppResult.Failure -> {
-                log.w { "[MLS-DIAG] lifecycle challenge unavailable" }
+                log.w { "[MLS-DIAG] lifecycle challenge unavailable code=${MlsFailureCode.RemoteRefused.value}" }
                 return@withLifecycleLock null
             }
         }
@@ -129,7 +129,7 @@ internal class MlsDeviceLifecycleCoordinator(
             if (own != null && own.binding.signingKeyFingerprint != fingerprint) {
                 // A native vault reset or key mismatch is a new credential, not an opportunity to
                 // overwrite an approved row. Rotation needs a separate owner decision.
-                log.e { "[MLS-DIAG] native credential does not match directory fingerprint" }
+                log.e { "[MLS-DIAG] native credential does not match directory fingerprint code=${MlsFailureCode.CredentialUnavailable.value}" }
                 return@withLifecycleLock null
             }
             if (own == null) {
@@ -144,7 +144,7 @@ internal class MlsDeviceLifecycleCoordinator(
                     challenge = challenge,
                 )
                 if (registered is AppResult.Failure) {
-                    log.w { "[MLS-DIAG] native credential registration refused" }
+                    log.w { "[MLS-DIAG] native credential registration refused code=${MlsFailureCode.RemoteRefused.value}" }
                     return@withLifecycleLock null
                 }
             }
@@ -155,13 +155,13 @@ internal class MlsDeviceLifecycleCoordinator(
                 keyPackage = transportBase64.encode(material.keyPackage),
             )
             if (published is AppResult.Failure) {
-                log.w { "[MLS-DIAG] KeyPackage publication refused" }
+                log.w { "[MLS-DIAG] KeyPackage publication refused code=${MlsFailureCode.RemoteRefused.value}" }
                 return@withLifecycleLock null
             }
             // Authentication/registration never activates a device. An owner-approved pairing or
             // recovery transition must be observed before this installation may send.
             if (own?.lifecycle != DeviceLifecycle.Active) {
-                log.i { "[MLS-DIAG] device is not active; MLS send remains blocked" }
+                log.i { "[MLS-DIAG] device is not active; MLS send remains blocked code=${MlsFailureCode.ProviderUnavailable.value}" }
                 return@withLifecycleLock null
             }
 
@@ -172,7 +172,7 @@ internal class MlsDeviceLifecycleCoordinator(
             val groupId = try {
                 groupIdBase64.decode(groupIdText)
             } catch (_: IllegalArgumentException) {
-                log.e { "[MLS-DIAG] DS returned malformed opaque GroupId" }
+                log.e { "[MLS-DIAG] DS returned malformed opaque GroupId code=${MlsFailureCode.InvalidInput.value}" }
                 return@withLifecycleLock null
             }
             if (groupId.isEmpty() || groupId.size > 255) {
@@ -185,7 +185,7 @@ internal class MlsDeviceLifecycleCoordinator(
                     is AppResult.Success -> result.data
                     is AppResult.Failure -> {
                         groupId.fill(0)
-                        log.w { "[MLS-DIAG] KeyPackage mailbox unavailable" }
+                        log.w { "[MLS-DIAG] KeyPackage mailbox unavailable code=${MlsFailureCode.RemoteRefused.value}" }
                         return@withLifecycleLock null
                     }
                 }
@@ -207,7 +207,7 @@ internal class MlsDeviceLifecycleCoordinator(
                     try {
                         packageBytes += transportBase64.decode(row.keyPackage)
                     } catch (_: IllegalArgumentException) {
-                        log.w { "[MLS-DIAG] malformed mailbox KeyPackage skipped" }
+                        log.w { "[MLS-DIAG] malformed mailbox KeyPackage skipped code=${MlsFailureCode.InvalidInput.value}" }
                     }
                 }
             val group = try {
@@ -280,7 +280,7 @@ internal class MlsDeviceLifecycleCoordinator(
                     // receipt before native merge, never commit on this mismatched response.
                     native.discardGroup(group.operationId)
                     localHash.fill(0)
-                    log.e { "[MLS-DIAG] DS receipt did not match the staged native commit" }
+                    log.e { "[MLS-DIAG] DS receipt did not match the staged native commit code=${MlsFailureCode.ConfirmationUnknown.value}" }
                     return@withLifecycleLock null
                 }
                 val committed = native.commitGroup(
@@ -490,7 +490,7 @@ internal class MlsDeviceLifecycleCoordinator(
             MlsWelcomeAcknowledgementMutation.Conflict,
             MlsWelcomeAcknowledgementMutation.InvalidInput,
             MlsWelcomeAcknowledgementMutation.Unavailable -> {
-                log.w { "[MLS-DIAG] joined Welcome could not be promoted for DS acknowledgement" }
+                log.w { "[MLS-DIAG] joined Welcome could not be promoted for DS acknowledgement code=${MlsFailureCode.StorageUnavailable.value}" }
                 false
             }
         }
@@ -603,7 +603,7 @@ internal class MlsDeviceLifecycleCoordinator(
     private suspend fun retryPendingAcknowledgements(): Boolean {
         return when (val pending = acknowledgements.pending()) {
             MlsWelcomeAcknowledgementPending.Unavailable -> {
-                log.w { "[MLS-DIAG] durable Welcome acknowledgement queue unavailable" }
+                log.w { "[MLS-DIAG] durable Welcome acknowledgement queue unavailable code=${MlsFailureCode.StorageUnavailable.value}" }
                 false
             }
             is MlsWelcomeAcknowledgementPending.Available -> {
@@ -632,12 +632,12 @@ internal class MlsDeviceLifecycleCoordinator(
                 when (acknowledgements.delete(entry)) {
                     MlsWelcomeAcknowledgementMutation.Applied,
                     MlsWelcomeAcknowledgementMutation.AlreadyExists -> Unit
-                    else -> log.w { "[MLS-DIAG] server ack succeeded; local ack cleanup will retry" }
+                    else -> log.w { "[MLS-DIAG] server ack succeeded; local ack cleanup will retry code=${MlsFailureCode.StorageUnavailable.value}" }
                 }
                 true
             }
             is AppResult.Failure -> {
-                log.w { "[MLS-DIAG] DS Welcome acknowledgement remains pending" }
+                log.w { "[MLS-DIAG] DS Welcome acknowledgement remains pending code=${MlsFailureCode.RemoteRefused.value}" }
                 false
             }
         }

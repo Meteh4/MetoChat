@@ -65,18 +65,18 @@ internal class ManifestVaultEraser(
                 // The delete call returning is not evidence; the read-back is.
                 vault.read(name) !is ProtectedSecretRead.Absent
             }
-                .onFailure { log.e(it) { "Deleting a vault secret failed" } }
+                .onFailure { log.e { "Deleting a vault secret failed code=${MlsFailureCode.StorageUnavailable.value}" } }
                 .getOrDefault(defaultValue = true)
             if (deleted) remaining += name
         }
         suspendRunCatching { metadata.delete(manifestKey(ownerId)) }
-            .onFailure { log.w(it) { "Removing the vault manifest failed" } }
+            .onFailure { log.w { "Removing the vault manifest failed code=${MlsFailureCode.StorageUnavailable.value}" } }
         return if (remaining.isEmpty()) VaultEraseOutcome.Complete else VaultEraseOutcome.Incomplete(remaining)
     }
 
     private suspend fun readManifest(ownerId: String): List<String> {
         val stored = suspendRunCatching { metadata.get(manifestKey(ownerId)) }
-            .onFailure { log.w(it) { "Reading the vault manifest failed" } }
+            .onFailure { log.w { "Reading the vault manifest failed code=${MlsFailureCode.StorageUnavailable.value}" } }
             .getOrNull()
             ?: return emptyList()
         return stored.split('\n').map(String::trim).filter(String::isNotEmpty)

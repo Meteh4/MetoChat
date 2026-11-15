@@ -15,9 +15,6 @@ import uniffi.metochat_mls_core.MlsNativeOutgoingResult
 
 private fun String.diagId(): String = if (length <= 12) this else take(12)
 
-private fun Throwable.mlsDiagnostic(): String =
-    javaClass.name.substringAfterLast('.') + (message?.takeIf { it.isNotBlank() }?.let { ": ${it.take(160)}" } ?: "")
-
 /**
  * Android owner-bound adapter for the staged UniFFI OpenMLS outbound processor.
  *
@@ -56,25 +53,27 @@ internal class AndroidMlsNativeOutgoingAdapter(
                     "groupBytes=${groupId.size} plaintextBytes=${plaintext.size}"
             }
             val ownerId = owner.userId.value ?: run {
-                log.e { "[MLS-DIAG] prepare refused: no authenticated owner" }
+                log.e { "[MLS-DIAG] prepare refused code=${MlsFailureCode.OwnerUnavailable.value}" }
                 return@withLock null
             }
             if (ownerId != accountId || localDeviceId.isBlank()) {
                 log.e {
-                    "[MLS-DIAG] prepare refused: owner/device binding mismatch " +
-                        "owner=${ownerId.diagId()} account=${accountId.diagId()} deviceBlank=${localDeviceId.isBlank()}"
+                    "[MLS-DIAG] prepare refused " +
+                        "code=${MlsFailureCode.InvalidInput.value} owner=${ownerId.diagId()} " +
+                        "account=${accountId.diagId()} deviceBlank=${localDeviceId.isBlank()}"
                 }
                 return@withLock null
             }
             val bound = processorFor(ownerId, localDeviceId) ?: run {
                 log.e {
-                    "[MLS-DIAG] prepare refused: native outgoing processor unavailable " +
-                        "owner=${ownerId.diagId()} device=${localDeviceId.diagId()}"
+                    "[MLS-DIAG] prepare refused " +
+                        "code=${MlsFailureCode.ProviderUnavailable.value} owner=${ownerId.diagId()} " +
+                        "device=${localDeviceId.diagId()}"
                 }
                 return@withLock null
             }
             if (!isCurrentBinding(bound)) {
-                log.e { "[MLS-DIAG] prepare refused: native processor binding became stale" }
+                log.e { "[MLS-DIAG] prepare refused code=${MlsFailureCode.StaleBinding.value}" }
                 return@withLock null
             }
 
@@ -111,7 +110,9 @@ internal class AndroidMlsNativeOutgoingAdapter(
                 }
                 candidate
             } catch (cancelled: CancellationException) {
-                log.w(cancelled) { "[MLS-DIAG] native prepare cancelled" }
+                log.w {
+                    "[MLS-DIAG] native prepare cancelled code=${cancelled.androidMlsFailureCode().value}"
+                }
                 nativeResult?.let { result ->
                     try {
                         bound.processor.discardApplicationMessage(result.operationId)
@@ -122,8 +123,8 @@ internal class AndroidMlsNativeOutgoingAdapter(
                 }
                 throw cancelled
             } catch (error: Throwable) {
-                log.e(error) {
-                    "[MLS-DIAG] native prepare failed error=${error.mlsDiagnostic()} " +
+                log.e {
+                    "[MLS-DIAG] native prepare failed code=${error.androidMlsFailureCode().value} " +
                         "account=${accountId.diagId()} conversation=${conversationId.diagId()} " +
                         "client=${clientMessageId.diagId()}"
                 }
@@ -131,9 +132,10 @@ internal class AndroidMlsNativeOutgoingAdapter(
                     try {
                         bound.processor.discardApplicationMessage(result.operationId)
                     } catch (discardError: Throwable) {
-                        log.w(discardError) {
+                        log.w {
                             "[MLS-DIAG] discard after failed native prepare also failed " +
-                                "operation=${result.operationId.diagId()} error=${discardError.mlsDiagnostic()}"
+                                "code=${discardError.androidMlsFailureCode().value} " +
+                                "operation=${result.operationId.diagId()}"
                         }
                     }
                 }
@@ -175,7 +177,10 @@ internal class AndroidMlsNativeOutgoingAdapter(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                log.e(error) { "[MLS-DIAG] device credential provisioning failed" }
+                log.e {
+                    "[MLS-DIAG] device credential provisioning failed " +
+                        "code=${error.androidMlsFailureCode().value}"
+                }
                 null
             } finally {
                 nativeBytes?.fill(0)
@@ -214,7 +219,9 @@ internal class AndroidMlsNativeOutgoingAdapter(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                log.e(error) { "[MLS-DIAG] native group lifecycle failed" }
+                log.e {
+                    "[MLS-DIAG] native group lifecycle failed code=${error.androidMlsFailureCode().value}"
+                }
                 null
             } finally {
                 nativeResult?.fill(0)
@@ -241,7 +248,9 @@ internal class AndroidMlsNativeOutgoingAdapter(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                log.e(error) { "[MLS-DIAG] native group commit failed" }
+                log.e {
+                    "[MLS-DIAG] native group commit failed code=${error.androidMlsFailureCode().value}"
+                }
                 false
             } finally {
                 nativeHash.fill(0)
@@ -261,7 +270,9 @@ internal class AndroidMlsNativeOutgoingAdapter(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                log.e(error) { "[MLS-DIAG] native group discard failed" }
+                log.e {
+                    "[MLS-DIAG] native group discard failed code=${error.androidMlsFailureCode().value}"
+                }
                 false
             }
         }
@@ -286,7 +297,10 @@ internal class AndroidMlsNativeOutgoingAdapter(
             } catch (_: MlsNativeOutgoingException.GroupStateMissing) {
                 MlsNativeGroupEpoch.Missing
             } catch (error: Throwable) {
-                log.w(error) { "[MLS-DIAG] native group epoch lookup failed" }
+                log.w {
+                    "[MLS-DIAG] native group epoch lookup failed " +
+                        "code=${error.androidMlsFailureCode().value}"
+                }
                 MlsNativeGroupEpoch.Unavailable
             } finally {
                 nativeGroupId.fill(0)
@@ -331,7 +345,10 @@ internal class AndroidMlsNativeOutgoingAdapter(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                log.e(error) { "[MLS-DIAG] native existing-group commit failed" }
+                log.e {
+                    "[MLS-DIAG] native existing-group commit failed " +
+                        "code=${error.androidMlsFailureCode().value}"
+                }
                 null
             } finally {
                 nativeResult?.fill(0)
@@ -387,7 +404,9 @@ internal class AndroidMlsNativeOutgoingAdapter(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                log.e(error) { "[MLS-DIAG] native Welcome join failed" }
+                log.e {
+                    "[MLS-DIAG] native Welcome join failed code=${error.androidMlsFailureCode().value}"
+                }
                 null
             } finally {
                 nativeResult?.fill(0)
@@ -409,11 +428,11 @@ internal class AndroidMlsNativeOutgoingAdapter(
         operationMutex.withLock {
             log.i { "[MLS-DIAG] commit start operation=${operationId.diagId()}" }
             val bound = preparedOperations[operationId] ?: run {
-                log.e { "[MLS-DIAG] commit refused: operation is not prepared" }
+                log.e { "[MLS-DIAG] commit refused code=${MlsFailureCode.OperationUnavailable.value}" }
                 return@withLock false
             }
             if (!isCurrentBinding(bound)) {
-                log.e { "[MLS-DIAG] commit refused: native processor binding became stale" }
+                log.e { "[MLS-DIAG] commit refused code=${MlsFailureCode.StaleBinding.value}" }
                 return@withLock false
             }
             try {
@@ -422,14 +441,17 @@ internal class AndroidMlsNativeOutgoingAdapter(
                 log.i { "[MLS-DIAG] native commit succeeded operation=${operationId.diagId()}" }
                 true
             } catch (cancelled: CancellationException) {
-                log.w(cancelled) { "[MLS-DIAG] native commit cancelled operation=${operationId.diagId()}" }
+                log.w {
+                    "[MLS-DIAG] native commit cancelled code=${cancelled.androidMlsFailureCode().value} " +
+                        "operation=${operationId.diagId()}"
+                }
                 throw cancelled
             } catch (error: Throwable) {
                 // Native commit retains its staged candidate after a host flush refusal so the
                 // caller can retry the exact operation instead of preparing a second MLS message.
-                log.e(error) {
-                    "[MLS-DIAG] native commit failed operation=${operationId.diagId()} " +
-                        "error=${error.mlsDiagnostic()}"
+                log.e {
+                    "[MLS-DIAG] native commit failed code=${error.androidMlsFailureCode().value} " +
+                        "operation=${operationId.diagId()}"
                 }
                 false
             }
@@ -445,12 +467,12 @@ internal class AndroidMlsNativeOutgoingAdapter(
                 "[MLS-DIAG] confirm start groupBytes=${groupId.size} stateBytes=${serializedGroupState.size}"
             }
             val ownerId = owner.userId.value ?: run {
-                log.e { "[MLS-DIAG] confirm refused: no authenticated owner" }
+                log.e { "[MLS-DIAG] confirm refused code=${MlsFailureCode.OwnerUnavailable.value}" }
                 return@withLock false
             }
             val generation = owner.generation.value
             val deviceId = runCatching { identity.deviceInfo().deviceId }.getOrNull() ?: run {
-                log.e { "[MLS-DIAG] confirm refused: device identity unavailable" }
+                log.e { "[MLS-DIAG] confirm refused code=${MlsFailureCode.DeviceIdentityUnavailable.value}" }
                 return@withLock false
             }
             val bound = processor?.takeIf {
@@ -462,11 +484,11 @@ internal class AndroidMlsNativeOutgoingAdapter(
                     BoundProcessor(ownerId, generation, deviceId, it).also { next -> processor = next }
                 }
             } ?: run {
-                log.e { "[MLS-DIAG] confirm refused: native outgoing processor unavailable" }
+                log.e { "[MLS-DIAG] confirm refused code=${MlsFailureCode.ProviderUnavailable.value}" }
                 return@withLock false
             }
             if (!isCurrentBinding(bound)) {
-                log.e { "[MLS-DIAG] confirm refused: native processor binding became stale" }
+                log.e { "[MLS-DIAG] confirm refused code=${MlsFailureCode.StaleBinding.value}" }
                 return@withLock false
             }
             val nativeGroupId = groupId.copyOf()
@@ -476,10 +498,14 @@ internal class AndroidMlsNativeOutgoingAdapter(
                 log.i { "[MLS-DIAG] native confirm returned confirmed=$confirmed" }
                 confirmed
             } catch (cancelled: CancellationException) {
-                log.w(cancelled) { "[MLS-DIAG] native confirm cancelled" }
+                log.w {
+                    "[MLS-DIAG] native confirm cancelled code=${cancelled.androidMlsFailureCode().value}"
+                }
                 throw cancelled
             } catch (error: Throwable) {
-                log.e(error) { "[MLS-DIAG] native confirm failed error=${error.mlsDiagnostic()}" }
+                log.e {
+                    "[MLS-DIAG] native confirm failed code=${error.androidMlsFailureCode().value}"
+                }
                 false
             } finally {
                 nativeGroupId.fill(0)
@@ -492,11 +518,11 @@ internal class AndroidMlsNativeOutgoingAdapter(
         operationMutex.withLock {
             log.i { "[MLS-DIAG] discard start operation=${operationId.diagId()}" }
             val bound = preparedOperations[operationId] ?: run {
-                log.w { "[MLS-DIAG] discard refused: operation is not prepared" }
+                log.w { "[MLS-DIAG] discard refused code=${MlsFailureCode.OperationUnavailable.value}" }
                 return@withLock false
             }
             if (!isCurrentBinding(bound)) {
-                log.w { "[MLS-DIAG] discard refused: native processor binding became stale" }
+                log.w { "[MLS-DIAG] discard refused code=${MlsFailureCode.StaleBinding.value}" }
                 return@withLock false
             }
             try {
@@ -505,12 +531,15 @@ internal class AndroidMlsNativeOutgoingAdapter(
                 log.i { "[MLS-DIAG] native discard succeeded operation=${operationId.diagId()}" }
                 true
             } catch (cancelled: CancellationException) {
-                log.w(cancelled) { "[MLS-DIAG] native discard cancelled operation=${operationId.diagId()}" }
+                log.w {
+                    "[MLS-DIAG] native discard cancelled code=${cancelled.androidMlsFailureCode().value} " +
+                        "operation=${operationId.diagId()}"
+                }
                 throw cancelled
             } catch (error: Throwable) {
-                log.e(error) {
-                    "[MLS-DIAG] native discard failed operation=${operationId.diagId()} " +
-                        "error=${error.mlsDiagnostic()}"
+                log.e {
+                    "[MLS-DIAG] native discard failed code=${error.androidMlsFailureCode().value} " +
+                        "operation=${operationId.diagId()}"
                 }
                 false
             }
@@ -533,7 +562,10 @@ internal class AndroidMlsNativeOutgoingAdapter(
                 "device=${localDeviceId.diagId()} generation=$generation"
         }
         val nativeProcessor = factory.openNativeOutgoingProcessor(ownerId, localDeviceId) ?: run {
-            log.e { "[MLS-DIAG] native outgoing processor construction returned null" }
+            log.e {
+                "[MLS-DIAG] native outgoing processor construction returned null " +
+                    "code=${MlsFailureCode.ProviderUnavailable.value}"
+            }
             return null
         }
         return BoundProcessor(ownerId, generation, localDeviceId, nativeProcessor).also { next ->

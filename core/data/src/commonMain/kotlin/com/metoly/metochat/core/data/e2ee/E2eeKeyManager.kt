@@ -119,7 +119,9 @@ internal class E2eeKeyManager(
                 .distinctUntilChanged()
                 .collect { userId ->
                     suspendRunCatching { prepare(userId) }
-                        .onFailure { error -> log.w(error) { "Preparing the E2EE device key failed" } }
+                        .onFailure { error ->
+                            log.w { "Preparing the E2EE device key failed code=${error.mlsFailureCode().value}" }
+                        }
                 }
         }
     }
@@ -150,11 +152,15 @@ internal class E2eeKeyManager(
         // identity left in memory by a previous login to the current account before opening rows.
         if (publishedFor != userId || crypto.identityOrNull() == null) {
             suspendRunCatching { prepare(userId) }
-                .onFailure { error -> log.w(error) { "Preparing the E2EE identity failed" } }
+                .onFailure { error ->
+                    log.w { "Preparing the E2EE identity failed code=${error.mlsFailureCode().value}" }
+                }
         }
         // A ciphertext proves this chat uses E2EE, even if the peer row has not arrived yet.
         suspendRunCatching { activate(conversationId, allowWithHistory = true) }
-            .onFailure { error -> log.w(error) { "Pinning the peer key of $conversationId failed" } }
+            .onFailure { error ->
+                log.w { "Pinning the peer key failed code=${error.mlsFailureCode().value}" }
+            }
         val pinned = pinnedPeerKey(conversationId) ?: return emptyList()
         val peerId = peerIdOf(conversationId) ?: return emptyList()
         if (metadata.get(PEER_ACCOUNT_PREFIX + conversationId.value) != peerId) return emptyList()
@@ -354,7 +360,9 @@ internal class E2eeKeyManager(
             val peerId = peerIdOf(conversationId) ?: return@withLock pendingPeerKey(conversationId)
             ensureReady(userId)
             val published = suspendRunCatching { deviceKeys.fetchDeviceKey(peerId) }
-                .onFailure { error -> log.w(error) { "Asking the directory for the peer key of $key failed" } }
+                .onFailure { error ->
+                    log.w { "Asking the directory for the peer key failed code=${error.mlsFailureCode().value}" }
+                }
                 .getOrNull()
                 ?: return@withLock pendingPeerKey(conversationId)
 
@@ -445,7 +453,9 @@ internal class E2eeKeyManager(
         }.onSuccess {
             publishedKey = identity.publicKey
         }.onFailure { error ->
-            log.w(error) { "Publishing the device key failed; retrying on next use" }
+            log.w {
+                "Publishing the device key failed code=${error.mlsFailureCode().value}; retrying on next use"
+            }
         }
     }
 

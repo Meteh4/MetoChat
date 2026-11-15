@@ -15,6 +15,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
+private fun Throwable.probeFailureCode(): String = when (this) {
+    is kotlinx.coroutines.CancellationException -> "cancelled"
+    is IllegalArgumentException -> "invalid_input"
+    else -> "unexpected_failure"
+}
+
 /** Debug-only target-process entry point used by MlsReceiveProcessDeathTest. */
 class MlsReceiveProcessDeathProbeActivity : Activity() {
 
@@ -39,7 +45,7 @@ class MlsReceiveProcessDeathProbeActivity : Activity() {
                     else -> error("unknown process-death probe phase")
                 }
             }.getOrElse { failure ->
-                "ERROR;${failure::class.simpleName}:${failure.message ?: "no-detail"}"
+                "ERROR;code=${failure.probeFailureCode()}"
             }
             val durableReport = "$report;pid=${Process.myPid()}"
             writeReport(runId, phase, durableReport)

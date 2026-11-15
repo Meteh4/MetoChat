@@ -9,6 +9,7 @@ import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
 import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmission
 import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmissionUnavailable
+import com.metoly.metochat.core.data.e2ee.mlsFailureCode
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.PerUser
 import com.metoly.metochat.core.data.message.previewText
@@ -111,7 +112,12 @@ internal class SealedPreviewOpener(
         // A pin can exist before this installation has loaded its private identity. Resolving
         // keys first prepares that identity; checking it first would strand the first preview.
         val peerKeys = runCatching { e2ee.peerKeys(conversationId) }
-            .onFailure { log.w { "Resolving the peer key for a sealed preview failed" } }
+            .onFailure { error ->
+                log.w {
+                    "Resolving the peer key for a sealed preview failed " +
+                        "code=${error.mlsFailureCode().value}"
+                }
+            }
             .getOrDefault(emptyList())
         val identity = crypto.identityOrNull() ?: return null
         // The sender id is server metadata. Check its locally resolved role and the header key
@@ -144,8 +150,8 @@ internal class SealedPreviewOpener(
                     is SealedContent.Opened.Refused -> throw IllegalArgumentException(opened.reason)
                 }
             }
-        }.onFailure {
-            log.w { "Opening a sealed preview failed" }
+        }.onFailure { error ->
+            log.w { "Opening a sealed preview failed code=${error.mlsFailureCode().value}" }
         }.getOrNull() ?: return null
 
         cache.put(conversationId, last.senderId, sealed, identity.keyId, content)
@@ -198,8 +204,8 @@ internal class SealedPreviewOpener(
                     is SealedContent.Opened.Refused -> throw IllegalArgumentException(opened.reason)
                 }
             }
-        }.onFailure {
-            log.w { "Opening a sealed group preview failed" }
+        }.onFailure { error ->
+            log.w { "Opening a sealed group preview failed code=${error.mlsFailureCode().value}" }
         }.getOrNull() ?: return null
         return content
     }

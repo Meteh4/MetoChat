@@ -11,8 +11,10 @@ import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
 import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
+import com.metoly.metochat.core.data.e2ee.MlsFailureCode
 import com.metoly.metochat.core.data.e2ee.MlsOutgoingCommitResult
 import com.metoly.metochat.core.data.e2ee.MlsOutgoingMessageSender
+import com.metoly.metochat.core.data.e2ee.mlsFailureCode
 import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmission
 import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmissionUnavailable
 import com.metoly.metochat.core.data.e2ee.MessageMetadataProtector
@@ -123,6 +125,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.io.buffered
+
+private fun GroupMessageSeal.failureDiagnosticCode(): String = when (this) {
+    is GroupMessageSeal.Refused -> reason.mlsFailureCode().value
+    is GroupMessageSeal.Sealed -> MlsFailureCode.SealFailed.value
+}
 
 /**
  * Messages, offline first (PROJECT_RULES §8.5, §8.8):
@@ -621,7 +628,10 @@ internal class OfflineFirstMessageRepository(
         val plaintext = runCatching { SealedContent.encode(content, context, replyTo) }.getOrNull() ?: return null
         val sealed = session.seal(conversationId.value, clientId.value, plaintext)
         if (sealed !is GroupMessageSeal.Sealed) {
-            log.w { "Group E2EE: sealing was refused; the message is not sent" }
+            log.w {
+                "Group E2EE: sealing was refused; the message is not sent " +
+                    "code=${sealed.failureDiagnosticCode()}"
+            }
             return null
         }
         return MessageContent.Encrypted(
@@ -1045,7 +1055,10 @@ internal class OfflineFirstMessageRepository(
             ?: return AppResult.Failure(MessageError.EncryptionFailed)
         val ballot = session.seal(conversationId.value, GroupPollBallot.clientId(message.id.value), payload)
         if (ballot !is GroupMessageSeal.Sealed || ballot.epoch > Int.MAX_VALUE) {
-            log.w { "Group E2EE: the ballot could not be sealed" }
+            log.w {
+                "Group E2EE: the ballot could not be sealed " +
+                    "code=${ballot.failureDiagnosticCode()}"
+            }
             return AppResult.Failure(MessageError.EncryptionFailed)
         }
         return suspendRunCatching {
@@ -1900,7 +1913,10 @@ internal class OfflineFirstMessageRepository(
                     val sealedContent = prior.sealedContent
                         ?: seal(contentToSeal, peerKey, store.conversationId, clientId, prior.replyTo)
                     if (sealedContent == null) {
-                        log.w { "E2EE conversation: content could not be sealed, refusing to send" }
+                        log.w {
+                            "E2EE conversation: content could not be sealed, refusing to send " +
+                                "code=${MlsFailureCode.SealFailed.value}"
+                        }
                         fail(store, clientId, MessageError.EncryptionFailed)
                         return
                     }
@@ -1946,7 +1962,10 @@ internal class OfflineFirstMessageRepository(
                     val epoch = sealedGroup?.groupEpoch
                     val signature = sealedGroup?.signature
                     if (sealedGroup == null || epoch == null || signature == null) {
-                        log.w { "Group E2EE: content could not be sealed, refusing to send" }
+                        log.w {
+                            "Group E2EE: content could not be sealed, refusing to send " +
+                                "code=${MlsFailureCode.SealFailed.value}"
+                        }
                         fail(store, clientId, MessageError.EncryptionFailed)
                         return
                     }

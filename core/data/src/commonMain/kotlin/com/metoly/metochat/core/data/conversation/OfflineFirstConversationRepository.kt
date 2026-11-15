@@ -11,6 +11,7 @@ import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.e2ee.MlsGroupStateDeletionCoordinator
+import com.metoly.metochat.core.data.e2ee.mlsFailureCode
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.PerUser
 import com.metoly.metochat.core.data.local.toEpochMicros
@@ -382,7 +383,9 @@ internal class OfflineFirstConversationRepository(
                 // use can seal messages without a QR scan, but stays visibly unverified. Existing
                 // history is not converted, which keeps legacy chats exactly as they were.
                 val designation = suspendRunCatching { e2ee.designate(conversationId, friendId.value) }
-                    .onFailure { error -> log.w(error) { "Marking $conversationId as E2EE failed" } }
+                    .onFailure { error ->
+                        log.w { "Marking the conversation as E2EE failed code=${error.mlsFailureCode().value}" }
+                    }
                 if (designation.isFailure) {
                     // Do not hand a newly created chat to the composer as a plaintext fallback.
                     AppResult.Failure(ConversationError.Unknown)
@@ -406,7 +409,9 @@ internal class OfflineFirstConversationRepository(
     private fun pinPeerKey(conversationId: ConversationId) {
         applicationScope.launch {
             suspendRunCatching { e2ee.activate(conversationId, allowWithHistory = false) }
-                .onFailure { error -> log.w(error) { "Pinning the peer key of $conversationId failed" } }
+                .onFailure { error ->
+                    log.w { "Pinning the peer key failed code=${error.mlsFailureCode().value}" }
+                }
         }
     }
 

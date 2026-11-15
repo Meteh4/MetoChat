@@ -71,7 +71,7 @@ internal class PersistentGroupKeySessionStore(
             val existing = readState(name)
             if (existing is KeyStoreRead.Unreadable) {
                 // Writing here would replace an epoch this device cannot see with one it just invented; the messages already sent under the old epoch would stop opening.
-                log.w { "Not writing a group sender key while the vault is unreadable (${existing.reason}): $name" }
+                log.w { "Not writing a group sender key while the vault is unreadable code=${MlsFailureCode.StorageUnavailable.value}" }
                 return@withLock
             }
             val kept = ((decode(existing.valueOrNull()) ?: emptyMap()) + (epoch to added))
