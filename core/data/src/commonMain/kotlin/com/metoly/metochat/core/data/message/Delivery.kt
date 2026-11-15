@@ -31,9 +31,11 @@ import kotlinx.serialization.Serializable
  *   that may already have reached the server. It must be stored durably before the RPC; a restart
  *   cannot re-encrypt the same client id with a different random nonce or ratchet step.
  * @property mlsEnvelope the exact serialized MLS application message and its committed group/epoch
- *   binding. It is inside the payload sealed by [OutboxPayloadProtector], never a cleartext Room
- *   column. The P03-039 atomic commit path fills this before its single state-plus-outbox write;
- *   older deliveries leave it null until the real MLS sender is wired.
+ *   binding. It is one group-wide ciphertext for the conversation, not a per-recipient copy: the
+ *   Delivery Service may fan out these same bytes to every current leaf, while each leaf keeps its
+ *   own private MLS material. It is inside the payload sealed by [OutboxPayloadProtector], never a
+ *   cleartext Room column. The P03-039 atomic commit path fills this before its single
+ *   state-plus-outbox write; older deliveries leave it null until the real MLS sender is wired.
  * @property sealedGroupIntent set durably before any group media upload. Once this attempt chose
  *   encryption, a restart or server-side rollout change must not reinterpret it as plaintext.
  */

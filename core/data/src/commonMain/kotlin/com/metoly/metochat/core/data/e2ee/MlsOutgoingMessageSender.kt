@@ -786,7 +786,9 @@ internal class MlsOutgoingMessageSender(
      * issued by [prepareAndCommit] only after native commit/status-2 confirmation, is bound to the
      * RPC kind/quote as well as the transport, and is rechecked against the owner-bound native fence
      * immediately before the opaque RPC. A caller that bypasses the preparation result therefore
-     * cannot turn a durable MLS row into a network send.
+     * cannot turn a durable MLS row into a network send. One invocation submits one group-wide
+     * transport; recipient/device fan-out is the Delivery Service's distribution of those same
+     * bytes, never a client-side encryption loop.
      */
     suspend fun submit(
         conversationId: String,

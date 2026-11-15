@@ -94,6 +94,12 @@ impl std::fmt::Display for MlsNativeOutgoingError {
 impl std::error::Error for MlsNativeOutgoingError {}
 
 /// Exact candidate returned by the staged outbound OpenMLS operation.
+///
+/// One result is one conversation message for the whole MLS group. The serialized application
+/// message contains no recipient list and this API deliberately accepts no per-recipient key or
+/// destination. The Delivery Service may fan out these same bytes to every current leaf; each
+/// leaf decrypts with its own MLS provider state and private leaf material. In particular, the
+/// sender's account identity is not a shared private key.
 #[derive(uniffi::Record)]
 pub struct MlsNativeOutgoingResult {
     pub operation_id: String,
@@ -430,7 +436,12 @@ impl MlsNativeOutgoingProcessor {
         )
     }
 
-    /// Stages one application message without flushing provider state.
+    /// Stages exactly one group-wide application message without flushing provider state.
+    ///
+    /// OpenMLS derives the recipient protection from the committed tree. There is intentionally no
+    /// loop over account/device recipients here: a single serialized result is the fan-out unit,
+    /// and every current leaf (including another device on the sender's account) receives the same
+    /// wire bytes. Per-device signing/encryption material remains in each leaf's protected provider.
     pub fn prepare_application_message(
         &self,
         account_id: String,
@@ -888,8 +899,8 @@ mod tests {
     use crate::receive::RECEIVE_FENCE_LABEL;
     use crate::storage::MlsStorageBridgeError;
     use openmls::prelude::*;
-    use openmls_rust_crypto::RustCrypto;
-    use std::collections::BTreeMap;
+    use openmls_rust_crypto::{OpenMlsRustCrypto, RustCrypto};
+    use std::collections::{BTreeMap, BTreeSet};
     use tls_codec::Deserialize as _;
 
     #[derive(Debug, Default)]
@@ -1017,6 +1028,26 @@ mod tests {
         group.group_id().as_slice().to_vec()
     }
 
+    fn recipient_key_package(
+        device_name: &[u8],
+        provider: &OpenMlsRustCrypto,
+    ) -> (KeyPackage, Vec<u8>) {
+        let suite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
+        let signing_key = SignatureKeyPair::new(suite.signature_algorithm()).expect("signing key");
+        signing_key
+            .store(provider.storage())
+            .expect("store recipient signing key");
+        let public_key = signing_key.to_public_vec();
+        let credential = CredentialWithKey {
+            credential: BasicCredential::new(device_name.to_vec()).into(),
+            signature_key: signing_key.public().into(),
+        };
+        let package = KeyPackage::builder()
+            .build(suite, provider, &signing_key, credential)
+            .expect("create recipient KeyPackage");
+        (package, public_key)
+    }
+
     #[test]
     fn outbound_input_requires_the_bound_device_and_bounded_identifiers() {
         assert!(validate_prepare_input(
@@ -1065,6 +1096,169 @@ mod tests {
             ),
             Err(MlsNativeOutgoingError::InvalidInput)
         ));
+    }
+
+    #[test]
+    fn one_application_message_reaches_every_current_leaf_without_a_shared_account_key() {
+        let suite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
+        let bridge = Arc::new(MemoryBridge::default());
+        let sender_provider = NativeOpenMlsProvider {
+            crypto: RustCrypto::default(),
+            storage: MlsStorageProvider::new(ForeignMlsStorageBackend::new(bridge.clone())),
+        };
+        let sender_key = SignatureKeyPair::new(suite.signature_algorithm()).expect("sender key");
+        sender_key
+            .store(sender_provider.storage())
+            .expect("store sender signing key");
+        let sender_public = sender_key.to_public_vec();
+        let sender_credential = CredentialWithKey {
+            credential: BasicCredential::new(b"account-a-device-a".to_vec()).into(),
+            signature_key: sender_key.public().into(),
+        };
+        let mut sender_group = MlsGroup::new(
+            &sender_provider,
+            &sender_key,
+            &MlsOperationalConfig::approved().create_group_config(),
+            sender_credential,
+        )
+        .expect("create sender group");
+
+        // The two accounts each have two independent device credentials. Only the public
+        // KeyPackages are placed in the sender's Add commit; each recipient provider retains its
+        // own private init/signing material.
+        let account_a_device_b_provider = OpenMlsRustCrypto::default();
+        let account_b_device_a_provider = OpenMlsRustCrypto::default();
+        let account_b_device_b_provider = OpenMlsRustCrypto::default();
+        let (account_a_device_b_package, account_a_device_b_public) = recipient_key_package(
+            b"account-a-device-b",
+            &account_a_device_b_provider,
+        );
+        let (account_b_device_a_package, account_b_device_a_public) = recipient_key_package(
+            b"account-b-device-a",
+            &account_b_device_a_provider,
+        );
+        let (account_b_device_b_package, account_b_device_b_public) = recipient_key_package(
+            b"account-b-device-b",
+            &account_b_device_b_provider,
+        );
+        let packages = vec![
+            account_a_device_b_package.key_package(),
+            account_b_device_a_package.key_package(),
+            account_b_device_b_package.key_package(),
+        ];
+        let (_commit, welcome, _) = sender_group
+            .add_members(&sender_provider, &sender_key, packages.as_slice())
+            .expect("add every current recipient device");
+        sender_group
+            .merge_pending_commit(&sender_provider)
+            .expect("commit the multi-device membership change");
+
+        assert_eq!(4, sender_group.members().count());
+        let distinct_leaf_keys = sender_group
+            .members()
+            .map(|member| member.signature_key.as_slice().to_vec())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(4, distinct_leaf_keys.len());
+        assert_eq!(
+            4,
+            [
+                sender_public,
+                account_a_device_b_public,
+                account_b_device_a_public,
+                account_b_device_b_public,
+            ]
+            .into_iter()
+            .collect::<BTreeSet<_>>()
+            .len(),
+            "each device leaf must have its own signing key"
+        );
+
+        let welcome_bytes = welcome
+            .tls_serialize_detached()
+            .expect("serialize multi-device Welcome");
+        let join = |provider: &OpenMlsRustCrypto| {
+            let incoming = MlsMessageIn::tls_deserialize_exact(&welcome_bytes)
+                .expect("deserialize multi-device Welcome");
+            let welcome = match incoming.extract() {
+                MlsMessageBodyIn::Welcome(welcome) => welcome,
+                _ => panic!("expected multi-device Welcome"),
+            };
+            StagedWelcome::new_from_welcome(
+                provider,
+                &MlsOperationalConfig::approved().join_group_config(),
+                welcome,
+                Some(sender_group.export_ratchet_tree().into()),
+            )
+            .expect("stage recipient Welcome")
+            .into_group(provider)
+            .expect("join recipient group")
+        };
+        let mut account_a_device_b_group = join(&account_a_device_b_provider);
+        let mut account_b_device_a_group = join(&account_b_device_a_provider);
+        let mut account_b_device_b_group = join(&account_b_device_b_provider);
+        assert_eq!(4, account_a_device_b_group.members().count());
+        assert_eq!(4, account_b_device_a_group.members().count());
+        assert_eq!(4, account_b_device_b_group.members().count());
+
+        let group_id = sender_group.group_id().as_slice().to_vec();
+        let processor = MlsNativeOutgoingProcessor::new(bridge, "account-a-device-a".to_owned())
+            .expect("create owner-bound sender processor");
+        let prepared = processor
+            .prepare_application_message(
+                "account-a".to_owned(),
+                "conversation-multi-device".to_owned(),
+                "account-a-device-a".to_owned(),
+                "client-multi-device".to_owned(),
+                group_id.clone(),
+                b"one group ciphertext".to_vec(),
+            )
+            .expect("stage one group application message");
+        let wire = prepared.serialized_message.clone();
+        let expected_aad = TransportAadContext {
+            account_id: "account-a",
+            conversation_id: "conversation-multi-device",
+            group_id: &group_id,
+            sender_device_id: "account-a-device-a",
+            client_message_id: "client-multi-device",
+        }
+        .authenticated_data()
+        .expect("valid multi-device transport context");
+        assert_eq!(prepared.authenticated_data, expected_aad);
+
+        let decrypt = |provider: &OpenMlsRustCrypto, group: &mut MlsGroup| {
+            let incoming = MlsMessageIn::tls_deserialize_exact(&wire)
+                .expect("deserialize the same MLS application message");
+            let protocol = incoming
+                .try_into_protocol_message()
+                .expect("application message must be a protocol message");
+            let processed = group
+                .process_message(provider, protocol)
+                .expect("every current leaf must decrypt the same ciphertext");
+            assert_eq!(processed.aad(), expected_aad.as_slice());
+            crate::transport_aad::release_application_plaintext(processed, &expected_aad)
+                .expect("authenticated application plaintext")
+        };
+        let plaintexts = [
+            decrypt(
+                &account_a_device_b_provider,
+                &mut account_a_device_b_group,
+            ),
+            decrypt(
+                &account_b_device_a_provider,
+                &mut account_b_device_a_group,
+            ),
+            decrypt(
+                &account_b_device_b_provider,
+                &mut account_b_device_b_group,
+            ),
+        ];
+        assert!(plaintexts
+            .iter()
+            .all(|plaintext| plaintext.as_slice() == b"one group ciphertext"));
+
+        processor
+            .commit_application_message(prepared.operation_id)
+            .expect("commit the one staged group message");
     }
 
     #[test]
