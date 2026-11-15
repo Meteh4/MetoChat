@@ -50,10 +50,10 @@ async function loadMigration(name) {
   await db.exec(await readFile(path, "utf8"));
 }
 
-await loadMigration("20270118124300_mls_key_package_mailbox.sql");
-await loadMigration("20270118124400_mls_group_lifecycle.sql");
-await loadMigration("20270118124500_mls_group_welcome_acknowledgements.sql");
-await loadMigration("20270118124600_mls_group_lifecycle_runtime_hardening.sql");
+await loadMigration("20261114143539_mls_key_package_mailbox.sql");
+await loadMigration("20261114143610_mls_group_lifecycle.sql");
+await loadMigration("20261114143626_mls_group_welcome_acknowledgements.sql");
+await loadMigration("20261114144144_mls_group_lifecycle_runtime_hardening.sql");
 
 const alice = "11111111-1111-4111-8111-111111111111";
 const bob = "22222222-2222-4222-8222-222222222222";
