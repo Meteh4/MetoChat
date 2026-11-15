@@ -11492,6 +11492,11 @@ device id, applies the retention window, and falls silent on an unattributable r
 `Openable`/`Unknown` answer still goes through the ordinary open; `MessageErrorTextTest` — the new state
 has its own wording.
 
+Coverage limit worth naming: no automated test drives the new `ChatViewModel` priority branch. The enforcement
+point (`DecryptMessageUseCase` refusing before any open) is tested, and `ChatViewModelTest` passing only shows
+the added `when` case did not disturb the existing effect order, so the visible bubble for a pre-join row
+belongs in the owner's manual walkthrough with P03-057…P03-060 rather than being claimed here.
+
 Local verification performed in this sandbox (no JDK, no Cargo): `python3 tools/verify-product-claims.py`
 → OK; `python3 tools/verify-mls-failure-logging.py` → PASS (17 Kotlin files);
 `python3 tools/verify-kotlin-io-imports.py` → OK (1707 files).
