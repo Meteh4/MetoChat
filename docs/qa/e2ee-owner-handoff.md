@@ -11671,6 +11671,77 @@ owner-only manual acceptance items P03-057…P03-065 — including the pre-join 
 automated test on the `ChatViewModel` priority branch. Per the roadmap rule, no device check is inferred from a
 green JVM suite.
 
+The unfiltered run followed the same day and is recorded as **AUDIT-296**: six inherited failures across the two
+modules, none of them in the nine suites above, with the attribution checks and the base-worktree settling command.
+
 Recount consequence: P03-046, P03-047 and P03-048 are checked `[x]` as owner-validated **implementation** work;
 the roadmap P03 row moves to 96/33/63 and the Total to 805/244/559, with two pre-existing snapshot drifts
 corrected in the same edit and noted beside the table. M03 remains unapproved.
+### AUDIT-296: the closure runs are green, and the first full-module run finds six inherited failures (2026-11-15)
+
+**Run.** The owner then ran both modules **unfiltered** at `e877a3e`: `./gradlew :core:data:jvmTest
+:feature:chat:impl:jvmTest --rerun-tasks`. Result: `:core:data` **896 tests, 1 failed**;
+`:feature:chat:impl` **697 tests, 5 failed**; BUILD FAILED. This is the first unfiltered `:feature:chat:impl:jvmTest`
+evidence this campaign has, and the first unfiltered `jvmTest` (not `testAndroidHostTest`) for `:core:data`.
+
+**The closure evidence is now per-class, from the JUnit XML, so the filter blind spot AUDIT-195 named is closed for
+these suites:** `MlsAtomicCommitTest` 30, `MlsLeafProcessingStoreTest` 10, `DecryptMessageUseCaseSecurityTest` 14,
+`MlsIncomingMessageProcessorTest` 6, `OfflineFirstMessageRepositoryTest` 79, `OutgoingMlsRouteTest` 3,
+`ChatViewModelTest` 119, `MessageErrorTextTest` 4, `ChatItemsMapperTest` 45 — every one `failures=0 errors=0`.
+The P03-046/047/048 closure rests on those numbers and stands unchanged by what follows.
+
+**Six failures, none of them this task's.**
+
+| class | failing test | site |
+|---|---|---|
+| `OfflineFirstMessageRepositoryLinkPreviewTest` | sending with dismissed preview suppresses background unfurl… | `NoSuchElementException` `:148` |
+| `ChatItemIndexCacheTest` | theUnversionedStructuralFallbackAlsoRefreshesItsBackingList | `AssertionError` `:134` |
+| `UnreadSummaryCacheTest` (declared in `UnseenCountCacheTest.kt`) | contentOnlyTimelineRebuildKeepsTheIndexedUnreadSummary | `AssertionError` `:105` |
+| `MessageArrivalsTest` | typingOnlyFramesUpdateArrivalBookkeepingWithoutReadingTimelineKeys | `AssertionError` `:184` |
+| `ChatHeaderPresenceStateTest` | group header excludes viewer from onlineMemberCount… | `AssertionError` `:41` |
+| `VideoPlaybackWatchTest` | pausedSeekStopsPollingWithoutTreatingTheOldClockAsTheTarget | `AssertionError` `:31` |
+
+**The link-preview one is already on the record.** AUDIT-195 found two failures in this class on
+`:core:data:testAndroidHostTest` and AUDIT-196 kept them "inherited, unattributed"; today's JVM variant shows one of
+them, with the same signature (a `single()`/`last()` on an empty timeline list — the optimistic row never landed).
+Two of the three classes in that nine are now **green** on `jvmTest`: `OfflineFirstMessageRepositoryTest` 79/79 and
+`OfflineFirstRichPushPreviewTest` (not in the failure list). That narrows the inherited set for this variant; it does
+not settle attribution, which still needs the base run below.
+
+Attribution checked, not assumed: this test builds `OfflineFirstMessageRepository` with `mlsOutgoing = null`, and
+`mlsEnvelope` is assigned only on the MLS commit path (`OfflineFirstMessageRepository.kt:1942`, `:1970`). With
+`mlsBound = initial.mlsEnvelope == null` and `groupSealed = false`, P03-048's gate evaluates to
+`OutgoingMlsRoute.Direct`, so the new `fail(store, clientId, GroupUnresolved)` branch cannot be reached.
+
+**The five `feature:chat` ones have no prior record — that is the finding, exactly as in AUDIT-195.** Three of them
+(`ChatItemIndexCacheTest`, `UnreadSummaryCacheTest`, `MessageArrivalsTest`) assert *read counts* on `Counting*`
+wrappers of the backing list: they belong to the F07/F09 "verify only key/type/id facts" family and ask one question —
+whether the unversioned structural fallback copies the list it indexes or re-reads it. The other two
+(`ChatHeaderPresenceStateTest`, `VideoPlaybackWatchTest`) are presence and media-clock logic.
+
+**Why none of them can be P03-D's work:** all six test files have zero commits since the branch base (the base merge
+`50269b2` is their last touch), and none of the production files they exercise is on this branch's changed list. In
+`feature:chat` the only behavioral edits this branch made are the `ChatViewModel` priority `when` branch,
+`MessageErrorText`, the `SeenBySheet` footer and one new string; the `ChatItemsMapper.kt` and `ChatItemUi.kt` diffs
+are comment- and KDoc-only (verified with `git diff 50269b2..HEAD`), and none of the five tests constructs a
+`ChatViewModel` or reads those resources.
+
+**Not called stale until it is shown to be.** Settling command, in a second worktree so the checkout is not touched
+(`local.properties` is git-ignored, so the worktree needs its own copy):
+
+```
+git worktree add /tmp/metochat-base 50269b28d69ccc22b534a24c87d3fee9ca66f9a8
+cp local.properties /tmp/metochat-base/ 2>/dev/null || true
+cd /tmp/metochat-base
+./gradlew :core:data:jvmTest --tests 'com.metoly.metochat.core.data.message.OfflineFirstMessageRepositoryLinkPreviewTest' --rerun-tasks
+./gradlew :feature:chat:impl:jvmTest --tests 'com.metoly.metochat.feature.chat.impl.ui.ChatItemIndexCacheTest' --tests 'com.metoly.metochat.feature.chat.impl.ui.UnreadSummaryCacheTest' --tests 'com.metoly.metochat.feature.chat.impl.ui.component.ChatHeaderPresenceStateTest' --tests 'com.metoly.metochat.feature.chat.impl.ui.component.MessageArrivalsTest' --tests 'com.metoly.metochat.feature.chat.impl.ui.media.VideoPlaybackWatchTest' --rerun-tasks
+cd ~/AndroidStudioProjects/MetoChat && git worktree remove --force /tmp/metochat-base
+```
+
+**Prediction: all six fail at the base too.** If one passes there, it is mine and I measure it before touching
+anything else. If all six fail there, they belong to the F07/F09 cache series, PR #56's presence/media work and the
+sealing path — and the owner decides whether to fix or box them, per the AUDIT-195 discipline. Nothing in P03-D has
+been edited to chase them, and this campaign does not present `:core:data` or `:feature:chat:impl` as green modules:
+the honest statement is "the suites P03-D named pass; the modules carry six inherited failures".
+
+Census unchanged by this entry: P03 **96 / 33 / 63**, snapshot **805 / 244 / 559**.
