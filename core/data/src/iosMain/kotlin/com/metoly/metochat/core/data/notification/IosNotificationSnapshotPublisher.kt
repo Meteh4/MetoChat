@@ -31,6 +31,7 @@ internal class IosNotificationSnapshotPublisher(
     private val bridge: IosNotificationSnapshotBridge,
     private val owner: LocalDataOwner,
     private val metadata: MetadataDao,
+    private val sealedSecrets: VaultNotificationSecrets,
     private val preferences: NotificationRepository,
     private val auth: Auth,
     applicationScope: CoroutineScope,
@@ -41,11 +42,18 @@ internal class IosNotificationSnapshotPublisher(
         applicationScope.launch {
             owner.userId.collectLatest { userId ->
                 if (!bridge.forgetSnapshot() || userId == null) return@collectLatest
+                // The four sealed classes no longer live in the plaintext table (AUDIT-306), so they are read
+                // through the vault; the `crypto:` scan stays for an install that still has legacy rows and for
+                // whatever else the metadata table holds. Sealed values win where both exist, and the filter
+                // below is unchanged, so the extension still sees exactly the classes it was promised.
                 val keys = combine(
+                    sealedSecrets.observe(userId),
                     metadata.observeByPrefix("crypto:"),
                     metadata.observeByPrefix("e2ee_peer_key:"),
                     metadata.observeByPrefix("e2ee_peer_account:"),
-                ) { secrets, pins, accounts -> (secrets + pins + accounts).associate { it.name to it.value } }
+                ) { sealed, secrets, pins, accounts ->
+                    (secrets + pins + accounts).associate { it.name to it.value } + sealed
+                }
                 val session = combine(
                     metadata.observe("e2ee_owner"),
                     auth.sessionStatus,

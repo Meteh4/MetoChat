@@ -15,6 +15,7 @@ import com.metoly.metochat.core.data.media.VideoTranscoder
 import com.metoly.metochat.core.data.media.recording.IosVoiceRecorder
 import com.metoly.metochat.core.data.notification.IosNotificationSnapshotPublisher
 import com.metoly.metochat.core.data.notification.UnsupportedDesktopNotificationService
+import com.metoly.metochat.core.data.notification.VaultNotificationSecrets
 import com.metoly.metochat.core.data.settings.DevicePreferencesDataSource
 import com.metoly.metochat.core.data.settings.IosDevicePreferencesDataSource
 import com.metoly.metochat.core.data.sticker.IosStickerBackgroundRemover
@@ -66,9 +67,10 @@ internal actual val platformDataModule: Module = module {
     single<DeviceIdentity> { IosDeviceIdentity(preferences = get()) }
     // Push is the OS channel here; the desktop notification area is never used (ADR 0042).
     single<DesktopNotificationService> { UnsupportedDesktopNotificationService }
+    single { VaultNotificationSecrets(metadata = get(), keyStore = get()) }
     single(createdAtStart = true) {
         IosNotificationSnapshotPublisher(
-            bridge = get(), owner = get(), metadata = get(), preferences = get(), auth = get(),
+            bridge = get(), owner = get(), metadata = get(), sealedSecrets = get(), preferences = get(), auth = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
         )
     }

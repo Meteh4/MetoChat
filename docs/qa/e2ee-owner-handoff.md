@@ -12139,3 +12139,57 @@ check available was a balanced-braces/parens scan (27/27, 197/197). The owner's 
 and no claim in this entry says otherwise. This is the one remaining piece of P01-003 that is code rather than hardware,
 and it is harness code, not production: the app's own sources are untouched, which is why no module was re-run and the
 census still reads P03 96 / 33 / 63.
+
+### AUDIT-306 — the iOS notification snapshot was still reading the pre-sealing table: E2EE previews silently dead (found while closing P01-003)
+
+The unresolved lead from the P01-003 measurement turned out to be a real defect, and it is on the same
+seam the sealing moved.
+
+**The chain, every link read this turn.** `IosNotificationSnapshotPublisher.kt:45` built its key
+inventory from `metadata.observeByPrefix("crypto:")` — the plaintext `MetadataDao` table — and `:62`
+requires `entries["crypto:e2ee_identity"] != null` before publishing, `:81-84` forwarding only
+`crypto:e2ee_identity`, `crypto:e2ee_trusted_devices`, `crypto:group-member-key:*` and (sanitized)
+`crypto:group-sender-key:v1:*`. But `VaultCryptoKeyStore.writeState` (`:96-103`) writes a sealed name to
+**the vault only** — `if (!isSealed(name)) return plain.write(name, value)`, with no plain write on the
+sealed branch — and all four of those classes are sealed by `DataModule.kt:446-450`. `MetadataCryptoKeyStore.PREFIX`
+is exactly `"crypto:"` (`:34`), so those are the very rows that no longer exist, and `grep -rn '"crypto:'`
+across `core feature desktopApp iosApp androidApp` shows **nothing else writes them**: the only other hit is the
+constant's own definition. `delete` clears both sides (`VaultCryptoKeyStore.kt:118`), and
+`PlainLegacySource` is documented as "a migration source, never a second copy".
+
+Consequence, stated as what the code implies: on a fresh iOS install the precondition never holds, so the
+publisher takes its `forgetSnapshot()` path forever — **E2EE notification previews are off, with no error
+and no log line**, because refusing to publish is the correct safety answer. An upgrade that runs the
+migration loses the same rows on the way (`migrateThenRead`, `:69-77`: seal, read back, delete the legacy
+record). Nothing here was reproduced on a device; it is a source-level conclusion, and the failure mode is
+fail-closed rather than a leak — which is precisely why it stayed invisible.
+
+**Why no test could have caught it:** the publisher is in `iosMain`, and `core/data/src` has
+`androidMain commonMain commonTest iosMain jvmMain` — **no `iosTest` source set**, so no host at all runs a
+test over this file. That structural gap is worth its own box; adding a source set is a build change that
+cannot be verified in this sandbox, so it was not done here.
+
+**The repair, placed where it can be tested.** The assembly moved into
+`core/data/src/commonMain/.../notification/VaultNotificationSecrets.kt`: it observes the owner's vault
+manifest (`ManifestVaultEraser.manifestKey`), always includes the two fixed names — a pre-manifest install has
+no manifest and those two *are* the precondition — narrows to `GROUP_SECRET_PREFIXES`, and reads each value
+through `CryptoKeyStore.read`. The publisher now combines that flow with the unchanged `crypto:`/peer scans
+(sealed values win on overlap) and its snapshot filter is untouched, so the Swift extension's keys stay byte
+identical (`NotificationPreviewCrypto.swift:117,164,173,180,216`). Two properties are deliberate: a name outside
+the allowed classes is **never read** — the manifest also lists the record master key, which must not leave the
+app process — and a name that reads back as nothing is **omitted**, not emitted as an empty string; that is safe
+because `VaultCryptoKeyStore.read` (`:45-48`) returns `null` for both `Absent` and `Unreadable`, so a locked
+vault cannot throw inside the flow and cannot masquerade as "the key is empty".
+
+Four `commonTest` cases in `VaultNotificationSecretsTest.kt`: the vault-sourced map with **no legacy row at
+all** (the regression itself), group keys appearing only once the manifest lists them, `RECORD_MASTER_KEY_NAME`
+never asked for (asserted on a recording `CryptoKeyStore`, not merely on the output map), and the omission of an
+unwritable name. `PlatformDataModule.ios.kt` gained the binding; the spike and everything else are untouched.
+
+**Known limit, recorded rather than hidden:** `recordVaultName` upserts only when a name is *new*, so rotating a
+secret under an already-listed name produces no fresh emission from this flow. The publisher's other triggers
+(the peer-prefix rows and `e2ee_owner`) fire around most rotations, and each emission re-reads every value, so a
+new snapshot process or any neighbouring write picks the rotation up. This is not a regression — after the
+sealing there was **no** re-publication at all, since the observed table had nothing left to change — but it is
+not full reactivity either, and it is the reason not to describe this change as "rotations propagate
+immediately".
