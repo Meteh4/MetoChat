@@ -18,7 +18,9 @@ import kotlinx.serialization.Serializable
  * @property uploadedPaths files already in Storage.
  * @property committing an RPC is in flight: the server may store the message. A failed attempt
  *   clears this flag so the user can manage the draft; the durable key binding still prevents an
- *   unsafe retry under the same client id.
+ *   unsafe retry under the same client id. An MLS timeout/lost response is surfaced as
+ *   [com.metoly.metochat.core.model.message.MessageError.DeliveryUnknown] while its exact envelope
+ *   remains below.
  * @property replyTo the message being quoted (also shown on the outgoing bubble after a restart).
  * @property mediaKeys the key of every file uploaded as ciphertext (ADR 0048 §2.6), by Storage
  *   path. Stored here — before the object is uploaded — so a retry re-seals with the same key and a

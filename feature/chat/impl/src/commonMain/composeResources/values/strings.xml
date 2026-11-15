@@ -647,6 +647,7 @@
     <string name="chat_error_encryption_failed">This message could not be encrypted, so it was not sent.</string>
     <string name="chat_error_verification_required">Sending is paused: the encryption key is not ready, changed, or rejected. Retry if the first key is unavailable; review a changed or rejected key with the other person in Security.</string>
     <string name="chat_error_confirmation_unknown">We could not verify that the server stored this message exactly as sent. It cannot be retried safely. Check the chat before composing a new message.</string>
+    <string name="chat_error_delivery_unknown">We could not tell whether the server stored this message. We will check the original message before retrying.</string>
     <string name="chat_error_key_changed_during_send">The key changed while this message may have been sent. Check with the other person before creating a new message.</string>
     <string name="chat_error_key_unavailable">Trusted participant details or a usable sender key are unavailable. We will retry briefly while this chat is open. A QR scan is not required for first contact; check Security if this persists.</string>
     <string name="chat_error_key_untrusted">The sender key or claimed sender does not match this chat. Check Security; never accept a changed key without comparing safety numbers.</string>

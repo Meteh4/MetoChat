@@ -101,6 +101,14 @@ public sealed interface MessageError {
     @Serializable
     public data object ConfirmationUnknown : MessageError
 
+    /**
+     * The MLS transport timed out or its server response was lost. The original canonical envelope
+     * remains in the protected outbox; a retry must query exact server confirmation before sending
+     * those same bytes again.
+     */
+    @Serializable
+    public data object DeliveryUnknown : MessageError
+
     /** E2EE: a prior attempt under this client id used a different identity/recipient key. */
     @Serializable
     public data object KeyChangedDuringSend : MessageError

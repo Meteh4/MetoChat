@@ -8,6 +8,7 @@ import com.metoly.metochat.core.crypto.MlsTransportContext
 import com.metoly.metochat.core.crypto.MlsTransportEnvelope
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.message.Delivery
+import com.metoly.metochat.core.data.message.DeliveryUnknownException
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource
 import com.metoly.metochat.core.data.message.MessagePreparationException
 import com.metoly.metochat.core.data.message.MlsOutboxEnvelope
@@ -813,6 +814,66 @@ class MlsAtomicCommitTest {
         assertEquals(exactEnvelope.transport, remote.sentMlsRequests.single().transport)
         assertEquals("client-mls", remote.sentClientIds.last())
         assertEquals("client-mls", result.clientId)
+    }
+
+    @Test
+    fun anUnknownMlsResponseStopsRetryAndTheNextAttemptConfirmsBeforeReusingExactTransport() = runTest {
+        val remote = FakeMessageRemoteDataSource()
+        val native = RecordingOutgoingAdapter(confirm = true)
+        val exactEnvelope = withExactEnvelope()
+        val sender = MlsOutgoingMessageSender(
+            native = native,
+            atomicCommit = coordinator(RecordingTransactions(mutableListOf()), RecordingAtomicStore(mutableListOf())),
+            remote = remote,
+            owner = FakeLocalDataOwner("owner-a"),
+            identity = TestOutgoingIdentity,
+            lifecycle = RecordingOutgoingLifecycle(CONVERSATION_ID.encodeToByteArray()),
+        )
+
+        val first = assertIs<MlsOutgoingCommitResult.Committed>(
+            sender.prepareAndCommit(outgoingRecord(exactEnvelope), byteArrayOf(1), "text"),
+        )
+        remote.sendError = IllegalStateException("lost response")
+        val unknown = try {
+            sender.submit(CONVERSATION_ID, CLIENT_ID, first.envelope, "text", null)
+            null
+        } catch (error: Throwable) {
+            error
+        }
+        assertIs<DeliveryUnknownException>(unknown)
+        assertEquals(1, remote.confirmedMlsRequests.size)
+
+        // The one-shot capability is consumed on an uncertain send. A direct second submit
+        // cannot bypass the recovery path and therefore cannot resend without exact confirmation.
+        val bypass = try {
+            sender.submit(CONVERSATION_ID, CLIENT_ID, first.envelope, "text", null)
+            null
+        } catch (error: Throwable) {
+            error
+        }
+        assertIs<MessagePreparationException>(bypass)
+        assertEquals(0, remote.sentMlsRequests.size)
+
+        remote.sendError = null
+        val resumed = assertIs<MlsOutgoingCommitResult.Committed>(
+            sender.prepareAndCommit(outgoingRecord(exactEnvelope), byteArrayOf(2), "text"),
+        )
+        val result = sender.submit(
+            CONVERSATION_ID,
+            CLIENT_ID,
+            resumed.envelope,
+            "text",
+            null,
+            confirmBeforeSubmit = true,
+        )
+
+        assertEquals(2, remote.confirmedMlsRequests.size)
+        val confirmationRequest = remote.confirmedMlsRequests.last()
+        assertEquals(exactEnvelope.transport, confirmationRequest.transport)
+        assertEquals(exactEnvelope.epoch, confirmationRequest.epoch)
+        assertEquals(exactEnvelope.clientMessageId, result.clientId)
+        assertEquals(exactEnvelope.transport, remote.sentMlsRequests.single().transport)
+        assertEquals(0, native.prepareCalls, "recovery must not re-encrypt at a new epoch")
     }
 
     @Test

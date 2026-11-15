@@ -17,6 +17,7 @@ import com.metoly.metochat.core.network.media.StorageRejectedException
  */
 internal fun Throwable.toMessageError(): MessageError = when (this) {
     is MessagePreparationException -> error
+    is DeliveryUnknownException -> MessageError.DeliveryUnknown
     is StorageRejectedException -> when (reason) {
         StorageRejectedException.Reason.TooLarge -> MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES)
         StorageRejectedException.Reason.UnsupportedType -> MessageError.UnsupportedFile
@@ -43,6 +44,10 @@ internal fun RemoteFailure.toMessageError(): MessageError = when (this) {
         // sender has an action: nothing was sent, and a held path needs a fresh reservation.
         RemoteErrorCodes.ATTACHMENT_NOT_COMMITTABLE -> MessageError.AttachmentNotReady
         RemoteErrorCodes.USER_BLOCKED -> MessageError.Blocked
+        RemoteErrorCodes.MLS_MESSAGE_CONFLICT -> MessageError.ConfirmationUnknown
+        // Every EM refusal belongs to the canonical MLS boundary. Do not turn a definitive
+        // validation/epoch/membership answer into a fresh encryption attempt under this client id.
+        code.startsWith("EM") -> MessageError.ConfirmationUnknown
         // The client validates messages before sending, and re-uploads missing files once
         // (MC009), so a rejection here is unexpected.
         else -> MessageError.Unknown

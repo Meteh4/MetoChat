@@ -6,6 +6,7 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
@@ -49,6 +50,29 @@ class MessageTimelineAssemblerTest {
         assertSame(storedMessages, updated.messages)
         assertEquals(listOf("pending"), updated.outgoing.map { it.clientId.value })
         assertEquals(0.7f, (updated.outgoing.single().status as OutgoingMessageStatus.Uploading).progress)
+    }
+
+    @Test
+    fun deliveryUnknownCollisionRemainsVisibleAlongsideTheOlderStoredRow() {
+        val storedRow = Message(
+            id = MessageId("stored"),
+            clientId = ClientMessageId("same-client"),
+            conversationId = ConversationId("conversation"),
+            senderId = UserId("me"),
+            content = MessageContent.Text("older row"),
+            sentAt = Instant.parse("2026-11-01T10:00:00Z"),
+        )
+        val disputed = outgoing("same-client", 0f).copy(
+            status = OutgoingMessageStatus.Failed(MessageError.DeliveryUnknown),
+        )
+
+        val timeline = timelineOf(
+            viewerId = "me",
+            stored = PagedList(items = listOf(storedRow), isLoaded = true),
+            outgoing = listOf(disputed),
+        )
+
+        assertEquals(listOf("same-client"), timeline.outgoing.map { it.clientId.value })
     }
 
     @Test

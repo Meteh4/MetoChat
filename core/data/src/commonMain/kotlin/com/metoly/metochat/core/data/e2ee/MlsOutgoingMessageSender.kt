@@ -6,14 +6,20 @@ import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.crypto.MlsProtocolBytes
 import com.metoly.metochat.core.crypto.MlsTransportContext
 import com.metoly.metochat.core.crypto.MlsTransportEnvelope
+import com.metoly.metochat.core.data.common.RemoteErrorCodes
+import com.metoly.metochat.core.data.common.RemoteFailure
+import com.metoly.metochat.core.data.common.toRemoteFailure
 import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.message.DeliveryUnknownException
 import com.metoly.metochat.core.data.message.MessagePreparationException
 import com.metoly.metochat.core.data.message.MlsOutboxEnvelope
 import com.metoly.metochat.core.data.message.OutboxRecord
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.data.user.DeviceIdentity
 import com.metoly.metochat.core.network.message.MessageRemoteDataSource
+import com.metoly.metochat.core.network.message.dto.ConfirmMlsMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
+import com.metoly.metochat.core.network.message.dto.MlsMessageConfirmationDto
 import com.metoly.metochat.core.network.message.dto.SendMlsMessageRequestDto
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.user.UserId
@@ -22,6 +28,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -390,7 +397,13 @@ internal class MlsOutgoingMessageSender(
                         storedState.fill(0)
                     }
                     return@withLock if (confirmed) {
-                        rememberReady(clientMessageId, existing, kind, replyToId)
+                        rememberReady(
+                            clientMessageId = clientMessageId,
+                            envelope = existing,
+                            kind = kind,
+                            replyToId = replyToId,
+                            confirmBeforeSubmit = true,
+                        )
                         MlsOutgoingCommitResult.Committed(existing)
                     } else {
                         ready.remove(clientMessageId)
@@ -668,11 +681,13 @@ internal class MlsOutgoingMessageSender(
         envelope: MlsOutboxEnvelope,
         kind: String,
         replyToId: String?,
+        confirmBeforeSubmit: Boolean = false,
     ) {
         ready[clientMessageId] = SubmissionAuthorization(
             envelope = envelope,
             kind = kind,
             replyToId = replyToId,
+            confirmBeforeSubmit = confirmBeforeSubmit,
         )
     }
 
@@ -811,6 +826,11 @@ internal class MlsOutgoingMessageSender(
      * cannot turn a durable MLS row into a network send. One invocation submits one group-wide
      * transport; recipient/device fan-out is the Delivery Service's distribution of those same
      * bytes, never a client-side encryption loop.
+     *
+     * When [confirmBeforeSubmit] is true, this is a recovery attempt after a prior response was
+     * not observed. The exact P03-044 lookup runs before the idempotent public-message RPC. A hit
+     * still performs that exact RPC once to recover the public message projection; it is not a new
+     * encryption attempt and cannot advance the MLS epoch.
      */
     suspend fun submit(
         conversationId: String,
@@ -818,6 +838,7 @@ internal class MlsOutgoingMessageSender(
         envelope: MlsOutboxEnvelope,
         kind: String,
         replyToId: String?,
+        confirmBeforeSubmit: Boolean = false,
     ): MessageDto = mutex.withLock {
         val authorization = ready[clientMessageId]
             ?: throw MessagePreparationException(MessageError.ConfirmationUnknown)
@@ -827,6 +848,7 @@ internal class MlsOutgoingMessageSender(
             ready.remove(clientMessageId)
             throw MessagePreparationException(MessageError.ConfirmationUnknown)
         }
+        val mustConfirm = confirmBeforeSubmit || authorization.confirmBeforeSubmit
 
         val accountId = owner.userId.value?.takeIf { it.isNotBlank() }
             ?: run {
@@ -887,9 +909,89 @@ internal class MlsOutgoingMessageSender(
         }
         currentCoroutineContext().ensureActive()
 
+        val exactConfirmationRequest = confirmationRequest(envelope)
+        var ledgerConfirmed = false
+        if (mustConfirm) {
+            val confirmation = try {
+                remote.confirmMlsMessage(
+                    conversationId = conversationId,
+                    clientId = clientMessageId,
+                    request = exactConfirmationRequest,
+                )
+            } catch (cancelled: CancellationException) {
+                // A capability that crossed the confirmation boundary is one-shot. If the
+                // lookup itself timed out or was cancelled, do not let a caller reuse it without
+                // rebuilding the durable-envelope recovery path.
+                ready.remove(clientMessageId)
+                if (cancelled is TimeoutCancellationException) throw DeliveryUnknownException(cancelled)
+                throw cancelled
+            } catch (error: Throwable) {
+                ready.remove(clientMessageId)
+                throw mapMlsRemoteFailure(error)
+            }
+            if (confirmation != null) {
+                if (!confirmation.matchesExact(
+                        accountId = accountId,
+                        conversationId = conversationId,
+                        clientMessageId = clientMessageId,
+                        request = exactConfirmationRequest,
+                    )
+                ) {
+                    ready.remove(clientMessageId)
+                    throw MessagePreparationException(MessageError.ConfirmationUnknown)
+                }
+                ledgerConfirmed = true
+                log.i {
+                    "[MLS-DIAG] exact server confirmation found before MLS resend " +
+                        "conversation=${conversationId.mlsDiagId()} client=${clientMessageId.mlsDiagId()} " +
+                        "epoch=${envelope.epoch}"
+                }
+            } else {
+                log.i {
+                    "[MLS-DIAG] exact server confirmation absent; retrying the same MLS envelope " +
+                        "conversation=${conversationId.mlsDiagId()} client=${clientMessageId.mlsDiagId()} " +
+                        "epoch=${envelope.epoch}"
+                }
+            }
+        }
+
+        if (!ledgerConfirmed) {
+            // Admit the exact envelope to the additive canonical ledger before the public-message
+            // RPC. A crash after this point is still safe: recovery confirms the row and then asks
+            // send_mls_message for the same idempotent public projection.
+            val committed = try {
+                remote.commitMlsMessage(
+                    conversationId = conversationId,
+                    clientId = clientMessageId,
+                    request = exactConfirmationRequest,
+                )
+            } catch (cancelled: CancellationException) {
+                // The exact envelope remains durable, but this one-shot authorization must not
+                // authorize a second RPC after an uncertain ledger write.
+                ready.remove(clientMessageId)
+                if (cancelled is TimeoutCancellationException) throw DeliveryUnknownException(cancelled)
+                throw cancelled
+            } catch (error: Throwable) {
+                ready.remove(clientMessageId)
+                throw mapMlsRemoteFailure(error)
+            }
+            if (!committed.matchesExact(
+                    accountId = accountId,
+                    conversationId = conversationId,
+                    clientMessageId = clientMessageId,
+                    request = exactConfirmationRequest,
+                )
+            ) {
+                ready.remove(clientMessageId)
+                throw MessagePreparationException(MessageError.ConfirmationUnknown)
+            }
+            ledgerConfirmed = true
+        }
+
         log.i {
             "[MLS-DIAG] sending opaque MLS transport conversation=${conversationId.mlsDiagId()} " +
-                "client=${clientMessageId.mlsDiagId()} kind=$kind transportChars=${envelope.transport.length}"
+                "client=${clientMessageId.mlsDiagId()} kind=$kind transportChars=${envelope.transport.length} " +
+                "afterConfirmation=$mustConfirm"
         }
         val rpcGroupIdBytes = envelope.copyGroupId()
         val rpcMessageDigest = envelope.copySerializedMessageDigest()
@@ -908,6 +1010,16 @@ internal class MlsOutgoingMessageSender(
                     replyToId = replyToId,
                 ),
             )
+        } catch (cancelled: CancellationException) {
+            // Never leave a reusable capability behind after a send whose result is unknown.
+            // Recovery must come back through prepareAndCommit(existingEnvelope), which marks
+            // the next submission as confirmation-before-resend.
+            ready.remove(clientMessageId)
+            if (cancelled is TimeoutCancellationException) throw DeliveryUnknownException(cancelled)
+            throw cancelled
+        } catch (error: Throwable) {
+            ready.remove(clientMessageId)
+            throw mapMlsRemoteFailure(error)
         } finally {
             rpcGroupIdBytes.fill(0)
             rpcMessageDigest.fill(0)
@@ -922,6 +1034,57 @@ internal class MlsOutgoingMessageSender(
             ready.remove(clientMessageId)
         }
         result
+    }
+
+    private fun confirmationRequest(envelope: MlsOutboxEnvelope): ConfirmMlsMessageRequestDto {
+        val groupId = envelope.copyGroupId()
+        val digest = envelope.copySerializedMessageDigest()
+        return try {
+            ConfirmMlsMessageRequestDto(
+                transport = envelope.transport,
+                groupId = base64.encode(groupId),
+                epoch = envelope.epoch,
+                messageDigest = base64.encode(digest),
+            )
+        } finally {
+            groupId.fill(0)
+            digest.fill(0)
+        }
+    }
+
+    private fun MlsMessageConfirmationDto.matchesExact(
+        accountId: String,
+        conversationId: String,
+        clientMessageId: String,
+        request: ConfirmMlsMessageRequestDto,
+    ): Boolean =
+        senderId == accountId &&
+            this.conversationId == conversationId &&
+            this.clientId == clientMessageId &&
+            groupId == request.groupId &&
+            epoch == request.epoch &&
+            transport == request.transport &&
+            messageDigest == request.messageDigest
+
+    /** A transport failure has no server verdict; preserve the envelope and stop the retry loop. */
+    private fun mapMlsRemoteFailure(error: Throwable): Throwable {
+        // Test doubles and future remote implementations may already provide the typed refusal.
+        // Do not erase it into an infrastructure-unknown result, because EM027/other definitive
+        // refusals must remain ConfirmationUnknown and non-retryable.
+        if (error is MessagePreparationException || error is DeliveryUnknownException) return error
+        return when (val failure = error.toRemoteFailure()) {
+            RemoteFailure.Network,
+            RemoteFailure.Unknown,
+            -> DeliveryUnknownException(error)
+            is RemoteFailure.Domain -> if (failure.code == RemoteErrorCodes.MLS_MESSAGE_CONFLICT ||
+                failure.code.startsWith("EM")
+            ) {
+                MessagePreparationException(MessageError.ConfirmationUnknown, error)
+            } else {
+                error
+            }
+            RemoteFailure.SessionExpired -> error
+        }
     }
 
     private suspend fun flushPending(
@@ -1011,5 +1174,6 @@ internal class MlsOutgoingMessageSender(
         val envelope: MlsOutboxEnvelope,
         val kind: String,
         val replyToId: String?,
+        val confirmBeforeSubmit: Boolean,
     )
 }

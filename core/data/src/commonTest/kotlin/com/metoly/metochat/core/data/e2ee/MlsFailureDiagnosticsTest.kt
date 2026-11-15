@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.data.e2ee
 
+import com.metoly.metochat.core.data.message.DeliveryUnknownException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -15,6 +16,11 @@ class MlsFailureDiagnosticsTest {
             MlsFailureCode.Cancelled,
             CancellationException("secret request details").mlsFailureCode(),
         )
+    }
+
+    @Test
+    fun unknownDeliveryHasItsOwnStableCode() {
+        assertEquals(MlsFailureCode.DeliveryUnknown, DeliveryUnknownException(RuntimeException()).mlsFailureCode())
     }
 
     @Test

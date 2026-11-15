@@ -138,6 +138,9 @@ internal object RemoteErrorCodes {
     /** An E2EE RPC was called without a session (EE401). */
     const val E2EE_NOT_AUTHENTICATED: String = "EE401"
 
+    /** P03-043: the canonical MLS client ID already names different opaque bytes. */
+    const val MLS_MESSAGE_CONFLICT: String = "EM027"
+
     // P02 device directory (`20270118123800`/`20270118123900`). EE010…EE013 are the legacy
     // key-backup and device-link codes, so these start at EE015; nothing here reuses a number a
     // shipped client already maps.

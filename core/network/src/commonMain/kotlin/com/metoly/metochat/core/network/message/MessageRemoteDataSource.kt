@@ -2,12 +2,14 @@
 
 package com.metoly.metochat.core.network.message
 
+import com.metoly.metochat.core.network.message.dto.ConfirmMlsMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.EncryptedPollBallotDto
 import com.metoly.metochat.core.network.message.dto.CreatePollRequestDto
 import com.metoly.metochat.core.network.message.dto.LinkPreviewDto
 import com.metoly.metochat.core.network.message.dto.MessageChangesDto
 import com.metoly.metochat.core.network.message.dto.MessageCursorDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
+import com.metoly.metochat.core.network.message.dto.MlsMessageConfirmationDto
 import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendGroupEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
@@ -72,6 +74,28 @@ public interface MessageRemoteDataSource {
         clientId: String,
         request: SendMlsMessageRequestDto,
     ): MessageDto = throw UnsupportedOperationException("MLS transport is not supported")
+
+    /**
+     * Writes the exact accepted MLS attempt to the additive canonical ledger. This is separate from
+     * [sendMlsMessage]: the legacy/public message RPC remains unchanged and this boundary never
+     * grants the client direct access to `public.mls_messages`.
+     */
+    public suspend fun commitMlsMessage(
+        conversationId: String,
+        clientId: String,
+        request: ConfirmMlsMessageRequestDto,
+    ): MlsMessageConfirmationDto = throw UnsupportedOperationException("MLS confirmation ledger is not supported")
+
+    /**
+     * Read-only exact confirmation for an MLS attempt whose send response may have been lost. A
+     * `null` result means that this exact canonical tuple is not in the authenticated ledger; it
+     * does not authorize a newly encrypted payload under the same client ID.
+     */
+    public suspend fun confirmMlsMessage(
+        conversationId: String,
+        clientId: String,
+        request: ConfirmMlsMessageRequestDto,
+    ): MlsMessageConfirmationDto? = throw UnsupportedOperationException("MLS confirmation lookup is not supported")
 
     /**
      * Up to [limit] E2EE messages older than [before] (or the newest ones), newest first.

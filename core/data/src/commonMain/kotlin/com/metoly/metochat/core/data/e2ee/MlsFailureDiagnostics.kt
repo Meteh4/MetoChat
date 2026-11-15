@@ -4,6 +4,7 @@ package com.metoly.metochat.core.data.e2ee
 
 import com.metoly.metochat.core.data.common.RemoteFailure
 import com.metoly.metochat.core.data.common.toRemoteFailure
+import com.metoly.metochat.core.data.message.DeliveryUnknownException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 
@@ -46,6 +47,7 @@ internal enum class MlsFailureCode(
     MemberKeyUnavailable("member_key_unavailable"),
     SealFailed("seal_failed"),
     ConfirmationUnknown("confirmation_unknown"),
+    DeliveryUnknown("delivery_unknown"),
     RemoteRefused("remote_refused"),
     SessionExpired("session_expired"),
     NetworkUnavailable("network_unavailable"),
@@ -64,6 +66,7 @@ internal enum class MlsFailureCode(
  * error text/codes are not part of this local logging contract.
  */
 internal fun Throwable.mlsFailureCode(): MlsFailureCode = when {
+    this is DeliveryUnknownException -> MlsFailureCode.DeliveryUnknown
     this is TimeoutCancellationException -> MlsFailureCode.Timeout
     this is CancellationException -> MlsFailureCode.Cancelled
     this is IllegalArgumentException -> MlsFailureCode.InvalidInput

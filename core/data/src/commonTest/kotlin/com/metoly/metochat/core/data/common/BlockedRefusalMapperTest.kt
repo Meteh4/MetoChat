@@ -4,6 +4,7 @@ package com.metoly.metochat.core.data.common
 
 import com.metoly.metochat.core.data.conversation.toConversationError
 import com.metoly.metochat.core.data.friend.toFriendError
+import com.metoly.metochat.core.data.message.DeliveryUnknownException
 import com.metoly.metochat.core.data.message.toMessageError
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.friend.FriendError
@@ -74,6 +75,14 @@ class BlockedRefusalMapperTest {
         assertEquals(ConversationError.SessionExpired, RemoteFailure.SessionExpired.toConversationError())
         assertEquals(FriendError.Network, RemoteFailure.Network.toFriendError())
         assertEquals(FriendError.SessionExpired, RemoteFailure.SessionExpired.toFriendError())
+    }
+
+    @Test
+    fun `an uncertain MLS response becomes DeliveryUnknown rather than Network`() {
+        assertEquals(
+            MessageError.DeliveryUnknown,
+            DeliveryUnknownException(IllegalStateException("response not observed")).toMessageError(),
+        )
     }
 
     @Test

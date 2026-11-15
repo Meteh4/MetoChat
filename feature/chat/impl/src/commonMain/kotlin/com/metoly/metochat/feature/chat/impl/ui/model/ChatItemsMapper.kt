@@ -220,7 +220,10 @@ private fun MessageTimeline.outgoingItemKey(
     ownStoredClientIds: Set<String>,
 ): String {
     val key = "${viewerId.value}:${message.clientId.value}"
-    val disputed = (message.status as? OutgoingMessageStatus.Failed)?.error == MessageError.ConfirmationUnknown
+    val disputed = when (val error = (message.status as? OutgoingMessageStatus.Failed)?.error) {
+        MessageError.ConfirmationUnknown, MessageError.DeliveryUnknown -> true
+        else -> false
+    }
     return if (disputed && message.clientId.value in ownStoredClientIds) "outbox:$key" else key
 }
 
@@ -256,7 +259,10 @@ internal fun buildChatItems(
     // Only a disputed attempt needs to know whether a stored row already owns its client id.
     // Most renders have none, so the O(N) index is built on demand, not on every timeline.
     val ownStoredClientIds = if (timeline.outgoing.any {
-            (it.status as? OutgoingMessageStatus.Failed)?.error == MessageError.ConfirmationUnknown
+            when ((it.status as? OutgoingMessageStatus.Failed)?.error) {
+                MessageError.ConfirmationUnknown, MessageError.DeliveryUnknown -> true
+                else -> false
+            }
         }) {
         timeline.ownStoredClientIds()
     } else {
