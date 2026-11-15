@@ -11567,3 +11567,57 @@ test execution, Compose render, Android/iOS run, live Supabase behavior, or M03 
 P03-D is now implemented end to end (P03-046, P03-047, P03-048); the remaining P03 work is the
 fetch/Realtime/offline series (P03-049…), the chat-surface series (P03-054), and the owner-only manual
 acceptance items P03-057…P03-065.
+### P03-046 / P03-047 — owner-run compile and test findings (2026-11-15)
+
+The owner ran both command sets on macOS at `ad275ea`. Two failures, both now fixed at `fa0e2f3`; neither
+task is closed and the roadmap stays `[ ]`.
+
+**1. `:core:data:compileKotlinJvm` failed — my P03-047 edit.** Three errors, `MlsIncomingMessageProcessor.kt`
+272:35, 273:35, 274:39: "Only safe or non-null asserted calls are allowed on a nullable receiver of type
+Message?". The refusal helper `preserved` declared `existing: Message?` and then read `existing.content`,
+`existing.replyTo`, `existing.linkPreview`, while both of its callers (`preserveOrRefuse`, `keepSealed`) had
+already checked for null. The parameter is now `existing: Message`, which is what the two call sites actually
+promise; no behaviour changed.
+
+The consequence matters more than the fix: because the module did not compile, **no `core:data` test ran at
+all** in that build. `MlsLeafProcessingStoreTest`, `MlsIncomingMessageProcessorTest`,
+`DecryptMessageUseCaseSecurityTest`, `OutgoingMlsRouteTest`, `MlsAtomicCommitTest` and
+`OfflineFirstMessageRepositoryTest` remain unverified — including the two P03-048 suites. One useful fact the
+failure does give: the compiler's error list held only these three entries, so every other reference the
+handoff had flagged as an unverified API assumption (the `MlsLeafRefusalReason` cases, the store's
+`observeByPrefix` reads, `entry.toDomain()`, the processor's `leafProcessing` parameter, the `groupEpochAccess`
+override and its `MessageRepository` default) type-checked in commonMain. The test sources of `core:data`
+still have not been compiled, so those files remain the risky ones.
+
+**2. `feature:chat` — one failing test, red before this work.** `ChatItemsMapperTest`
+`outgoingIndexCacheFollowsRowsWhenTheTimelineIsPrepended` asserted `java.lang.AssertionError` at line 224
+(168 tests, 1 failed). This is not a P03-046 regression: `git show 50269b2:` of the same file contains the
+identical test, and the only P03-046 change under `feature/chat/impl/src/commonMain/.../ui/model/` is comment
+text. What the test asserted was wrong. `buildChatItems` documents and implements **unconfirmed rows first,
+then stored ones**, so prepending *stored* history cannot move an unconfirmed row off index 0; the test
+expected it to land on index 1. The fix is test-only: it keeps the invariant that matters — the cached index
+must point at the outgoing row, never at a stale neighbour — and adds the case that really does move that row,
+a newer unconfirmed attempt entering above it. No production ordering changed, and none should: reversing it
+to interleave unconfirmed rows by time would move the composer's progress bubble on every history fetch.
+
+**One static check completed here instead of by the build.** The new `MessageError.HistoryBeforeThisDevice`
+is additive-safe for durable state: `MessageError` is serialized in the outbox only through
+`OutgoingMessageStatus.Failed`, which the send path produces, while this error is produced only on the open
+path — so an older build never has to decode the new discriminator.
+
+**Warnings from the same run.** The collection `set(...)`/`add(...)` deprecation notices, the `@Volatile`
+notice, and the unnecessary-safe-call notice point at lines this work did not touch, so they are pre-existing.
+`OfflineFirstMessageRepository.kt:713:39 Condition is always 'true'` sits inside the new four-way
+`groupEpochAccess` mapping, where no branch is constant; this sandbox has no compiler, so the cause is
+unexplained rather than dismissed. It is worth one look while the re-run is going.
+
+Owner commands that still have to pass before P03-046 and P03-047 can be called verified (P03-048 shares the
+first one, and `:core:data` now compiles so its suites finally run):
+
+```
+./gradlew :core:data:jvmTest --tests 'com.metoly.metochat.core.data.e2ee.MlsLeafProcessingStoreTest' --tests 'com.metoly.metochat.core.data.message.MlsIncomingMessageProcessorTest' --tests 'com.metoly.metochat.core.data.message.DecryptMessageUseCaseSecurityTest' --tests 'com.metoly.metochat.core.data.message.OutgoingMlsRouteTest' --tests 'com.metoly.metochat.core.data.e2ee.MlsAtomicCommitTest' --tests 'com.metoly.metochat.core.data.message.OfflineFirstMessageRepositoryTest' --rerun-tasks
+./gradlew :feature:chat:impl:jvmTest --tests 'com.metoly.metochat.feature.chat.impl.ui.model.ChatItemsMapperTest' --tests 'com.metoly.metochat.feature.chat.impl.ui.MessageErrorTextTest' --tests 'com.metoly.metochat.feature.chat.impl.ui.ChatViewModelTest' --rerun-tasks
+```
+
+This is a fix handoff, not owner validation or task closure. No Kotlin/Gradle compile, JVM test execution,
+Compose render, Android/iOS run, live Supabase behavior, or M03 approval is claimed.
