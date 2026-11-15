@@ -262,7 +262,8 @@ internal class DefaultMlsIncomingMessageProcessor(
     private fun keepSealed(base: Message, existing: Message?): Message =
         if (existing != null) preserved(base, existing) else base
 
-    private fun preserved(base: Message, existing: Message?): Message =
+    /** Both callers have already established that a locally released row exists. */
+    private fun preserved(base: Message, existing: Message): Message =
         if (base.content is MessageContent.Deleted) {
             base
         } else {
