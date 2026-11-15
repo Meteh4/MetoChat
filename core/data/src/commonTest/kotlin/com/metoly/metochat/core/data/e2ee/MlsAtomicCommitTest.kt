@@ -584,7 +584,7 @@ class MlsAtomicCommitTest {
             contentDigest = exact.copySerializedMessageDigest(),
         )
         val native = RecordingOutgoingAdapter(confirm = true).also { it.candidate = candidate }
-        val remote = FakeMessageRemoteDataSource()
+        val remote = FakeMessageRemoteDataSource().also { it.mlsSenderId = "owner-a" }
         val sender = MlsOutgoingMessageSender(
             native = native,
             atomicCommit = coordinator(
@@ -655,7 +655,7 @@ class MlsAtomicCommitTest {
             )
         }
         val lifecycle = RecordingOutgoingLifecycle(opaqueGroupId)
-        val remote = FakeMessageRemoteDataSource()
+        val remote = FakeMessageRemoteDataSource().also { it.mlsSenderId = "owner-a" }
         val sender = MlsOutgoingMessageSender(
             native = native,
             atomicCommit = coordinator(
@@ -781,7 +781,7 @@ class MlsAtomicCommitTest {
 
     @Test
     fun outgoingRestartOnlyConfirmsAnExactStatusTwoFence() = runTest {
-        val remote = FakeMessageRemoteDataSource()
+        val remote = FakeMessageRemoteDataSource().also { it.mlsSenderId = "owner-a" }
         val native = RecordingOutgoingAdapter(confirm = false)
         val exactEnvelope = withExactEnvelope()
         val sender = MlsOutgoingMessageSender(
@@ -818,7 +818,7 @@ class MlsAtomicCommitTest {
 
     @Test
     fun anUnknownMlsResponseStopsRetryAndTheNextAttemptConfirmsBeforeReusingExactTransport() = runTest {
-        val remote = FakeMessageRemoteDataSource()
+        val remote = FakeMessageRemoteDataSource().also { it.mlsSenderId = "owner-a" }
         val native = RecordingOutgoingAdapter(confirm = true)
         val exactEnvelope = withExactEnvelope()
         val sender = MlsOutgoingMessageSender(
