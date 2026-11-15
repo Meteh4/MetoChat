@@ -12840,3 +12840,41 @@ same edit rather than recalled. Honest limit of this entry: the ratchet reads SQ
 say — not what a running database does. A hand-edit in the dashboard could still violate it, and nothing here detects
 that; the `direct_table_grants = 0` read-back in AUDIT-321 is the current evidence that the table is unreachable
 except through these functions.
+
+### AUDIT-323 — P03-015 closed on the deployed function, and the ratchet learned two lessons in one pass
+
+Chased P03-016/P03-015 because AUDIT-322 had already measured their machinery. Both turned out to be satisfied, so
+the work became: prove it from the live schema, and lock it.
+
+* **A dead client path, measured:** `claimKeyPackage` is declared on `MlsDeviceDirectorySource`, implemented against
+  the `claim_mls_key_package` RPC, and has **zero callers** anywhere in the repo (grep across every `*.kt` excluding
+  the declaring file returns nothing). Consumption happens inside `accept_mls_group_commit`'s per-package claim
+  instead. The wrapper is therefore attack surface with no product purpose *and* the only client-side reader of
+  `EE024` that never runs — recorded rather than deleted, since deleting an RPC the owner may be about to wire is
+  their call, not mine.
+* **The failure mode I introduced with `expires_at` is benign, measured not assumed:** a package can now be listed by
+  the offer read and then refused by the claim if its lifetime passes in between. Tracing the committer:
+  `acceptGroupCommit` failure → `native.discardGroup(operationId)` → `ensureConversation` returns null → in
+  `MlsOutgoingMessageSender` the durable row becomes `MlsOutgoingCommitResult.ProviderPending(existing)`, whose own
+  comment calls it "an opaque MLS retry candidate". So a lost race or a stale read defers the add; it does not drop
+  a message and does not leave native state behind. That is why no in-band retry loop was added to the hot send path
+  on this box — an optimization, proposed separately if the owner wants it.
+* **R6/R7/R8 added** to `tools/verify-key-package-claim-semantics.py`: a caller-named account in a mailbox insert; a
+  terminal lifecycle state admitted to the publish gate; and drift between the offer and claim lifetime predicates
+  (including both-sides-removed, which is the original bug shape). Because migrations are immutable, these are
+  evaluated against the **last definition** of a function in file order — `latest_definitions` correctly reads
+  `publish_mls_key_package` from `20270118130100` and the two mailbox readers from `20270118130000`, over 219
+  definitions scanned.
+* **R8's first draft was wrong and my own test caught it:** it reported on a file set that predates the column, so
+  `test_a_commented_out_restore_is_not_reported` failed. A checker that cries on a snapshot that was never wrong
+  trains people to ignore it. Fix: R8 is scoped to a history that actually contains
+  `add column … expires_at`, with two extra cases pinning that scope (no-alter ⇒ silent; and the fixture asserting
+  the mailbox file genuinely has no `expires_at`, so the test cannot rot into vacuity).
+* **P03-015 closed** on the deployed definition — stronger than any black-box probe, since the absence of an account
+  parameter cannot be discovered by trying calls. **P03-016 deliberately left open**: its acceptance is a concurrency
+  claim, and no test in this repository exercises two simultaneous claims; what exists is the mechanism (guarded
+  conditional UPDATE + per-package row-count assertion + all-or-nothing rollback) now locked by R2/R3.
+* **Two candidates, numbered, not adopted:** `P03-091` (coordinator has no test harness — AUDIT-321) and `P03-092`
+  (two-session single-winner claim test, which also needs `last_resort` from P03-012a/P03-022 to cover the full
+  clause). Highest existing P03 box is `P03-090`, so both numbers are free; neither is added to the box list here.
+* Census after the tick, counted in the same edit: **P03 96 / 36 / 60** — open `[IMPL]` 37, open `[OWNER]` 23.

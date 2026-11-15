@@ -5,6 +5,7 @@ mean the checker stopped reading the thing it is supposed to read.
 """
 
 import importlib.util
+import re
 import unittest
 from pathlib import Path
 
@@ -83,6 +84,67 @@ class KeyPackageClaimSemanticsTest(unittest.TestCase):
         sites = sum(len(ratchet.CLAIM_ASSIGN.findall(ratchet.strip_comments(t))) for _, t in
                     ratchet.load_repository_files())
         self.assertEqual(sites, 4, "claim sites changed; re-measure before trusting the ratchet's pass")
+
+    MIGRATION_WITH_LIFETIME = (
+        "alter table public.mls_key_packages\n"
+        "    add column if not exists expires_at timestamptz not null default (now() + interval '28 days');\n"
+    )
+
+    def test_a_history_without_the_lifetime_column_is_not_judged_for_it(self):
+        # The mailbox migration predates `expires_at`. R8 must stay silent there, or a checker would report on a
+        # snapshot that was never wrong.
+        self.assertEqual([f for f in self.findings_for(self.sql) if "R8" in f], [])
+
+    def test_the_lifetime_column_marker_is_read_from_the_history_itself(self):
+        self.assertIn("add column if not exists expires_at", self.MIGRATION_WITH_LIFETIME)
+        self.assertNotIn("expires_at", self.sql)
+
+    # --- R6/R7/R8: rules about what a function DOES are read off the LAST definition, because a migration
+    # file cannot be edited after the fact. These cases prove each rule is wired to live text, not decoration.
+
+    def setUpLatest(self):
+        self.definitions = ratchet.latest_definitions(ratchet.load_repository_files())
+        self.publish = self.definitions["publish_mls_key_package"][1]
+
+    def test_the_publish_gate_is_what_the_rules_assume(self):
+        self.setUpLatest()
+        gate = re.search(r"lifecycle\s+in\s*\(([^)]*)\)", self.publish, re.I)
+        self.assertIsNotNone(gate, "the publish RPC lost its device-lifecycle gate; re-read P03-015")
+        self.assertEqual([s.strip().strip("'") for s in gate.group(1).split(",")], ["pending_approval", "active"])
+
+    def test_an_account_named_by_the_caller_is_caught(self):
+        self.setUpLatest()
+        findings = ratchet.evaluate([("9_publish.sql", self.publish.replace("values (me,", "values (p_account_id,"))])
+        self.assertTrue(any("R6" in f for f in findings), findings)
+
+    def test_a_terminal_lifecycle_state_in_the_gate_is_caught(self):
+        self.setUpLatest()
+        findings = ratchet.evaluate(
+            [("9_publish.sql", self.publish.replace("in ('pending_approval', 'active')",
+                                                     "in ('pending_approval', 'active', 'revoked')"))]
+        )
+        self.assertTrue(any("R7" in f for f in findings), findings)
+
+    def test_offer_and_claim_lifetime_drift_is_caught(self):
+        self.setUpLatest()
+        offer = self.definitions["get_mls_key_packages"][1]
+        claim = self.definitions["claim_mls_key_package"][1]
+        self.assertIn("expires_at + interval '1 hour' > now()", offer)
+        stripped = claim.replace("and p.expires_at + interval '1 hour' > now()\n", "")
+        self.assertNotEqual(stripped, claim)
+        findings = ratchet.evaluate([("0_alter.sql", self.MIGRATION_WITH_LIFETIME), ("1_get.sql", offer),
+                                     ("2_claim.sql", stripped)])
+        self.assertTrue(any("R8 drift" in f for f in findings), findings)
+
+    def test_lifetime_filter_removed_from_both_sides_is_still_a_finding(self):
+        self.setUpLatest()
+        strip = "and p.expires_at + interval '1 hour' > now()\n"
+        findings = ratchet.evaluate([
+            ("0_alter.sql", self.MIGRATION_WITH_LIFETIME),
+            ("1_get.sql", self.definitions["get_mls_key_packages"][1].replace(strip, "")),
+            ("2_claim.sql", self.definitions["claim_mls_key_package"][1].replace(strip, "")),
+        ])
+        self.assertTrue(any("neither the mailbox offer nor the claim gates" in f for f in findings), findings)
 
 
 if __name__ == "__main__":

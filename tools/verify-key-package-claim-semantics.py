@@ -27,6 +27,21 @@ RULES
   R5  No lease-shaped or restore-shaped function may exist for this table. The ADR allows a lease only as
       observability, so the enforceable form of that is: nothing in the schema may be named as a release/restore.
 
+Because migrations are immutable, a rule about what a *function does* is evaluated against the LAST definition of that
+function in file order — flagging a superseded old file would be unfixable except by editing history, which is not a
+thing a repository can do. R1-R4 stay whole-history on purpose: they forbid a restore anywhere, and any new restore
+must arrive in a new file, where it is caught.
+
+R6  Every function that inserts into the mailbox derives `user_id` from `auth.uid()` and never from a caller
+    parameter, so a client cannot publish a package onto another account (P03-015: "rejects KeyPackages for another
+    account").
+R7  The same function must gate the device row on a lifecycle list that excludes every terminal state
+    (`revoked`, `replaced`, `legacy_only`) — that is P03-015's "or a revoked credential", and it is the only shape of
+    that check SQL can actually perform, since the KeyPackage bytes are opaque base64 to the DS.
+R8  The offer read and the claim must gate on the *same* lifetime expression. This session added `expires_at` to both
+    and the pair is what makes "expired packages are not claimed" true; drift between them is silent and restores the
+    original bug (a stale package offered, then destroyed by a claim that failed).
+
 NOT COVERED, deliberately (so the next reader is not misled): whether each claim site sits inside a
 `security definer` function with a pinned `search_path`, and whether `EE024` is the *right* refusal for a client.
 Those are reviewable facts about specific functions, not invariants that stay true under editing, and a ratchet that
@@ -79,6 +94,25 @@ def statement_span(text: str, offset: int) -> tuple[int, int]:
     return start, len(text) if end < 0 else end
 
 
+DEFINITION = re.compile(r"create\s+(?:or\s+replace\s+)?function\s+public\.([a-z_0-9]+)\s*\(", re.IGNORECASE)
+TERMINAL_STATES = ("revoked", "replaced", "legacy_only")
+
+
+def latest_definitions(files: list[tuple[str, str]]) -> dict[str, tuple[str, str]]:
+    """`{function name: (file, body)}` for the LAST definition in file order, since migrations are immutable."""
+    found: dict[str, tuple[str, str]] = {}
+    for name, raw in files:
+        text = strip_comments(raw)
+        positions = [(match.group(1), match.start()) for match in DEFINITION.finditer(text)]
+        for index, (fn, start) in enumerate(positions):
+            ends = [m.start() for m in re.finditer(r"\$\$;", text[start:]) if m.start() > 10]
+            boundary = start + ends[0] if ends else (
+                positions[index + 1][1] if index + 1 < len(positions) else len(text)
+            )
+            found[fn] = (name, text[start:boundary])
+    return found
+
+
 def evaluate(files: list[tuple[str, str]]) -> list[str]:
     """Findings for a {(name, sql)} set. An empty list is a pass; nothing here is baselined."""
     findings: list[str] = []
@@ -127,6 +161,65 @@ def evaluate(files: list[tuple[str, str]]) -> list[str]:
                     "its function (R3), so a zero-row claim would commit the event and promise a Welcome nobody "
                     "burned a package for"
                 )
+
+    definitions = latest_definitions(files)
+
+    for fn, (name, body) in sorted(definitions.items()):
+        if f"insert into public.{TABLE}" not in body.lower():
+            continue
+        columns = INSERT_COLS.search(body)
+        values = re.search(r"values\s*\(([^)]*)\)", body, re.IGNORECASE | re.DOTALL)
+        if columns and values:
+            pairs = list(zip([c.strip() for c in columns.group(1).split(",")],
+                             [v.strip() for v in values.group(1).split(",")]))
+            for column, value in pairs:
+                if column.lower() == "user_id":
+                    if "me" != value.lower():
+                        findings.append(
+                            f"{name}: `{fn}` writes {TABLE}.user_id from `{value}`; R6 requires the `auth.uid()` "
+                            "variable, because a caller-supplied account is how a KeyPackage gets published onto "
+                            "someone else's device"
+                        )
+        gate = re.search(r"lifecycle\s+in\s*\(([^)]*)\)", body, re.IGNORECASE)
+        if not gate:
+            findings.append(
+                f"{name}: `{fn}` inserts into {TABLE} with no device-lifecycle gate (R7), so a package could be "
+                "stocked for a credential the owner already revoked"
+            )
+        else:
+            listed = [s.strip().strip("'") for s in gate.group(1).split(",")]
+            banned = [s for s in listed if s in TERMINAL_STATES]
+            if banned:
+                findings.append(
+                    f"{name}: `{fn}` admits terminal lifecycle state(s) {banned} to the mailbox (R7); revoked, "
+                    "replaced and legacy_only credentials must not accumulate fresh KeyPackages"
+                )
+
+    # R8 is scoped to a history that actually introduced the column: a file set from before
+    # `20270118130000` has no lifetime to keep consistent, and a checker that reports on it would be a false
+    # alarm about a snapshot that was never wrong.
+    lifetime_introduced = any(
+        re.search(r"add\s+column[^;]*\bexpires_at\b", text, re.IGNORECASE) for _, text in files
+    )
+    offer = definitions.get("get_mls_key_packages")
+    claim = definitions.get("claim_mls_key_package")
+    if offer and claim and lifetime_introduced:
+        def lifetime(source: tuple[str, str]) -> str | None:
+            match = re.search(r"expires_at\s*\+\s*interval\s+'[^']*'\s*>\s*now\(\)", source[1], re.IGNORECASE)
+            return re.sub(r"\s+", " ", match.group(0)) if match else None
+
+        offer_gate, claim_gate = lifetime(offer), lifetime(claim)
+        if offer_gate is None and claim_gate is None:
+            findings.append(
+                f"{offer[0]}: neither the mailbox offer nor the claim gates on `expires_at`; the lifetime column "
+                "exists, so both sides must filter it (R8)"
+            )
+        elif offer_gate != claim_gate:
+            findings.append(
+                f"R8 drift: the offer read and the claim do not share one lifetime predicate "
+                f"(offer={offer_gate!r} in {offer[0]}, claim={claim_gate!r} in {claim[0]}); one-sided filtering "
+                "recreates the bug where a stale package is offered and then destroyed by a failed claim"
+            )
 
     if claim_sites == 0:
         findings.append(
