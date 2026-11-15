@@ -196,7 +196,13 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
                 " outgoing=${probeFrame.outgoing.map { it.clientId.value to it.status.toString() }}" +
                 " isLoaded=${probeFrame.isLoaded} hasOlder=${probeFrame.hasOlderMessages}" +
                 " fetches=${remote.fetchCount} serverRows=${remote.stored.size}" +
-                " sent=${remote.sentClientIds}",
+                " sent=${remote.sentClientIds}" +
+                // The discriminator: is the confirmed row in the local store at all, and under which
+                // conversation? Absent -> the "stored first" write did not land. Present with another
+                // conversationId -> the row is written but the window filters it out. Present and
+                // correct -> the emission never reached the timeline, which is a harness question.
+                " frames=${timelines.map { it.messages.size to it.outgoing.size }}" +
+                " dao=${messageDao.rows.value.map { (_, row) -> row.conversationId to row.sentAtMicros }}",
         )
 
         // Zero-flicker commit invariant (G-03): optimistic card stays visible at t=0ms before server unfurl lands.
