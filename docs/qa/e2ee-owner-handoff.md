@@ -12541,3 +12541,35 @@ pending file, not just the one just written. `list_migrations` on `wflcfgmqwymgq
 * Standing hazard recorded for the next migration author: the project's history and the repo's file set have already
   diverged by renumbering, so **`ls supabase/migrations` and the remote history must both be read before naming a new
   file** — a name that reuses or undercuts an applied version is what turns a routine push into a replay of old code.
+
+### AUDIT-316 — `db push` refusal diagnosed and repaired: stale migration-history rows, not a SQL problem
+
+`supabase db push` stopped before running anything: `Remote migration versions not found in local migrations
+directory`, with the CLI itself suggesting `supabase migration repair --status reverted 20261115120754 20261115122050`.
+That is the divergence measured in AUDIT-315 — the project carried history rows for two filenames the repo no longer
+has, because both were renumbered (`→ 20270118125200`, `→ 20270118125300`). The CLI refuses when *any* remote version
+has no local file, so the pending migration could not be pushed at all.
+
+Repaired through the connected Supabase app instead of waiting on the local CLI, after proving the rows were inert:
+
+* `supabase_migrations.schema_migrations` stores `version, statements(text[]), name, created_by, idempotency_key,
+  rollback`. For both orphans: `stmt_count = 1`, `rollback` **empty**, `created_by = metehan.soydan900@gmail.com`,
+  recorded text `16255` and `4006` chars, containing `EM027` and **not** `23505`, each touching exactly one function
+  (`commit_mls_message` / `confirm_mls_message`). The repo's renumbered files measure `16253` and `4009` bytes — the
+  same content, so the rows were bookkeeping for code the database already has, not a schema difference.
+* `delete from supabase_migrations.schema_migrations where version in ('20261115120754','20261115122050')`. Schema was
+  not touched — a history repair deletes rows, it never drops objects. Verified afterwards: `history_rows = 126`,
+  `orphans_left = 0`, `newest_applied = 20270118125100`, and all four RPCs (`commit_mls_message`,
+  `confirm_mls_message`, `get_mls_key_packages`, `claim_mls_key_package`) still installed. `removed` in the same
+  statement had reported the pre-deletion snapshot's count (128) — data-modifying CTEs read the statement-start
+  snapshot, which is why a second clean read was needed before trusting it.
+* Diffed the 126 remaining remote versions against the 129 repo files: **no remote version lacks a local file**, and
+  the pending set is exactly `20270118125200`, `20270118125300`, `20270118130000`. The CLI's blocking condition is
+  therefore gone, and nothing beyond those three will run.
+* Deliberately NOT done: applying the SQL through the connector's `create_migration` tool. It records the migration
+  under its own version, which would re-create exactly this divergence (a remote row with no matching local file) and
+  leave `db push` free to apply the same file a second time. The repo file must be the thing that lands, so that the
+  CLI's history and `supabase/migrations/` stay one set.
+
+**Follow-up owner-side:** `supabase db push --linked`. `--linked` is worth pinning because the CLI warned that `db push`
+will default to the *local* database in the next major version — and there is no local stack running here.
