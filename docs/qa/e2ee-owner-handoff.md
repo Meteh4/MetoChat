@@ -11986,11 +11986,17 @@ Census unchanged: P03 **96 / 33 / 63**, snapshot **805 / 244 / 559** — six inh
 tasks executed on a full rerun of both modules' sources.
 
 **What that proves, and how it was checked rather than assumed.** Gradle prints the `N tests completed, M failed` line
-only on failure, so this paste carries no totals — the totals stay 896 and 697 from the earlier counts of the same
-suites, and `failures = 0` is carried by the build result. That inference is only sound if a failing test actually fails
-the task, and here it is evidenced rather than assumed: the identical command minutes earlier ended in
-`> Task :core:data:jvmTest FAILED` with `896 tests completed, 1 failed`. There is no `ignoreFailures` in this build, so
-success means zero failing tests in both modules.
+only on failure, so the console paste carries no totals; both were then read from this same run's XML —
+`core/data: tests=896 failures=0 errors=0` and `feature/chat/impl: tests=697 failures=0 errors=0` — so nothing in the
+numbers above is inherited from an earlier count. (`:feature:chat:impl` is now measured twice, on separate runs:
+AUDIT-299 and this one, both 697 / 0.) Getting there took a fix to my own one-liner: the first version trimmed
+`feature/chat:impl` to `feature/chat` and printed nothing for that module, which is a typo of mine rather than a missing
+run, and it is written here so nobody re-reads an empty line as evidence.
+
+Reading `BUILD SUCCESSFUL` as zero failures is only sound if a failing test fails the task, and that is evidenced, not
+assumed: the identical command minutes earlier ended in `> Task :core:data:jvmTest FAILED` with
+`896 tests completed, 1 failed`. There is no `ignoreFailures` in this build, so the build result and the XML agree from
+two directions.
 
 **Closed ledger.** Six inherited failures, all repaired, none boxed:
 * `MessageArrivals.publish` — production. `retired = null` on the typing-only fast path made `retire()`'s matching fast
