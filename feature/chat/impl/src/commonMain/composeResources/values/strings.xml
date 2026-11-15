@@ -642,6 +642,9 @@
     <string name="chat_seen_by_subtitle">%1$d of %2$d members have read this message</string>
     <string name="chat_seen_by_section_seen">Seen</string>
     <string name="chat_seen_by_section_not_seen">Not seen yet</string>
+    <!-- P03-046: what the counts above do not cover. A read cursor is an account fact (ADR 0046), while the
+         Delivery Service records only the group ciphertext at one epoch (ADR 0077) — never a per-device delivery. -->
+    <string name="chat_seen_by_leaf_note">Read status follows each member account. It does not show whether every device of a member received or opened this message.</string>
     <!-- E2EE (ADR 0048) -->
     <string name="chat_error_decryption_failed">This device could not open the message. It may be for another device, a lost private key, or damaged data. Comparing safety numbers cannot restore a missing private key.</string>
     <string name="chat_error_encryption_failed">This message could not be encrypted, so it was not sent.</string>

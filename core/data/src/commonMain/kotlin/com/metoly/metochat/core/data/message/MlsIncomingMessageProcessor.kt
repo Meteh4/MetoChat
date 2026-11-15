@@ -2,11 +2,16 @@
 
 package com.metoly.metochat.core.data.message
 
+import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.crypto.MlsTransportEnvelope
 import com.metoly.metochat.core.data.e2ee.MlsIncomingLifecycle
 import com.metoly.metochat.core.data.e2ee.MlsIncomingReceiveResult
+import com.metoly.metochat.core.data.e2ee.MlsLeafProcessingEvent
+import com.metoly.metochat.core.data.e2ee.MlsLeafProcessingStore
+import com.metoly.metochat.core.data.e2ee.MlsLeafRefusalReason
 import com.metoly.metochat.core.data.e2ee.MlsNativeApplicationReceiver
 import com.metoly.metochat.core.data.e2ee.UnavailableMlsIncomingLifecycle
+import com.metoly.metochat.core.data.e2ee.UnavailableMlsLeafProcessingStore
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.user.DeviceIdentity
 import com.metoly.metochat.core.model.conversation.ConversationId
@@ -53,6 +58,12 @@ internal class DefaultMlsIncomingMessageProcessor(
     private val identity: DeviceIdentity,
     private val identityDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val lifecycle: MlsIncomingLifecycle = UnavailableMlsIncomingLifecycle,
+    /**
+     * Local per-leaf processing report (P03-046). Fed only after the row authenticated against this
+     * leaf, because that is when a leaf-side fact exists at all; it never decides the outcome, and
+     * the store's own failures are dropped rather than turning a receive into a refusal.
+     */
+    private val leafProcessing: MlsLeafProcessingStore = UnavailableMlsLeafProcessingStore,
 ) : MlsIncomingMessageProcessor {
 
     private val base64 = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
@@ -124,6 +135,9 @@ internal class DefaultMlsIncomingMessageProcessor(
         val groupId = envelope.context.copyGroupId()
         val serializedMessage = envelope.copyMessage().copyBytes()
         val expectedAuthenticatedData = envelope.authenticatedData()
+        // What this leaf did with the row, decided by the receive itself and reported once after it
+        // settled. A replay is deliberately absent: its first release already counted.
+        var observation: MlsLeafProcessingEvent? = null
         return try {
             when (
                 val received = receiver.processNativeApplication(
@@ -144,11 +158,33 @@ internal class DefaultMlsIncomingMessageProcessor(
                                     clientId = row.clientId,
                                 ),
                             )) {
-                                is SealedContent.Opened.Content -> base.withOpenedContent(opened)
-                                is SealedContent.Opened.RawText -> base.copy(content = MessageContent.Text(opened.text))
-                                is SealedContent.Opened.Refused -> preserveOrRefuse(base, existing)
+                                is SealedContent.Opened.Content -> {
+                                    observation = processed(localDeviceId, row.conversationId, rowEpoch)
+                                    base.withOpenedContent(opened)
+                                }
+
+                                is SealedContent.Opened.RawText -> {
+                                    observation = processed(localDeviceId, row.conversationId, rowEpoch)
+                                    base.copy(content = MessageContent.Text(opened.text))
+                                }
+
+                                is SealedContent.Opened.Refused -> {
+                                    observation = refused(
+                                        localDeviceId,
+                                        row.conversationId,
+                                        rowEpoch,
+                                        MlsLeafRefusalReason.GroupStateUnavailable,
+                                    )
+                                    preserveOrRefuse(base, existing)
+                                }
                             }
                         } catch (_: Exception) {
+                            observation = refused(
+                                localDeviceId,
+                                row.conversationId,
+                                rowEpoch,
+                                MlsLeafRefusalReason.GroupStateUnavailable,
+                            )
                             preserveOrRefuse(base, existing)
                         } finally {
                             plaintext.fill(0)
@@ -156,13 +192,24 @@ internal class DefaultMlsIncomingMessageProcessor(
                     },
                 )
             ) {
-                is MlsIncomingReceiveResult.Released -> received.value
+                is MlsIncomingReceiveResult.Released -> {
+                    record(observation)
+                    received.value
+                }
+
                 // A replay has no plaintext release by design. Keep an already released local row;
                 // on a cold replay the encrypted event remains hidden until a safe re-fetch path is
                 // available rather than advancing the UI from unauthenticated bytes.
-                is MlsIncomingReceiveResult.Replayed,
+                is MlsIncomingReceiveResult.Replayed -> preserveOrRefuse(base, existing)
+
                 is MlsIncomingReceiveResult.Refused,
-                MlsIncomingReceiveResult.RecoveryNotReady -> preserveOrRefuse(base, existing)
+                MlsIncomingReceiveResult.RecoveryNotReady,
+                -> {
+                    // Native or the durable fence refused: report the leaf-side fact, never a verdict
+                    // about other devices, and keep the row exactly as it was kept before.
+                    record(refused(localDeviceId, row.conversationId, rowEpoch, MlsLeafRefusalReason.GroupStateUnavailable))
+                    preserveOrRefuse(base, existing)
+                }
             }
         } finally {
             groupId.fill(0)
@@ -183,4 +230,28 @@ internal class DefaultMlsIncomingMessageProcessor(
         } else {
             base.copy(content = MessageContent.Unsupported)
         }
+
+    private suspend fun record(event: MlsLeafProcessingEvent?) {
+        if (event == null) return
+        // Reporting must never change a receive: a store refusal is not a security refusal, and the
+        // cancellation the surrounding scope raises is rethrown by `suspendRunCatching`.
+        suspendRunCatching { leafProcessing.record(event) }
+    }
+
+    private companion object {
+        fun processed(deviceId: String, conversationId: String, epoch: Long): MlsLeafProcessingEvent =
+            MlsLeafProcessingEvent.Processed(deviceId = deviceId, conversationId = conversationId, epoch = epoch)
+
+        fun refused(
+            deviceId: String,
+            conversationId: String,
+            epoch: Long,
+            reason: MlsLeafRefusalReason,
+        ): MlsLeafProcessingEvent = MlsLeafProcessingEvent.Refused(
+            deviceId = deviceId,
+            conversationId = conversationId,
+            epoch = epoch,
+            reason = reason,
+        )
+    }
 }

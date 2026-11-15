@@ -4,6 +4,7 @@ package com.metoly.metochat.core.data.e2ee
 
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.data.device.DeviceBindingFormat
 import com.metoly.metochat.core.data.device.DeviceKeyRecord
 import com.metoly.metochat.core.data.device.DeviceLifecycle
@@ -34,6 +35,11 @@ internal class MlsDeviceLifecycleCoordinator(
     private val keyHistory: KeyHistoryRepository,
     private val acknowledgements: MlsWelcomeAcknowledgementStore,
     private val ioDispatcher: CoroutineDispatcher,
+    /**
+     * Local per-leaf report of the epoch this installation joined at (P03-046). Recording is
+     * best-effort: a store that cannot write leaves the join itself unchanged.
+     */
+    private val leafProcessing: MlsLeafProcessingStore = UnavailableMlsLeafProcessingStore,
 ) : MlsOutgoingLifecycle, MlsIncomingLifecycle {
 
     private val log = Logger.withTag("MlsLifecycle")
@@ -639,13 +645,36 @@ internal class MlsDeviceLifecycleCoordinator(
         val joinedReceipt = expectedAcknowledgement.copy(joined = true)
         when (acknowledgements.markJoined(expectedAcknowledgement)) {
             MlsWelcomeAcknowledgementMutation.Applied,
-            MlsWelcomeAcknowledgementMutation.AlreadyExists -> acknowledgeWelcome(joinedReceipt)
+            MlsWelcomeAcknowledgementMutation.AlreadyExists -> {
+                // Report the join before the network acknowledgement: the durable local fact is what a
+                // later "was this mine to read?" question needs, and a lost RPC must not lose it.
+                recordLeafJoin(expectedAcknowledgement)
+                acknowledgeWelcome(joinedReceipt)
+            }
             MlsWelcomeAcknowledgementMutation.Conflict,
             MlsWelcomeAcknowledgementMutation.InvalidInput,
             MlsWelcomeAcknowledgementMutation.Unavailable -> {
                 log.w { "[MLS-DIAG] joined Welcome could not be promoted for DS acknowledgement code=${MlsFailureCode.StorageUnavailable.value}" }
                 false
             }
+        }
+    }
+
+    /**
+     * Folds this leaf's joined epoch into the local report (P03-046). Best-effort by design: a store
+     * that cannot write leaves the join, the DS acknowledgement, and every later receive decision
+     * exactly as they were, and no log line repeats the conversation id.
+     */
+    private suspend fun recordLeafJoin(entry: MlsWelcomeAcknowledgement) {
+        if (entry.conversationId.isBlank() || entry.deviceId.isBlank()) return
+        suspendRunCatching {
+            leafProcessing.record(
+                MlsLeafProcessingEvent.Joined(
+                    deviceId = entry.deviceId,
+                    conversationId = entry.conversationId,
+                    epoch = entry.epoch,
+                ),
+            )
         }
     }
 

@@ -49,6 +49,8 @@ import com.metoly.metochat.core.data.e2ee.MlsDeviceLifecycleCoordinator
 import com.metoly.metochat.core.data.e2ee.MlsIncomingLifecycle
 import com.metoly.metochat.core.data.e2ee.MlsWelcomeAcknowledgementStore
 import com.metoly.metochat.core.data.e2ee.RoomMlsWelcomeAcknowledgementStore
+import com.metoly.metochat.core.data.e2ee.MlsLeafProcessingStore
+import com.metoly.metochat.core.data.e2ee.RoomMlsLeafProcessingStore
 import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmission
 import com.metoly.metochat.core.data.e2ee.MlsReceiveRecoverySupervisor
 import com.metoly.metochat.core.data.e2ee.MlsPastEpochSecretCleanup
@@ -247,6 +249,15 @@ public val dataModule: Module = module {
             ownerId = { owner.userId.value },
         )
     }
+    // P03-046: what this installation's own leaf joined and opened. Reporting only — no encryption,
+    // retry, or fallback decision reads it, so a lost ledger can never weaken a send or a receive.
+    single<MlsLeafProcessingStore> {
+        val owner = get<LocalDataOwner>()
+        RoomMlsLeafProcessingStore(
+            metadata = get(),
+            ownerId = { owner.userId.value },
+        )
+    }
     single<MlsDeviceLifecycleCoordinator> {
         MlsDeviceLifecycleCoordinator(
             source = get(),
@@ -256,6 +267,7 @@ public val dataModule: Module = module {
             keyHistory = get(),
             acknowledgements = get(),
             ioDispatcher = get(named(IO_DISPATCHER)),
+            leafProcessing = get(),
         )
     }
     single<MlsOutgoingLifecycle> { get<MlsDeviceLifecycleCoordinator>() }
@@ -410,6 +422,7 @@ public val dataModule: Module = module {
             identity = get(),
             identityDispatcher = get(named(IO_DISPATCHER)),
             lifecycle = get<MlsIncomingLifecycle>(),
+            leafProcessing = get(),
         )
     }
     single(createdAtStart = true) {

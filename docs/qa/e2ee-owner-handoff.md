@@ -11397,3 +11397,56 @@ SHA-256 primitive. Static SQL parsing passed for all 123 repository migrations (
 and the new trigger/delete PL/pgSQL bodies parsed with the locally installed parser; that is only
 grammar evidence. P03-036's one-leaf-per-device/no-shared-account-private-key design and no-legacy-
 fallback gate are unchanged.
+
+### P03-046 — per-leaf processing status and account-cursor receipts handoff (not closure, 2026-11-15)
+
+Branch: `arena/494d5dd6-metochat` (this handoff ships in the same commit as the code; the owner records
+the commit hash when the commands below pass).
+
+This task separates the two facts the product is allowed to state about a group message: what the
+Delivery Service recorded, and what one leaf actually processed.
+
+- `MlsLeafProcessingStore` (`core/data/.../e2ee/MlsLeafProcessingStore.kt`) is a durable, owner-bound,
+  **local-device** ledger of the only per-leaf facts a client can know: the epoch native durably joined
+  at, the newest application-message epoch this leaf authenticated and released, and how many rows it
+  refused. `RoomMlsLeafProcessingStore` keeps one JSON row per local device in the existing
+  `metadata` table, so no MLS table and no Room schema migration is needed; the owner id is duplicated
+  inside the value, a row that belongs to another owner/device or cannot be decoded is reported as
+  `Conflict`/`Unavailable` and is never overwritten, and the conversation list is bounded to 64 newest
+  entries.
+- `MlsLeafConversationProcessing.reachFor(epoch, currentEpoch)` classifies an epoch as
+  `BeforeThisLeafJoined`, `OutsideRetainedEpochs` (the approved `MaxEpochs(5)` window), `Reachable`, or
+  `Unknown`. An unrecorded join bound is `0`, below every real epoch, so a leaf that has no receipt is
+  never told that an old message "was not its history"; and no ledger, no epoch on the row, or no
+  current epoch produces `Unknown` rather than a claim.
+- Recording is wired where the facts are born: `MlsDeviceLifecycleCoordinator.recordLeafJoin` folds the
+  join after `markJoined` promotes the durable Welcome receipt, and `DefaultMlsIncomingMessageProcessor`
+  folds one `Processed`/`Refused` observation only after the staged receive settles, never for a replay.
+  Both are best-effort: the store's result is not consulted, so a reporting failure cannot change an
+  encryption, decryption, retry, or fallback decision, and no identifier is logged.
+- The chat's group receipt surface keeps account-level semantics and now states its limit beside the
+  counts: `SeenBySheet` renders `chat_seen_by_leaf_note`, `GroupReceiptUi`'s KDoc and the mapper comment
+  say the split is by member account, and ADR 0046 gained "The MLS boundary: what the cursor is not".
+  Nothing in `ChatItemUi`, `MessageStatusUi`, the outbox, or the SQL layer claims that every device of a
+  member received or opened a message; the DS acceptance of one group ciphertext remains an insertion
+  fact (ADR 0077).
+
+Local verification performed in this sandbox (no JDK, no Cargo): `python3 tools/verify-product-claims.py`
+→ `Product claims lint: OK (12 string files + README, 21 rules; §6a disclosure present)`;
+`python3 tools/verify-mls-failure-logging.py` → `PASS: P03-034 MLS logging audit (17 Kotlin files; 4
+mixed-context files scoped)` and the default-feature/static-boundary line;
+`python3 tools/verify-kotlin-io-imports.py` → `Kotlin io imports: OK (1706 files scanned)`.
+
+Owner commands still required before this task closes:
+
+```
+./gradlew :core:data:jvmTest --tests 'com.metoly.metochat.core.data.e2ee.MlsLeafProcessingStoreTest' --tests 'com.metoly.metochat.core.data.message.MlsIncomingMessageProcessorTest' --rerun-tasks
+./gradlew :feature:chat:impl:jvmTest --tests 'com.metoly.metochat.feature.chat.impl.ui.model.ChatItemsMapperTest' --rerun-tasks
+```
+
+This is an implementation handoff, not owner validation or task closure. No Kotlin/Gradle compile, JVM
+test execution, Compose render, Android/iOS run, live Supabase behavior, or M03 approval is claimed. In
+particular, no per-device delivery receipt exists: the product reports only the account read cursor for
+other members and this installation's own leaf ledger, which is exactly the boundary P03-046 sets.
+P03-047 (a device added after a message was sent) and P03-048 (no plaintext or legacy fallback while the
+group cannot be resolved) remain open and consume this ledger rather than re-deriving it.

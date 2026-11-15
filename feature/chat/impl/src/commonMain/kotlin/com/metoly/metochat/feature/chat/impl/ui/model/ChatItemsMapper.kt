@@ -323,7 +323,8 @@ internal fun buildChatItems(
             isMine = isMine,
             status = when {
                 !isMine -> null
-                // A group: seen once every member who was in it has read it (ADR 0046).
+                // A group: seen once every member account who was in it has read it (ADR 0046). The
+                // double check is an account statement, never a claim about each device of a member.
                 receipt != null -> when {
                     receipt.seen.isNotEmpty() && receipt.notSeen.isEmpty() -> MessageStatusUi.Seen
                     else -> MessageStatusUi.Sent

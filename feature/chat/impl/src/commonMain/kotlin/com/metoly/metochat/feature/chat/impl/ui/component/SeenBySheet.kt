@@ -14,6 +14,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
@@ -24,6 +26,7 @@ import com.metoly.metochat.core.ui.user.UserTile
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_seen_by_section_not_seen
 import com.metoly.metochat.feature.chat.impl.resources.chat_seen_by_section_seen
+import com.metoly.metochat.feature.chat.impl.resources.chat_seen_by_leaf_note
 import com.metoly.metochat.feature.chat.impl.resources.chat_seen_by_subtitle
 import com.metoly.metochat.feature.chat.impl.resources.chat_seen_by_title
 import com.metoly.metochat.feature.chat.impl.ui.model.GroupReaderUi
@@ -43,6 +46,10 @@ private const val CONTENT_TYPE_READER = "seenByReader"
  * Who in a group has seen one of the signed-in user's messages (ADR 0046): the members who have
  * read it first, then the members who have not yet. Each is a person tile, as in the other people
  * sheets (ADR 0019). Read-only: nothing here changes the message.
+ *
+ * Every row is a **member account**, never a device: the sheet cannot say anything about an
+ * individual phone of another person, and it does not try to (P03-046). The footer states that limit
+ * in the same breath as the counts, so the two are never read apart.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,6 +85,17 @@ internal fun SeenBySheet(
                 readerSection(keyPrefix = KEY_SEEN, title = seenTitle, readers = receipt.seen)
                 readerSection(keyPrefix = KEY_NOT_SEEN, title = notSeenTitle, readers = receipt.notSeen)
             }
+            // P03-046: the honest scope of what this sheet can say. A read cursor is an account fact
+            // (ADR 0046) — one member reading on one device moves the cursor for that member's
+            // account — while the Delivery Service only ever recorded one group ciphertext at one
+            // epoch (ADR 0077). Nothing here may be read as "every device of these people has this
+            // message", so the sheet says what the numbers are instead of leaving the guess out.
+            Text(
+                text = stringResource(Res.string.chat_seen_by_leaf_note),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = MetoSpacing.sm, bottom = MetoSpacing.md),
+            )
         }
     }
 }
