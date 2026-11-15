@@ -3,6 +3,8 @@
 package com.metoly.metochat.core.data.notification
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
+import com.metoly.metochat.core.data.e2ee.MetadataCryptoKeyStore
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.database.dao.MetadataDao
 import com.metoly.metochat.core.domain.notification.repository.NotificationRepository
@@ -48,9 +50,9 @@ internal class IosNotificationSnapshotPublisher(
                 // below is unchanged, so the extension still sees exactly the classes it was promised.
                 val keys = combine(
                     sealedSecrets.observe(userId),
-                    metadata.observeByPrefix("crypto:"),
-                    metadata.observeByPrefix("e2ee_peer_key:"),
-                    metadata.observeByPrefix("e2ee_peer_account:"),
+                    metadata.observeByPrefix(MetadataCryptoKeyStore.PREFIX),
+                    metadata.observeByPrefix(E2eeKeyManager.PEER_KEY_PREFIX),
+                    metadata.observeByPrefix(E2eeKeyManager.PEER_ACCOUNT_PREFIX),
                 ) { sealed, secrets, pins, accounts ->
                     (secrets + pins + accounts).associate { it.name to it.value } + sealed
                 }
@@ -67,7 +69,7 @@ internal class IosNotificationSnapshotPublisher(
                         // change. A just-disabled preview must not remain decryptable in a race.
                         if (!bridge.forgetSnapshot()) return@collectLatest
                         if (identityOwner != userId || token.isNullOrBlank() || !NotificationProject.isConfigured ||
-                            entries["crypto:e2ee_identity"] == null
+                            entries[IDENTITY_ROW] == null
                         ) {
                             bridge.forgetSnapshot()
                             return@collectLatest
@@ -84,16 +86,10 @@ internal class IosNotificationSnapshotPublisher(
                             accessToken = token,
                             projectUrl = NotificationProject.url,
                             publishableKey = NotificationProject.publishableKey,
-                            secrets = entries.mapNotNull { (name, value) ->
-                                when {
-                                    name == "crypto:e2ee_identity" || name == "crypto:e2ee_trusted_devices" ||
-                                        name.startsWith("crypto:group-member-key:") ||
-                                        name.startsWith("e2ee_peer_key:") || name.startsWith("e2ee_peer_account:") -> name to value
-                                    name.startsWith("crypto:group-sender-key:v1:") ->
-                                        sanitizeGroupSession(value)?.let { name to it }
-                                    else -> null
-                                }
-                            }.toMap(),
+                            // The allow-list and the private-field blanking are one function in commonMain, where a host
+                            // test can reach them: `core:data` has no `iosTest` source set, which is how AUDIT-306 stayed
+                            // invisible. Same rule, same keys, now checkable.
+                            secrets = selectNotificationSnapshotSecrets(entries),
                         )
                         val encoded = json.encodeToString(Snapshot.serializer(), snapshot)
                         currentCoroutineContext().ensureActive()
@@ -103,14 +99,6 @@ internal class IosNotificationSnapshotPublisher(
                     }
             }
         }
-    }
-
-    /** The extension verifies with the signing PUBLIC key; it must never receive the private one. */
-    private fun sanitizeGroupSession(value: String): String? {
-        val fields = value.split('|').toMutableList()
-        if (fields.firstOrNull() != "v1" || (fields.size - 1) % 4 != 0) return null
-        for (index in 4 until fields.size step 4) fields[index] = ""
-        return fields.joinToString("|")
     }
 
     @Serializable

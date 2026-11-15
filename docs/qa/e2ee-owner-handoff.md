@@ -12233,3 +12233,50 @@ own form, for the owner to number:
   rotating a secret under an already-listed name emits nothing on its own. Either the manifest row gains a touched value
   per sealed write, or the sealed classes get a change signal the publisher observes. Until then the correct claim is
   "previews work and refresh on the next emission", **not** "rotations propagate immediately".
+
+### AUDIT-308 — iOS compile green, the stale reader was unique, and the last duplicated `"v1"` was bound to its producer (2026-11-15)
+
+**The `iosMain` half of AUDIT-306 compiles.** The owner ran `./gradlew :core:data:compileKotlinIosSimulatorArm64` →
+**`BUILD SUCCESSFUL in 11s`, `33 actionable tasks: 7 executed, 26 up-to-date`** — the executed count is the part that
+matters, since an up-to-date result would have proved nothing. So the four-flow `combine`, the new Koin binding and the
+publisher's `iosMain` rewiring are valid Kotlin/Native, and the repair is no longer "written but not compiled". The
+device line is still open: a compile cannot show a preview appearing.
+
+**Measured negative: the publisher was the *only* stale reader of the sealed namespace.** After `grep -rn '= "crypto:"' core`
+returns one hit — `MetadataCryptoKeyStore.kt:34`, the definition — every other `observeByPrefix` caller in the module scans
+its own namespace, read from the constants rather than assumed: `vault:` (`VaultStorage.kt:44`), `vault.migration:` (`:85`),
+`e2ee_peer_key:` / `e2ee_peer_account:` / `e2ee_pending:` / `e2ee_peer_key_changed:` (`E2eeKeyManager.kt:485,488,494,502`),
+`mls_group_seen:` / `mls_group_deleted:` / `mls_device_revoked:` (`MlsGroupStateDeletion.kt:267-269`). The sealing broke one
+consumer, not several.
+
+**While binding that reader to the writers' constants, a second latent copy of the same bug surfaced.** The sender-key row
+shape was spelled out in **three** places: the publisher's `name.startsWith("crypto:group-sender-key:v1:")`, the value's own
+version tag inside `sanitizeGroupSession` (`fields.firstOrNull() != "v1"`), and Swift's key *builder* at
+`iosApp/NotificationServiceExtension/NotificationPreviewCrypto.swift:180`. `PersistentGroupKeySessionStore.FORMAT_VERSION`
+is `"v1"` today (`:117`), so nothing is broken — but that constant exists to be bumped, and a bump would have re-run
+AUDIT-306 exactly: silently dead previews, no error. So:
+
+* the allow-list and the private-field blanking moved out of `iosMain` into
+  `core/data/src/commonMain/.../notification/NotificationSnapshotSelection.kt`, where both copies now derive the segment from
+  `PersistentGroupKeySessionStore.FORMAT_VERSION`, whose companion was widened `private` → `internal` for that reason alone;
+* `selectNotificationSnapshotSecrets` and `sanitizeGroupSession` are covered by four `commonTest` cases in
+  `NotificationSnapshotSelectionTest.kt` — the accepted set, the per-epoch blanking across **two** blocks (not just the
+  first), a value tagged with a foreign format version, and a malformed field count;
+* the publisher lost its inline `mapNotNull` block, its private sanitizer and every duplicated row literal: it now reads
+  `metadata.observeByPrefix(MetadataCryptoKeyStore.PREFIX)`, `observeByPrefix(E2eeKeyManager.PEER_KEY_PREFIX)`, the peer
+  account equivalent, and gates on `entries[IDENTITY_ROW]`. Same keys, same values, one source of truth per name.
+
+**Ported, not improved — with one near-miss recorded.** My first draft rewrote the blanking walk as
+`FIELDS_PER_EPOCH - 1 until size step FIELDS_PER_EPOCH`, which starts at index 3 and would have zeroed the *signing* field
+instead of the private one. The original is `4 until fields.size step 4`; the port now states that in a comment and the test
+pins it. Re-reading the source line rather than trusting the summary is what caught it, in the same turn it was written.
+
+**Residual risk, deliberately left and named:** the Swift copy is the last one. A `FORMAT_VERSION` bump still needs
+`NotificationPreviewCrypto.swift:180` to change, because the extension rebuilds the whole row name
+(`"crypto:group-sender-key:v1:\(groupId):\(senderId):\(scope)"`) instead of looking up a name it was given. Candidate box
+for the owner: *"hand the extension the row names it should read, rather than letting it derive them"* — that removes the
+last cross-language copy. Kotlin cannot fix it from this side without changing the snapshot format, which is a design call.
+
+**Not verified here, on purpose:** `NotificationSnapshotSelection.kt` and its test are uncompiled — no JDK in the sandbox.
+The two commands that check them are the same pair that worked for AUDIT-306/307: a filtered `jvmTest`, then the iOS compile
+again, since `iosMain` changed.

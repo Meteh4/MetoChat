@@ -113,7 +113,9 @@ internal class PersistentGroupKeySessionStore(
         }
     }
 
-    private companion object {
+    // `internal` rather than `private` so the iOS snapshot selection can bind to FORMAT_VERSION instead
+    // of copying "v1" (AUDIT-308): a bump must move every reader together or previews go silent.
+    internal companion object {
         const val FORMAT_VERSION = "v1"
         const val KEY_SIZE = 32
 
