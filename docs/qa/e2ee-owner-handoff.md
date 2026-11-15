@@ -12573,3 +12573,54 @@ Repaired through the connected Supabase app instead of waiting on the local CLI,
 
 **Follow-up owner-side:** `supabase db push --linked`. `--linked` is worth pinning because the CLI warned that `db push`
 will default to the *local* database in the next major version — and there is no local stack running here.
+
+### AUDIT-317 — P03-019 landed: the mailbox now has a server-owned ceiling and a client that tops itself up
+
+`supabase db push` had to be repaired first (AUDIT-316); after that the owner's push succeeded and was verified here
+read-only: `history_rows = 129`, `expires_at` present on `public.mls_key_packages`, and `pg_get_functiondef` for both
+`get_mls_key_packages` and `claim_mls_key_package` contains `expires_at` — the lifetime filter is live, with the 5
+unclaimed packages still listed (none expired yet).
+
+Correction to AUDIT-314's method, since it affects what may be trusted: `tools/verify-retention-config-privileges.py`
+prints `This is a text ratchet, NOT a check of the deployed database`. It replays the history as *text*. It is a real
+gate for grant/RLS drift across files, but it has never parsed SQL against a server, so no previous "PASS" was ever
+evidence that a migration executes. That is why the new file was validated against the actual database instead.
+
+* **P03-019 had no client at all**: `replenish` appeared in zero `.kt` files, and the only publisher
+  (`MlsDeviceLifecycleCoordinator.ensureLocalKeyPackage`, `:744`, private) fires at exactly one site — the Welcome
+  path, when `targetedToThisDevice && localEpoch == null` — publishing a single replacement package. Nothing ever
+  looked at stock, which is the live number measured in AUDIT-314 (5 unclaimed against ADR 0078 §1's threshold of 10,
+  ~17 h after publication).
+* **No new RPC, by choice.** `get_mls_key_packages` does *not* exclude the caller (only `claim_mls_key_package`
+  filters `p.user_id <> me`), so `packageRows` already includes this device's own unclaimed, lifetime-valid
+  packages. Stock is therefore `packageRows.count { it.deviceId == deviceId }` — the low-stock check costs no
+  round-trip on the outgoing path. A count RPC would have had no other consumer, so it was not written.
+* **Ceiling belongs to the server.** `20270118130100_mls_key_package_publish_quota.sql` redefines
+  `publish_mls_key_package` with one inserted block: ≥40 live unclaimed packages for `(me, device, key_version)`
+  ⇒ `key_package_quota_exceeded` / `EE026`. Two exclusions make it correct rather than merely strict: expired rows are
+  not counted (a device offline past 28 days must not be locked out by stock it can never be offered), and *the
+  package being published* is not counted (`is distinct from`), so re-publishing the same package stays retryable at a
+  full mailbox — the idempotency clause survives the quota. Body was spliced from `20261114143539` and verified: 43 →
+  54 code lines, and every added line is the block. 40 sits above the target of 25 so a healthy client never trips it.
+* **Client:** `replenishOwnKeyPackagesLocked` tops up while `known < 10` toward 25, capped at 3 publishes per send
+  (each round is a provisioning call plus an RPC — the burst is deliberately small on the outgoing path and repeated
+  sends converge). It **never blocks a send**: only the Welcome-consumed replacement keeps blocking, because the peer
+  that would need a fresh package is not part of this send. It re-reads the mailbox afterwards and logs
+  `published=` vs `verified=`, because publication is deduped by the unique index, so a native layer returning the
+  same package twice would "succeed" while stock never grew — a local counter cannot see that.
+* Policy values are file-level `internal const` in the coordinator (10 / 25 / 3), each with an ADR cite, and they now
+  have a real consumer — unlike the rejected lone `KeyPackagePolicy` object from AUDIT-312. `MlsKeyPackageStockTarget`
+  et al. are declared nowhere else in the repo (grep: 6 hits, all this file).
+* **Validated against the real database, reversibly.** The new guard's parse was checked by installing it under a
+  throwaway name: `create or replace function public.tmp_p03019_parse_check(...)` succeeded, which proves
+  `expires_at`, `is distinct from`, and the conflict target resolve against the live schema. Calling it then raised
+  `23502 null value in column "user_id"` — no `auth.uid()` in that context — which both left `rows_total = 5` and
+  `polluted = 0` (verified) and demonstrated the not-null constraint is what protects this table from a non-authenticated
+  write. A second throwaway proved `EE026` is an accepted SQLSTATE (`ERROR: EE026: key_package_quota_exceeded`). Both
+  temp functions dropped; `leftover_tmp_functions = 0`. Lesson kept: the API executes `do $$ … $$;` and multi-statement
+  strings, so any future syntax probe must be side-effect-free *by construction*, not by expecting a dry run.
+* Repo lints after the edit: `mls-failure-logging`, `kotlin-io-imports`, `product-claims`, `manifest-limits`,
+  `storage-erasure` all OK; migration count 130 in the ratchet. Kotlin braces balanced, longest added line 113 (<120).
+  `notify pgrst, 'reload schema'` matches the 57-file convention (my first draft's `pg_notify` was the only outlier).
+* Not done, honestly: the client is **uncompiled** here — there is no Gradle in this sandbox. And P03-020 (rotate
+  before expiry) still needs a timer/trigger; today a device only tops up when it happens to send.

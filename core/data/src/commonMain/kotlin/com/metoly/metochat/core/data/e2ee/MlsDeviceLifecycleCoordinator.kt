@@ -12,6 +12,7 @@ import com.metoly.metochat.core.data.device.KeyHistoryRepository
 import com.metoly.metochat.core.data.device.MlsConversationDeviceEntry
 import com.metoly.metochat.core.data.device.MlsDeviceDirectorySource
 import com.metoly.metochat.core.data.device.MlsGroupCommitEvent
+import com.metoly.metochat.core.data.device.MlsKeyPackageEntry
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.user.DeviceIdentity
 import kotlin.io.encoding.Base64
@@ -19,6 +20,25 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+
+/**
+ * ADR 0078 §1's stock policy, read from the mailbox the coordinator already loads (P03-019).
+ *
+ * `get_mls_key_packages` intentionally lists a device's own unclaimed packages as well, so "am I low on
+ * stock?" is answered from data this send already holds — no extra round-trip on the outgoing path. The
+ * ceiling that keeps a client from flooding the mailbox is the server's, not ours
+ * (`20270118130100_mls_key_package_publish_quota.sql`, `EE026`).
+ */
+internal const val MlsKeyPackageLowStockThreshold = 10
+
+/** ADR 0078 §1: a low mailbox is topped up toward this many unclaimed packages. */
+internal const val MlsKeyPackageStockTarget = 25
+
+/**
+ * Rounds per send. Each round is a native provisioning call plus a publication RPC, so the burst stays
+ * small on the outgoing path and repeated sends converge on the target instead of one slow first send.
+ */
+internal const val MlsKeyPackageReplenishRoundsPerPass = 3
 
 /**
  * Owner/device lifecycle gate used by the production outgoing route.
@@ -203,6 +223,9 @@ internal class MlsDeviceLifecycleCoordinator(
                 groupId.fill(0)
                 throw error
             }
+            // P03-019: low stock is checked here because this read already carries the device's own
+            // packages. Best-effort by design — a top-up that cannot finish must not fail the send.
+            replenishOwnKeyPackagesLocked(accountId, deviceId, conversationId, packageRows)
             // Native validates the packages and returns the exact encodings represented by the
             // commit. The DS claim RPC must receive only that returned subset; sending every mailbox
             // row would consume packages that were already present in the local tree.
@@ -740,6 +763,47 @@ internal class MlsDeviceLifecycleCoordinator(
             }
             return true
         }
+
+    /**
+     * Tops up this installation's own mailbox while it is below ADR 0078 §1's low-stock threshold.
+     *
+     * Two asymmetries are deliberate. Replacing the package a Welcome just consumed is load-bearing and
+     * still blocks that Welcome (see the `localEpoch == null` guard); a routine top-up never blocks,
+     * because the peer that would consume the missing package is not part of this send. And the count is
+     * optimistic only to bound the loop: publication is deduped server-side by the
+     * `(user_id, device_id, key_version, key_package)` unique index, so a native layer that handed back
+     * the same package twice would appear to succeed while stock never grew — which is why the mailbox,
+     * not the local counter, is logged as the result.
+     */
+    private suspend fun replenishOwnKeyPackagesLocked(
+        accountId: String,
+        deviceId: String,
+        conversationId: String,
+        packageRows: List<MlsKeyPackageEntry>,
+    ) {
+        val known = packageRows.count { it.deviceId == deviceId }
+        if (known >= MlsKeyPackageLowStockThreshold) return
+        var published = 0
+        while (published < MlsKeyPackageReplenishRoundsPerPass && known + published < MlsKeyPackageStockTarget) {
+            if (!ensureLocalKeyPackage(accountId, deviceId)) break
+            published++
+        }
+        if (published == 0) {
+            log.w {
+                "[MLS-DIAG] KeyPackage mailbox low and replenishment unavailable stock=$known " +
+                    "code=${MlsFailureCode.ProviderUnavailable.value}"
+            }
+            return
+        }
+        val verified = when (val result = source.loadKeyPackages(conversationId)) {
+            is AppResult.Success -> result.data.count { it.deviceId == deviceId }.toString()
+            is AppResult.Failure -> "unavailable"
+        }
+        log.i {
+            "[MLS-DIAG] KeyPackage replenishment stock=$known published=$published verified=$verified " +
+                "target=$MlsKeyPackageStockTarget"
+        }
+    }
 
     private suspend fun ensureLocalKeyPackage(accountId: String, deviceId: String): Boolean {
         val entries = when (val result = source.loadDirectory(accountId)) {
