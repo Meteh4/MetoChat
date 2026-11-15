@@ -1196,6 +1196,8 @@ mod tests {
         assert_eq!(4, account_b_device_b_group.members().count());
 
         let group_id = sender_group.group_id().as_slice().to_vec();
+        let expected_epoch =
+            i64::try_from(sender_group.epoch().as_u64()).expect("bounded group epoch");
         let processor = MlsNativeOutgoingProcessor::new(bridge, "account-a-device-a".to_owned())
             .expect("create owner-bound sender processor");
         let prepared = processor
@@ -1215,7 +1217,7 @@ mod tests {
             group_id: &group_id,
             sender_device_id: "account-a-device-a",
             client_message_id: "client-multi-device",
-            epoch: 0,
+            epoch: expected_epoch,
         }
         .authenticated_data()
         .expect("valid multi-device transport context");
