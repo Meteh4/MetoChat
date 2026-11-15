@@ -1031,7 +1031,7 @@ mod tests {
     fn recipient_key_package(
         device_name: &[u8],
         provider: &OpenMlsRustCrypto,
-    ) -> (KeyPackage, Vec<u8>) {
+    ) -> (KeyPackageBundle, Vec<u8>) {
         let suite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
         let signing_key = SignatureKeyPair::new(suite.signature_algorithm()).expect("signing key");
         signing_key
@@ -1129,18 +1129,12 @@ mod tests {
         let account_a_device_b_provider = OpenMlsRustCrypto::default();
         let account_b_device_a_provider = OpenMlsRustCrypto::default();
         let account_b_device_b_provider = OpenMlsRustCrypto::default();
-        let (account_a_device_b_package, account_a_device_b_public) = recipient_key_package(
-            b"account-a-device-b",
-            &account_a_device_b_provider,
-        );
-        let (account_b_device_a_package, account_b_device_a_public) = recipient_key_package(
-            b"account-b-device-a",
-            &account_b_device_a_provider,
-        );
-        let (account_b_device_b_package, account_b_device_b_public) = recipient_key_package(
-            b"account-b-device-b",
-            &account_b_device_b_provider,
-        );
+        let (account_a_device_b_package, account_a_device_b_public) =
+            recipient_key_package(b"account-a-device-b", &account_a_device_b_provider);
+        let (account_b_device_a_package, account_b_device_a_public) =
+            recipient_key_package(b"account-b-device-a", &account_b_device_a_provider);
+        let (account_b_device_b_package, account_b_device_b_public) =
+            recipient_key_package(b"account-b-device-b", &account_b_device_b_provider);
         let packages = vec![
             account_a_device_b_package.key_package(),
             account_b_device_a_package.key_package(),
@@ -1239,18 +1233,9 @@ mod tests {
                 .expect("authenticated application plaintext")
         };
         let plaintexts = [
-            decrypt(
-                &account_a_device_b_provider,
-                &mut account_a_device_b_group,
-            ),
-            decrypt(
-                &account_b_device_a_provider,
-                &mut account_b_device_a_group,
-            ),
-            decrypt(
-                &account_b_device_b_provider,
-                &mut account_b_device_b_group,
-            ),
+            decrypt(&account_a_device_b_provider, &mut account_a_device_b_group),
+            decrypt(&account_b_device_a_provider, &mut account_b_device_a_group),
+            decrypt(&account_b_device_b_provider, &mut account_b_device_b_group),
         ];
         assert!(plaintexts
             .iter()
