@@ -11942,3 +11942,39 @@ constructor argument stays (it matches the sibling class regardless) and the fai
 Neither module is called green for device, Compose or live-Supabase behaviour, and M03 stays the owner's call.
 
 Census unchanged: P03 **96 / 33 / 63**, snapshot **805 / 244 / 559** — six inherited failures repaired, no box moved.
+
+### AUDIT-301: AUDIT-300's fix measured — all six inherited failures are repaired; one module count left (2026-11-15)
+
+**Measured.** The owner ran the class alone at `22dd7c7`:
+
+```
+./gradlew :core:data:jvmTest --tests 'com.metoly.metochat.core.data.message.OfflineFirstMessageRepositoryLinkPreviewTest' --rerun-tasks
+→ BUILD SUCCESSFUL in 36s
+```
+
+The three tests of `OfflineFirstMessageRepositoryLinkPreviewTest` pass on the single constructor argument added in
+`8c597f8`; the run also compiled `:core:data`'s whole test source set without a new warning, so the fix is not paid for
+elsewhere. That makes six inherited failures out of the way, one of them production (`MessageArrivals.publish`) and five
+of them harness or expectation. `:feature:chat:impl` jvmTest was measured at AUDIT-299 (`697 / 0`).
+
+**One count still missing, and it is the module, not the test.** `:core:data` unfiltered has been measured at
+**896 / 1** with this class as the only failure; the run above was filtered, so `896 / 0` is the expected but not yet
+observed number. Until it is, `:core:data` is described as "the suite that was red is green, module count pending",
+which is the same rule applied to every other module in this campaign.
+
+```
+./gradlew :core:data:jvmTest :feature:chat:impl:jvmTest --rerun-tasks --continue
+```
+
+**Checked for the same trap elsewhere, because one line in one class is a pattern.** Every test that builds an
+`OfflineFirstMessageRepository` was listed: exactly two files do, `OfflineFirstMessageRepositoryTest` (which has passed
+`cryptoDispatcher = StandardTestDispatcher(testScheduler)` at its `:227` all along — that is why the identical
+gate-release pattern was green there) and `OfflineFirstMessageRepositoryLinkPreviewTest` (which now passes it). No other
+test in `:core:data` constructs the repository, so no other suite is exposed to a sealed-row emission leaving the test
+scheduler. The general shape is worth remembering for the next harness written here: a `mapLatest` that hops to a real
+dispatcher turns `runCurrent()` into a race, and the failure it produces looks exactly like lost data.
+
+Scope of all of this, unchanged: JVM unit tests on the owner's Mac. No Android or iOS device run, no Compose render, no
+live Supabase behaviour, and the P03 manual acceptance (`P03-057`…`P03-065`) plus M03 remain the owner's.
+
+Census unchanged: P03 **96 / 33 / 63**, snapshot **805 / 244 / 559** — six inherited failures repaired without moving a box.
