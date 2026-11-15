@@ -12017,3 +12017,44 @@ Android or iOS device run, no Compose render, no live Supabase behaviour. P03's 
 acceptance (`P03-057`…`P03-065`) and M03 itself.
 
 Census unchanged: P03 **96 / 33 / 63**, snapshot **805 / 244 / 559**.
+
+### AUDIT-303 — P01-003's "plaintext `crypto:` rows" sentence is stale; measured from the tree, not from the box (2026-11-15)
+
+P01-003 was taken as the next `[IMPL]` box and the first act was to read what it asserts. The box says
+*"Nothing is wired to `DataModule` either, so the app still writes its plaintext `crypto:` rows."* On today's
+tree that is false, and the correction matters because the sentence invites a repair that would duplicate
+working wiring.
+
+* The provider is bound per platform: `core/data/src/androidMain/.../di/PlatformDataModule.android.kt:58`
+  `single<WrappingKeyProvider> { AndroidWrappingKeyProvider() }`, `…iosMain/…/PlatformDataModule.ios.kt:51` the
+  same, and `…jvmMain/…/PlatformDataModule.jvm.kt:56` `UnprovisionedWrappingKeyProvider()` — which answers
+  `Unavailable` rather than inventing a key, which is the honest shape for a host test.
+* The vault chain is bound in common: `DataModule.kt:239` `single<ProtectedSecretVault> { WrappingKeyVault(provider = get()) }`
+  and `DataModule.kt:441-455` `single<CryptoKeyStore> { VaultCryptoKeyStore(vault = get(), sealedNames = setOf(IDENTITY_KEY_NAME, TRUSTED_DEVICES_KEY_NAME), plain = MetadataCryptoKeyStore(metadata = get()), journal = get(), sealedPrefixes = GROUP_SECRET_PREFIXES, recorded = VaultNameRecorder { … }) }`.
+* The sealing is total over what reaches the store. `GROUP_SECRET_PREFIXES` is `{ "group-sender-key:", "group-member-key:" }`
+  (`VaultCryptoKeyStore.kt:27`) and each of the four classes has exactly one production writer: `CryptoPlatform.kt:152,172`
+  (identity), `:374,486` (trusted devices), `PersistentGroupKeySessionStore.kt:141` (sender keys),
+  `PersistentGroupMemberKeyPins.kt:89` (member pins). There is no fifth name to leak.
+* A sealed name never falls back. `VaultCryptoKeyStore.kt:110` throws `IllegalStateException("The vault refused to seal …")`
+  on `ProtectedSecretWrite.Refused`, so a refused write cannot silently land in the metadata table; `plain` is used only by
+  `migrateThenRead` for `Absent` reads (`:94`), which is the migration path P01-004 owns, and `delete` clears both sides (`:118`).
+
+So the residue the box implies does not exist. What genuinely keeps P01-003 open is the device-only half — that the AES key is
+really non-exportable, whether StrongBox backed it or the documented TEE fallback did, and behaviour with the screen locked.
+The roadmap box was corrected in place and stays `[IMPL]`/open.
+
+**The same habit caught a second one.** P08-064 ("Make history backup opt-in with no unencrypted or convenience fallback
+path", open `[IMPL]`) looks, from its prose, like an unimplemented storage policy. It is not: `androidApp/src/main/AndroidManifest.xml:54-56`
+sets `android:allowBackup="true"` with `dataExtractionRules="@xml/data_extraction_rules"` and `fullBackupContent="@xml/backup_rules"`,
+and both files exclude `database`, `file` and `external` — `data_extraction_rules.xml` doing so in **both** `cloud-backup` and
+`device-transfer`, which is the block that would otherwise hand a new phone the identity key over the cable. iOS matches with
+`IosBackupExclusions.kt` excluding `databasesDir` and `filesDir` via `NSURLIsExcludedFromBackupKey` (ADR 0048 §2.5), and the
+repository's own tests already guard the rules (`SupabaseStorageKeyPrefixOwnershipTest:153,176`). `shared_pref` is left
+included on both platforms, which is the documented intent ("the settings that should follow the user live in `NSUserDefaults`").
+What is actually missing there is the *opt-in toggle and its server-side consequence* — ADR 0079 §3.3's "off means no backup exists",
+which is a Settings/supervisor/`account_export_jobs` question, not a manifest one. That half is not host-testable either, so the
+box was left as it stands rather than marked down from a partial reading.
+
+**Generalised rule for this campaign, from two hits in one day:** the roadmap's prose describes the gap as of when it was
+written, and it decays in both directions. Re-measure a box before accepting its gap — here, one box's stated leak was gone
+and another's stated absence was already built.
