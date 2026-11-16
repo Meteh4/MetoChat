@@ -130,9 +130,10 @@ class TestClaimIntegrity(Fixture):
         self.edit(ADR, "- **Status:** Drafted by measurement", "- **Status:** **Approved** by measurement")
         self.assert_fires("it decides nothing while P02-053 is open")
 
-    def test_losing_the_self_disclaimer_while_the_owner_item_is_open(self) -> None:
+    def test_losing_the_self_disclaimer(self) -> None:
+        """Required in both roadmap states: a document that records a decision is not the one that made it."""
         self.edit(ADR, " **This document decides nothing.**", "")
-        self.assert_fires("dropped the sentence that says it has no decision authority")
+        self.assert_fires("lost a claim (the decision stays with the owner)")
 
 
 class TestCitations(Fixture):
@@ -165,24 +166,35 @@ class TestStructure(Fixture):
         self.edit(ADR, "## What this cannot prove", "## What this proves")
         self.assert_fires("lost a section")
 
-    def test_the_pending_owner_item_must_stay_named(self) -> None:
-        self.edit(ADR, "P02-053 (the approval it waits for)", "P02-053")
+    def test_reopening_the_owner_item_forces_the_draft_to_admit_it_waits(self) -> None:
+        """The coupling, read from the roadmap: while the box is open the document must say it is waiting."""
+        self.edit(
+            Path("MetoChat_E2EE_Remediation_Roadmap.md"),
+            "- [x] **P02-053 [OWNER][DECISION]**",
+            "- [ ] **P02-053 [OWNER][DECISION]**",
+        )
         self.assert_fires("must name it in its Roadmap tasks line")
 
-    def test_closing_the_owner_item_does_not_break_the_adr(self) -> None:
-        """The negative case: the guard's roadmap coupling is one-way, so the file stays valid after P02-053."""
+    def test_the_recorded_decision_keeps_the_adr_valid(self) -> None:
+        """P02-053 is closed on the roadmap, so this is the live state: closed box + recorded choice = green."""
         roadmap = self.root / "MetoChat_E2EE_Remediation_Roadmap.md"
-        text = roadmap.read_text(encoding="utf-8")
         self.assertEqual(
-            [(" ", "P02-053 [OWNER][DECISION]")],
-            guard.ROADMAP_053.findall(text),
-            "P02-053 is not an open box in the shape this case expects; re-aim it",
-        )
-        roadmap.write_text(
-            text.replace("- [ ] **P02-053 [OWNER][DECISION]**", "- [x] **P02-053 [OWNER][DECISION]**", 1),
-            encoding="utf-8",
+            [("x", "P02-053 [OWNER][DECISION]")],
+            guard.ROADMAP_053.findall(roadmap.read_text(encoding="utf-8")),
+            "the decision box is not in the shape these cases expect; re-aim them",
         )
         self.assertEqual([], self.errors())
+
+    def test_a_recorded_choice_that_was_dropped_after_approval_is_refused(self) -> None:
+        """The other direction: an approved level with no record of who approved it is a draft quietly becoming a
+        decision, which is what this guard exists to refuse."""
+        self.edit(ADR, "**P02-053 was recorded the same day by the owner as option A**", "**P02-053 pending**")
+        self.assert_fires("must still carry whose decision it was")
+
+    def test_approval_without_the_copy_rule_is_refused(self) -> None:
+        """Option A's only cost is the copy rule; approving A while losing the rule must be visible here."""
+        self.edit(ADR, "`key-transparency`", "`something-else`")
+        self.assert_fires("the copy rule that pays option A")
 
 
 if __name__ == "__main__":

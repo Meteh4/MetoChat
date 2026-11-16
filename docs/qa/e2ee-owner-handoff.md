@@ -14545,3 +14545,40 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   (A: mevcut seviye + kopya kuralı; B: operatör-imzalı checkpoint — maliyetli ama bağımsızlık getirmiyor; C:
   `P11-004` tetiklenirse bağımsız tanık); karar owner'ın, kutu open kalıyor. `-032` için run istemiyorum; run
   isteyen tek açık P02 kutusu o.
+
+### AUDIT-362 — P02-053 karara bağlandı: seviye A, ve kural artık lint'te (2026-11-16)
+
+- **Karar owner'ın, kayıt benim.** Owner bu turda *"A 'yı uygulayalım o zaman."* dedi. Kutu
+  `[OWNER][DECISION]`; §1.2'nin istediği "alternatifler ve sonuçları görünür olsun" şartı `-052`'nin
+  sunumunda ve ADR'ın tablosunda karar verilmeden önce karşılanmıştı, o yüzden kutu ölçülmüş bir onayla
+  işaretlendi — kopya kuralı hariç hiçbir şeyi benim adıma onaylamış olmadım.
+- **A'nın tek maliyeti ödendi:** `tools/verify-product-claims.py`'e 22. kural `key-transparency` eklendi.
+  Yasaklanan şekiller: `(key|device-key|identity-key|membership) transparency`,
+  `transparency log|ledger|tree|monitor|authority|service`, `independent (key) transparency`. Doğrulanan
+  davranış: üç pazarlama cümlesi ateşliyor, iki dürüst açıklama ateşlemiyor.
+- **Kasıtlı iki özellik, ikisi de testte:** (i) `negation_scope="sentence"` — prefix kapsamı ADR'ın iki
+  cümlelik *dürüst* etiketini ateşliyordu ve dürüst kopyayı cezalandıran kapı bir tur sonra kapatılır; bedeli
+  bileşik cümlenin kendisini aklaması (`We do not store messages, and we provide independent key transparency`),
+  bu boşluk `test_key_transparency_known_gap_is_a_recorded_trade` ile kayıt altında. (ii) ADR'ın kendi etiketi
+  `Key transparency level: client-checkpoint tamper-evident history only.`
+  tek başına **ateş ediyor** — çözüm kopyayı negasyonla aynı cümleye yazmak, yani kural kopyayı daha dürüste
+  itiyor.
+- **Yanlış pozitif ölçüldü, varsayılmadı:** depoda `transparen` geçen tek string `chat_sticker_editor_hint_cutout`
+  ("Everything outside your closed line becomes transparent") ve kurala değmiyor — desen `transparency` istiyor,
+  `transparent` değil. Bu dava `test_key_transparency_disclosures_are_not_flagged` içinde sabit.
+- **ADR 0075 karar taşıyor, kararı vermiş gibi davranmıyor:** Status satırına "P02-053 was recorded the same day
+  by the owner as option A" girdi, "This document decides nothing" satırı *duruyor*; kesit "What P02-053 is
+  choosing between" → "What P02-053 chose" oldu ve Roadmap tasks satırı "-16'da A olarak kaydedildi" diyor.
+  `tools/verify-key-history-adr.py` artık iki yönlü bağlı: kutu kapalıysa ADR kararın kime ait olduğunu ve kopya
+  kuralını taşımak zorunda (ikisini de silerse kırmızı), kutu açıksa "bekliyor" cümlesini istiyor. Kapının kendi
+  notu da düzeltildi — eskiden kapalı kutuyu "not confirmed" diyordu, şimdi "decided by the owner".
+- **Sayımlar ve bir şüphe giderildi:** `tools` takımı **335 OK**. Toplam 339 olacak diye saymıştım; dosya dosya
+  bakınca `test_verify_product_claims.py`'nin 18 değil 22 metodu olduğu çıktı (CASES girdisi başına metod
+  saymıyor), yani +2 +2 = 335 ve hiçbir dava düşmemiş. `tools/verify-*.py` = 22 ve giriş noktası = 28 değişmedi
+  (yeni script yok, mevcut iki script genişledi). `verify-rich-push.sh` 127/0, census 818 / 274 / 543
+  (`P02` 63 / 31 / 32).
+- **Sıradaki:** `-053` kapandı, `-054` açık (Auth oturum listesi ile kriptografik cihaz listesinin ayrı işlem
+  kaldığına dair kabul — `-029`'in kapısı kod yarısını zaten sabitliyor, belge yarısı `-054`'te). `-032` bu
+  kümenin tek *build isteyen* kutusu: kalıcı retry kaydı + test + owner'ın Gradle koşusu; ona girerken tek
+  komut söyleyeceğim. B ve C yolları kapalı değil — ADR onları `-053`'ün seçmediği şeyler olarak tutuyor, C için
+  tetikleyici `P11-004`.

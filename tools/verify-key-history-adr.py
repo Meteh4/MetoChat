@@ -36,7 +36,7 @@ REQUIRED_SECTIONS = (
     "## What this can prove",
     "## What this cannot prove",
     "## DS equivocation and split-view limits",
-    "## What P02-053 is choosing between",
+    "## What P02-053 chose",
     "## Recorded limits",
 )
 
@@ -288,6 +288,14 @@ ANCHORS = (
 )
 
 
+#: What the document must say once the owner has recorded a level: the choice, and the rule that enforces it.
+POST_DECISION_CLAIMS = (
+    ("recorded the same day by the owner as option A", "whose decision it was, in the Status line"),
+    ("## What P02-053 chose", "the section that records the choice rather than the shortlist"),
+    ("key-transparency", "the copy rule that pays option A's only cost"),
+    ("Operator-only append-only history is not independent key transparency", "the disclaiming sentence verbatim"),
+)
+
 CITATION = re.compile(
     r"`((?:docs|core|feature|supabase|security|scripts)/[A-Za-z0-9_./-]+\.(?:kt|kts|sql|md|swift|py|toml))"
     r":(\d+)(?:-(\d+))?`"
@@ -408,6 +416,12 @@ def check(root: Path) -> tuple[list[str], list[str]]:
                 f"expected exactly one P02-053 task line in the roadmap, found {len(found)}; the guard's coupling "
                 "to that box cannot be trusted until the line is located"
             )
+        elif found[0][0] == "x":  # checked box: a decision exists, so the record must show whose it was
+            for needle, why in POST_DECISION_CLAIMS:
+                if norm(needle) not in doc:
+                    errors.append(
+                        f"P02-053 is checked on the roadmap, so ADR 0075 must still carry {why}: {needle!r}"
+                    )
         elif found[0][0] == " ":  # unchecked box: the decision is still the owner's
             if "P02-053 (the approval it waits for)" not in raw:
                 errors.append(
@@ -417,7 +431,8 @@ def check(root: Path) -> tuple[list[str], list[str]]:
             if "This document decides nothing" not in raw:
                 errors.append("ADR 0075 dropped the sentence that says it has no decision authority")
 
-    state = "open" if roadmap.is_file() and ROADMAP_053.findall(roadmap.read_text(encoding="utf-8")) == [(" ", "P02-053 [OWNER][DECISION]")] else "not confirmed"
+    found = ROADMAP_053.findall(roadmap.read_text(encoding="utf-8")) if roadmap.is_file() else []
+    state = {" ": "open", "x": "decided by the owner"}.get(found[0][0]) if len(found) == 1 else "not locatable"
     notes.append(
         f"{len(doc_lines)} lines, {cited} file:line citations, {len(ANCHORS)} line anchors re-measured, "
         f"{len(QUOTES)} quoted sentences re-read from source, P02-053 {state} on the roadmap"

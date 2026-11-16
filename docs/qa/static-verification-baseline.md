@@ -33,7 +33,7 @@ Exit codes measured directly, not through a pipe (see §5 on that measurement tr
 | `python3 scripts/verify-compose-resources.py` | 0 | 1451 XML values (measured 2026-11-16; the row said 1379); no iOS bundle checked |
 | `python3 tools/design-system-reuse-check.py` | 0 | No new Material widgets; 25 files of known debt |
 | `python3 tools/verify-storage-erasure.py` | 0 | Ratchet holds: 3 known-unsafe baselined, no new offender |
-| `python3 tools/verify-product-claims.py` | 0 | **21 rules** (P06-018 added four), 12 locales + README, §6a disclosure present |
+| `python3 tools/verify-product-claims.py` | 0 | **22 rules** (P06-018 added four, P02-053 added `key-transparency`), 12 string files + README, §6a disclosure present |
 | `python3 tools/verify-manifest-limits.py` | 0 | **P06-012/P06-021**: spec limit table recomputed from the Kotlin constants; `MAX_CHUNK_COUNT` = 800 **in the spec and in `AttachmentManifestLimits`**, and the manifest must *enforce* the bound it declares |
 | `python3 tools/verify-kotlin-io-imports.py` | 0 | **AUDIT-171**: every ambiguous kotlinx-io extension call (`buffered`, `readByteArray`, `readString`, `writeString`) has its import, in files that already use kotlinx-io. Exists because a missing one is reported by the compiler as a candidate mismatch against `java.io`, which points at the wrong thing. |
 | `python3 tools/verify-migration-schemas.py` | 0 | **P00-109**: 13 migrations / 29 columns agree; **8** rebuilds skipped, 2 blocked (§4a) |

@@ -1,16 +1,17 @@
 # ADR 0075: MLS key history and the transparency level this app does not claim
 
 - **Status:** Drafted by measurement on 2026-11-16 under roadmap **P02-052**. **This document decides nothing.**
-  The claim level for the first release is **P02-053**, still open, and no schema, client code, or product copy
-  was changed by writing it. Its whole job is to turn the one-line stance already shipped in ADR 0064 — "Key
+  **P02-053 was recorded the same day by the owner as option A** — keep the client-checkpoint level and enforce the
+  wording; the choice, the alternatives and their consequences were visible to the owner before it was made, and
+  no schema, client code, or product copy was changed by writing this file. Its whole job is to turn the one-line stance already shipped in ADR 0064 — "Key
   transparency level: client-checkpoint tamper-evident history only"
   (`docs/adr/0064-e2ee-protocol-and-library-selection.md:231`) — into a record whose every sentence can be
   checked against the tree.
 - **Date:** 2026-11-16
 - **Owners:** security-architect, protocol-engineer
-- **Roadmap tasks:** P02-052 (this draft), P02-053 (the approval it waits for), P02-035 (the same discipline
-  applied to revocation), P02-063 (the cross-group check this level does *not* include), P11-004 (witnesses,
-  "if triggered")
+- **Roadmap tasks:** P02-052 (this draft), P02-053 (the approval this draft waited for; recorded as option A on
+  2026-11-16), P02-035 (the same discipline applied to revocation), P02-063 (the cross-group check this level does
+  *not* include), P11-004 (witnesses, "if triggered" — the path B and C would take if the level is ever raised)
 - **Depends on:** ADR 0064 (protocol and library selection), ADR 0076 (the FFI boundary), ADR 0077 (the
   Authentication/Delivery Service split, commit ordering, and fork detection)
 
@@ -116,9 +117,12 @@ The Delivery Service is strongly consistent and orders commits, and does not adj
   same file's residual-risk list already names "split-view attempts that require client detection"
   (`docs/security/e2ee-threat-model.md:51`).
 
-## What P02-053 is choosing between
+## What P02-053 chose
 
-No option is recommended here; recording the trade is the point.
+The trade was recorded before the choice was made, and no option was recommended by this file; the owner chose
+**option A** on 2026-11-16. Its one cost is copy, and that cost is now paid: the phrase is pinned by a rule in
+`tools/verify-product-claims.py` (`key-transparency`) and listed in `docs/security/product-claims-policy.md`
+§5, so the level cannot be over-claimed by a future release note.
 
 | Option | What it adds | What it still cannot do | What it costs |
 | --- | --- | --- | --- |
@@ -128,12 +132,12 @@ No option is recommended here; recording the trade is the point.
 
 ## Recorded limits (what a reader must not take from this file)
 
-- This draft **does not approve** anything. The level for the first release is P02-053 and remains the owner's
-  decision; until it is made, the shipped wording rules and ADR 0064 §"Security properties and limits" stays the
-  citation of record for what the app claims.
+- This draft **did not approve** anything, and still does not: the approval is the owner's recorded decision on
+  P02-053 (option A, 2026-11-16). ADR 0064 §"Security properties and limits" remains the citation of record for
+  the wording itself — this file explains why that wording is what the mechanism can support.
 - Every line reference above points at the tree as of the commit that added this file.
   `tools/verify-key-history-adr.py` exists so the document cannot drift into prose: it requires the sections
-  listed here, re-reads every quoted sentence from its source file, and refuses a draft that quietly upgrades
-  itself into an approval.
+  listed here, re-reads every quoted sentence from its source file, requires this file to carry the owner's
+  recorded choice once the roadmap records it, and refuses a draft that quietly upgrades itself into an approval.
 - Nothing measured here says this level is *sufficient* for any threat model. It says what the level **is**,
   which is the only claim the copy is allowed to make.

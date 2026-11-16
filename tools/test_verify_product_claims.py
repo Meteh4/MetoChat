@@ -39,6 +39,12 @@ class ProhibitedClaimTest(unittest.TestCase):
         ("group-photo-secret", "The group photo is end-to-end encrypted."),
         ("avatar-secret-tr", "Profil fotoğrafınız uçtan uca şifreli."),
         ("group-photo-secret-tr", "Grup fotoğrafı uçtan uca şifreli."),
+        ("key-transparency", "MetoChat provides independent key transparency for every device."),
+        ("key-transparency", "We publish a transparency log you can audit."),
+        ("key-transparency", "Your device-key transparency is verifiable by third parties."),
+        # Deliberate, documented behaviour rather than a bug: a policy label that states the level without a
+        # negation in its own sentence trips the rule, and the fix is to write copy that negates in-sentence.
+        ("key-transparency", "Key transparency level: client-checkpoint tamper-evident history only."),
     )
 
     def test_each_prohibited_phrasing_is_detected(self):
@@ -88,6 +94,22 @@ class RequiredDisclosureTest(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual(lint.check_text(text, "probe"), [])
+
+    def test_key_transparency_disclosures_are_not_flagged(self) -> None:
+        # Option A's whole cost is this sentence: saying the limit out loud must stay writable.
+        for text in (
+            "Operator-controlled append-only history is not independent key transparency.",
+            "Key history is tamper-evident on this device only; it is not a transparency log.",
+            "Trace around the subject. Everything outside your closed line becomes transparent.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(lint.check_text(text, "probe"), [])
+
+    def test_key_transparency_known_gap_is_a_recorded_trade(self) -> None:
+        # Sentence-scope negation lets an unrelated "not" in the same sentence excuse a real claim. Accepted for
+        # P02-053 so that honest copy is never punished; pinned here so it stays a decision, not an accident.
+        text = "We do not store messages, and we provide independent key transparency."
+        self.assertEqual(lint.check_text(text, "probe"), [])
 
     def test_negation_window_does_not_cross_sentence_boundary(self):
         text = "This is not a toy. Our encryption is independently audited."
