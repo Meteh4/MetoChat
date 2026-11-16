@@ -12971,3 +12971,31 @@ the work became: prove it from the live schema, and lock it.
   correct but starved — every registration refusal still arrives as `P0001` and classifies as unclassified.
 * Census after this edit, counted in the same pass: **P03 97 / 38 / 59 — open `[IMPL]` 36, open `[OWNER]` 23**.
 
+### AUDIT-326 — the P03-093 push failed with 42723, and the reason was a character class in my own generator
+
+* What the owner saw. `supabase db push --linked` stopped at statement 0:
+  `ERROR: function "request_mls_device_challenge" already exists with same argument types (SQLSTATE 42723)`.
+  Nothing was applied — the failure was the first statement of the file, so the database is still at
+  `20270118130300` and no half-applied definition exists.
+* Cause, precisely. The four names were introduced with a bare `create function` (correct, in a file that ran
+  before anything else existed), and my generator copied each definition **from `create` onward** to keep the
+  delta to the raise clauses. The copy therefore re-emitted `create function`, which in a later migration is not
+  a replacement but a second definition request — hence 42723. The tolerance in my own extraction regex
+  (`create\s+(?:or\s+replace\s+)?function`) is what let it through: tolerating an absent `OR REPLACE` when
+  *reading* is fine; inheriting it when *writing* is the bug. The file now uses `create or replace function` for
+  all four, and the only SQL delta against the rejected version is those two words — asserted by deleting them
+  and comparing byte for byte, with the message-code/errcode pairs re-checked (13, all equal).
+* The repo's own convention, measured rather than remembered: across 133 migrations a name's first definition is
+  `BARE` and every later one is `or replace` (e.g. `register_mls_device`, `claim_mls_key_package`,
+  `send_message`, `set_group_e2ee_enabled`). The fix follows the convention instead of inventing a `drop
+  function` preamble, which would have destroyed the existing GRANTs.
+* Why there is no new ratchet rule yet — and what has to be settled before one can exist. The obvious check
+  ("a migration must not `create function` a name that already exists") was measured first and it **cries today**:
+  `get_messages` shows three same-signature bare definitions and `get_encrypted_poll_ballots` two, in a history
+  that the live database applied without error. One of those readings is therefore wrong — a comment, a dynamic
+  `execute`, or a definition in another schema — and a rule that reports on never-wrong history is worse than no
+  rule (the R8 lesson in AUDIT-323). Proposed as **P03-094**: adjudicate those hits, then add a signature-aware
+  redefinition check (normalised argument-type list, not name) covering both directions — bare re-`create`
+  (this bug) and `or replace` with a *changed* signature, which silently creates an overload and lets PostgREST
+  answer "function is not unique".
+

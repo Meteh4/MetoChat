@@ -7,12 +7,13 @@
 -- logs, so matching prose is not an option: the code has to arrive as a code.
 --
 -- HOW. Each definition below is the previous one verbatim except that every bare `raise exception 'EExxx …';`
--- gained `using errcode = 'EExxx'` carrying the same code the message already named. No message text changed, no
--- signature changed, no logic moved. `create or replace` preserves the argument list, so the existing GRANTs and
--- the key-history trigger stay attached to the same function identity. The delta was verified mechanically:
--- deleting the inserted clauses reproduces the prior text byte for byte, at all 13 sites.
+-- gained `using errcode = 'EExxx'` carrying the same code the message already named. and the DDL is `create or replace`, because
+-- these four names already exist in `20270118123900`/`20270118124000` — a bare `create function` there would
+-- fail with 42723 rather than change anything. No message text changed, no signature changed, no logic moved,
+-- so the existing GRANTs and the key-history trigger stay attached to the same function identity. The delta was
+-- verified mechanically: deleting the inserted clauses reproduces the prior text byte for byte, at all 13 sites.
 
-create function public.request_mls_device_challenge(p_device_id text)
+create or replace function public.request_mls_device_challenge(p_device_id text)
 returns text
 language plpgsql
 security definer
@@ -46,7 +47,7 @@ begin
 end;
 $$;
 
-create function public.register_mls_device(
+create or replace function public.register_mls_device(
     p_device_id text,
     p_key_version integer,
     p_ciphersuite text,
@@ -130,7 +131,7 @@ begin
 end;
 $$;
 
-create function public.revoke_mls_device(p_device_id text, p_key_version integer)
+create or replace function public.revoke_mls_device(p_device_id text, p_key_version integer)
 returns void
 language plpgsql
 security definer
@@ -159,7 +160,7 @@ begin
 end;
 $$;
 
-create function public.mls_device_key_history_is_append_only()
+create or replace function public.mls_device_key_history_is_append_only()
 returns trigger
 language plpgsql
 as $$
