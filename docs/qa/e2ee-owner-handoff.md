@@ -14384,3 +14384,29 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   `grep` hiçbir şey basarsa vaka geçmiş demektir ve -033 kapanır; bir şey basarsa içinde gözlenen değer var
   (mesajları bu yüzden gözlemi taşıyacak şekilde kurmuştum), ona göre düzeltirim. -031'in fork'u owner'da
   duruyor: `SessionRepository.signOut`'un dönüş tipi.
+
+### AUDIT-357 — run 11: -033 kapandı; küme dört kutudan üçünün ölçümüyle bitti
+
+* **Koşu:** `./gradlew --console=plain :core:data:jvmTest --tests "*.SessionLocalDataOwnerTest"` →
+  `BUILD SUCCESSFUL in 27s`; `> Task :core:data:jvmTest` koştu, `There were failing tests` yok. Yanındaki
+  `grep` satırı çalışmadı (satır devamı kaçışı yolu iki argümana böldü), ama artık gereksiz: hükmü koşunun
+  kendisi verdi.
+* **Neden tek başına yeterli bir kanıt:** filtrelı koşuda Gradle hiçbir şey eşleşmezse **kırmızı** döner —
+  `No tests found for given includes`. Yeşil, iki yarımı birden kapatıyor — sınıf koştu ve 14 vaka geçti.
+  Bu, "görev koştu ≠ benim vakam koştu" borcumu kapatan şeyin tam kendisi; kutuya da yazıldı.
+* **Kapanan iddia:** P02-033'ün kabulü (B'nin yetkisiyle A'nın temizlik kaydının tekrarlanmaması) artık üç satır
+  aralığı hakkında bir argüman değil: A'nın çıkışında silme başarısız oldu, B kendi el değiştirmesini tamamladı,
+  sonraki retry `false` döndü **ve** mağazaya tekrar dokunmadı. Vakayı geçiren şey teori değil, dosyanın kendi
+  şekliydi — çok geçişli vakalar `UnconfinedTestDispatcher` scope'u `finally`'de iptal ediyor (`:188-208`,
+  `:377-407`). Run 9'daki "tek eksik `advanceUntilIdle()`" teşhisim eksikmiş; yanlış haliyle kutunun yanında
+  duruyor, çünkü okunacak kısmı o.
+* **Kümenin dökümü:** -030 ölçümle kapandı (kod zaten doğru, testi yok — bu eksiklik kutuda yazılı), -033 ve
+  -034 koşuyla, -031 açık ve owner'da: `signOut()` her zaman `Success(Unit)` döndüğü için kutunun *yasakladığı*
+  iddia zaten yok, istenen *ayrım* ise `SessionRepository.signOut`'un dönüş tipini ve her çağıranı değiştiriyor.
+* **Sayaç dersi, araçla yakalandı:** Total satırını güncellerken `Applicable remaining` sütununu unuttum; census
+  `FAIL: Total row is (818, 269, 549), the phase rows sum to (818, 269, 548)` dedi. Yani \"üç sayı birlikte
+  oynar\" kuralı bir teamül değil, bir çıktı. Sonuç: `P02` 63 / 27 / 36, toplam 818 / 269 / 548, `PASS`.
+* **Sıradaki:** cihazsız ve derlemesiz iddia edilebilir bir şey bırakmadım — açık `[VERIFY]` yok, P03-054 ve
+  -031 owner kararı, P03-087/-088/-089 `cargo` istiyor, iki cihaz kutuları (P03-057…-085) sizde. İsterseniz
+  -031'in fork'unu konuşalım: \"sunucu iptali belirsiz\" durumunu ayrı bir sonuç olarak taşıyalım mı, yoksa
+  bugünkü \"yerel temizlik tamam, sunucu bilinmiyor\" davranışı kabul mü — kararı siz verin, ben kodu yazayım.
