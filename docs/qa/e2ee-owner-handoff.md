@@ -13321,3 +13321,33 @@ the work became: prove it from the live schema, and lock it.
   `tmp_p03_059_page`).
 * Census after this pass, recounted from the task lines and asserted equal to the table: **P03 99 / 44 / 55 — open
   `[IMPL]` 32, open `[OWNER]` 23**; **Total 808 / 255 / 551**.
+
+### AUDIT-336 — P03-096 live, and why an md5 match moves a clone's evidence onto the production object
+
+* Nothing needed from you. Your `db push` applied `20270118130800` (history **137** rows, newest = ours) and
+  `:core:data` was `BUILD SUCCESSFUL in 42s` with 9 tasks executed across both `compileKotlinJvm` and
+  `compileKotlinIosSimulatorArm64`, warnings unchanged from the AUDIT-318 era. The nullable DTO field and the new
+  `MlsFailureCode` entry are therefore compile-proven, not assumed.
+* Live state, read: **1** overload of `get_mls_group_commit_events`, `prosecdef`, `proconfig @> array['search_path=""]`,
+  `authenticated` can execute, `anon` cannot, `case when o.welcome_for_me then o.welcome end` and
+  `where d.user_id = me` in the deployed text, the new function comment present, and P03-095's
+  `where o.page_row <= p_limit` / `or o.page_row = 1` still there. `md5(prosrc)` = `deee7e174c265a3b187409b2643e2ef5`
+  at 2532 bytes, equal to the shipped body's md5 and length.
+* Why that equality is the load-bearing line, not decoration. The redaction's real evidence was measured on a
+  scratch clone (a 20/20 predicate truth table; a page of **6 rows for the sender vs 32 rows for a redacted
+  member**, from the same 32 × 1.2 MB events). A clone result normally transfers to production only by argument —
+  "the logic is the same". Byte equality makes it arithmetic: the text I ran and the text your clients hit have the
+  same digest, so the clone's behavior *is* the live behavior, modulo nothing. Prefer `md5(prosrc)` over a list of
+  `~` pattern matches whenever the claim is "what shipped is what runs"; patterns also pass when a rewrite quietly
+  deletes something, as -095's paging clauses could have been here.
+* A second, independent corroboration arrived by accident: `EE401` now raises at **line 9** of the body where the
+  P03-095 read reported line 8, which is exactly the `my_devices text[];` declaration this box added. Line-number
+  shifts in error contexts are free evidence about which definition is live — worth a glance whenever a
+  before/after pair exists.
+* The gate order is intact after the rewrite: identity (`EE401`) → page size (`EE029`) → membership (`EE007`) →
+  *then* the `mls_devices` read. That ordering is what makes the definer's bypass of RLS acceptable here: no query
+  runs against another account's device rows until the caller is authenticated and a member.
+* Housekeeping: `mls_group_commit_events` still holds **0 rows**, so no group history was read or written by any of
+  this; `tmp_p03_%` census on the dev project returns **0 tables / 0 functions**, i.e. the scratch objects are gone.
+* Census re-asserted, no state change in this pass: **P03 99 / 44 / 55 — open `[IMPL]` 32, open `[OWNER]` 23**;
+  **Total 808 / 255 / 551**.
