@@ -13705,3 +13705,43 @@ the work became: prove it from the live schema, and lock it.
   among **222**, and all seven `tools/p03-*-tests` harnesses plus the 16 fixture files pass on this tree.
   `verify-room-schemas.py` still reports only the approved `15.json` export gap. Census: **P03 105 / 48 / 57**,
   **Total 814 / 259 / 553**.
+
+
+### AUDIT-343 — P03-101 is closed; nothing for you to run, and one thing my own probe got wrong
+
+* **No command needed.** The push landed, the catalog reads the way the box promised, and the two MLS ledgers are
+  now closed on every non-owner path that could empty them. The only outstanding thing from the last message was
+  the `drop table` cleanup, which your output confirmed (`Success. No rows returned`), and I re-verified it
+  independently: `like 'tmp_p03_%'` returns **0**, so no residue of mine is left in your project.
+* **What "closed" means here, in the engine's own words** — `has_table_privilege(role, table, 'delete'|'truncate')`
+  is **false** for all six role × ledger combinations, and `insert` is **true** for `service_role` on both. So the
+  worker role can still append (the recorder, and the journal writer) and cannot remove a row by either bulk
+  statement. `authenticated` is `SELECT` and nothing else. `postgres` keeps everything, which is the intended
+  shape: TRUNCATE and UPDATE are refused for it by the triggers (witnessed in your database at `line 7` and
+  `line 5` of the deployed functions), and DELETE is what account deletion uses.
+* **A detail worth knowing rather than trusting.** The reason a revoke naming only `service_role` is enough at
+  all is that **neither table has a PUBLIC entry** in its ACL — measured, not assumed. If one existed, the role
+  would keep its privileges through it and the revoke would look applied while changing nothing. That failure mode
+  is now reproduced on purpose in `tools/p03-100-tests` (P9 shows a revoked role still reading via PUBLIC; P9b
+  shows clearing PUBLIC is what closes it), because I hit it myself while building the miniature: my first probe
+  granted `to public, anon, authenticated, service_role`, which models a database your project is not.
+* **And a probe of mine that was wrong, recorded so nobody re-runs it.** To check "no PUBLIC write entry" I wrote
+  `relacl::text not like '%=%a%'`. It returned `false` — which reads like a finding — because the owner's own
+  entry (`postgres=arwdDxtm/postgres`) contains `=a`. LIKE over an ACL string is not a privilege check; the
+  authoritative read is `aclexplode(relacl)` with `grantee = 0` for PUBLIC. The box now carries the correct query.
+* **Ledger of this line of work, so it is auditable as one thread:** -099 (append-only rests on privileges, and
+  the erasure path is a cascade, not a DELETE) → -100 (TRUNCATE was the statement no guard covered; refused twice
+  now) → -101 (reading the deployed ACL after -100 found `d` still present; revoked). Each step came from the
+  previous one's live read, and each is a machine rule (`H1–H6`, `T1–T6`) with mutation cases, so they fail if a
+  future migration quietly walks any of it back. Census: **P03 105 / 49 / 56**, **Total 814 / 260 / 553**.
+* **Still yours, unchanged:** the P03-098 product decision (does "remove device" have to evict the leaf from the
+  encrypted group, or only stop trusting it for new material?), 23 `[OWNER]` boxes in P03, `P01-003` +
+  `probeStrongBox()`, and the `15.json` Room export. Say the word on -098 and I will either build the feature or
+  narrow the box to the wording, which is the honest smaller fix if eviction is not the product's promise.
+* **One process note, because it is how the above stayed true.** My first pass at this closure edited the box, the
+  paragraph and the changelog row in a single script — and that script re-read the file from disk partway through,
+  so two of the three edits were silently thrown away. `tools/count-roadmap-census.py` failed the run
+  ("recounted 105/48/57, table says 105/49/56"), which is the only reason I noticed; the numbers cannot disagree
+  with the checkbox lines, so a lost edit shows up as a red gate instead of a false closure. Re-applied as one
+  read, one write.
+
