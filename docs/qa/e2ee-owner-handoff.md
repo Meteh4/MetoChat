@@ -15347,3 +15347,42 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 - **Sahibe düşen:** hiçbir şey deploy edilmedi, hiçbir şey paste'lenmeyecek; `-013` bir belge + kapı kutusu.
   Sıradaki iki kutu (`P09-012` dağıtım sırası, `P09-030` olay/geri-alma notu) da aynı aileden ve bu gece
   devam edecek; canlıya yazma işi sabah `supabase db push`'a kadar beklemez bir şey üretmiyor, bekletiyorum.
+
+### AUDIT-377 — P09-012 kapandı: sıra *koddan türetildi*, ve `send-push`'in "bağımlılığı yok" demesi yalandı (2026-11-16)
+
+- **Neden bu kutu:** `-013`'ten sonra en az cihaza bağlı olan `-012`; kabulü de birinci yarısı yapısal, ikinci
+  yarısı yasaklayıcı: *"her adımın sahibine ait bir elle doğrulama noktası var ve git-push-equals-deploy varsayımı
+  yok"*. İkincisini cümle olarak yazmak kolaydı — ölçmeden yazmadım.
+- **Türetilen sıra:** `docs/qa/p09-012-deployment-order.md` §2'deki tablo elle yazılmadı; her Edge Function'ın **kendi
+  kodunun** dokunduğu tablo/RPC adları taranıp (`_shared/` importları izlenerek) hangi migration'ın onları
+  tanımladığı bulundundu. Çıkan zorunlu alt sınırlar: `delete-queued-attachments` → `20270118121800`,
+  `export-user-data` → `20270118122200`, `send-push` → `20270118120000` (`get_unread_message_count`'ın kazanan
+  tanımı orada), `unfurl-link` → `20261106120100`.
+- **Kapının ilk hâli yanlıştı ve bu, belgenin kendisinden önemli:** ilk düzenleme `send-push` için *"no database
+  dependency measured"* diyordu. Sebep: o fonksiyon PostgREST'a `../_shared/rest.ts` üzerinden gidiyor ve tablo adı
+  `rest.select<MessageRow>("messages", …)` içinde **argüman**; sabit yol taraması bunu görmüyor. Sekiz (doğrusu on)
+  tablo okuyan fonksiyonu "sırasız" ilan eden bir dağıtım belgesi, deploy edilince her sorgusu patlayan bir
+  fonksiyon üretirdi. Taramaya argüman biçimi + `_shared` çözümlemesi eklendi.
+- **Env ikiye ayrıldı, çünkü ikisi farklı başarısız oluyor:** `requiredEnv` (soğuk start'ta atar) ile `optionalEnv`
+  (özelliği sessizce kapatır). `FCM_SERVICE_ACCOUNT` yoksa fonksiyon **yeşil deploy olur** ve Android push ölü
+  kalır; `PUSH_WEBHOOK_SECRET` yoksa `send-push` her isteği reddediyor (ölçülen satır: `index.ts:76`). Adım 3'ün
+  doğrulama noktası bu yüzden "listeye bak" değil, "eksikle bir kez çağır ve patlamasını gör".
+- **`git push deploy etmez` cümlesinin ölçülen dayanağı:** `workflow_files = 0` (repoda `.github` **diye bir dizin
+  yok**; `git ls-files` içinde de CI dosyası yok), `vault_secret_names = 6` — migrationların `where name = '…'`
+  aradığı adların kendisi toplandı, prose'a yazılmadı — ve `app_version_floors = 0` / `app_version_checks = 1`:
+  `device_sessions.app_version` üzerinde repodaki tek SQL koşulu `20261101120000:57`'deki 40 karakterlik CHECK.
+  Yani **eski istemciyi veritabanı reddetmiyor**; adım 6'nın doğrulama noktası zorunlu olarak bir insan. Bu aynı
+  zamanda `-006`/`-007`/`-008`'in neden açık olduğunun da ölçümü: §5'te yazılı.
+- **Kabulün yapısal yarısı kapıya dönüştü:** numaralı adım satırlarının son hücresi dolu olmak zorunda değil —
+  **çalıştırılabilir** olmak zorunda (tırnaklı komut ya da Dashboard sözcüğü, ve 40 karakter alt sınırı); ayrıca
+  adım numaraları 1'den kesintisiz gitmeli, ki silinen bir adım önce kendisini orada belli etsin. Mutasyon
+  davalarında iki defa **test** yanıldı: biri tırnaklı tablo adını değiştirmeye çalıştı (koddaki biçim şablon
+  literal), diğeri README kuralı giderken belgenin de susmasını bekledi — belge alıntıladığı için ikisi birlikte
+  hareket etmiyor, bilerek.
+- **Yeşiller (bu turn):** `verify-deploy-order-doc.py` rc=0, `verify-rollback-limits-doc.py` rc=0,
+  `verify-witness-hygiene.py` rc=0, `python3 -m unittest discover -s tools -p 'test_*.py'` **Ran 590 tests … OK**
+  (572 + 18), `scripts/verify-rich-push.sh` **132 kontrol / 0 hata** (artık 34 `tools/verify-*.py` / 40 giriş
+  noktası ağaçla anlaşıyor), census `818 / 285 / 532` PASS.
+- **Sahibe düşen:** yine hiçbir şey deploy edilmedi. `-012` bir prosedür belgesi; içindeki altı komutun sahibi
+  sahip. Bu geceki kuyrukta sırada `P09-030` (olay/geri-alma notu) ve `P09-024` var; `-024`'ün iddialarını repodaki
+  metinden değil **canlı katalogdan** okuyarak doğrulayacağım.
