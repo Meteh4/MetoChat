@@ -14055,6 +14055,8 @@ the work became: prove it from the live schema, and lock it.
 * **Kutuda kalmaya devam eden iki dürüst kayıt:** (1) P00-119 bir koşu daha bekliyor (kabulün ilk şıkkı için);
   (2) 4. koşunun getirdiği iki uyarı bana ait değil ve bu kutunun değil: `ProfileViewModel.kt:245` gereksiz safe-call
   (avatar birleştirme), `BlockedUsersViewModel.kt:52` kullanılmayan ifade.
+  *Güncelleme (run 7): (1) ödendi — yedinci koşu `BUILD SUCCESSFUL` verdi, P00-119 `[x]` ve §1.3 yeniden*
+  *sayıldı. (2) iki uyarı hâlâ bana ait değil ve kabulü etkilemiyor: derleme uyarısı, test hatası değil.*
 
 * **Bu turda ayrıca P03-050 kapandı** (`AUDIT-346`): Realtime artık yapısal olarak işaret, ve `tools/verify-realtime-hints-only.py`
   (H1–H6, 19 mutasyon vakası) bunu zorunlu kılıyor. Araç takımı `Ran 258 tests OK`, census `817 / 262 / 554` PASS.
@@ -14063,6 +14065,7 @@ the work became: prove it from the live schema, and lock it.
 
 * **Koşmanız gereken bir şey yok** — bu iş sandbox'ta ölçüldü ve kapılandı. (Tek açık borç hâlâ P00-119'un
   onay koşusu: `./gradlew --console=plain :feature:profile:impl:jvmTest`.)
+  *Bu borç run 7'de ödendi; not artık geçersiz, aslı aşağıda duruyor: AUDIT-350.*
 
 * **Ölçüm kutuyu tersine çevirdi.** Kalan yarı "mesaj tarafı + kalıcı imleç satırı" idi. Mesaj tarafında
   imlecin *olmaması* bir eksik değil, kabul maddesinin doğru çalışmasının kendisi çıktı:
@@ -14167,3 +14170,28 @@ string'inden *önce* değerlendirildiği için dosya 0 bayta inip sonra exceptio
 yükledim, hiçbir satır kaybı yok (census PASS, 2135 satır). Kural: önce `out`'u kur, `assert len(out) > N`
 geç, *sonra* aç ve yaz. Ayrıca markdown'da code span satır sonundan geçmez — XML alıntısını iki satıra
 böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde yeniden yazdım.
+
+
+### AUDIT-350 — run 7: P00-119 koşuyla kapandı, P03-103'un ilk tanığı yeşil
+
+* **Koşu:** `./gradlew --console=plain --continue :feature:profile:impl:jvmTest :core:data:jvmTest` →
+  `BUILD SUCCESSFUL in 12s`, `74 actionable tasks: 19 executed`. `:feature:profile:impl:jvmTest` ve
+  `:core:data:jvmTest` görevlerinin ikisi de yürütülenler listesinde ve hiçbir
+  `tests completed, N failed` satırı yok. Altı koşullu turda üçü kırmızı olan üç vaka artık yeşil.
+* **Kabul maddesinin birinci şıkkı sağlandığı için kutu `[x]`:** silme vakası ölçülen sözleşmeyi
+  doğruluyor (trim edilmiş, kullanıcının yazdığı harf hâli ağa olduğu gibi gidiyor; katlama yalnızca
+  `DeleteAccountUseCase:32`'deki eşleşme muhafızında `ignoreCase = true` ile). Üretim tarafı bir kez daha
+  haklı çıktı; düzeltilen testti. §1.3 census'un kendi sayılarına göre `818 / 264 / 553`.
+* **Beklenmeyen kazanç:** `--continue` verildiği için `:core:data:jvmTest` de koştu. Bu, P03-050'nin
+  kutusunda "compile-verified only" dediğimiz dört `DefaultDeviceSecurityCenterTest` vakasını
+  *koşulmuş-yeşil*'e yükseltti ve P03-103'un yeni `KeysetPagerTest` çökme-yeniden-çekme tanığını ilk
+  kez yürüttü. Kural: birden çok modül doğrulanan her komutta `--continue` olsun — yoksa ilk kırmızı
+  diğer modülün tüm kanıtını sessizce yutuyor (run 6 tam olarak buydu).
+* **P03-103 `[ ]` kalıyor:** kabulün yarısı yazılmadı — `MlsDeviceLifecycleCoordinator`'ın yakalama
+  devresine `newest <= held epoch` sayfası verip `GroupCommitCatchUpStalled`'ın reddi olarak
+  yüzeye çıkmasını doğrulayan vaka hâlâ yok. Yarım kabulle kapatmadım.
+* **Cihazsız sıradaki iş (benim):** P03-103'un ikinci tanığı, sonra P03-054, sonra P03-087/-088.
+  Size kalan değişmedi: `P01-003` + `probeStrongBox()` ile `P03-057…-085` (23 `[OWNER]` kutusu, tek
+  iki-cihaz oturumu), `P03-068` → `-098`'den sonra; ayrıca `tmp_p03_100_*` çökme temizliği ve 249
+  anahtarlık `mls_staged_commit` birikimi. `:feature:settings:*` ve `:core:notifications:*` hakkında
+  hâlâ hiçbir şey iddia edilmiyor — koşulmadılar.
