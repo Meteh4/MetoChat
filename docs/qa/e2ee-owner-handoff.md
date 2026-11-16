@@ -14475,3 +14475,34 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 * **Sıradaki:** cihazsız kapatabileceğim bir şey bırakmadım — açık `[GUARD]`/`[VERIFY]` yok, kalan 546 kutu Gradle,
   iki cihaz, `cargo` ya da owner kararı istiyor. Run 12 borcum yok; istersen -031'in kararını ver, ben kodu ve
   şahidini aynı turda kurayım.
+
+### AUDIT-360 — P02-052 kapandı: ADR 0075 ölçüldü, yazıldı, ağaca bağlandı (2026-11-16)
+
+- **Kutu bir belgeydi, build değil.** Kabulün iki yarısı da okunabilir şeyler:
+  "client-checkpoint tamper-evidence" ile "bağımsız tanık tabanlı transparency" ayrıştırılsın, DS equivocation /
+  split-view sınırları yazılsın. Ölçülen dayanaklar: `0064:229` ve `0064:231`, `docs/security/e2ee-threat-model.md:51`,
+  `20270118124000_mls_device_key_history.sql` başlığı (`:13-15`, `:19-26`, `:33-34`, `:84`, `:93`),
+  `DeviceKeyHistory.kt` (`:19`, `:27-56`, `:36`, `:43`, `:50`, `:102-108`), `KeyHistoryCodec.kt:9-10`,
+  `PreferencesKeyHistoryStorage.kt:8-13` ve `:32`, `LocalTransactions.kt:46-48`, `0077:87-102`,
+  `20270118130900_mls_projection_ledger_requirement.sql:1-13`.
+- **Yeniden yazmadım, atıfladım.** Seviyenin cümlesi zaten `0064:231`'de, "What this is not" bloğu göç başlığında
+  duruyor; üçüncü bir parafraz sapmayı davet ederdi. 0075 yalnızca ikisinin de söylemediğini taşıyor: tanık boşluğu,
+  cross-group kontrolünün (`P02-063`) hâlâ açık olması, ve `-053`'ün üç seçeneği (A: mevcut seviye + kopya kuralı,
+  B: operatör-imzalı checkpoint yayını, C: bağımsız tanık).
+- **Karar verilmedi.** `-053` open; ADR status satırında "This document decides nothing" diyor ve muhafız o cümle
+  silinirse kızarıyor. `-054`'ün kod yarısı `-029`'un kapısında zaten sabit.
+- **Muhafız iki yönlü:** `tools/verify-key-history-adr.py` her alıntıyı hem kaynak dosyada hem belgede arıyor, ve her
+  `path:N` demetinin ANCHORS tablosundaki aralığı gerçekten kapsamasını istiyor. Yazarken benim iki hatamı o
+  yakaladı: "beş cevap" yazmıştım (kod `why there are four rather than "changed" and "not changed"` diyor;
+  `Unchanged` ayrı bir girdi) ve "it is an attack" (kaynak "it is *treated as* an attack" — politika ile bulgu farkı,
+  üstelik "history moving backwards" düşmüştü). Üçüncüsü satır numarası: "order is the point" için `:29-31` yazmıştım,
+  gerçek `:33-34`; 29-31 bölüm ayraçları.
+- **Boş-geçme kapısı:** `P02-053` iğnem bir an hiçbir şeye denk gelmiyordu — roadmap satırı
+  `- [ ] **P02-053 [OWNER][DECISION]**` biçiminde, benim kalıbım `- [ ] **P02-053**` bekliyordu. Biçimi
+  ezberlemek yerine muhafıza "satırı bulamazsam PASS etmem, hata veririm" dedirttim (`ROADMAP_053` tam bir
+  satır bulmalı).
+- **Sayımlar ölçüldü:** `tools/verify-*.py` = 22 (`ls`), `tools` takımı = 323 test OK (17 yeni mutasyon davası),
+  giriş noktası = 28. Census: `P02` 63 / 29 / 34, toplam 818 / 272 / 545.
+- **Bir düzeltme daha:** `-052`'yi seçerken "cihazsız kapatabileceğim bir şey kalmadı" demiştim; o cümle yine
+  yanlıştı. Etiket histogramı (`[OWNER]` / `[IMPL]` / `[DECISION]`) belge kutularını ayırt etmiyor — açık kalan
+  545 içinde ADR ve kopya işleri var. `-053` owner kararı, `-031` owner tercihi bekliyor; run borcum yok.
