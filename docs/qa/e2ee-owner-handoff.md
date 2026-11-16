@@ -14926,3 +14926,31 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 - **Sahibe düşen:** bu iki kutu için yok — borç kapandı. Şu an açık olan sahip işleri §P02-E'deki `-055 [OWNER]` ve
   `-038`'i kapatmak istediğimizde isteyeceğimiz hedefli Gradle koşusu (`:core:data` decode döngüsü + ilgili testler);
   ikisi de bu turun işini bloklamıyor.
+
+### AUDIT-370 — P02-035 kapandı: iptalin süresi bir tahmin değil, okunan bir config (2026-11-16)
+
+- **Kutu neden şimdi:** `-039` "kim iptal etti"yi kaydediyor; sahadaki ikinci soru "ne zamana kadar eski erişim
+  işe yarar" ve yanıtı migration dosyalarında **yok** — GoTrue'un auth konfigürasyonunda. Bu yüzden kutu, doğru
+  cevaplanması mümkün olmayan bir soruyu düzyazıyla kapatmak yerine, sınırı ölçülebilen bir belgeye çevrildi.
+- **Ölçülen (canlı, bu tur, `GET /v1/projects/wflcfgmqwymgqnuuxwqc/config/auth`):** `jwt_exp = 3600`,
+  `sessions_timebox = 0`, `sessions_inactivity_timeout = 0`, `refresh_token_rotation_enabled = true`,
+  `security_refresh_token_reuse_interval = 10`. Belgede değerle birlikte **tarih ve proje ref'i** duruyor;
+  `tools/verify-revocation-latency-doc.py` bunu bilerek yeniden okumuyor (repo'da tutan dosya yok) ve sahibe
+  dashboard yolunu bırakıyor.
+- **Ölçülen (zincir, gövde düzeyinde):** `public.require_auth_session()` **beş** device-session RPC'sinin gövdesinde
+  çağrılıyor (`register_device_session`, `touch_device_session`, `list_device_sessions`, `revoke_device_session`,
+  `revoke_other_device_sessions`) ve MLS cihaz yolundaki **hiçbir** fonksiyonda yok (`register_mls_device`,
+  `revoke_mls_device`, `get_mls_conversation_devices`). Yani emekli bir kurulumun sonraki MLS çağrısı hata değil
+  boş sonuç; "anında" diye vaat edilemeyeceğinin teknik sebebi budur. Dosya-düzeyi grep ile gövde-düzeyi grep arasındaki
+  fark ilk taslağı yanılttı: `revoke execute on function public.require_auth_session() …` satırı bir "çağrı"
+  sayılıyordu; parser şimdi `create or replace function` bloklarının `$$` gövdesine bakıyor.
+- **Kabul kriteri kullanıcı metnine dönük, belgeye değil:** kapı yayımlanan tüm `revoke|sign_out|logout`
+  string'lerini (19 adet) vaat sözcüklerine tarıyor ve bugün **temiz**; `profile_error_sign_out` zaten
+  "This device was signed out. Other sessions may still be active." diyor. Kuralın niyeti bir kez daha test
+  edildi: "Sign out all other devices" bir *buton*, vaat değil — isimdeki nesneyi yasaklayan geniş bir desen
+  doğru olanı da yakalıyordu (vaka dosyada negatif kontrol olarak duruyor).
+- **Belgenin kendi kuralına dokunuşu:** muhafaza bölümü marker'dan *bahsediyor*, ki ilk sürüm bunu "bildirim" sayıp kuralı
+  susturuyordu; marker artık satır çapalı (tek başına satırda = bildirim, cümle içinde = değil) ve testte ayrı
+  vakası var.
+- **Sahibe düşen:** bir şey yok — bu kutu config'i değiştirmedi (bilerek; `jwt_exp` kısaltmak oturum
+  sürtüşmesi olan bir sahip kararı). İstenirse gerçek deneysel sayı `P04-054`'ün işi.

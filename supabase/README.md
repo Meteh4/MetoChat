@@ -491,7 +491,10 @@ survives the deletion of the session row it came from, and that no client role c
 `tools/verify-revocation-audit.py` guards the column set, the insert's position after the UPDATE, the actor's
 provenance in the request rather than in an argument, and that the eligibility predicate the client's copy is pinned
 to is stated identically in both statements of the body — the copy guard reads their union, which is right for its
-own question and blind to a read and a write that drift apart.
+own question and blind to a read and a write that drift apart. What the record does *not* say is how long the retired
+device's already-issued credential stays acceptable — that bound is auth configuration rather than schema, and
+`docs/security/revocation-latency.md` documents it with the values read from the live project and the date they were
+read.
 To re-check any of it against a running project, this is the whole query. Catalog views only, `SELECT` only, no
 row content:
 
