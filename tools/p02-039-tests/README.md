@@ -3,7 +3,7 @@
 Replays `20270118123800` → `123900` → `124000` → `130400` → **`20270118131400`** into **PGlite**, sets
 `role authenticated` with `auth.uid()`/`auth.role()`/`auth.jwt()` shims and the shipped
 `public.current_auth_session_id()` + `public.device_sessions` sliced verbatim out of `20261101120000`, and drives
-`revoke_mls_device` the way the app does. What it pins is that one retirement writes exactly one audit record
+`revoke_mls_device` the way the app does, in **12** assertion groups. What it pins is that one retirement writes exactly one audit record
 naming the account, the role, the session and the installation — and that nothing else about the retirement moved:
 same row, same `lifecycle = 'revoked'`, same `retired_at`, one `revoked` ledger append.
 
@@ -21,8 +21,12 @@ Alongside that headline:
   its owner can, and it carries no RLS policy at all — the zero is the design, not an omission;
 - `UPDATE` and `TRUNCATE` are refused by trigger with `EE034`, `DELETE` is not refused, and the record outlives the
   `mls_devices` row but not `delete from profiles` — the retention limit, measured instead of promised;
-- `service_role` cannot call `revoke_mls_device` at all (`42501`), which is why `actor_role` reads
-  `authenticated` on every row today and why `channel` has a single allowed value.
+- the role a call arrived on is recorded, not assumed: inside a replay of the repository files alone a
+  `service_role` call never reaches the body (`42501`, because `123900` revoked PUBLIC and granted one role), while
+  the **deployed** function also carries a `service_role` EXECUTE from the platform's default privileges — measured
+  live on 2026-11-16 as `authenticated, postgres, service_role`. Group 3b applies that privilege and asserts what a
+  record written under another role says: `actor_role = service_role`, `actor_user_id` still the claimed account,
+  `actor_device_id` NULL because no session claim exists, and another account's device still `EE022`.
 
 ```
 npm install

@@ -95,6 +95,7 @@ await db.query("insert into profiles(id) values ($1),($2)", [alice, bob]);
 const suite = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519";
 const dev = (hex4) => `${hex4}${hex4}-0000-4000-8000-000000000000`;
 const aliceDevice = dev("a1a1");
+const aliceSecond = dev("c3c3");
 const bobDevice = dev("b2b2");
 const aliceSession = "77777777-7777-4777-8777-777777777777";
 // The installation id the *session* carries — a different namespace from an MLS device id, and deliberately not
@@ -217,9 +218,10 @@ await promote(alice, aliceDevice, 1);
 
 // 3. A caller whose token carries no session claim is recorded as such, and the revocation still works. This is
 //    the case that would break if actor_auth_session_id had a NOT NULL or a shape CHECK on it. The second half of
-//    the group is the fact that made this group's first draft fail: service_role cannot call this RPC at all
-//    (123900 revoked PUBLIC and granted only `authenticated`), so every record's role is 'authenticated' today —
-//    which is why the column is stored rather than assumed, and why `channel` has one value.
+//    The second half of the group is a *chain* fact, not a deployment one: 123900 revoked PUBLIC and granted only
+//    `authenticated`, so inside a replay of the repository files a service-role call never reaches the body. Group
+//    3b puts the platform's own privilege on top, because the live project has it, and asks what the record says
+//    then — which is the whole reason `actor_role` is a column instead of an assumption.
 await register(alice, aliceDevice, 2);
 await promote(alice, aliceDevice, 2);
 {
@@ -232,8 +234,28 @@ await promote(alice, aliceDevice, 2);
   assert.equal((await deviceRow(alice, aliceDevice)).lifecycle, "revoked", "the revocation happened anyway");
   await db.exec("reset role");
   await db.exec("set role service_role");
-  await rejects(revoke(aliceDevice, 2), "42501", "a platform role invoking the client RPC");
+  await rejects(revoke(aliceDevice, 2), "42501", "a role the repository chain never granted EXECUTE to");
   await db.exec("reset role");
+}
+
+// 3b. That last refusal is a fact about the *replayed chain*, not about the deployment: read back on
+// `wflcfgmqwymgqnuuxwqc` on 2026-11-16, the live function's ACL is `authenticated, postgres, service_role`,
+// because the platform grants EXECUTE through default privileges that no migration file contains. So the platform
+// role is simulated here by applying that privilege, and the interesting question becomes what the record says when
+// a call arrives on a different role with a user claim: it must name the role it arrived on, and still be scoped to
+// the account the claim named. A second device is used because alice's first one is at P02-037's update ceiling.
+await register(alice, aliceSecond, 1);
+{
+  await db.exec("grant execute on function public.revoke_mls_device(text, integer) to service_role");
+  await as(alice, async () => { await revoke(aliceSecond, 1); }, { role: "service_role", session: null });
+  const row = await auditRow(alice);
+  assert.equal(row.actor_role, "service_role", "the record says which role the call arrived on");
+  assert.equal(row.actor_user_id, alice, "and the retirement is still scoped to the account the token named");
+  assert.equal(row.actor_device_id, null, "with no device invented for a role whose token carries no session");
+  assert.equal((await deviceRow(alice, aliceSecond)).lifecycle, "revoked", "and the key really did leave service");
+  await as(bob, async () => {
+    await rejects(revoke(aliceDevice, 2), "EE022", "and the privileged role reaches no further than the client one");
+  }, { role: "service_role", session: null });
 }
 
 // 4. Retiring a device that was never approved records that too — prior_lifecycle is read from the locked row, so
@@ -340,6 +362,6 @@ assert.equal(aliceRecords, total, "every record in the table belongs to an accou
 assert.equal(await auditCount(bob), 0, "the account that tried to revoke someone else's device has no record");
 assert.equal(total, succeeded, "one record per successful retirement, and none for any of the refusals");
 console.log(
-  `revocation audit: 11 groups of assertions passed (${succeeded} successful retirements, ${total} records, ` +
+  `revocation audit: 12 groups of assertions passed (${succeeded} successful retirements, ${total} records, ` +
   `${refusals} written under a channel other than 'rpc', ${refused} refusals observed in the file)`,
 );

@@ -14845,6 +14845,8 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   ayrıca yapıldı. `verify-mls-revoke-claims.py`'nın R4/R5 başlıkları artık **ne yaptığını** söylüyor: R4 birleşim
   okur (istemci satır bazında teklif ettiği için doğru), R5 yazının *hedefine* bakar — P02-039'un ikinci yazısı
   grup durumu olmadığı için R5'in susması tasarım, boşluk değil; sapmayı A5 kapatıyor.
+- *(AUDIT-369 düzeltti: bu maddedeki "service_role `42501` alıyor" cümlesi PGlite zincirinin ölçümüydü, canlıda
+  `service_role`'ün EXECUTE'ı var — düzeltilmiş hali ve yeni şahit grubu aşağıda, AUDIT-369'da.)*
 - **Komşunun test çimentosu da bu adımda düzeltildi:** `test_verify_mls_revoke_claims.py` MIGRATIONS listesinde
   `20270118131400` yoktu — yani suite, kazanmış tanımı değil **bayat** gövdayı sorguluyor ve `MIGRATIONS[-1]`
   davaları artık hiç uygulanmayan bir dosyayı mutasyona uğratıyordu (P02-037'deki `verify-registration-quota`
@@ -14891,3 +14893,36 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   "limit'siz, tek cümle" diye **zorunlu** tutuyor ve D1 istemcinin satır düşürmesini yasaklıyor; kutu o iki
   iddiayı tersine çevirip Kotlin decode döngüsü gerektiriyor, yani **sahip koşusu borcuyla** gelir. §P02-E'de
   `-055 [OWNER]` sahibin; `-003`, `-026/-027/-028`, `-035`, `-056..-059`, `-063` açık.
+
+### AUDIT-369 — Sahip push'ladı: iki kutunun canlı okuması kapandı, bir cümle düzeltildi (2026-11-16)
+
+- **Beklenen vs ölçülen, hepsi aynı turda canlı katalogdan okundu** (`wflcfgmqwymgqnuuxwqc`, salt `SELECT`, satır
+  içeriği yok). AUDIT-368'in verdiği sorgu olduğu gibi çalıştırıldı ve beklenen her değer tuttu: en son kayıtlı
+  sürüm `20270118131400`, migration defteri **143** satır (141 → 143, iki bekleyen dosya sırayla landı),
+  `audit_columns = 12`, `audit_policies = 0`, `audit_triggers = 2`, `revoke_overloads = naming_audit =
+  reading_session = 1`, `ledger_triggers = 2`. Üç yetki alanı **false**: `authenticated` / `anon` / `service_role`
+  için `select`, ayrıca `service_role` için `truncate`. Fonksiyon tarafında `security definer` + `search_path=""`,
+  imza `p_device_id text, p_key_version integer`, dönüş `void`; gövdede `p02-039:begin/end`, `for update` ve
+  `current_auth_session_id()`; guard fonksiyonu `prosecdef = false`, `search_path` yok, `returns trigger` — ledger'ın
+  muhafızıyla aynı şekil. `-037` tarafı da aynı okumada kapandı: `register_mls_device` **tek** overload,
+  `key_update_quota_exceeded` + `>= 4` + `24 hours` gövdede.
+- **Bir cümle yanlıştı ve ölçüm onu düzeltti:** `-039` kapanırken "`actor_role` bugün yalnız `authenticated`
+  olabilir, çünkü ACL başka role izin vermiyor (şahit `42501` ölçtü)" yazıldı. Yorum **doğru bir PGlite gözlemine**
+  dayanıyordu ama **canlı bir olgu** gibi sunulmuş: repo zinciri `authenticated`'ı grant edip PUBLIC'i geri alırken,
+  platform varsayılan yetkileri `service_role`'ü de fonksiyona koymuş (canlı ACL: `authenticated, postgres,
+  service_role`). Yani sütun yapısal olarak sabit değil; sabit tutan şey `auth.uid()` olmayan çağrının rol okunmadan
+  `EE401`'le dönmesi. Tasarım kararı değişmedi — bir rol sütunu, oynayabildiğinde değerlidir — ama iddia artık
+  düzyazı değil test.
+- **Şahit 12 gruba çıktı; düzeltme ölçülür hale geldi:** grup 3b canlıdaki platform yetkisini aynen uyguluyor
+  (`grant execute … to service_role`) ve şunları doğruluyor — kayıt `actor_role = 'service_role'` diyor,
+  `actor_user_id` hâlâ token'ın adını verdiği hesap (yani yetkili rol başka hesabın satırına ulaşamıyor: `EE022`),
+  oturum claim'i olmayan çağrıda `actor_device_id` **NULL** (cihaz uydurulmuyor), ve iptalin kendisi de gerçekten gerçekleşiyor.
+  Kapanış satırındaki muhasebe (`6 kayıt = 6 başarılı emeklilik`) sayaçtan geldiği için yeni grup sayıyı
+  otomatik taşıdı — elle yazılmış bir "11" değeri yok.
+- **Not: deploy edilen dosyaya dokunulmadı.** Yanlış cümle `20270118131400`'ün *başlık düzyazısında* duruyor ve dosya
+  artık uygulanmış; repo'daki applied migration'ı düzenlemek, projenin `md5(prosrc)` / canlı-gövde karşılaştırmasını
+  bozacak türden bir "sessiz düzeltme" olurdu. Düzeltme dokümanda + şahitte; başlık cümlesini okuyan biri AUDIT-369'a
+  buradan ulaşabiliyor.
+- **Sahibe düşen:** bu iki kutu için yok — borç kapandı. Şu an açık olan sahip işleri §P02-E'deki `-055 [OWNER]` ve
+  `-038`'i kapatmak istediğimizde isteyeceğimiz hedefli Gradle koşusu (`:core:data` decode döngüsü + ilgili testler);
+  ikisi de bu turun işini bloklamıyor.

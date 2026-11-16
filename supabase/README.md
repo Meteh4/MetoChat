@@ -477,11 +477,15 @@ the GoTrue session and the installation id copied from `device_sessions` at that
 prior lifecycle. It holds no key material — the ledger is where a reader goes for the key — and it has **no policy
 and no grant to any role**, so no client reads it, including the account whose device was retired; the row is
 evidence for whoever investigates, which is also why the actor columns sit on a separate table rather than on
-`mls_devices`, where the conversation-participant read policy would have made them peer-visible. `actor_role` can
-only be `authenticated` today because the RPC's ACL allows nothing else, and `channel` has a CHECK admitting one
-value, so a second writer has to widen a constraint in a migration someone reads. UPDATE and TRUNCATE of the table
+`mls_devices`, where the conversation-participant read policy would have made them peer-visible. `actor_role` is stored even though every
+client-token call reports the same value: the deployed function's EXECUTE ACL is `authenticated, postgres,
+service_role` (read back live on 2026-11-16 — the platform's default privileges grant what no migration file does),
+while a call that carries no `auth.uid()` refuses `EE401` before the role is read, so the column is evidence about
+the role rather than a constant. `channel` CHECKs to one value, so a writer that wants a second one has to widen a
+constraint in a migration someone reads. UPDATE and TRUNCATE of the table
 are refused by trigger (`EE034`); DELETE is left open deliberately, because account erasure must still reach it.
-`tools/p02-039-tests/` runs the seven-file chain and asserts the retirement is unchanged, that every refusal —
+`tools/p02-039-tests/` runs six migration files (five applied whole, one sliced for the session reader and the
+session table) and asserts the retirement is unchanged, that every refusal —
 `EE401`, both `EE022` paths, and another account's device — writes nothing at all, that the copied installation id
 survives the deletion of the session row it came from, and that no client role can select or insert;
 `tools/verify-revocation-audit.py` guards the column set, the insert's position after the UPDATE, the actor's
