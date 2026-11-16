@@ -14623,3 +14623,7 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 - **Sayımlar:** yeni kapı `tools/verify-push-cleanup-retry.py` (P1 7/7 olgu, P2-P4) + 14 mutasyon davası;
   `tools` takımı 349 test OK; `tools/verify-*.py` = 23, giriş noktası = 29; census 818 / 275 / 542
   (`P02` 63 / 32 / 31). Bu kümede build isteyen açık kutu kalmadı — `-032` de cihazsız kapandı.
+- **Commit mesajındaki bir cümleyi düzeltiyorum:** `ac59d36` "P02-E kesitindeki tek açık kutu `-054`" demişti; aynı
+  kesitte `-055 [OWNER]` (M02'nin MC-004/MC-005 ve düzeltilmiş MC-021 için elle gözden geçirilmesi) de açık.
+  Doğrusu: `-054` kesitteki tek açık **`[IMPL]`** kutu. Ölçmediğim bir genellemeyi yazmışım — yazdıktan sonra
+  `awk` ile kesiti tarayıp saydım, sonuç bu satır.
