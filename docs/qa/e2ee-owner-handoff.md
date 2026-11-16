@@ -13983,3 +13983,37 @@ the work became: prove it from the live schema, and lock it.
 * **P03-098 tarafında durum değişmedi:** kutu hâlâ `[ ]`, çünkü 2. madde (grup commit'inin yaprakları
   dışarıda bırakması) `P03-102`'de ve P04'ü bekliyor. 1. ve 3. maddeler artık koşturulmuş test + PGlite ile
   doğrulanmış hâlde duruyor.
+
+### AUDIT-346 — P03-050 kapandı: Realtime artık "işaret", ve artık bir şey bunu söylüyor
+
+* **Ne ölçüldü.** Kutunun istediği şey zaten doğruydu; "ne kadar doğru"yu ölçmek kapatmanın kendisi oldu.
+  Kalıcı tablolara bağlı dört sinyal tüketicisinin hepsi `Flow<Unit>` dönüyor (`conversationChanges`,
+  `messageChanges`, `observeDeviceSessionSignals`, `observeDataExportSignals`) — payload taşımayan bir sinyal
+  satır olarak uygulanamaz. Eşyazdaşı (peer) tarafından yazılabilen `BroadcastPayload` **tek** dosyada
+  adlanıyor (`SharedRealtimeChannels.kt`). `MlsDeviceDirectorySource.kt` ve `core/data/…/e2ee/` altındaki hiçbir
+  dosya kanal/konu/signal sözcüğünü **geçirmiyor**; `MlsGroupStateDeletion.kt:32` bu kuralı düz yazıyla
+  belgeliyor — muhafızın neden ham metni değil kod satırlarını okuduğu tam olarak bu. Grup commit'leri hâlâ
+  yalnız `get_mls_group_commit_events`'ten geliyor.
+
+* **Davranan kanıt okumadan geldi:** `KeysetPagerTest`'in `rapidRealtimeSignalsCollapseIntoOneRefresh` (:239),
+  `realtimeSignalsDuringARefreshQueueOneFollowUpInsteadOfCancellingTheRpc` (:263) ve çevrimdışı vakası (:338)
+  testleri sizin 3. `:core:data:jvmTest` koşunuzda **yeşil koştular** — yani "yinelenen işaret = tek refetch"
+  ve "işaret yokken fetch yapma" iddiaları benim uydurmam değil, çalışmış testler.
+
+* **Eksik olan zorlamaydı, o yüzden kapı geldi:** `tools/verify-realtime-hints-only.py` (H1–H6). Kurallar
+  ağaçtan **türetiliyor** (sabit dosya listesi değil), iki muafiyet (typing/presence) **ne kaybettiğiyle birlikte**
+  adlandırılıyor ve bir muafiyet bayatladığında H2 kırmızı veriyor. Kırılma mesajlarının her biri o satırın neden
+  var olduğunu söylüyor; muhafızın kendisi de `tools/test_verify_realtime_hints_only.py` ile 19 mutasyon vakasında
+  sınanıyor — ikisi muhafıza dönük: okuyacak girdi kalmayınca yeşil geçmeyi reddediyor, kuralı anlatan bir cümleyi
+  ihlal saymıyor.
+
+* **Adıyla açık bırakılan tek boşluk:** "kanal kapalıyken kaçan işaretin join sayacıyla geri ödendiği" yolunun
+  **koşulmuş testi yok**. Bu sandbox'ta Gradle yok; koşamayacağım bir Kotlin testi yazmak, bugün P00-119'da
+  temizlediğimiz alışkanlığın ta kendisi. O satırı H4 kodda sabitliyor; test sıradaki `core/network` realtime
+  harness değişikliğiyle yazılmalı. — bir sınırı daha adıyla bırakayım: H1 bir tüketiciyi yaptığı çağrıdan tanıyor, yani
+  `SharedRealtimeChannels`'a payload'ı başka bir adla veren yeni bir erişimci yazılırsa bu kapı onu görmez;
+  böyle bir şey eklenirse grep'i genişletmek değil yeni bir kural yazmak gerekir (kutuda da yazılı).
+
+* **Koşmanız gereken tek şey yok** — bu kapı araçsıza, sandbox'ta koştum: `python3 tools/verify-realtime-hints-only.py`
+  PASS, `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 258 tests OK`, census **817 / 262 / 554** PASS.
+  Profile modülündeki tek kırmızı için istediğim teşhis komutu hâlâ `AUDIT-345-followup 3`'te duruyor.
