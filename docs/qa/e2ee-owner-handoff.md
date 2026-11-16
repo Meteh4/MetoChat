@@ -15181,7 +15181,8 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   `read_refuses` / `read_probes` / `read_ordered` **true / true / true** · `read_exec_authenticated` **true**,
   `read_exec_anon` **false** · `ceiling_exec_authenticated` **false**, `ceiling_exec_anon` **false** ·
   `new_tables` **0** · `mls_devices_user_triggers` **0** (`mls_devices`'ta dokunulmazlık tetikleyicisi
-  *olmamalı*) · `mls_devices_columns` **12** (bu kutu kolon eklemedi).
+  *olmamalı*) · `mls_devices_columns` **12** (bu kutu kolon eklemedi — bu son sayı zincirin *ürettiği* değer,
+  canlıdan daha önce okunmuş bir değer değil; yani bir drift kontrolü, bir geri-okuma değil).
 
   İki ölçüm tuzağı koşarak yakalandı, kayıt için: (a) `::regproc` argüman listesi almaz — `prosrc` okumak
   isteyen her alt sorgu `::regprocedure` yazmalı; (b) argümansız fonksiyon için bile parantez gerekir
