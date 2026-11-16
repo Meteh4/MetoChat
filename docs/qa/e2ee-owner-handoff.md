@@ -15056,3 +15056,30 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   bırakırdı.
 - **Sahibe düşen:** yok. Bu kutunun bekleyen adımı bu okumayla kapandı; `§P02-E`'deki `-055 [OWNER]` ve `-038`'i
   istediğimde gelecek tek Gradle komutu dışında bir şey beklemiyor.
+
+### AUDIT-373 — P02-038 yoklandı, kapatılmadı: sınır bir *sayı* kararı, filtre bir *anlam* kararı (2026-11-16)
+
+- **Neden kod yazmadan durdum:** kabul "büyük bir cihaz kümesi sınırsız iş üretemesin" diyor. Ölçünce iki anlamlı
+  yol kaldığı, ikisinin de bu oturumun yetkisinde olmadığı görüldü; üçüncüsü — "indeks ekle" refleksi — ölçümle elendi.
+- **Ölçülen — okumanın maliyeti:** `get_mls_conversation_devices`, `conversation_participants(conversation_id=$1)`
+  ⨝ `mls_devices(user_id)`, **lifecycle filtresi yok**, `order by d.user_id, d.device_id, d.key_version desc`. Yani
+  dönen satır sayısı, katılımcıların *toplam cihaz satırı*: `retired`/`replaced` nesilleri de dahil. Çarpan üye
+  sayısından çok hesabın anahtar-rotasyon tarihi; `-038`'in asıl hedefi bu.
+- **Ölçülen — eksik olan bir şey yok:** canlı `pg_indexes` çıktısı: `mls_devices_pkey(id)`,
+  `mls_devices_identity_unique(user_id, device_id, key_version)` (join'i *leading* `user_id` ile bu servis ediyor),
+  `mls_devices_one_active_per_device` (partial), `mls_devices_one_open_row_per_key` (partial);
+  `conversation_participants_pkey(conversation_id, user_id)` sol tarafı servis ediyor. "İndeks ekle" refleksi
+  bu yüzden yazılmadı. Tablolar bugün **1** ve **6** satır: canlı proje sorunu sergileyemez; burada söyleyeceğim
+  her "büyük küme" sayısı gözlenmiş değil, gelecek bir durum tanımı olurdu.
+- **Seçenek A (önerim) — sayıyı şemaya koymak:** grup başına **maksimum katılımcı** sınırı (CHECK/trigger), sonra
+  okumanın tavanı bu kısıttan *türetilir*; `-038` türetilmiş tavan + üzerinde refüz + D3'ün "refüz biçimli sınır"a
+  izin verecek şekilde yeniden yazımı olarak kapanır. Bedeli: ürün davranışı değişir ("N'den büyük grup MLS
+  kullanamaz"), yani sayı senin kararın — schema'da bugün hiçbir katılımcı sınırı yok (ölçüldü).
+- **Seçenek B — sunucuya lifecycle filtresi:** payload'ı "cihaz başına bir satır"a indirir ama *dizin'in ne
+  olduğunu* değiştirir. `tools/verify-mls-directory-completeness.py` D1/D3 ve P02-040'ın güven belgesi, kısmi bir
+  okumanın *tam görünmemesi* için var; hangi satırları sunucunun tutabileceğine karar vermek, tüm tüketicilerin
+  Kotlin tarafında yeniden türetilmesini ve bir build'i zorunlu kılar.
+- **Bende bekleyen:** A için tek bir sayı (ya da "grup boyutu sınırsız kalsın, `-038` buna göre yeniden yazılsın"
+  kararı). B seçilirse tek bir Gradle komutuyla kapanır; hangi modüllere dokunacağını o zaman söyleyeceğim
+  (`:core:data` + ilgili testler bekleniyor).
+- **Bu turun diğer tarafı:** `-028` canlıya alındı ve geri okundu (AUDIT-372) — kutu kapalı, bekleyen adımı yok.
