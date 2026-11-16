@@ -14312,3 +14312,43 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 * **Sıradaki (benim tarafım):** run 9'un çıktısı gelince -033/-034 ya kapanır ya kırıldığı yerden düzelir;
   -031 için kararı bekliyorum. Cihazsız ve derleme gerektirmeyen açık bir kutu kalmadı — `cargo` olmayan bu
   ortamda P03-087/-088/-089 da sizde.
+
+### AUDIT-355 — run 9: kendi yazdığım şahit kırmızı döndü; hata kodda değil, vakada
+
+* **Koşu:** `./gradlew --console=plain --continue :core:data:jvmTest` → `918 tests completed, 1 failed`.
+  Kırılan, bu turda yazdığım `SessionLocalDataOwnerTest.aFailedHandoverCannotBeReplayedOnceADifferentAccountOwnsTheDevice`;
+  mesaj `java.lang.AssertionError at SessionLocalDataOwnerTest.kt:422`, yani vakasının *giriş satırı*.
+* **Neden bu kadar az söylediği, dosyada zaten yazılıymış:** başlık yorumu `:39-41` "assertiyon metni gözlenen
+  değeri taşısın, çünkü çıplak `AssertionError` girdi satırında testi adlandırır ve başka hiçbir şeyi" diyor — ve
+  bu dosyada *ilk iki koşuda* da aynı şekil üretilmiş. Ben üçüncüsüyüm. İki mesaj gözlenen değeri alacak şekilde
+  düzeltildi; asıl kural artık bende: **mesajda gözlem yoksa, kırmızı bana hiçbir şey öğretmez.**
+* **Kök neden (okuyarak bulundu, tahminle değil):** `SessionLocalDataOwner`'ın collector'ı `map` →
+  `distinctUntilChanged` → `collectLatest` — üç operatör, her biri kendi dispatch'i. `runTest`'in
+  `StandardTestDispatcher`'ında `runCurrent()` *bir* tur ilerletir; kurucudaki `.also { runCurrent() }` ilk kararı
+  henüz yaymamış oluyor, ben de `state == Active(OWNER)` diye assert edince `Inactive` okundu. Ağaçtaki
+  `aStartAsTheStoredOwnerKeepsTheCache` bu yüzden harness'tan sonra `advanceUntilIdle()` çağırıyor (`:55`, `:73`)
+  — idiyomu kopyalarken drenajı kopyalamamışım. Eklenen `SessionLocalDataOwner(` satırı `advanceUntilIdle()`
+  borçluydu, borç ödendi.
+* **Kabul cümlesi de daha sağlam hale geldi:** eskiden `erased == listOf("database-2")` benim sayacımın hangi
+  sayıya ulaştığını iddia ediyordu; artık kutunun gerçekten savunduğu şeyi: `retryErase()` `false` döner **ve**
+  mağazaya tekrar dokunulmaz. Sayaç numaraları tesadüfüne bağlı kırmızı, gerçek bir bulgu gibi okunurdu.
+* **Ürün kodu bu kırılma yüzünden değişmedi.** Yapısal okuma yerinde duruyor ve run 9 onu çürütmedi:
+  `failedHandover` yalnız `failErase`'te yazılıyor (`LocalDataOwner.kt:179-182`), ancak o el değiştirmenin
+  kendi başarısıyla temizleniyor (`:242`), retry `pending.target`'ı kullanıyor (`:185-187`). Yani B'nin
+  kimliğiyle A'nın temizliği tekrarlanmıyor — ama bu -033 için hâlâ *argüman*, çünkü düzeltilmiş vaka
+  koşmadı. Kutu bu yüzden açık.
+* **Aynı koşunun kapattığı tek şey -034:** şahit `LocalBlockedStateTest` kırmızılar arasında adlandırılmadı ve
+  modülün tamamı koştu; `BlockedReason.EraseUnfinished` artık `data object`, test kimliğin *görünmediğini* de
+  doğruluyor ve derlendi. Kanıt standardı run 8 ile aynı (filtresiz tam-modül koşusu), sahteleştirme komutu
+  kutunun içinde. `P02` 63 / 26 / 37, toplam 818 / 268 / 549 — sayımlar census aracının kendi satırından.
+* **Sıradaki (sizden), tek komut — iki vakayı da hedefler, birincisi düzeltilmiş şahit, ikincisi kapanmış
+  olanın gerçekten koştuğu:**
+
+  ```
+  ./gradlew --console=plain :core:data:jvmTest \
+    --tests "*.SessionLocalDataOwnerTest" --tests "*.LocalBlockedStateTest"
+  ```
+
+  `No tests found for given includes` derse `-034` yeniden açılır; `SessionLocalDataOwnerTest` içinde hâlâ
+  kırmızı varsa drenaj tek sebep değilmiş demektir, o zaman mesajdaki gözlenen değere göre düzeltirim.
+  -031 için fork hâlâ owner'da: `SessionRepository.signOut`'un dönüş tipi.

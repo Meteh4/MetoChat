@@ -439,8 +439,17 @@ class SessionLocalDataOwnerTest {
             files = FakeLocalFileStore(),
             applicationScope = backgroundScope,
         ).also { runCurrent() }
+        // The drain this case was written without, and the reason run 9 failed on it. `runCurrent()` advances one
+        // dispatch, while the owner collector is a three-operator chain (`map` -> `distinctUntilChanged` ->
+        // `collectLatest`), so one pass leaves the first decision unpublished and every assertion below reads
+        // `Inactive`. The shipped cases call `advanceUntilIdle()` straight after the harness for exactly this
+        // reason (`:55`, `:73`); this one builds its owner directly, so it owes the same drain.
+        advanceUntilIdle()
 
-        assertTrue(owner.state.value == LocalOwnerState.Active(OWNER), "the device did not start with its owner")
+        assertTrue(
+            owner.state.value == LocalOwnerState.Active(OWNER),
+            "the device did not start with its owner: ${owner.state.value}",
+        )
         assertTrue(erased.isEmpty(), "an unchanged owner triggered an erase: $erased")
 
         // A signs out and the store refuses the erase: A's handover is now the pending one, blocked.
@@ -460,8 +469,18 @@ class SessionLocalDataOwnerTest {
             "B's handover did not complete: ${owner.state.value}",
         )
 
-        // The box's acceptance, stated as an observation: nothing of A's is left to replay.
-        assertTrue(!owner.retryErase(), "A's failed handover was still replayable after B owned the device")
+        // The box's acceptance, stated as an observation: nothing of A's is left to replay. The retry has to
+        // answer `false` *and* leave the store alone; the size check is what keeps this about the acceptance
+        // rather than about which number my eraser's counter happened to reach.
+        val beforeRetry = erased.size
+        assertTrue(
+            !owner.retryErase(),
+            "A's failed handover was still replayable after B owned the device: ${owner.state.value}",
+        )
+        assertTrue(
+            erased.size == beforeRetry,
+            "the retry touched the store again with nothing pending: $erased",
+        )
         assertTrue(erased == listOf("database-2"), "unexpected erase activity: $erased")
     }
 
