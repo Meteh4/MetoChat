@@ -15296,3 +15296,54 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   ya da kabuk döngüsü koşuyorsa, `-038`'in şahidi de dahil dördü *kırmızı görünüyordu* ve artık yeşil; taze
   klonlarda her dizinde bir kez `npm ci` gerekir (bu zaten öyleydi — eksik olan, üç dizinin `npm ci`'lenecek
   bir manifeste hiç sahip olmamasıydı).
+
+### AUDIT-376 — P09-013 kapandı: "geri al" çoğu değişiklikte hiç yok; ve bu gece deploy etmedim (2026-11-16)
+
+- **Bu turun kararı önce kendime: izin var diye yazmayacağım.** Sahip canlı projeye migration çalıştırma izni
+  verdi (`wflcfgmqwymgqnuuxwqc`) ve "geri alırsın, sorun olmaz" dedi. Yine de bu gece o projeye **hiçbir şey
+  yazmadım**; ölçümün tamamı `select` ile okundu. Gerekçe izinle ilgili değil, geri alınamazlıkla ilgili: ledger
+  `version`'ı dosya adındaki damga (`20270118131600` / `mls_directory_fetch_bound`), ve API üzerinden üretilen bir
+  satırın damgasının hangi dosyaya denk düşeceğini **kanıtlayamam**. Sabah sahibi `db push` çalıştırdığında ya
+  uygulanmış ama adı olmayan bir migration atlanır ya da uygulanmış bir dosya yeniden uygulanır — `create table`
+  `if not exists`sizse sert hata. Sahip uyurken, gözlem olmadan olan tek sınıf hata bu. Ayrıca gereksizdi: repo 145
+  dosya, ledger 145 satır, kafa aynı, iki yönlü fark **sıfır** — bekleyen deploy zaten yok. Onun yerine her
+  yazdığım dosya **kendini okutan bir geri-alma + read-back** ile geliyor; kapama işi `db push` + tek sorgu.
+- **Sorulan "20 kutu"ya cevap:** hayır. Tam standartta gerçekçi tavan 6 kutu; sırayı değere göre ben seçtim ve
+  ilk ikisinden birincisi bitti. Seçim kriteri "cihaz/Gradle istemeyen" değil, **"kabulü bir belge/yapı olan ve
+  o belge bu turn'da ölçülebilen"** idi.
+- **Ölçülen (90 genişleme migrationı, `20261114143539`→uç; 145 dosyanın tamamı için değil):** `create table` 17,
+  `add column` 28, `drop column` 4, **`drop table` 0**, `create index` 16 / `drop index` 0, `drop function` 9,
+  trigger +30/−20, policy +8/−6, revoke 155 / grant 114, apply-time DML 8 dosya. Ve asıl sayı:
+  **`create or replace function` 119 — bunların 97'si için repoda daha önceki `create function` yok.** Yani bu 97
+  fonksiyonda "önceki gövdeye dön" diye bir şey yok; geri alma `drop`'tan ibaret. Bu, kutunun kabul cümlesinin
+  (*"rollback'i taklit etmek için hiçbir prosedür migration ledger'ını ya da konuşma geçmişini düşürmez"*)
+  neden bir tercih değil de zorunluluk olduğunu yazan şey.
+- **Bir grep kanıt değildir:** üst seviye tarama `applydml=8` diyor; oysa pencerede `delete from
+  conversations|messages` 7 dosyada **11 kez** geçiyor ve 11'i de bir fonksiyon gövdesinde ya da dinamik
+  `execute '…'` içinde — gövdeyi maskeleyen sayım bunları görmez. Kapı bu ayrımı belgeletinca zorunlu kılıyor;
+  yazarı bunu bilmeyen bir "geçmiş silinmez" cümlesi bir refactor sonra yalan olur.
+- **Tolerans edilen tek ledger yazımı adıyla ve kapsamıyla yazıldı:** `20270118120000_restore_qr_e2ee.sql:700`,
+  Git'den çoktan çıkarılmış 46 MLS dosyasının kayıtlarını `where version between … and name like 'mls_%'` ile
+  siliyor; taze projede sıfır satır. Yeni migration'a örnek **değil** — belge bunu §4'te tutuyor, yok kural
+  yanlışlanamaz hâle gelir.
+- **Canlı okuma (yalnız `select`):** ledger_rows 145, kafa `20270118131600`, `mls_columns_dropped = 0` (QR
+  geri-alımının sütun kayıpları hâlâ yok — yani D sınıfı gerçekten geri alınamaz), üç kanıt tablosunda
+  `has_table_privilege('service_role', …, 'truncate')` = **false**, 6 tetikleyici (statement-level `*_no_truncate`
+  + satır-level append-only), satır sayıları 2 / 32 / 0 — bu kadar küçükken silmek sayım kontrolünden kaçar,
+  koruma alışkanlık değil yetki+tetikleyici olduğu için kural mutlak yazılabildi. `mls_devices` ve `mls_messages`
+  `true` dönüyor ve bu doğru: ikisi canlı durum, kanıt değil.
+- **Kapı:** `tools/verify-rollback-limits-doc.py` — belge *veri* taşır: `CENSUS:` satırı anahtar anahtar ağaca
+  karşı, migration-bazlı sınıf tablosu `--emit-table` ile üretilen blokla satır satır karşılaştırılır (elle
+  yazılmış tablo iddiadır, görüş değil), kabul cümlesi aynen durmak zorunda, `docs/qa/`'daki hiçbir runbook
+  ledger/kanıt boşaltmayı ya da `db reset --linked`'i emredemez. 18 mutasyon davası
+  (`tools/test_verify_rollback_limits_doc.py`), her biri 145 migrationın gerçek kopyasını scratch'e alarak —
+  üç elle yazılmış fixture'lı sentetik ağaç, olmayan bir repoda sayıların "uzlaşmasını" sağlar.
+- **Yeşiller (bu turn koşulan):** `verify-rollback-limits-doc.py` rc=0; census `818 / 284 / 533` PASS (`-013`
+  tick'i için P09 satırı ve Total yenilendi; P00 satırının `126 / 98 / 27`'sindeki bir kutu uygulanabilir
+  olmadığından kalan sütunu çıkarma değil satır toplamı veriyor); `scripts/verify-rich-push.sh` **132 kontrol /
+  0 hata** (kapı sayımları 33 `tools/verify-*.py` / 39 giriş noktası ile ağaç artık anlaşıyor);
+  `python3 -m unittest discover -s tools -p 'test_*.py'` **Ran 572 tests … OK** (554 + 18);
+  `verify-witness-hygiene.py` rc=0.
+- **Sahibe düşen:** hiçbir şey deploy edilmedi, hiçbir şey paste'lenmeyecek; `-013` bir belge + kapı kutusu.
+  Sıradaki iki kutu (`P09-012` dağıtım sırası, `P09-030` olay/geri-alma notu) da aynı aileden ve bu gece
+  devam edecek; canlıya yazma işi sabah `supabase db push`'a kadar beklemez bir şey üretmiyor, bekletiyorum.
