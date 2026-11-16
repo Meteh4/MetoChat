@@ -80,17 +80,17 @@ pattern it used, because two plausible patterns here differ by exactly the gate 
 | P00 | 125 | 97 | 27 |
 | P01 | 60 | 40 | 20 |
 | P02 | 63 | 24 | 39 |
-| P03 | 105 | 49 | 56 |
+| P03 | 106 | 49 | 57 |
 | P04 | 66 | 0 | 66 |
 | P05 | 49 | 0 | 49 |
 | P06 | 70 | 47 | 23 |
-| P07 | 46 | 0 | 46 |
+| P07 | 47 | 0 | 47 |
 | P08 | 68 | 0 | 68 |
 | P09 | 105 | 3 | 102 |
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 1 | 10 |
-| **Total** | **814** | **261** | **552** |
+| **Total** | **816** | **261** | **554** |
 
 Recounted from the task lines on **2026-11-15**, same rule, because the table had drifted again: it still read `P03 | 96 | 33 | 63` while the task lines said `97 / 38 / 59`. Four boxes closed since that date (P03-011, P03-015, P03-017, P03-019) and one was adopted and closed the same day (P03-093, whose `20270118130400` migration is now applied and verified live): 33 + 5 = 38 and 96 + 1 = 97, so the arithmetic and the task lines agree. My first draft of this note also named P03-013 and P03-014 as closed; `git log -S'[x] **P03-013'` returns nothing, because neither was ever ticked — P03-013 carries a *blocked behind P03-014* measurement and P03-014 a *PART LANDED* one. Corrected against the commit history rather than against recollection, which is the same failure mode this protocol is meant to remove. Calibration before trusting the counter: 11 of 12 P-phases reproduced the old numbers byte-exactly, so the only movement is real work — and the M-gate rows needed their own pattern, since gates are written `**M00 [OWNER]**` with no `-NNN` suffix and a phase-shaped regex counted them 0/0/0 while claiming to count every task line.
 **2026-11-09 P03-027 update:** the owner’s concrete rerun returned **BUILD SUCCESSFUL** for the targeted data tests (30 actionable tasks), the database migration test (11 actionable tasks), and Room KSP (5 tasks up-to-date); generated `23.json` was reviewed and tracked, and both current-schema and migration/schema cross-checks passed. P03-027 is now closed on the local atomic boundary evidence. Recount: P03 **96/14/82**, total **805/225/580**. The full Room history verifier remains blocked only by the pre-existing missing `15.json`; this is not a claim of a full-suite pass.
@@ -719,6 +719,26 @@ Run applicable procedures on each supported platform separately. Use synthetic d
       The privilege model is the part most likely to be wrong in isolation, so it was reconciled against the live catalog rather than trusted: default-permitted (Supabase grants EXECUTE to PUBLIC, so "no grant statement" means *reachable* — the opposite assumption would have read `get_encrypted_messages`, the message read the app actually calls, as owner-side), a statement naming `public` moves the baseline a role inherits while a statement naming the role wins over it (which is why `revoke … from public, anon` leaves `authenticated` alone only when that role holds its own grant — measured on `reject_reply_to_system_event`, where live `auth_exec` is false and the replay agrees). Then the same invariant was computed **in SQL, independently of this tool**, over all 42 deployed functions touching those tables: `ungated_definer_violations = 0`, `invoker_rls_off = 0`. 43 distinct names appear in history versus 42 live, the difference being a definition later renamed or dropped, which is the expected direction for a history that only appends.
 
       Cross-link, since it changes what P03-049 can ask: the standard -049 states in prose ("RLS on, 0 policies, no grants proves the table is unreachable, not that every RPC which reads messages scopes rows") is now a machine check for the *table-reachability* half of that sentence, over every client-reachable function — which is why -049 stays open on device-scoping specifically rather than on an unmeasured inventory. `P03-091` (no test file for `MlsDeviceLifecycleCoordinator`) and `P03-092` (the concurrency claim) remain **reservations in changelog rows, not boxes**, unchanged by this pass.
+- [ ] **P03-102 [IMPL]** Remove a revoked leaf from the encrypted group, instead of only retiring its key material. **Acceptance:** after `revoke_mls_device` succeeds for a device that is in one or more MLS conversations, a Remove proposal for that leaf is proposed and committed in each group, the commit is accepted through `accept_mls_group_commit` (the only protocol writer of `mls_devices.lifecycle`), the leaf can no longer decrypt the epoch after that commit, and the copy written for P03-098 is rewritten in the same change because `tools/verify-mls-revoke-claims.py` R3/R5 will refuse it otherwise. **OPENED 2026-11-16 (AUDIT-345) as the half of P03-098 that could not be landed there.**
+
+      Why this is its own box and not a line of the last one. The revoke that shipped touches the directory; group
+      membership lives in the MLS group state, and changing it requires a Commit produced by the device that owns
+      the group's turn, ordered by the DS, and replayed through the commit path. That machinery is P04:
+      **`P04` is 0 of 66 closed**, so there is no `remove_member`/commit producer in this repository to call — a
+      "just also remove it from the group" edit to P03-098 would have meant inventing the epoch story that P04
+      exists to decide. What can be said precisely: `mls_devices.lifecycle` is not an access control, and the
+      ledger is append-only evidence, not enforcement.
+
+      Two consequences to hold onto when this is picked up, both measured today:
+      * The refusal the client must be able to tell apart is not "you may not". If the group path ever starts
+        writing `revoked` itself, `revoke_mls_device` will answer `EE022` for rows it no longer owns (`lifecycle
+        in ('pending_approval','active')` is the only accepted source state), which the client currently words as
+        "nothing in service matched". R4 pins the eligibility predicate to the SQL `WHERE` clause in both
+        directions so this cannot drift quietly.
+      * Do not add a `DELETE` guard to `mls_device_key_history` while doing it (P03-100's finding): account
+        deletion reaches the ledger through the `profiles` cascade, and a row-level `BEFORE DELETE` refusal
+        bricks `delete_account()`.
+
 - [x] **P03-101 [IMPL]** Close the statement P03-100 left one step sideways: `service_role` could still `DELETE` the whole MLS key ledger. **Acceptance:** `20270118131100` applied, the live ACL shows no `d` for any non-owner on `mls_device_key_history`, and a parent-side cascade still erases history rows. **CLOSED 2026-11-16 (AUDIT-343) — the owner applied `20270118131100` (live `max(version)` in `supabase_migrations.schema_migrations` is now `20270118131100`), and the catalog reads the box's promise per grantee:**
 
       ```
@@ -781,6 +801,45 @@ Run applicable procedures on each supported platform separately. Use synthetic d
       `revoke_mls_device(p_device_id text, p_key_version integer)` is deployed, `security definer`, self-scoped (`where user_id = auth.uid()`, only `pending_approval|active → revoked`, `EE022` otherwise) and every downstream reader already honours the flag: `get_mls_key_packages`, `publish_mls_key_package`, `get_mls_key_package_stock`, `acknowledge_mls_group_commit` and `accept_mls_group_commit` all filter on `lifecycle`. Across **1715 Kotlin files** the name appears in exactly one file — `MlsRemoteRejection.kt`, which maps refusals for an RPC nothing calls. `DevicesViewModel` wires `RevokeDeviceSessionUseCase` and `RevokeOtherDeviceSessionsUseCase`, i.e. the `device_sessions` path, while the Devices screen already renders a `"Revoked"` state.
 
       Why the obvious one-line fix would be worse than the gap. Calling the RPC from that button would set `lifecycle = 'revoked'`, which stops *new* KeyPackages being served for the device, and would then look like eviction in every log the app keeps — but MLS access is not granted by `lifecycle`. The leaf is in the group's tree, so it keeps decrypting future epochs until a **Commit that removes it** is produced and accepted; `accept_mls_group_commit` is the only other writer of `lifecycle` in the deployed schema, which is the protocol path doing exactly that. So the box has to cover the three together: user action, a Remove+Commit on the group, and copy that describes what actually happened. Nothing here is a SQL defect, and the `get_mls_conversation_devices` "missing filter" is intentional — it returns `lifecycle` as a column precisely so the client can render the state.
+      **PART LANDED 2026-11-16 (AUDIT-345) — clauses 1 and 3 shipped; clause 2 is now P03-102 and this box stays
+      open until it does.** The client half is wired end to end: `MlsDeviceDirectorySource.revokeDeviceAttempt`,
+      `DeviceSecurityCenter.revoke(deviceId, keyVersion)` returning a typed `DeviceRevokeOutcome`
+      (`Retired / NotEligible / NotAuthenticated / Unavailable`), a Devices-screen action behind its own
+      confirmation, and a mandatory directory re-read before anything is said. The name `Retired` is deliberate:
+      the only outcome that claims a change is the one the server confirmed, and `EE022` — which covers an
+      already-revoked row, a superseded key version, and a row this account cannot claim — is *not* resolved into
+      "already revoked", because that would be a guess with a checkmark on it.
+
+      Two corrections to the analysis above, both from measuring rather than re-reading:
+      * The `"Revoked"` label was **not** an over-claim. `DeviceSecurityRow.lifecycleLabel` is documented and
+        built as "the directory state as the server names it", so the screen was already literal. Clause 3 was
+        therefore not a wording bug to fix but a promise to keep, and it is kept by a guard
+        (`tools/verify-mls-revoke-claims.py`, 5 rules, 15 mutation cases) that reads the copy, the eligibility
+        predicate, and the migration's `WHERE` clause together.
+      * `revoke_mls_device` is executable. This session first suspected it was dead on arrival, because a
+        grep-over-migration-text reading suggested `retired_at` had no column to write to; the live catalog
+        shows all twelve columns present (`id, user_id, device_id, key_version, ciphersuite,
+        signing_key_fingerprint, leaf_public_key, binding_signature, lifecycle, created_at, activated_at,
+        retired_at`). No migration was written on the strength of that suspicion, which is the only thing that
+        went right about it.
+
+      One residue of this slice, named rather than boxed: the action sits on the Devices security tile, which is
+      where a person manages devices, not where a stranger's key first appears (the chat security banner offers
+      approval today and nothing else). It was not done in this pass because the banner has no revoke affordance
+      to reuse, and a box id the census cannot count would be a record in name only.
+
+      Behaviour was witnessed in PGlite against the shipped statement text, not asserted from it
+      (`tools/p03-098-tests/revoke-device-behaviour.test.mjs`, 26 observations): success sets `lifecycle` and
+      stamps `retired_at`; the `mls_devices_key_history` trigger appends exactly one `revoked` row (which is
+      what the new copy means by "recorded in the account's key history", and a repeat call adds none); a
+      superseded `key_version` refuses with `EE022` while leaving the row nobody displayed untouched; another
+      account's device answers `EE022` rather than a permission error, so the self-scope is not re-implemented
+      client-side; `pending_approval` is revocable, which is the second half of `canBeRevoked`; and the body of
+      the function contains one UPDATE and no group object at all, so nothing in this path can honestly be
+      phrased as leaving a group. One case was corrected by the run rather than the other way round: a client
+      read of the ledger is refused at the **ACL** (`permission denied`), and RLS-with-no-policies is the second
+      layer — verified by granting `select` temporarily, which yields 0 rows, not 7.
+
 - [ ] **P03-050 [IMPL]** Treat Realtime notifications as fetch hints rather than trusted plaintext or protocol authority. **Acceptance:** missing/duplicate hints do not replace authenticated fetch/dedupe or commit ordering.
 - [ ] **P03-051 [IMPL]** Add resumable per-device sync cursors that advance only after local commit. **Acceptance:** a crash before commit causes safe refetch rather than permanent skipping of a commit. **Partial, recorded and not claimed (AUDIT-333):** the commit-stream half now holds by construction — `synchronizeAcceptedEventsLocked` advances its read cursor only from epochs inside a page it has already handed to native, and refuses as `GroupCommitCatchUpStalled` instead of reporting success when a page cannot move the cursor (P03-095). The message-fetch half and any durable per-device cursor row remain open.
 - [ ] **P03-052 [IMPL]** Preserve offline legacy-history reading through the isolated legacy decoder. **Acceptance:** enabling MLS does not rewrite or delete existing history.
@@ -1164,6 +1223,28 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 
 - [ ] **P07-045 [OWNER]** Manually inspect OS notification storage/history after new-suite messages with previews enabled in-app. **Acceptance:** no new-suite message text or display name is recoverable from the iOS notification database or Android Notification History, and the check records the OS version used (ADR 0080 §1).
 - [ ] **P07-046 [OWNER]** Manually review the legacy-versus-new notification wording on both platforms. **Acceptance:** the UI and docs state that legacy conversations keep ADR 0050 rich previews until retirement while new-suite conversations are generic by design, without presenting this as a defect.
+
+- [ ] **P07-047 [GUARD]** Repair the one static gate in this repository that is red at HEAD, without weakening what it demands. **Acceptance:** `bash scripts/verify-rich-push.sh` exits 0 with the two moved clauses bound to the files that now own them, each repair proven by a mutation that removes the *behaviour* rather than the word, and the run recorded as red on a clean `HEAD` worktree before and green after. **OPENED 2026-11-16 (AUDIT-345) by measurement, and deliberately not repaired in this pass.**
+
+      What is wrong is the check's scoping, not the code. `scripts/verify-rich-push.sh:229-231` requires four
+      things to appear inside `IosNotificationSnapshotPublisher.kt`; two are there (`forgetSnapshot()`,
+      `confirmedPreferences()`) and two moved when AUDIT-308 pulled the snapshot allow-list into commonMain
+      (`17a2fd8`, `0020630`, both 2026-11-15):
+      * `sanitizeGroupSession` is still applied on the production path — `NotificationSnapshotSelection.kt:35`
+        calls it for every `GROUP_SENDER_KEY_ROW` entry, and `NotificationSnapshotSelectionTest.kt` covers it. It
+        simply no longer appears in the publisher's file.
+      * `crypto:e2ee_identity` is now *composed*, not spelled: `IDENTITY_ROW = MetadataCryptoKeyStore.PREFIX +
+        IDENTITY_KEY_NAME`, read on the other side by `NotificationPreviewCrypto.swift:117,164`. Grepping the
+        publisher for a literal that the constants exist to avoid is checking for the wrong artifact.
+
+      Before writing any of this down I tried to make it a regression, and the attempt failed loudly: the first
+      read of `sanitizeGroupSession`'s call sites showed no production caller, which would have meant the iOS
+      snapshot was leaking private signing material. It was an artifact of my own `grep | cut -c1-120` truncation
+      hiding the call on line 35. The repair therefore must not delete the two clauses — the correct form binds
+      them (selection applies the sanitizer, and the publisher calls the selection function; the Swift key literal
+      equals the Kotlin `IDENTITY_ROW` construction) so the check is stronger than before and the refactor cannot
+      quietly drop the sanitization. `docs/qa/static-verification-baseline.md` §2 still lists this row as exit 0
+      and is wrong until this box lands.
 
 - [ ] **P07-044 [OWNER]** Manually review M07 for MC-015 and MR-01 on each available platform. **Acceptance:** unavailable APNs/FCM/device conditions remain BLOCKED rather than inferred from code.
 
@@ -1847,6 +1928,7 @@ This roadmap is complete for the chosen release only when all applicable impleme
 | 2026-11-16 | P03-100 closed on the deployed objects; P03-101 opened from the same read / AUDIT-342 | Owner applied `20270118131000` (ledger 138 → 139). Live verification: no `D` in `relacl` for any non-owner on either ledger (`service_role=arwdxtm` on the key history, `arxtm` on the journal), owner ACL untouched; `pg_trigger` shows 19+**34** and 27+**34**, all `enabled='O'`, each statement trigger wired to its own ledger's existing guard. Refusals witnessed in the real database on `tmp_p03_100_*` clones: `EE023 … line 7 at RAISE` and `MC026 … TRUNCATE is not permitted … line 5 at RAISE`, both **as the table owner** — the case a revoke cannot reach. Non-regression witnessed too: deleting the scratch parent removed child rows (1 → 0) with the TRUNCATE trigger installed, so the P06-038 cascade is unaffected; real data unmoved (history 2, journal 32). **The deployed ACL then contradicted this box's own scope**: `d` (DELETE) survived on the key history, so the worker role can still empty it with one statement that is not TRUNCATE — hence `20270118131100` (revoke DELETE from service_role, cascade left intact *on purpose*, since an RI cascade ignores the child's ACL) and rule `T6` with 2 new mutation cases (12 green). **One thing I could not finish:** the connector provider's security filter blocked my `drop table` cleanup, and I do not rephrase to get past a filter — the three `tmp_p03_100_*` tables are left for the owner to drop (commands in AUDIT-342). Census P03 105/48/57, Total 814/259/553, regenerated by `tools/count-roadmap-census.py`. |
 | 2026-11-16 | P03-101 closed on the live catalog: the key ledger can no longer be emptied by DELETE by any non-owner / AUDIT-343 | Owner applied `20270118131100`. Live, per grantee: `authenticated` = `SELECT` only; `service_role` = `INSERT,MAINTAIN,REFERENCES,SELECT,TRIGGER,UPDATE` on the key history and the same minus UPDATE on the journal — **no DELETE, no TRUNCATE**; `postgres` keeps all eight, which is intended and covered (TRUNCATE and UPDATE by triggers, DELETE is the erasure path). `has_table_privilege` × {delete,truncate} is false for all six role/table pairs; `insert` is true for `service_role` on both, so the recorder and journal writer still write. Data unmoved across the push (history 2, journal 32, devices 1); `tgtype=34` trigger still present; the three `tmp_p03_100_*` probe tables are gone (owner ran the drop; `like 'tmp_p03_%'` returns 0). The missing PUBLIC entry is now measured rather than inferred — that is why a role-scoped revoke suffices here at all. Two corrections recorded in the box: my ad-hoc `relacl::text not like '%=%a%'` probe matched the owner's own entry and reported a contradiction that lived only in the probe (the real check is `aclexplode` with `grantee = 0`), and the -100 claim that a DELETE revoke "buys nothing" was over-generalised — true for the cascade, false for the direct path, which is what -101 closed. Census P03 105/49/56, Total 814/260/552. |
 | 2026-11-16 | P00-107 closed as N/A on the owner's restated decision; the Room gate is green without losing its teeth / AUDIT-344 | The owner will never produce `15.json` (no artifact exists, pre-release intermediate, no installation upgrades through it). Encoded in `tools/verify-room-schemas.py` as `WAIVED_EXPORTS = {15: "<dated owner decision>"}` instead of `exportSchema = false` — the latter would stop checking every future version, which nobody decided. The waiver is self-policing: the PASS line names what it excused (`1..24 (1 waived: 15)`), an undated reason fails the run, a waiver covering the current version is refused, and a waived file that shows up anyway is still validated. Residual stated, not hidden: `verify-migration-schemas.py` continues to report `14->15` and `15->16` as BLOCKED by the missing export, which is the actual cost of this decision. Tests 11 → 17. First fully-green Room gate since P00-105. Census P00 125/97/27, Total 814/261/552 — an N/A box joins *completed* without reducing *applicable remaining*, which the counter computes from the task lines. |
+| 2026-11-16 | P03-098 partially landed; P03-102 opened for the half that needs P04 / AUDIT-345 | Client-side device revocation wired end to end (`revokeDeviceAttempt` → `DeviceSecurityCenter.revoke` → typed `DeviceRevokeOutcome` → confirmation → mandatory directory re-read) with copy that states the limit, plus `tools/verify-mls-revoke-claims.py` (R1 wiring, R2 resources, R3 wording, R4 eligibility-vs-`WHERE`, R5 scope) and 15 mutation cases. Behaviour witnessed in PGlite from the shipped SQL: 26 observations, incl. the trigger's `revoked` history row, EE022 on repeat/stale-version/other-account, and a correction — the ledger read is refused at the ACL, RLS is only the second layer. Two of my own starting beliefs were refuted by measuring: `mls_devices` **has** `retired_at` (the RPC is not dead), and the screen's `"Revoked"` label was already literal, not an over-claim. Clause 2 (group eviction) cannot exist before P04 (0/66) → P03-102. Kotlin is written for CI: **not compiled here**, no JDK in the sandbox (`./gradlew -v` fails on JAVA_HOME), so -098 stays open on its own terms. Census P03 106/49/57, P07 47/0/47, Total 816/261/554, regenerated by `tools/count-roadmap-census.py` — which also caught a bookkeeping error of mine: I bumped the table for a box I had defined in a script but never written to the file. The counter is the reason that is a commit-time failure rather than a permanent lie in §1.3. |
 | 2026-11-16 | P03-098 opened by measurement: "remove device" revokes a session, not the MLS leaf / AUDIT-339 | Across 1715 Kotlin files `revoke_mls_device` appears in one — `MlsRemoteRejection.kt`, mapping refusals for an RPC nothing calls. The RPC is deployed, definer, self-scoped, and every reader already honours `mls_devices.lifecycle` (`get_mls_key_packages`, `publish_mls_key_package`, `get_mls_key_package_stock`, `acknowledge_mls_group_commit`, `accept_mls_group_commit`); `DevicesViewModel` wires only the `device_sessions` revoke use cases while the Devices screen already renders a `"Revoked"` state. Deliberately **not** adopted: calling the RPC would set `revoked`, stop new KeyPackages being served, and read like eviction in every log — while MLS access follows the group tree, not the flag, so the leaf keeps decrypting future epochs until a Remove+Commit lands. `get_mls_conversation_devices`' missing lifecycle filter is intentional (it returns the column for exactly that rendering). Box covers the action, the commit, and copy that does not overstate. |
 | 2026-11-16 | P03-023 and P03-055 verified live after the owner's push; the client arm compiled green / AUDIT-332 | History 135 rows, newest `20270118130600`, both `130500`/`130600` recorded. Live `claim_mls_key_package`: 1 overload, exactly one `> 10`, `EE027` named and coded, definer + locked search path, `authenticated` yes / `anon` no. Live budget: table with RLS and 0 policies and no client DML, `FK → conversations(id) ON DELETE CASCADE`, `pg_get_triggerdef` → `AFTER INSERT … FOR EACH ROW` (`tgenabled = O`), `EXPLAIN` arbitrating on `mls_conversation_write_budget_pkey`, both functions unexecutable by clients, caps `600`/`67108864` in one place. `budget_rows = 0`, `mls_messages = 0` → the read wrote nothing. Owner build: `BUILD SUCCESSFUL in 47s` (9 executed), only the AUDIT-318-era warnings. Two lessons recorded: a mid-push read is not evidence (it showed the table without its functions at 133 rows), and `pg_trigger.tgtype`'s bit 2 means BEFORE, so a badly-named `is_after` flag reports `false` for a correct deployment. |
 

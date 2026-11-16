@@ -10,8 +10,10 @@ remain open.
 
 ## 1. Why this document exists
 
-The repository has ten separate verifier entry points and no aggregate runner (nine at the time of
-the original P00-105 sweep; `verify-migration-schemas.py` was added under P00-109). Nothing recorded
+The repository has **23 separate verifier entry points** and no aggregate runner — 17 `tools/verify-*.py`,
+5 `scripts/verify-*`, and `tools/design-system-reuse-check.py`, counted on 2026-11-16 rather than copied
+forward (nine at the time of the original P00-105 sweep; `verify-migration-schemas.py` was added under
+P00-109; `verify-mls-revoke-claims.py` under P03-098). Nothing recorded
 which of them actually pass, so a red check could sit unnoticed — or worse, be assumed broken and
 ignored. Two problems were found by running all of them and reading the failures:
 
@@ -32,14 +34,15 @@ Exit codes measured directly, not through a pipe (see §5 on that measurement tr
 | `python3 tools/verify-product-claims.py` | 0 | **21 rules** (P06-018 added four), 12 locales + README, §6a disclosure present |
 | `python3 tools/verify-manifest-limits.py` | 0 | **P06-012/P06-021**: spec limit table recomputed from the Kotlin constants; `MAX_CHUNK_COUNT` = 800 **in the spec and in `AttachmentManifestLimits`**, and the manifest must *enforce* the bound it declares |
 | `python3 tools/verify-kotlin-io-imports.py` | 0 | **AUDIT-171**: every ambiguous kotlinx-io extension call (`buffered`, `readByteArray`, `readString`, `writeString`) has its import, in files that already use kotlinx-io. Exists because a missing one is reported by the compiler as a candidate mismatch against `java.io`, which points at the wrong thing. |
-| `python3 tools/verify-migration-schemas.py` | 0 | **P00-109**: 13 migrations / 29 columns agree; 5 skipped, 2 blocked (§4a) |
+| `python3 tools/verify-migration-schemas.py` | 0 | **P00-109**: 13 migrations / 29 columns agree; **8** rebuilds skipped, 2 blocked (§4a) |
+| `python3 tools/verify-mls-revoke-claims.py` | 0 | **P03-098**: the device-revoke path is wired RPC→dialog, its copy states the limit it respects, and `canBeRevoked` equals the server's `WHERE` clause as read from the migration |
 | `bash scripts/verify-chat-encryption-ui.sh` | 0 | **Repaired under P00-105** (§3) |
 | `bash scripts/verify-rich-push.sh` | 0 | ADR 0050 wiring/trust-boundary structure |
 | `bash scripts/verify-widgets.sh` | 0 | ADR 0049 structure |
-| `python3 -m unittest discover -s tools -p 'test_*.py'` | 0 | **76 tests** |
+| `python3 -m unittest discover -s tools -p 'test_*.py'` | 0 | **239 tests** (76 at the P00-105 baseline) |
 | `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` | 0 | **15 tests** |
 | `python3 tools/verify-room-schemas.py --current-only` | 0 | **Owner export landed 2026-11-09** (§4) |
-| `python3 tools/verify-room-schemas.py` | **1** | **Still red: `15.json` missing only** — `23.json` removed by owner decision P00-108 (§4) |
+| `python3 tools/verify-room-schemas.py` | 0 | **Green since 2026-11-16**: `15.json` is a named, dated waiver (P00-107 closed as N/A), and the PASS line prints `(1 waived: 15)` (§4) |
 
 Every verifier above is structural. A green row means the static property holds, never that the
 feature works on a device.
@@ -96,13 +99,21 @@ reports out-of-range and non-numeric filenames. The full-history run treats them
 `--current-only` prints a **warning** and stays green, because an extra file does not change
 whether the current version is exported. Six tests cover this.
 
+> **Superseded on 2026-11-16.** Everything in this section up to this line is accurate for its date, and the
+> last sentence is no longer: the owner decided `15.json` would never be produced, and P00-107 was closed on
+> that decision by **changing the verifier** — narrowly, as `WAIVED_EXPORTS = {15: "<dated owner decision>"}`.
+> The sentence below said "the verifier itself was not changed" as a virtue while the box was open; a waiver
+> with its cost named is the honest end state, not a permanently red check. §2 and §4a now carry the real
+> numbers. What did *not* change: `exportSchema = true` stays on, the current version can never be waived, and
+> the two adjacent cross-checks in §4a are still reported as blocked.
+
 `23.json` was initially left untouched pending the owner's decision, because it is genuinely different
 from `21.json` (it adds two `peer_mls_*` delivery-order columns absent from this commit) and so came
 from another source state. **The owner decided on 2026-11-09 (P00-108) that it was a leftover from an
 earlier experiment and authorised removal.** It was removed via `git rm`, never renumbered, and the
 blob identity is recorded in the schemas README for recovery. `--current-only` no longer prints the
-out-of-range warning. Recovering `15.json` remains **P00-107**, and the full-history run stays red until
-it lands — the verifier itself was not changed.
+out-of-range warning. Recovering `15.json` remained **P00-107** for a year of roadmap time and was closed as
+N/A on 2026-11-16 (see the note above).
 
 ### The original state, before the owner's export
 
@@ -143,11 +154,13 @@ affinity, `NOT NULL`, and `DEFAULT`. Result on this repository:
 | Outcome | Count | Meaning |
 | --- | --- | --- |
 | **VERIFIED** | 13 migrations, 29 columns | ALTER-only; every column agrees in name, type, nullability, default |
-| **SKIPPED** | 5 | Table rebuilds (`3→4`, `5→6`, `8→9`, `10→11`, `13→14`); column arithmetic does not model copy-and-drop |
-| **BLOCKED** | 2 | `14→15` and `15→16`, both needing the missing `15.json` (P00-107) |
+| **SKIPPED** | **8** | Table rebuilds (`3→4`, `5→6`, `8→9`, `10→11`, `13→14`, `21→22`, `22→23`, `23→24`); column arithmetic does not model copy-and-drop |
+| **BLOCKED** | 2 | `14→15` and `15→16`, both needing the missing `15.json` — **permanently**, since P00-107 closed as N/A on 2026-11-16 |
 
 The three outcomes are reported separately on purpose. Folding skipped and blocked pairs into a
-single "pass" would overstate coverage — 7 of 20 migrations are **not** verified by this tool.
+single "pass" would overstate coverage — **10 of 23** pairs are **not** verified by this tool (5 of 20 when
+this table was written; the three newer rebuilds are the MLS-era migrations, which is where the cross-check
+matters least and a real toolchain matters most).
 
 **Proven by mutation, not asserted.** Injecting an undeclared column into `21.json` produced
 `20->21: schema 21 has new column conversations.ghost_col that the migration never adds` (exit 1);

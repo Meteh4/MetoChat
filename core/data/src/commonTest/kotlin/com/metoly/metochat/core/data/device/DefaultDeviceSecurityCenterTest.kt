@@ -3,6 +3,9 @@
 package com.metoly.metochat.core.data.device
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.data.e2ee.MlsRemoteRejection
+import com.metoly.metochat.core.data.e2ee.MlsRpcAttempt
+import com.metoly.metochat.core.domain.device.DeviceRevokeOutcome
 import com.metoly.metochat.core.domain.device.DeviceSecurityCenter
 import com.metoly.metochat.core.domain.device.DeviceSecuritySnapshot
 import kotlinx.coroutines.test.runTest
@@ -20,14 +23,22 @@ class DefaultDeviceSecurityCenterTest {
     private val account = "0b9c1a2d-3e4f-4a5b-8c6d-7e8f90a1b2c3"
     private val mine = "3f2b9c1e-4d5a-4f6b-8c7d-90e1f2a3b4c5"
     private val other = "9a8b7c6d-5e4f-4a3b-8c1d-2e3f4a5b6c7d"
+    private val replaced = "4d3c2b1a-9f8e-4d7c-8b6a-5f4e3d2c1b0a"
+    private val awaiting = "1a2b3c4d-5e6f-4a1b-9c8d-7e6f5a4b3c2d"
 
     private class FakeSource(var result: AppResult<List<DeviceDirectoryEntry>, String>) : MlsDeviceDirectorySource {
         var loadDirectoryCalls: Int = 0
         var lastRequestedAccountId: String? = null
+        var revokeAttempt: MlsRpcAttempt = MlsRpcAttempt.Accepted
+        val revokeCalls = mutableListOf<Pair<String, Int>>()
         override suspend fun loadDirectory(accountId: String): AppResult<List<DeviceDirectoryEntry>, String> {
             loadDirectoryCalls++
             lastRequestedAccountId = accountId
             return result
+        }
+        override suspend fun revokeDeviceAttempt(deviceId: String, keyVersion: Int): MlsRpcAttempt {
+            revokeCalls += deviceId to keyVersion
+            return revokeAttempt
         }
         override suspend fun loadHistory(deviceId: String): AppResult<List<DeviceKeyHistoryEntry>, String> =
             AppResult.Success(emptyList())
@@ -74,6 +85,66 @@ class DefaultDeviceSecurityCenterTest {
         val revoked = snapshot.rows.first { it.deviceId == other }
         assertFalse(revoked.canReceive)
         assertEquals("SHA256:OTHER", revoked.signingKeyFingerprint)
+    }
+
+    @Test
+    fun onlyAnAcceptedRpcMayBeReportedAsRetired() = runTest {
+        // The mapping is the whole safety of the feature: `Retired` is the one outcome the UI is allowed to
+        // phrase as a change, so it must be reachable only from `Accepted`.
+        val source = FakeSource(AppResult.Success(listOf(entry(other, "SHA256:OTHER"))))
+        val center = center(source = source)
+
+        assertEquals(DeviceRevokeOutcome.Retired, center.revoke(other, 1))
+        assertEquals(listOf(other to 1), source.revokeCalls)
+    }
+
+    @Test
+    fun aDeviceNotFoundRefusalIsNeverReportedAsRetired() = runTest {
+        // EE022 means "nothing in service matched that device and version", which covers an already-revoked
+        // row, a superseded key version, and a row this account cannot claim. The center must not pick one.
+        val source = FakeSource(AppResult.Success(emptyList()))
+            .apply { revokeAttempt = MlsRpcAttempt.Rejection(MlsRemoteRejection.RevokeDeviceNotFound) }
+
+        assertEquals(DeviceRevokeOutcome.NotEligible, center(source = source).revoke(other, 1))
+    }
+
+    @Test
+    fun aRefusalThisClientCannotReadStaysRetryable() = runTest {
+        // Unclassified must map to Unavailable, not to NotEligible: "the server said no" and "the server did
+        // not answer" are different sentences on screen, and collapsing them is how a stale toast becomes a
+        // false reassurance.
+        for (rejection in listOf(MlsRemoteRejection.Unclassified, MlsRemoteRejection.RevokeUnauthenticated)) {
+            val expected = if (rejection == MlsRemoteRejection.RevokeUnauthenticated) {
+                DeviceRevokeOutcome.NotAuthenticated
+            } else {
+                DeviceRevokeOutcome.Unavailable
+            }
+            val source = FakeSource(AppResult.Success(emptyList()))
+                .apply { revokeAttempt = MlsRpcAttempt.Rejection(rejection) }
+            assertEquals(expected, center(source = source).revoke(other, 1), rejection.name)
+        }
+    }
+
+    @Test
+    fun theCurrentDeviceAndAnOutOfServiceRowOfferNoRevoke() = runTest {
+        val rows = center(
+            source = FakeSource(
+                AppResult.Success(
+                    listOf(
+                        entry(mine, "SHA256:MINE"),
+                        entry(other, "SHA256:OTHER", DeviceLifecycle.Revoked),
+                        entry(replaced, "SHA256:REPLACED", DeviceLifecycle.Replaced),
+                        entry(awaiting, "SHA256:AWAITING", DeviceLifecycle.PendingApproval),
+                    ),
+                ),
+            ),
+            currentDeviceId = mine,
+        ).load().rows
+
+        assertFalse(rows.first { it.deviceId == mine }.canBeRevoked, "this installation must not be revoked from the list")
+        assertFalse(rows.first { it.deviceId == other }.canBeRevoked, "a revoked row has nothing left to retire")
+        assertFalse(rows.first { it.deviceId == replaced }.canBeRevoked, "a replaced row is not this action's business")
+        assertTrue(rows.first { it.deviceId == awaiting }.canBeRevoked, "the server accepts pending_approval, so the list must offer it")
     }
 
     @Test

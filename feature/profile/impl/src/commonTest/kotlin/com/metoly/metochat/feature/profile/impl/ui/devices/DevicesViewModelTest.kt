@@ -4,6 +4,10 @@ package com.metoly.metochat.feature.profile.impl.ui.devices
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
+import com.metoly.metochat.core.domain.device.DeviceRevokeOutcome
+import com.metoly.metochat.core.domain.device.DeviceSecurityCenter
+import com.metoly.metochat.core.domain.device.DeviceSecuritySnapshot
+import com.metoly.metochat.core.domain.device.DeviceSecurityRow
 import com.metoly.metochat.core.domain.user.repository.DeviceSessionRepository
 import com.metoly.metochat.core.domain.user.usecase.ObserveDeviceSessionsUseCase
 import com.metoly.metochat.core.domain.user.usecase.RefreshDeviceSessionsUseCase
@@ -114,6 +118,80 @@ class DevicesViewModelTest {
 
         assertEquals(listOf("other"), harness.revoked)
         assertEquals(listOf<DevicesEffect>(DevicesEffect.SignedOut("MacBook Pro")), effects)
+    }
+
+    @Test
+    fun `revoking keys asks first, writes once, and re-reads before saying anything`() = runTest {
+        val center = FakeSecurityCenter(outcome = DeviceRevokeOutcome.Retired)
+        val harness = Harness().apply {
+            sessions.value = listOf(currentSession, otherSession)
+            securityCenter = center
+        }
+        val viewModel = harness.createViewModel()
+        val effects = mutableListOf<DevicesEffect>()
+        collectState(viewModel)
+        backgroundScope.launch { viewModel.effects.collect { effects += it } }
+        advanceUntilIdle()
+
+        viewModel.onAction(DevicesAction.RevokeDeviceClicked(center.load().rows.first { !it.isCurrentDevice }))
+        runCurrent()
+        assertTrue(viewModel.state.value.confirmation is DeviceRevocationConfirmation.KeyPackage)
+        assertEquals(0, center.revokeCalls.size, "the question must not write")
+
+        val loadsBefore = center.loadCalls.size
+        viewModel.onAction(DevicesAction.ConfirmationAccepted)
+        advanceUntilIdle()
+
+        assertEquals(1, center.revokeCalls.size)
+        assertEquals(1, center.loadCalls.size - loadsBefore, "the screen may only speak from a fresh directory read")
+        assertEquals(listOf<DevicesEffect>(DevicesEffect.KeyDistributionStopped(center.lastDeviceId)), effects)
+    }
+
+    @Test
+    fun `an unanswered revoke is never reported as a revocation`() = runTest {
+        // The one case the copy has to survive: the request went out and no answer came back. Nothing here is
+        // allowed to say the device was revoked, and nothing is allowed to say it was not.
+        val center = FakeSecurityCenter(outcome = DeviceRevokeOutcome.Unavailable)
+        val harness = Harness().apply {
+            sessions.value = listOf(currentSession, otherSession)
+            securityCenter = center
+        }
+        val viewModel = harness.createViewModel()
+        val effects = mutableListOf<DevicesEffect>()
+        collectState(viewModel)
+        backgroundScope.launch { viewModel.effects.collect { effects += it } }
+        advanceUntilIdle()
+
+        val before = center.loadCalls.size
+        viewModel.onAction(DevicesAction.RevokeDeviceClicked(center.load().rows.first { !it.isCurrentDevice }))
+        val loadsAsked = center.loadCalls.size - before
+        viewModel.onAction(DevicesAction.ConfirmationAccepted)
+        advanceUntilIdle()
+
+        assertEquals(1, center.revokeCalls.size)
+        assertEquals(1, center.loadCalls.size - loadsAsked, "even an unanswered request re-reads: the list is the only evidence")
+        assertEquals(
+            listOf<DevicesEffect>(DevicesEffect.RevokeUnchanged(center.lastDeviceId, DeviceRevokeOutcome.Unavailable)),
+            effects,
+        )
+    }
+
+    @Test
+    fun `this installation is never offered as revocable`() = runTest {
+        val center = FakeSecurityCenter(outcome = DeviceRevokeOutcome.Retired, currentIsRevocable = false)
+        val harness = Harness().apply {
+            sessions.value = listOf(currentSession, otherSession)
+            securityCenter = center
+        }
+        val viewModel = harness.createViewModel()
+        collectState(viewModel)
+        advanceUntilIdle()
+
+        viewModel.onAction(DevicesAction.RevokeDeviceClicked(center.load().rows.first { it.isCurrentDevice }))
+        runCurrent()
+
+        assertNull(viewModel.state.value.confirmation, "a row the model says is not revocable must not open a dialog")
+        assertEquals(0, center.revokeCalls.size)
     }
 
     @Test
@@ -313,6 +391,54 @@ class DevicesViewModelTest {
         backgroundScope.launch { viewModel.state.collect {} }
     }
 
+    /** A directory that answers whatever the outcome under test says, and counts what it was asked to do. */
+    private class FakeSecurityCenter(
+        private val outcome: DeviceRevokeOutcome,
+        private val currentIsRevocable: Boolean = true,
+    ) : DeviceSecurityCenter {
+        val loadCalls = mutableListOf<Unit>()
+        val revokeCalls = mutableListOf<Pair<String, Int>>()
+        var lastDeviceId: String = "other"
+
+        override suspend fun load(): DeviceSecuritySnapshot = DeviceSecuritySnapshot(
+            rows = listOf(
+                DeviceSecurityRow(
+                    deviceId = "current",
+                    isCurrentDevice = true,
+                    keyVersion = 1,
+                    signingKeyFingerprint = "SHA256:MINE",
+                    assuranceLabelKey = "security.banner.verified",
+                    maySendSensitive = true,
+                    canReceive = true,
+                    canBeRevoked = currentIsRevocable,
+                    lifecycleLabel = "Active",
+                    isVerified = true,
+                ),
+                DeviceSecurityRow(
+                    deviceId = "other",
+                    isCurrentDevice = false,
+                    keyVersion = 2,
+                    signingKeyFingerprint = "SHA256:OTHER",
+                    assuranceLabelKey = "security.banner.unverified",
+                    maySendSensitive = false,
+                    canReceive = true,
+                    canBeRevoked = true,
+                    lifecycleLabel = "Active",
+                    isVerified = false,
+                ),
+            ),
+            notices = emptyList(),
+        )
+
+        override suspend fun approve(deviceId: String, keyVersion: Int, signingKeyFingerprint: String): Boolean = true
+
+        override suspend fun revoke(deviceId: String, keyVersion: Int): DeviceRevokeOutcome {
+            revokeCalls += deviceId to keyVersion
+            lastDeviceId = deviceId
+            return outcome
+        }
+    }
+
     private inner class Harness {
         val sessions = MutableStateFlow<List<DeviceSession>?>(null)
         var refreshCalls = 0
@@ -321,6 +447,7 @@ class DevicesViewModelTest {
         var revokeOthersCalls = 0
         var revokeOthersResult: AppResult<Int, DeviceSessionError> = AppResult.Success(0)
         val revoked = mutableListOf<String>()
+        var securityCenter: DeviceSecurityCenter? = null
 
         private val repository = object : DeviceSessionRepository {
             override val sessions: StateFlow<List<DeviceSession>?> get() = this@Harness.sessions
@@ -343,6 +470,7 @@ class DevicesViewModelTest {
 
         fun createViewModel(): DevicesViewModel = DevicesViewModel(
             observeDeviceSessions = ObserveDeviceSessionsUseCase(repository),
+            deviceSecurityCenter = securityCenter,
             refreshDeviceSessions = RefreshDeviceSessionsUseCase(repository),
             revokeDeviceSession = RevokeDeviceSessionUseCase(repository),
             revokeOtherDeviceSessions = RevokeOtherDeviceSessionsUseCase(repository),

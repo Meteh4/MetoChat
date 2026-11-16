@@ -5,6 +5,7 @@ package com.metoly.metochat.feature.profile.impl.ui.devices
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.domain.device.DeviceRevokeOutcome
 import com.metoly.metochat.core.domain.device.DeviceSecurityCenter
 import com.metoly.metochat.core.domain.device.DeviceSecuritySnapshot
 import com.metoly.metochat.core.domain.device.DeviceSecurityNotice
@@ -12,6 +13,7 @@ import com.metoly.metochat.core.domain.user.usecase.ObserveDeviceSessionsUseCase
 import com.metoly.metochat.core.domain.user.usecase.RefreshDeviceSessionsUseCase
 import com.metoly.metochat.core.domain.user.usecase.RevokeDeviceSessionUseCase
 import com.metoly.metochat.core.domain.user.usecase.RevokeOtherDeviceSessionsUseCase
+import com.metoly.metochat.core.domain.device.DeviceSecurityRow
 import com.metoly.metochat.core.model.user.DeviceSession
 import com.metoly.metochat.core.model.user.DeviceSessionError
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
@@ -77,6 +79,7 @@ internal class DevicesViewModel(
             loadError = current.loadError,
             confirmation = current.confirmation,
             revokingDeviceId = current.revokingDeviceId,
+            securityActionDeviceId = current.securityActionDeviceId,
             isRevokingOthers = current.isRevokingOthers,
             isLoadErrorDismissed = current.isLoadErrorDismissed,
             securityRows = securitySnapshot?.rows.orEmpty().toImmutableList(),
@@ -103,6 +106,7 @@ internal class DevicesViewModel(
             // "current", so the list keeps a quiet marker until a refresh succeeds.
             DevicesAction.LoadErrorDismissed -> local.update { it.copy(isLoadErrorDismissed = true) }
             is DevicesAction.ApproveSecurityNotice -> approveSecurityNotice(action.notice)
+            is DevicesAction.RevokeDeviceClicked -> askToRevokeKeys(action.row)
         }
     }
 
@@ -168,7 +172,19 @@ internal class DevicesViewModel(
             null -> Unit
             is DeviceRevocationConfirmation.One -> revoke(confirmation.device)
             is DeviceRevocationConfirmation.Others -> revokeOthers()
+            is DeviceRevocationConfirmation.KeyPackage -> revokeKeys(confirmation.row)
         }
+    }
+
+    /**
+     * Offers the key-revocation question. Two refusals are made here rather than sent to the server: the
+     * current device (that is a logout decision, and the Profile tab owns it) and a row already out of
+     * service (nothing left to retire). Both are the same predicate the directory row carries, so the screen
+     * and this method cannot disagree about which row offers the action.
+     */
+    private fun askToRevokeKeys(row: DeviceSecurityRow) {
+        if (!row.canBeRevoked || local.value.isBusy) return
+        local.update { it.copy(confirmation = DeviceRevocationConfirmation.KeyPackage(row)) }
     }
 
     private fun revoke(device: DeviceUi) {
@@ -185,6 +201,30 @@ internal class DevicesViewModel(
                     else -> _effects.send(DevicesEffect.SignOutFailed)
                 }
             }
+        }
+    }
+
+    private fun revokeKeys(row: DeviceSecurityRow) {
+        val center = deviceSecurityCenter
+        if (center == null) {
+            local.update { it.copy(confirmation = null) }
+            viewModelScope.launch { _effects.send(DevicesEffect.RevokeUnchanged(row.deviceId, DeviceRevokeOutcome.Unavailable)) }
+            return
+        }
+        local.update { it.copy(confirmation = null, securityActionDeviceId = row.deviceId) }
+        viewModelScope.launch {
+            val outcome = center.revoke(row.deviceId, row.keyVersion)
+            local.update { it.copy(securityActionDeviceId = null) }
+            // Re-read before saying anything, whatever the outcome: the fresh directory row is the only place
+            // the screen may learn whether the device is now out of service, and an unanswered request is
+            // exactly the case where the list and the truth can differ.
+            refreshSecurityDirectory()
+            _effects.send(
+                when (outcome) {
+                    DeviceRevokeOutcome.Retired -> DevicesEffect.KeyDistributionStopped(row.deviceId)
+                    else -> DevicesEffect.RevokeUnchanged(row.deviceId, outcome)
+                },
+            )
         }
     }
 
@@ -212,6 +252,7 @@ private data class LocalState(
     val loadError: DevicesLoadError? = null,
     val confirmation: DeviceRevocationConfirmation? = null,
     val revokingDeviceId: String? = null,
+    val securityActionDeviceId: String? = null,
     val isRevokingOthers: Boolean = false,
     val isLoadErrorDismissed: Boolean = false,
     val isSecurityLoading: Boolean = false,

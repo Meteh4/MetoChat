@@ -7,6 +7,7 @@ package com.metoly.metochat.feature.profile.impl.ui.devices
 import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.model.user.DevicePlatform
+import com.metoly.metochat.core.domain.device.DeviceRevokeOutcome
 import com.metoly.metochat.core.domain.device.DeviceSecurityNotice
 import com.metoly.metochat.core.domain.device.DeviceSecurityRow
 import kotlinx.collections.immutable.ImmutableList
@@ -80,6 +81,9 @@ internal sealed interface DeviceActivityUi {
  * @property confirmation the destructive question on screen, `null` when none.
  * @property revokingDeviceId the device being signed out; its row answers with a spinner and the
  *   list cannot be asked for another sign-out until it ends.
+ * @property securityActionDeviceId the device whose keys are being revoked. A separate field on purpose:
+ *   signing a session out and retiring MLS keys are different writes with different answers, and sharing one
+ *   "busy" id would let a session sign-out swallow a key revocation's spinner (and its refusal).
  * @property isLoadErrorDismissed the user put the refresh error away; the list stays on screen
  *   but no longer pretends to be current, so the row says it is not up to date.
  */
@@ -92,6 +96,7 @@ internal data class DevicesUiState(
     val loadError: DevicesLoadError? = null,
     val confirmation: DeviceRevocationConfirmation? = null,
     val revokingDeviceId: String? = null,
+    val securityActionDeviceId: String? = null,
     val isRevokingOthers: Boolean = false,
     val isLoadErrorDismissed: Boolean = false,
     val securityRows: ImmutableList<DeviceSecurityRow> = persistentListOf(),
@@ -103,7 +108,7 @@ internal data class DevicesUiState(
 
     val otherDevices: List<DeviceUi> get() = devices.filterNot { it.isCurrent }
 
-    val isBusy: Boolean get() = revokingDeviceId != null || isRevokingOthers
+    val isBusy: Boolean get() = revokingDeviceId != null || isRevokingOthers || securityActionDeviceId != null
 }
 
 /** The destructive question the screen asks before ending a session. */
@@ -116,6 +121,14 @@ internal sealed interface DeviceRevocationConfirmation {
 
     @Serializable
     data class Others(val count: Int) : DeviceRevocationConfirmation
+
+    /**
+     * The key-revocation question (P03-098). It is its own case rather than [One] because the two actions do
+     * different things to different objects and their copy must differ: [One] ends a session, this one retires
+     * a device's key material while explicitly not claiming the group eviction that P03-102 still owes.
+     */
+    @Serializable
+    data class KeyPackage(val row: DeviceSecurityRow) : DeviceRevocationConfirmation
 }
 
 /** Why the list could not be loaded; each one is worded on the screen. */
@@ -154,6 +167,10 @@ internal sealed interface DevicesAction {
 
     @Serializable
     data class ApproveSecurityNotice(val notice: DeviceSecurityNotice) : DevicesAction
+
+    /** Asks to retire [row]'s key material. Refused here for the current device and for an out-of-service row. */
+    @Serializable
+    data class RevokeDeviceClicked(val row: DeviceSecurityRow) : DevicesAction
 }
 
 /** What the screen says out loud once an action ended; the list itself follows the repository. */
@@ -177,4 +194,18 @@ internal sealed interface DevicesEffect {
     /** This device was signed out elsewhere; the app returns to Auth. */
     @Serializable
     data object SessionEnded : DevicesEffect
+
+    /**
+     * Key distribution to that device stopped. The wording stops there on purpose — no "removed from the
+     * group", "can no longer read", or "loses access": none of those is what the write did.
+     */
+    @Serializable
+    data class KeyDistributionStopped(val deviceId: String) : DevicesEffect
+
+    /**
+     * The revoke did not produce a new revocation. [reason] is the server's answer, and the screen words it —
+     * including [DeviceRevokeOutcome.Unavailable], which says "no answer", not "nothing happened".
+     */
+    @Serializable
+    data class RevokeUnchanged(val deviceId: String, val reason: DeviceRevokeOutcome) : DevicesEffect
 }

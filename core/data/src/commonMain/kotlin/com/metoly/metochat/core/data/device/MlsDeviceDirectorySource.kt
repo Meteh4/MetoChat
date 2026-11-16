@@ -282,6 +282,25 @@ internal interface MlsDeviceDirectorySource {
         keyVersion: Int,
         keyPackage: String,
     ): AppResult<String, String> = AppResult.Failure("MLS KeyPackage claim unavailable")
+
+    /**
+     * Retires one of the caller's own device rows, for the exact key version that was on screen (P02-012,
+     * P03-098). Typed like [registerDeviceAttempt], for the same reason: the flat [AppResult] cannot tell a
+     * refusal that repeats to a caller who needs to know that the answer is already final.
+     *
+     * WHAT IT CHANGES, AND WHAT IT CANNOT. The server's `revoke_mls_device` sets `lifecycle = 'revoked'` and
+     * `retired_at = now()`, and the `mls_devices_key_history` trigger records the transition — so after this
+     * the device is no longer a recipient and no KeyPackage will be claimed for it. It does not touch any MLS
+     * group: a leaf stays in a group until a commit removes it, which no function on this project performs
+     * today (P03-102). Any wording that promises more than this would be describing an action that did not
+     * happen, which is the failure mode P03-098 exists to prevent.
+     *
+     * The default refuses as unclassified, exactly as [publishKeyPackageAttempt] does: a fake or absent source
+     * must not report a permanent reason, because retrying a permanent refusal is how a device list starts
+     * lying about itself in the other direction.
+     */
+    suspend fun revokeDeviceAttempt(deviceId: String, keyVersion: Int): MlsRpcAttempt =
+        MlsRpcAttempt.Rejection(MlsRemoteRejection.Unclassified)
 }
 
 internal class SupabaseMlsDeviceDirectorySource(
@@ -696,6 +715,28 @@ internal class SupabaseMlsDeviceDirectorySource(
                 put("p_device_id", deviceId)
                 put("p_key_version", keyVersion)
                 put("p_key_package", keyPackage)
+            },
+        )
+
+    // `revoke_mls_device` returns void, so there is nothing to decode and no `decodeAs` to reach for: `rpc` is
+    // a suspend call that has already executed by the time it hands back a PostgrestResult. A raised exception
+    // (EE401, EE022) arrives as a refusal and is classified, which is the whole reason this call site exists
+    // rather than a bare `rpcText`.
+    override suspend fun revokeDeviceAttempt(deviceId: String, keyVersion: Int): MlsRpcAttempt =
+        suspendRunCatching {
+            supabase.postgrest.rpc(
+                "revoke_mls_device",
+                buildJsonObject {
+                    put("p_device_id", deviceId)
+                    put("p_key_version", keyVersion)
+                },
+            )
+        }.fold(
+            onSuccess = { MlsRpcAttempt.Accepted },
+            onFailure = {
+                MlsRpcAttempt.Rejection(
+                    MlsRemoteRejection.fromThrowable(rpc = "revoke_mls_device", throwable = it),
+                )
             },
         )
 

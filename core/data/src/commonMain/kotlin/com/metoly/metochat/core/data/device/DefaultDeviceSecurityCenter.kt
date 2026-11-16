@@ -4,6 +4,10 @@ package com.metoly.metochat.core.data.device
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.data.e2ee.MlsGroupStateDeletionCoordinator
+import com.metoly.metochat.core.data.e2ee.MlsRemoteRejection
+import com.metoly.metochat.core.data.e2ee.MlsRpcAttempt
+import com.metoly.metochat.core.data.e2ee.accepted
+import com.metoly.metochat.core.domain.device.DeviceRevokeOutcome
 import com.metoly.metochat.core.domain.device.DeviceSecurityCenter
 import com.metoly.metochat.core.domain.device.DeviceSecurityNotice
 import com.metoly.metochat.core.domain.device.DeviceSecurityRow
@@ -96,6 +100,11 @@ internal class DefaultDeviceSecurityCenter(
                 },
                 maySendSensitive = listRow.banner.maySendSensitive && listRow.standing == DeviceStanding.Active,
                 canReceive = listRow.standing == DeviceStanding.Active,
+                // The client's eligibility predicate is the server's WHERE clause, spelled out (lifecycle in
+                // ('pending_approval','active')) and narrowed by the current device. Widen it and the button
+                // offers a refusal; narrow it and a legitimate revoke becomes unreachable. See tools/verify-mls-revoke-claims.py.
+                canBeRevoked = !listRow.isCurrentDevice &&
+                    (listRow.standing == DeviceStanding.Active || listRow.standing == DeviceStanding.AwaitingApproval),
                 lifecycleLabel = listRow.lifecycle.name,
                 isVerified = listRow.isVerified,
             )
@@ -118,6 +127,21 @@ internal class DefaultDeviceSecurityCenter(
             if (approved) repository.approve(account, deviceId, keyVersion, signingKeyFingerprint)
             approved
         }
+
+    override suspend fun revoke(deviceId: String, keyVersion: Int): DeviceRevokeOutcome {
+        // The self-scope is the server's, not ours: `revoke_mls_device` matches `user_id = auth.uid()`, so a
+        // device id belonging to another account answers exactly like a stale row. Re-implementing that check
+        // locally would only add a way to get it wrong.
+        if (accountId() == null) return DeviceRevokeOutcome.NotAuthenticated
+        val attempt = source.revokeDeviceAttempt(deviceId = deviceId, keyVersion = keyVersion)
+        if (attempt.accepted) return DeviceRevokeOutcome.Retired
+        return when ((attempt as? MlsRpcAttempt.Rejection)?.rejection) {
+            MlsRemoteRejection.RevokeDeviceNotFound -> DeviceRevokeOutcome.NotEligible
+            MlsRemoteRejection.RevokeUnauthenticated -> DeviceRevokeOutcome.NotAuthenticated
+            // Unclassified and any future code: an answer we cannot read is not an answer that said no.
+            else -> DeviceRevokeOutcome.Unavailable
+        }
+    }
 
     private fun toNotice(notice: KeyChangeNotice) = DeviceSecurityNotice(
         deviceId = notice.deviceId,

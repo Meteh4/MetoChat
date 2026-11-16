@@ -13768,3 +13768,88 @@ the work became: prove it from the live schema, and lock it.
   cümleyi bu sefer araç testi olarak bıraktım (muafiyet listesi kendi kurallarını ihlal ederse koşu kırılıyor).
 * Testler 11 → 17. Bu, P00-105'ten beri **ilk tamamen yeşil Room kapısı**. Census: **P00 125/97/26**,
   **Total 814/261/551**.
+
+
+### AUDIT-345 — P03-098'in yapılabilir yarısı yapıldı; tahliye yarısı P03-102 olarak açıldı
+
+* **Komut yok** — bu turda göç (migration) yok, canlı şemaya dokunulmadı. Tek yapmanız gereken **Kotlin'i
+  derleyip testleri koşturmak**, çünkü sandbox'ta JDK yok (`./gradlew -v` → `Please set the JAVA_HOME`), bu
+  yüzden yazdığım Kotlin **yerelde derlenmedi**:
+
+  ```bash
+  ./gradlew --console=plain :core:data:jvmTest :feature:profile:impl:jvmTest
+  python3 tools/verify-mls-revoke-claims.py --measure
+  ```
+
+  Birinci satır değişen dört modülün hepsini derler ve iki yeni test setini koşar
+  (`DefaultDeviceSecurityCenterTest` +4, `DevicesViewModelTest` +3). Beklentiyi düşük tutmayın ama gerçekçi
+  tutun: **yeşil çıkarsa** P03-098'in 1. ve 3. maddeleri kapandı demektir; kırmızı çıkarsa hata mesajını bana
+  getirin, tahmin etmeyeceğim. `--measure` bekçinin neyi gördüğünü basar (sunucudaki `WHERE` kümesi, istemci
+  predicate'i, RPC'nin yazdığı kolonlar, 14 bağlantı).
+
+* **Derlemeden önce yapılan tek otomatik kontrol ve bulduğu şey:** JDK olmadığı için bir "kullanılan ama import
+  edilmemiş simge" tarayıcısı yazdım (değişen dosyaların diff satırlarındaki `BüyükHarfli` simgeleri, depo
+  genelindeki sınıf→paket haritasına karşı). **İki gerçek derleme hatası buldu:** `DefaultDeviceSecurityCenter`
+  `MlsRemoteRejection` ve `MlsRpcAttempt`'ı kullanıyor ama import etmiyordu. Eklendi; tarama artık temiz. Bunu
+  kalıcı bir araç yapmadım (`tools/verify-kotlin-io-imports.py` zaten dar bir versiyonunu yapıyor) — bir defalık
+  ağacın kendisi için yazıldı. Yani "derlenmedi" uyarısı, "hiç kontrol edilmedi" anlamına gelmiyor; ama tip
+  hatası, smart-cast ve overload sorunları hâlâ **yalnızca Gradle'da** yakalanır.
+
+* **Ne yapıldı (kullanıcı eylemi → sunucu):** cihaz listesindeki satırlara, yalnızca **sunucunun kabul
+  edeceği** satırlar için, bir "Revoke this device's keys" eylemi eklendi — onay diyaloğu, tek `UPDATE`'lık
+  RPC, ve sonuç ne olursa olsun **yeniden okunan katalog**. `DeviceRevokeOutcome` dört değerli ve
+  `Retired` olan tek "değişiklik oldu" diyen değer; `EE022` bilerek "zaten iptal edilmiş"e çevrilmedi, çünkü o
+  kod üç ayrı anlama geliyor (satır hizmet dışı, gösterilmemiş key sürümü, sizin olmayan satır) ve birini
+  seçmek checkmark'a yazılmış bir tahmin olurdu.
+
+* **İki kendi inancım ölçümle yıkıldı — ikisini de yazılı bırakıyorum:**
+  1. `revoke_mls_device`'ın **ölü doğmuş** olabileceğini düşündüm (`retired_at` kolonu yok gibi görünüyordu;
+     olsa her çağrı `42703` yerdi). Canlı katalog 12 kolonun da olduğunu gösterdi. Şüpheyle migration
+     yazmamış olmam tek doğru hamleydi.
+  2. Ekranın `"Revoked"` etiketinin **abartı** olduğunu varsaymıştım. `DeviceSecurityRow.lifecycleLabel`
+     belgelenmiş hâliyle "katalogun adlandırdığı durum"; yani 3. madde düzeltilecek bir yalan değil,
+     **korunacak bir söz**. Bu yüzden kelimeleri değil bekçiyi yazdım.
+  3. Ve bir üçüncü: `rpc(...)` çağrılarında terminal operatör arayıp "39 yer isteği hiç göndermiyor"
+     sonucuna vardım; kütüphaneyi kaynağından okudum — `suspend inline fun Postgrest.rpc(...): PostgrestResult`
+     **kendisi** çalıştırıyor. Yanlış kuralı yazmadan gömdüm. Bu turda yazsaydım, çalışan `remove_friend` ve
+     `leave_group_conversation` akışlarını "bozuk" ilan eden 39 yanlış pozitif üreten bir kapı olurdu.
+
+* **Bekçi (5 kural, 15 mutasyon vakası) sıradan bir kelime yasağı değil:** R3 yasak ifadeyi **aynı cümlenin
+  olumsuzlaması** varsa kabul ediyor — çünkü "removed from the group" kelimesini silmek kuralı geçirmenin en
+  kolay yolu olurdu ve o yol açıklamayı yok eder. Test bunu ayrıca kanıtlıyor. R4, `canBeRevoked`'u
+  migration'daki `lifecycle in ('pending_approval','active')` kümesine karşı **göç dosyasından okuyarak**
+  doğruluyor: SQL'i genişleten bir değişiklik kuralı kırıyor (vaka mevcut), sabit yazılmış bir liste kıramazdı.
+  R5 ise RPC'ye yarın bir grup yazısı eklenirse **kopyayı yeniden yazmaya zorluyor** — yeşil, "metin hâlâ
+  gerçeği söylüyor" demek.
+
+* **PGlite şahitliği 26 gözlem, ve bir vaka beni düzeltti:** defteri doğrudan okuma denemesi RLS'te değil
+  **ACL'de** reddediliyor (`permission denied`). İkinci katmanı ayrıca şahitlendirdim: `grant select` verince
+  7 satır değil **0 satır** dönüyor, sonra grant geri alındı. Bu ayrım P03-099/-100/-101'in gerekçesi için
+  önemli — yetki izni sessizce açılırsa RLS "sağlam görünüren" bir örtü olur.
+
+* **P03-102 neden ayrı kutu:** madde 2 (grubun sonraki commit'i yaprağı dışlasın) P04'ün makinesini istiyor ve
+  **P04 0/66**. Kutuyu -098'in içinde "yapıldı" diye kapatmak, bu oturumda üçüncü kez yakaladığımız hastalığın
+  ta kendisi olurdu: iddia doğru, mekanizma yok. Kutunun **orijinal kabul metnine dokunmadım**, sadece altına
+  neyin gerçekten landığını yazdım; -098 bu yüzden hâlâ `[ ]`.
+
+* **Düzeltme (benim önceki satırım):** AUDIT-344'ün census cümlesi `P00 125/97/26, Total 814/261/551` diyordu;
+  sayar doğrusunun **P00 125/97/27, Total 814/261/552** olduğunu gösterdi (onaylı-N/A kutu "uygun kalan"dan
+  zaten düşülmüştü). Log satırlarını yeniden yazmak yerine burada düzeltiyorum. Bu tur: **P03 106/49/57, P07 47/0/47,
+  Total 816/261/554**, `count-roadmap-census.py` PASS — ve sayar bu turda bir defter hatamı da yakaladı: bir
+  script'te kutuyu tanımlayıp dosyaya **yazmamıştım**, tabloyu yine de bump'lamıştım; sayaç olmasaydı §1.3'te
+  kalıcı bir yalan oturacaktı.
+
+* **Swepteki tek kırmızı bana ait değil ve bilerek kırmızı bırakıldı:** `bash scripts/verify-rich-push.sh`,
+  değişikliklerimden **arıtılmış temiz bir `HEAD` worktree'sinde de** exit 1 veriyor (ölçüldü; bu yüzden
+  `docs/qa/static-verification-baseline.md` §2'deki "exit 0" satırı yanlış — düzeltme P07-047'nin işi). Kutu
+  gevşetmedim, **P07-047** olarak açtım: `verify-rich-push.sh:229-231` dört şeyi
+  `IosNotificationSnapshotPublisher.kt` içinde arıyor; ikisi orada, ikisi AUDIT-308'le commonMain'e taşınmış
+  (`sanitizeGroupSession` artık `NotificationSnapshotSelection.kt:35`'te üretim yolunda çağrılıyor,
+  `crypto:e2ee_identity` ise `MetadataCryptoKeyStore.PREFIX + IDENTITY_KEY_NAME`'den *üretiliyor*). En sevdiğim
+  kısmı: ilk okumada `sanitizeGroupSession`'ın hiçbir üretim çağrısı yok gibi göründü ve size "iOS ek
+  görüntüsü özel imzalama anahtarını sızdırıyor" yazacaktım — `grep | cut -c1-120` **kendi çıktımı** kesmişti,
+  çağrı satır 35'te duruyordu. Kendi bulgumu kendi boru hattıma karşı doğruladım; bulgu küçüldü, kod değişmedi.
+
+* **Not:** `docs/qa/static-verification-baseline.md` de bayat çıktı ve ölçülerek düzeltildi — "10 doğrulayıcı"
+  yerine **23**, "76 test" yerine **239**, `verify-migration-schemas` için "5 skipped" yerine **8**, ve
+  `verify-room-schemas.py` satırı artık yeşil.

@@ -21,6 +21,12 @@ public data class DeviceSecurityRow(
     public val maySendSensitive: Boolean,
     /** Whether this device is an approved recipient at all (`active`); a revoked row is listed but cannot receive. */
     public val canReceive: Boolean,
+    /**
+     * Whether the person may ask for this row to be retired (P03-098). Deliberately narrower than "exists":
+     * the current device is excluded because revoking the keys of the installation you are typing on is a
+     * logout decision, not a device-list one, and a row already out of service has nothing left to retire.
+     */
+    public val canBeRevoked: Boolean = false,
     /** The directory state as the server names it, for a row that wants to be literal. */
     public val lifecycleLabel: String,
     public val isVerified: Boolean,
@@ -55,10 +61,51 @@ public data class DeviceSecuritySnapshot(
  * `approve` names the **version and fingerprint that were displayed**, not merely the device: approving "the device" while the directory has moved on is exactly how a
  * review becomes a formality. A `false` return means the decision did not match what was shown, and the caller must re-read before asking again. There is intentionally
  * no dismiss/refuse operation here: removing a local notice is not the same as revoking a server-side device.
+ * [revoke] is that separate, account-level write, and it is the only one.
  */
 public interface DeviceSecurityCenter {
 
     public suspend fun load(): DeviceSecuritySnapshot
 
     public suspend fun approve(deviceId: String, keyVersion: Int, signingKeyFingerprint: String): Boolean
+
+    /**
+     * Retires [deviceId]'s row at [keyVersion] — the account-level write behind P03-098's first clause.
+     *
+     * Like [approve], it names the **version that was displayed**: `revoke_mls_device` matches on
+     * `(device_id, key_version)` and answers `EE022` when nothing in service matches, so a list that raced
+     * ahead of a rotation cannot silently revoke a key version the person never saw.
+     *
+     * The return type carries no "already revoked" case, and that is not an oversight. `EE022` means only
+     * "no `pending_approval`/`active` row matched", which covers an already-retired device, a superseded key
+     * version, and a row this session has no claim on. Choosing between those from an error code would be a
+     * guess dressed as a fact; the caller re-reads the directory and words the fresh row instead.
+     */
+    public suspend fun revoke(deviceId: String, keyVersion: Int): DeviceRevokeOutcome
+}
+
+/**
+ * What a revoke request established — nothing more.
+ *
+ * [Retired] is the only case that claims a server-side change, and the screen pairs it with a re-read rather
+ * than a promise: what the revocation does *not* do (remove the leaf from MLS groups) is tracked as P03-102,
+ * and no label on this screen may describe it as done.
+ */
+@kotlinx.serialization.Serializable
+public enum class DeviceRevokeOutcome {
+
+    /** The directory row is now `revoked`; the append-only history recorded the transition. */
+    Retired,
+
+    /** `EE022`: no row in `pending_approval`/`active` matched that device and key version. Nothing was claimed. */
+    NotEligible,
+
+    /** `EE401`: no session. */
+    NotAuthenticated,
+
+    /**
+     * No answer, or an answer this client cannot classify. The write may or may not have landed — which is
+     * precisely why this is not reported as a failure to change anything.
+     */
+    Unavailable,
 }
