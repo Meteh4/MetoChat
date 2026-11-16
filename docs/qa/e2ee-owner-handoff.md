@@ -15425,3 +15425,41 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 - **Sahibe düşen:** hâlâ hiçbir şey deploy edilmedi; bölümün canlı sayıları `wflcfgmqwymgqnuuxwqc` — bir **geliştirme**
   projesi, 9 mesaj satırı. Üretim şeması için aynı üç sorgu README'nin sonundaki blokta duruyor. Kuyrukta
   `P09-030` (olay/geri-alma notu) var; sıradaki o.
+
+### AUDIT-379 — P09-030 kapandı: 12 eylemin 12'si de şemada var; kapı önce *kendini* yakaladı (2026-11-16)
+
+- **Neden bu kutu:** `-024`'ten sonra aynı ailenin en az canlı-yazma gerektireni; kabulü iki yasak taşıyor:
+  *eylemler kanıtı korur* ve *imkânsız uzaktan-kopya silme sözü verilmez*. İkincisi bir dil kuralı, birincisi bir
+  sıra kuralı — ikisi de dosyaya bakarak denetlenebilir.
+- **Belge:** `docs/qa/p09-030-incident-rollback-note.md`. Dört senaryo (key compromise / bad migration / Storage
+  deletion failure / push leakage), her biri **`**First step (read-only):**`** ile açılıyor, çünkü kapsama eylemi
+  olayı açıklayan hâli bozar; her biri ayrı bir **"Rollback decision"** ile kapanıyor ve üçünün cevabı **"yok"**:
+  revoke geri alınmaz, silme kuyruğu ileri-only, push kapsaması *sonraki* teslimi durdurur.
+- **Eylemler uydurulmadı, türetildi:** notun teklif ettiği 12 fonksiyonun her biri `winning_functions()` ile zincirde
+  aranıyor ve bulunamazsa kapı kırmızı veriyor (`revoke_mls_device` → `20270118131400`;
+  `revoke_device_session` / `revoke_other_device_sessions` / `unregister_device_token` → `20270118131500`;
+  `mark_attachment_deletion_candidates` → `121500`; `recover_stuck_attachment_deletions` /
+  `requeue_quarantined_attachment_deletion` → `122600`; `record_storage_object_deletion` → `120400`;
+  `attachment_deletion_dry_run_report` → `121700`; `attachment_orphan_candidate_inventory` → `122000`;
+  `catalog_deletion_trigger_status` → `123000`; `publish_device_key` → `20261113120000`). Olmayan bir eylemi
+  "meşruymuş gibi" yazmak, hiçbir şey yazmamaktan kötü: operatör beklemeyi seçer.
+- **Kapının ürettiği ilk iki bulgu kendime ait:** (1) `winning_functions` create'ları ve drop'ları *ayrı iki geçişte*
+  uyguluyordu; `20270118131500` eski imzayı düşürüp yenisini yarattığı için sıralama kayboldu ve kapı canlı bir
+  fonksiyonu "bu repoda tanımlı değil" diye bildirdi — tek geçişte metin sırasıyla uygulanır hâle geldi.
+  (2) `**Rollback decision**` ile bölmeye çalıştığım başlık belgede `**Rollback decision:**` idi; bölme tutmadı,
+  kural "karar öncesi yıkıcı komut" diye doğru bir cümleyi ( *"A `drop table` … ikinci bir olaydır"* ) işaretledi.
+  Marker artık dosyadan alıntı.
+- **Dil kuralı negasyon okuyor:** `cannot be recalled` cümlesi zorunlu; yasak olan *söz*. Testte ikisi de var:
+  "A delivered push can be deleted from the recipient's device on request." → kırmızı; aynı cümlenin
+  "cannot be deleted …" hâli → **yeşil**. Kelime yasağı doğru cümleyi de reddederdi.
+- **Sahibi olduğum bir iddiayı geri aldım:** taslak `docs/security/p01-secret-inventory.md`'i "hangi değerin nerede
+  yaşadığını" söylüyor diye kaynaklıyordu; dosya ADR 0066'nın *uygulama* vault'u hakkında ve "Nothing here is
+  protected yet" diyor. Doğru kaynak `supabase/README.md` §5.1 (+ "a name exists once" satırları 697/924) — düzelttim.
+  Aynı şekilde "retention 100 ardışık hatada kalıcı duruyor" cümlesi migrationlarda **yok**; onun yerine
+  ölçülebilir olanı yazdım: `20270118122600` deneme sayar, limitte `quarantined` + `deletion_dead_lettered_at` ile
+  satırı *görünür, hareket etmez ve sonlu* bırakır.
+- **Yeşiller:** 36 `tools/verify-*.py` rc=0; `python3 -m unittest discover -s tools -p 'test_*.py'` **Ran 624
+  tests … OK** (607 + 17); rich-push **132 / 0** (42 giriş noktası / 36 tool kapısı); census `818 / 287 / 530`.
+- **Sahibe düşen:** hiçbir şey çalıştırılmadı; notun SQL'i operatörün kendi okuması olarak orada duruyor. Kuyrukta
+  `-032`, `-012`, `-030` (P04) kaldı — bunlar ADR/Kotlin ölçümü; hangisinin kapanabildiğini sıradaki turda
+  ölçüp yazacağım.
