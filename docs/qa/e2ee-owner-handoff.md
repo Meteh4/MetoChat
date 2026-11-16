@@ -14385,6 +14385,39 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   (mesajları bu yüzden gözlemi taşıyacak şekilde kurmuştum), ona göre düzeltirim. -031'in fork'u owner'da
   duruyor: `SessionRepository.signOut`'un dönüş tipi.
 
+### AUDIT-358 — P07-047: ağaçtaki tek kırmızı statik kapı, cihazsız ve iğne silinmeden kapatıldı
+
+* **Ölçüm önce:** `bash scripts/verify-rich-push.sh` → `125 checks, 1 failure(s)`, rc=1; `git status --porcelain`
+  `scripts core shared iosApp` üzerinde boş, yani kırmızı HEAD'in kendisinin. Kutu tam bunu söylüyordu ve ilk kez
+  bir iddiayı *kendi koşumla* doğrulayabildim — Gradle paste'i beklemeden.
+* **Kırılan şey kod değil, kontrolün kapsamiydı:** `scripts/verify-rich-push.sh:229-231` dört iğneyi
+  `IosNotificationSnapshotPublisher.kt` içinde arıyordu; `forgetSnapshot()` (5 kez) ve `confirmedPreferences()`
+  (1 kez) orada, `sanitizeGroupSession` ve `crypto:e2ee_identity` ise AUDIT-308'in allow-list'ini `commonMain`'e
+  taşımasından beri orada değil — sırasıyla `NotificationSnapshotSelection.kt:33`'te uygulanıyor ve Kotlin'de
+  `IDENTITY_ROW: String = MetadataCryptoKeyStore.PREFIX + IDENTITY_KEY_NAME` olarak *inşa ediliyor*, düz metin
+  olarak yalnız Swift tarafında (`NotificationPreviewCrypto.swift:117,164`) yazılıyor.
+* **Onarım = bağlama, silme değil.** İki iğne sahibi olan yere bağlandı; bir kontrol artık iki tarafın
+  *birbirine dönmesini* istiyor (publisher → `selectNotificationSnapshotSecrets(` ve selection →
+  `sanitizeGroupSession(value)` + `GROUP_SENDER_KEY_ROW`). Üçüncü kontrol Swift literali sabitlerden koşu
+  anında hesaplanan değere karşı sınadığı için, eskisinin kaçırabildiği iki yönü de görüyor.
+* **Beş mutasyon, hepsi beklenendi** (`scripts/verify-rich-push.sh` dışında hiçbir dosya değişmedi, koşulardan
+  sonra hepsi geri yüklendi): davranışı sil → kırmızı; publisher'ı selection'ın etrafından dolaştır → kırmızı;
+  Swift literali tek başına saptır → kırmızı; sabit + literal'i *birlikte* yeniden adlandır → **yeşil** (kapı
+  artık inşayı izliyor, elle yazılmış literali değil); ve eski kapının kör noktası — sanitize çağrısını silip iki ismi
+  publisher'a *yorum* olarak yazmak eski koşulu doyuruyor, yenisi kırmızı kalıyor. Kutunun "kelimeyi değil
+  davranışı silen mutasyon" şartı burada ölçülebilir hale geldi.
+* **Bir kendime not:** iğneyi önce `IDENTITY_ROW = ...` diye kurmuştum; gerçek satır
+  `IDENTITY_ROW: String = ...` biçiminde olduğu için eşleşmedi ve kapı kırmızı verdi. Zayıflatmak yerine
+  iğneyi ağaca uydurdum. Kırmızı bir kapı gördüğünüzde ilk şüphe edeceğiniz şey kapı olabilir — burada
+  iğne bendimdi, kod değil.
+* **Yardımcı:** `field(source, pattern)` eşleşme yoksa `""` döndürüyor; silinen bir sabit gate'i
+  `AttributeError` ile çökertmek yerine kendi mesajıyla kırmızıya düşürüyor. Baseline §2 bu satırı rc=0
+  gösterirken aslında kırmızıydı; §3a kırmızıyı, onarımı ve mutasyon tablosunu yazdı, satır artık doğru.
+* **Sayımlar:** `P07` 47 / 1 / 46 (küsmedeki ilk kapanan kutu), toplam 818 / 270 / 547 — census aracının kendi
+  satırından, `PASS`. Kontrol sayısı 125 → 127. P02 kümesiyle birlikte ağaçta **cihazsız kapatabileceğim açık
+  kutu kalmadı**: açık `[GUARD]` yok, `[VERIFY]` yok; kalan 547 kutunun 290'ı `[OWNER]`, 23'ü `[OWNER][DECISION]`,
+  258'i `[IMPL]` ve bunlar ya Gradle ya iki cihaz ya da `cargo` istiyor.
+
 ### AUDIT-357 — run 11: -033 kapandı; küme dört kutudan üçünün ölçümüyle bitti
 
 * **Koşu:** `./gradlew --console=plain :core:data:jvmTest --tests "*.SessionLocalDataOwnerTest"` →

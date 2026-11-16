@@ -40,7 +40,7 @@ Exit codes measured directly, not through a pipe (see §5 on that measurement tr
 | `python3 tools/verify-cursor-derived-not-stored.py` | 0 | **P03-051**: both sync streams derive their read position from committed state (Room rows / the vault epoch), the page lands in the transaction that follows the fetch, no storage schema element holds a sync position; 12 mutation cases |
 | `python3 tools/verify-send-receive-invariants.py` | 0 | **P03-056**: ADR 0048 §2.3.2 keeps every send/receive invariant and its line citations, `submit(...)` cannot produce ciphertext (no `prepare`/`commit`/`SealedContent` in its body, comments stripped so the documented recovery route does not fire), ≥10 rejection paths revoke the fenced capability, the timeout stays `DeliveryUnknownException`, and the catch-up loop still refuses a page that cannot advance its derived cursor |
 | `bash scripts/verify-chat-encryption-ui.sh` | 0 | **Repaired under P00-105** (§3) |
-| `bash scripts/verify-rich-push.sh` | 0 | ADR 0050 wiring/trust-boundary structure |
+| `bash scripts/verify-rich-push.sh` | 0 | **Repaired under P07-047** (§3a): 127 checks, was 125 with one red; the two relocated clauses are now bound to the files that own them |
 | `bash scripts/verify-widgets.sh` | 0 | ADR 0049 structure |
 | `python3 -m unittest discover -s tools -p 'test_*.py'` | 0 | **288 tests** (76 at the P00-105 baseline) |
 | `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` | 0 | **15 tests** |
@@ -80,6 +80,34 @@ worse than no gate, because it also hides the next real failure.
 | Unmutated control copy | **exit 0** |
 
 Both regressions the tests were written to catch are still caught.
+
+## 3a. The rich-push gate was red at HEAD — repaired by binding, not by deleting (P07-047)
+
+`scripts/verify-rich-push.sh` shipped one failing check: *"the account-bound Keychain publisher must remove
+stale keys and private signing material"*. Its scoping was wrong, not the code. The check grepped four
+needles inside `IosNotificationSnapshotPublisher.kt`; two still lived there, and two had left the file when
+AUDIT-308 pulled the snapshot allow-list into `commonMain` — `sanitizeGroupSession` is applied in
+`NotificationSnapshotSelection.kt:33`, and the Swift key name is *composed* in Kotlin
+(`IDENTITY_ROW: String = MetadataCryptoKeyStore.PREFIX + IDENTITY_KEY_NAME`) and only spelled as a literal on
+the Swift side. Recording it here rather than fixing it silently: the gate was red on a clean worktree at
+`5f40e08` (`125 checks, 1 failure(s)`, exit 1) and green after (`127 checks, 0 failure(s)`, exit 0).
+
+The repair must not weaken the gate, so nothing was deleted. Each clause is bound to what now guarantees it,
+which makes the check stronger than the version it replaces:
+
+| New clause | What it demands | Proven by mutation | Result |
+| --- | --- | --- | --- |
+| sanitizer on the used path | the publisher routes its snapshot through `selectNotificationSnapshotSecrets(` **and** that function applies `sanitizeGroupSession(value)` to `GROUP_SENDER_KEY_ROW` | replace the sanitizer call with `name to value`, leaving the words in place | red ✓ |
+| same, other half | — | make the publisher pass `entries` straight through, keeping the sanitizer in the selection file | red ✓ |
+| cross-language key identity | the Swift literal must equal the Kotlin `PREFIX + IDENTITY_KEY_NAME` construction, computed from the constants at check time | drift the Swift literal alone (both occurrences) | red ✓ |
+| same, other half | — | rename the Kotlin constant **and** the Swift literal consistently | green ✓ — the gate tracks the construction, not a magic string |
+| old-gate blind spot | — | break the sanitizer *and* re-add both names to the publisher as a comment | old condition satisfied, new gate still red ✓ |
+
+Two of those rows are the point of the box: a check that greps for words can be satisfied by words, and a
+check that compares a literal cannot see a rename that keeps both sides in agreement. Binding the clause to
+the call site and to the constant's construction removes both escapes. The script's helper `field()` returns
+`""` on a missing match so a deleted constant fails its check with a message instead of crashing the gate
+with an `AttributeError`.
 
 ## 4. Room schemas — partially resolved by the owner on 2026-11-09
 

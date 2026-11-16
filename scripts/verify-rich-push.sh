@@ -33,6 +33,12 @@ def exists(path: str) -> bool:
     return (root / path).is_file()
 
 
+def field(source: str, pattern: str) -> str:
+    """One captured group, or "" so a missing constant fails its check instead of crashing the gate."""
+    match = re.search(pattern, source)
+    return match.group(1) if match else ""
+
+
 DOMAIN_PORT = "core/domain/src/commonMain/kotlin/com/metoly/metochat/core/domain/notification/RichPushPreview.kt"
 DATA_ACCESS_PORT = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/notification/PushMessageAccess.kt"
 DATA_ACCESS = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/notification/OfflineFirstPushMessageAccess.kt"
@@ -226,9 +232,30 @@ check("single<DataNotificationSnapshotBridge>" in bridge and
       "IosNotificationSnapshotPublisher(" in text("core/data/src/iosMain/kotlin/com/metoly/metochat/core/data/di/PlatformDataModule.ios.kt") and
       exists("shared/src/iosMain/kotlin/com/metoly/metochat/push/IosNotificationSnapshotBridge.kt"),
       "the Swift-visible snapshot bridge must adapt into the iOS data publisher")
-check("forgetSnapshot()" in publisher and "confirmedPreferences()" in publisher and
-      "crypto:e2ee_identity" in publisher and "sanitizeGroupSession" in publisher,
-      "the account-bound Keychain publisher must remove stale keys and private signing material")
+check("forgetSnapshot()" in publisher and "confirmedPreferences()" in publisher,
+      "the account-bound Keychain publisher must remove stale keys and confirmed preferences")
+# P07-047: the two clauses below used to be grepped *inside* the publisher, and they left the file when
+# AUDIT-308 pulled the snapshot allow-list into commonMain. Deleting them would have weakened the gate, so
+# they are bound to what owns them now instead: the publisher must route its snapshot through the selection
+# function, and that function must sanitize the group-sender rows. A session it cannot parse is dropped, and
+# a private signing key never reaches the extension -- and re-typing either name in the publisher as a
+# comment no longer satisfies anything, which is exactly how the old scoping could be fooled.
+selection = text("core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/notification/"
+                 "NotificationSnapshotSelection.kt")
+check("selectNotificationSnapshotSecrets(" in publisher and
+      "sanitizeGroupSession(value)" in selection and
+      "GROUP_SENDER_KEY_ROW" in selection,
+      "group-sender signing material must be sanitized on the path the publisher actually takes")
+# The Swift extension reads the identity row by literal, so the literal is checked against the Kotlin
+# construction that produces it rather than being repeated here: renaming either half of that name now
+# fails this gate, which the old in-file grep could not see in either direction.
+prefix = field(text("core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/"
+                    "MetadataCryptoKeyStore.kt"), r'const val PREFIX: String = "([^"]+)"')
+name = field(text("core/crypto/src/commonMain/kotlin/com/metoly/metochat/core/crypto/KeyStoreNames.kt"),
+             r'const val IDENTITY_KEY_NAME: String = "([^"]+)"')
+check(prefix != "" and name != "" and f'secrets["{prefix}{name}"]' in crypto_swift and
+      "IDENTITY_ROW: String = MetadataCryptoKeyStore.PREFIX + IDENTITY_KEY_NAME" in selection,
+      "the iOS reader must look up the identity row under the name the publisher builds for it")
 check("NotificationPreviewPermission.confirmed(snapshot)" in service_swift and
       "NotificationSnapshotStore.read()" in service_swift and "self.finish()" in service_swift,
       "the NSE must check fresh preference + local keys and keep the original alert on failure")
