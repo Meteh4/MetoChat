@@ -13530,3 +13530,52 @@ the work became: prove it from the live schema, and lock it.
   257 / 552**. `P03-091` (no test file for `MlsDeviceLifecycleCoordinator`) and `P03-092` (the concurrency claim
   for the KeyPackage single-use guarantee) are still reservations in changelog rows, not boxes — I have not
   quietly inherited either.
+
+
+### AUDIT-340 — P03-099 closed with nothing for you to run; what "append-only" actually depends on
+
+* **You have nothing to execute.** No migration, no build, no `db push`. This box was measurement, and the
+  measurement said the properties were already correct — so the artifact is a ratchet, not a fix. The only thing
+  that changed in your deployable surface is nothing.
+* **Why I did it anyway.** The audit ledger carried one unresolved security question from the previous pass:
+  `mls_device_key_history_is_append_only` is not `security definer` and both `anon` and `authenticated` hold
+  EXECUTE on it. Left as prose, that line reads like a hole forever. Resolved by testing rather than reasoning:
+  a direct `select public.mls_device_key_history_is_append_only()` on your database returns
+  **`0A000: trigger functions can only be called as triggers`**, raised while *compiling* the call, so the body is
+  unreachable from SQL regardless of grants — and the body accesses nothing anyway. `H6` now refuses if either
+  half stops being true, including if someone changes `returns trigger` to something callable.
+* **The correction that matters more than the answer.** "Append-only" in this schema is **not** enforced by the
+  trigger for the two operations people worry about. The trigger fires on UPDATE alone (live `tgtype` 19 =
+  UPDATE|BEFORE|ROW, matching the shipped text), so INSERT and DELETE are stopped **only by table privileges** —
+  measured: `authenticated` holds `select` and nothing else, `anon` holds nothing, and both RLS policies are
+  `SELECT` with no `WITH CHECK`. Two independent controls, by design, which is the retention-config lesson.
+  Meanwhile `service_role` legitimately holds UPDATE/DELETE/TRUNCATE today, so the UPDATE trigger is not
+  redundant: it is the only thing between the worker role and a rewritten key history.
+* **Erasure works, but not the way the comment says.** There is **no** `delete from public.mls_device_key_history`
+  anywhere in the migration history. The ledger disappears because `user_id … references public.profiles (id) on
+  delete cascade` meets `delete from public.profiles where id = me` inside the newest `delete_account()`. The
+  comment's "Deletion is left to the table owner" is true and useless as a description of the mechanism — so
+  `H4` pins **both** halves, plus the fact that only the *newest* definition counts (there are four, and a rule
+  reading an older one would certify a hole that was shipped).
+* **A rule against a helpful future fix.** `device_row_id` has no foreign key on purpose. Adding
+  `references public.mls_devices (id) on delete cascade` looks like tidying — and would make *revoking or removing
+  a device* delete the record of what its identity key was, i.e. destroy exactly the evidence P02-015 exists to
+  keep. `H5` refuses it, and `H4` refuses dropping the user cascade, which would strand a deleted account's key
+  history with no removal path at all (a DSAR problem, not a theoretical one).
+* **Witnessed behavior, not just structure.** The ledger has **2** rows for the **1** device row: `registered` at
+  `pending_approval`, then `approved` at `active` — so the recording trigger fires in practice. `orphan_history`
+  is **0**. `id` begins at **19**: sequence allocation, consistent with earlier rows having been deleted or rolled
+  back, and I am deliberately not claiming either. And `replaced` is inside `mls_devices`' CHECK constraint, so
+  the recorder's `'replaced' → 'rotated'` branch is live code rather than dead weight.
+* **Two bugs in my own tool, again recorded as rules.** A policy name containing an apostrophe
+  (`"A device can read its own account's key history"`) opened an unterminated `'` string in my statement
+  splitter and swallowed every `;` after it; and a regex alternation whose `\s+` sat on only one branch matched
+  nothing for quoted names. Both made the policy rule see **zero** policies while your database had two. That is
+  the same silent-vacuous class as yesterday's `security_invoker` miss, so the rule is now written `not any(…)`
+  (empty parse = refusal) and `--measure` prints what each rule actually saw. **If you ever want the invariant as
+  a one-liner against production, it is read-only:** `select has_table_privilege('authenticated',
+  'public.mls_device_key_history', 'update'), has_table_privilege('anon','public.mls_device_key_history','insert')`
+  should read `false, false`, and `select tgname, tgtype::int from pg_trigger where tgrelid =
+  'public.mls_device_key_history'::regclass and not tgisinternal` should read `19`.
+* Census: **P03 103 / 47 / 56**, **Total 812 / 258 / 552** (one box added and closed in the same pass, so the
+  open count did not move), regenerated by `tools/count-roadmap-census.py`.
