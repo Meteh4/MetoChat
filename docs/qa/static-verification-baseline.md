@@ -10,12 +10,12 @@ remain open.
 
 ## 1. Why this document exists
 
-The repository has **30 separate verifier entry points** and no aggregate runner — 24 `tools/verify-*.py`,
+The repository has **31 separate verifier entry points** and no aggregate runner — 25 `tools/verify-*.py`,
 5 `scripts/verify-*`, and `tools/design-system-reuse-check.py`, counted on 2026-11-16 rather than copied
 forward (nine at the time of the original P00-105 sweep; `verify-migration-schemas.py` was added under
 P00-109; `verify-mls-revoke-claims.py` under P03-098; `verify-realtime-hints-only.py` and
 `verify-cursor-derived-not-stored.py` under P03-050/P03-051; `verify-send-receive-invariants.py` under P03-056;
-`verify-signout-separation.py` under P02-029; `verify-key-history-adr.py` under P02-052; `verify-push-cleanup-retry.py` under P02-032; `verify-session-device-copy.py` under P02-054). Nothing recorded
+`verify-signout-separation.py` under P02-029; `verify-key-history-adr.py` under P02-052; `verify-push-cleanup-retry.py` under P02-032; `verify-session-device-copy.py` under P02-054; `verify-directory-trust-doc.py` under P02-040). Nothing recorded
 which of them actually pass, so a red check could sit unnoticed — or worse, be assumed broken and
 ignored. Two problems were found by running all of them and reading the failures:
 
@@ -49,6 +49,7 @@ Exit codes measured directly, not through a pipe (see §5 on that measurement tr
 | `bash scripts/verify-widgets.sh` | 0 | ADR 0049 structure |
 | `python3 tools/verify-session-device-copy.py` | 0 | **P02-054**: the key-revocation copy never says "session", the sign-out copy never says "key", deletion verbs survive only inside a negation, ADR 0038 keeps the four-row table, and the two RPC families stay in disjoint files |
 | `python3 -m unittest discover -s tools -p 'test_*.py'` | 0 | **331 tests** (76 at the P00-105 baseline) |
+| `python3 tools/verify-directory-trust-doc.py` | 0 | **P02-040**: `supabase/README.md` carries the MLS directory boundary, its table and lists are generated from `supabase/migrations/` rather than typed, no sentence hands the database a credential check it does not perform, the quoted migration sentences still exist, and the re-check query stays SELECT-only |
 | `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` | 0 | **15 tests** |
 | `python3 tools/verify-room-schemas.py --current-only` | 0 | **Owner export landed 2026-11-09** (§4) |
 | `python3 tools/verify-room-schemas.py` | 0 | **Green since 2026-11-16**: `15.json` is a named, dated waiver (P00-107 closed as N/A), and the PASS line prints `(1 waived: 15)` (§4) |

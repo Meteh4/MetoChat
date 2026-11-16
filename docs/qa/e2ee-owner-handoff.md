@@ -14674,3 +14674,50 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   doğru, yalnız boru eksik.
 - `P02-E` kesitinde açık kalan tek kutu `-055 [OWNER]` (M02'nin MC-004/MC-005 ve düzeltilmiş MC-021 için elle
   gözden geçirilmesi). O bir run/inceleme kutusu, cihazsız kapanacak bir şey değil.
+
+### AUDIT-365 — P02-040 kapandı: yönetici belgesi artık RLS yetkisi ile anahtar özgünlüğünü ayrı söylüyor (2026-11-16)
+
+- **Kutu neden cihazsız kapatılabilir bir kutuydu:** kabul "yöneticiler RLS yetkilendirmesini anahtar
+  özgünlüğünden ayırt edebilsin" diyor — ölçülebilir nesne `supabase/README.md`. Başlangıç ölçümü: dosya 810
+  satır ve **sıfır** "MLS" geçişi; dört dizin tablosunun hiçbiri, `register_mls_device`, `revoke_mls_device`,
+  `get_mls_conversation_devices` hiç anılmıyordu. Anılan `device_sessions` oturum aynasıydı, kriptografik dizin
+  değil. Yani eksiklik bir tercih değil, bir yokluktu.
+- **Belgenin belkemiği elle yazılmadı:** `tools/verify-directory-trust-doc.py --report` salt
+  `supabase/migrations/`'i yeniden oynatıyor ve README'nin taşıması gereken satırları basıyor: dört tablonun
+  RLS/politika/imtiyaz durumu, 23 MLS fonksiyonunun 15'i istemciden çağrılabilir / 6'sı `returns trigger` / 2'si
+  platform-yönlü, `search_path` 21+1+1, `mls_devices` üzerinde 7 CHECK. Kapı bu satırları README'de **birebir**
+  arıyor; elle yazılmış benzeri tablo tam da bu belgenin çürüme biçimi.
+- **Canlı karşılaştırma (sahibin bağlı Supabase erişimiyle, salt-okunur katalog):** yukarıdaki her sayı proje
+  `wflcfgmqwymgqnuuxwqc`'te `pg_class`/`pg_policies`/`pg_proc` üzerinden yeniden okundu ve **alan alan aynı**
+  çıktı (politika sayıları 2/2/0/0, `authenticated.select` yalnız ilk iki tabloda, 22 definer, 6 trigger, 21
+  boş-şema sabitlemesi, `anon` yalnız iki tetikleyicide). Hiç satır içeriği okunmadı; README'nin sonuna da aynı
+  sorgu SELECT-only runbook olarak kondu ki yönetici tek başına yeniden doğrulayabilsin.
+- **Üç cümle artık koruma altında:** (i) sunucunun kimliği/imzayı doğruladığını iddia eden cümle yasak, ama
+  *olumsuzu aynı cümledeyse serbest* — "It cannot verify the signature" geçer, "the signature is verified
+  server-side" geçmez; (ii) `revoke_mls_device` "gruptan atmaz" cümlesi silinemez; (iii) alıntılanan iki
+  migration cümlesi (`it may not write the directory`, `pgcrypto has no Ed25519 verifier`) her koşuda dosyadan
+  geri okunuyor, runbook bloğu yazma cümlesi içeremez.
+- **Kapı kendi iki kusurunu testlerle gösterdi:** (i) `section_of` kesiti yalnız `##` ile kesiyordu, komşu `###`
+  alt başlıklarını da kendine sayıyordu — belirtke sayımı 12 kod bloğu diye ortaya çıktı; artık çit-duyarlı.
+  (ii) Politika sayımı tablo satırı yerine *düz metni* okuyordu ve "sayı eksik" diye doğru bir metne ateş
+  ediyordu; artık hücreden okuyor (`2 SELECT-only policies` gibi dürüst yazımı reddetmiyor). İkisi de "yarı bağlı
+  kural sessizdir" sınıfının örneği.
+- **İki dava yalnız SQL değişince ateşliyor** ve asıl değer burada: `mls_key_packages`'a sonradan
+  `grant update … to authenticated` eklenirse, ya da `mls_device_key_history_record` `returns trigger` olmaktan
+  çıkarsa kapı kırmızı veriyor — README'nin cümleleri olduğu gibi dururken. İkincisi belgesel bir ayrıntı değil:
+  o iki fonksiyonun `anon`/`authenticated` EXECUTE'u ancak doğrudan çağrı Postgres tarafından reddedildiği
+  (`0A000`) sürece zararsız; bu gerçek zaten `verify-mls-key-history-ledger.py` H6'nın konusu, README şimdi onu
+  H6'ya bağlayıyor.
+- **Yeniden tanım dersi:** `mls_device_key_history_is_append_only` fonksiyonunu 124000 dosyasında düzenlemek
+  testi yeşil bıraktı — 130400 dosyası fonksiyonu `create or replace` ile yeniden tanımlıyor ve oynatma **son
+  tanımı** kazanıyor. Test artık doğru dosyaya dokunuyor ve bunun bir açık değil, yeniden çalma semantiği olduğu
+  dava yorumuna yazıldı.
+- **Bilinçli olarak iddia edilmeyenler:** istemcinin kimliği doğrulayıp doğruladığı (`P02-056` açık kutu), kötü niyetli
+  bir Distribution Service'e karşı RLS'nin bir şey yaptığı (ADR 0077 AS'yi istemciye koyar), ve hiçbir
+  "transparency" sözcüğü — `key-transparency` kuralı bu yüzden README'nin yeni kesiminde de boş dönüyor.
+- **Sayımlar:** yeni kapı `tools/verify-directory-trust-doc.py` (D1-D5) + 20 mutasyon davası; `tools` takımı 383
+  test OK; `tools/verify-*.py` = 25, giriş noktası = 31; census 818 / 277 / 540 (`P02` 63 / 34 / 29). Üretim
+  Kotlin'i değişmedi — **bu kapanış için Gradle borcu yok**.
+- **Kalan:** `P02-D` kesitinde `-036`, `-037`, `-038`, `-039` hâlâ açık; dördü de sunucu tarafında kota/sayfa
+  davranışı istiyor, yani kod + run ister, cihazsız kapanacak son kutu ben değildim. Kesitteki `-055 [OWNER]`
+  incelemesi de sahibin.
