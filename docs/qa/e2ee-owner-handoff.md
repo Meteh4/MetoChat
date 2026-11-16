@@ -15386,3 +15386,42 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 - **Sahibe düşen:** yine hiçbir şey deploy edilmedi. `-012` bir prosedür belgesi; içindeki altı komutun sahibi
   sahip. Bu geceki kuyrukta sırada `P09-030` (olay/geri-alma notu) ve `P09-024` var; `-024`'ün iddialarını repodaki
   metinden değil **canlı katalogdan** okuyarak doğrulayacağım.
+
+### AUDIT-378 — P09-024 kapandı: canlı katalog iki şeyi yalanladı, ikisini de *ben* ölçmüştüm (2026-11-16)
+
+- **Neden bu kutu:** `-012`'nin canlı okuması `-024`'ün malzemesini hazırlamıştı; kabul cümlesi de ("backend
+  operatör zero-knowledge sınırını **ve sınırlarını** görebilsin") dosya okuyarak değil katalog okuyarak
+  karşılanır. Önceki notumda şart koymuştum: iddiaları repodan değil **canlı kataloğu okuyarak** doğrula.
+- **Eklenen:** `supabase/README.md` §4'ün sonuna operatör bölümü + `tools/verify-operator-boundary-doc.py`
+  (17 mutasyon davası). Bölge ikiye ayrıldı ve her yarısı kendi türünde denetleniyor: *deklare edilen* taraf
+  migrationlardan **üretiliyor** (48 `enable row level security`, 0 `force`, 362 revoke / 258 grant, 300
+  `security definer`, 352 boş `search_path` pini), *canlı* taraf sayı + rota olarak çivilenmiş (yalnız `select`;
+  `pg_class`/`pg_policy`/`pg_proc`/`pg_roles`).
+- **Kutu açısından asıl bulgular — hiçbiri repodan çıkarılamazdı:**
+  1. `rls_on = 48`/`tables_total = 48` **ve** `rls_forced = 0`. Ama bu invariantın bir kısmı repo'nun değil:
+     platformun `ensure_rls` event tetikleyicisi (`ddl_command_end`) `public.rls_auto_enable`'ı çağırıyor —
+     sahibi `postgres`, **bu repoda hiçbir migration onu oluşturmuyor**, canlıda duruyor. Yani "her tablo RLS'li"
+     gerçeği kısmen platforma emanet; tetikleyiciyi düşüren bir sorgu bozmaz, koruması olmayan bir şema bırakır.
+  2. `service_role` **BYPASSRLS**; RLS onu durdurmuyor. Üç kanıt tablosunu koruyan şey ayrıcalık +
+     `*_no_truncate` tetikleyicisi (`svc_truncate_refused = 3`), diğer 45 tablo truncatable. Bölüm üç tabloyu da
+     adıyla sayıyor — adlandırılmamış bir yetki iddiası dilek olur.
+  3. `is_encrypted` mühür değil: `messages_flagged_encrypted = 8` / `messages_sealed = 6` / `messages_plaintext_body = 1`.
+     Mührü tutan şey kolon kümesi değil (`body text`, `link_preview jsonb`, `latitude`, `longitude` nullable duruyor),
+     tetikleyiciler: `enforce_message_security_on_update`, `reject_qr_plaintext_message`,
+     `enforce_group_message_encryption`.
+- **İki ölçüm hatam, kutunun kendisinden daha öğretici — belgeye değil kapıya yazıldı:**
+  (a) `proacl::text like '%=X/%'` sayımı "225 fonksiyonun hepsi PUBLIC'a açık" dedi; `=X/` alt dizesini
+  `anon=X/postgres` içinde de buluyor. Doğrusu `has_function_privilege('public', oid, 'execute')` → **10**, hepsi
+  tetikleyici/guard gövdesi. (b) 225 isimlik `string_agg` çıktısı kesilmiş döndü; keşif "repoda olmayan 1 fonksiyon,
+  canlıda olmayan 6 fonksiyon" diyordu — isim isim sorgulayınca altısının da canlıda olduğu çıktı. Kural: **küme
+  karşılaştırmasını dizgi biriktirerek yapma, sorguya yaptır.**
+- **Kabulün "ve sınırları" yarısı liste zorunluluğuna bağlandı:** içerik-sınırı cümlesinin yanında adlandırılmış en
+  az dört metadata yüzeyi (`* **` maddesi) olmak zorunda; dörtten azsa kapı "teselli, envanter değil" diyor.
+  Politikalar satırı ise *bilerek* mutabık değil: dosyalarda 68 `create policy` − 9 `drop policy`, canlıda 45 —
+  dinamik SQL içinde yaratılan politika metinden atfedilemiyor; bölüm bunu saklamıyor, yazıyor.
+- **Yeşiller:** 35 `tools/verify-*.py` tamamı rc=0; `python3 -m unittest discover -s tools -p 'test_*.py'`
+  **Ran 607 tests … OK** (590 + 17); `scripts/verify-rich-push.sh` **132 / 0** (41 giriş noktası, 35 tool kapısı);
+  census `818 / 286 / 531` PASS; `verify-directory-trust-doc.py` (README'yi okuyan komşu kapı) rc=0.
+- **Sahibe düşen:** hâlâ hiçbir şey deploy edilmedi; bölümün canlı sayıları `wflcfgmqwymgqnuuxwqc` — bir **geliştirme**
+  projesi, 9 mesaj satırı. Üretim şeması için aynı üç sorgu README'nin sonundaki blokta duruyor. Kuyrukta
+  `P09-030` (olay/geri-alma notu) var; sıradaki o.
