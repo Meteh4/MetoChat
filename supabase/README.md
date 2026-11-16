@@ -381,12 +381,12 @@ signature. None of them verifies a signature, and that is the whole point of lis
 seven is a well-formed claim, not a checked one. The credential is consumed when a client joins it to a group,
 and `P02-056` is the open box that makes the client refuse one it cannot validate.
 
-- Client-callable MLS functions (15 of 23): accept_mls_group_commit; acknowledge_mls_group_commit; claim_mls_key_package; commit_mls_message; confirm_mls_message; get_mls_conversation_devices; get_mls_group_commit_events; get_mls_key_package_stock; get_mls_key_packages; get_or_create_mls_group; publish_mls_key_package; register_mls_device; request_mls_device_challenge; revoke_mls_device; send_mls_message
+- Client-callable MLS functions (15 of 24): accept_mls_group_commit; acknowledge_mls_group_commit; claim_mls_key_package; commit_mls_message; confirm_mls_message; get_mls_conversation_devices; get_mls_group_commit_events; get_mls_key_package_stock; get_mls_key_packages; get_or_create_mls_group; publish_mls_key_package; register_mls_device; request_mls_device_challenge; revoke_mls_device; send_mls_message
 - Not callable from a client token (2): consume_mls_write_budget; prune_mls_key_packages
-- Trigger functions (6): charge_mls_message_write_budget; enforce_mls_attempt_binding_update; handoff_mls_group_creator_before_profile_delete; mls_device_key_history_is_append_only; mls_device_key_history_record; require_mls_canonical_ledger_row
-- MLS functions whose ACL still lists `anon` (2): mls_device_key_history_is_append_only; mls_device_key_history_record
-- `security definer` (22 of 23); not definer: mls_device_key_history_is_append_only
-- search_path: 21 of 23 pin it to the empty schema; 1 pin it to something wider (mls_device_key_history_record); 1 pin it nowhere (mls_device_key_history_is_append_only)
+- Trigger functions (7): charge_mls_message_write_budget; enforce_mls_attempt_binding_update; handoff_mls_group_creator_before_profile_delete; mls_device_key_history_is_append_only; mls_device_key_history_record; mls_device_revocation_audit_is_append_only; require_mls_canonical_ledger_row
+- MLS functions whose ACL still lists `anon` (3): mls_device_key_history_is_append_only; mls_device_key_history_record; mls_device_revocation_audit_is_append_only
+- `security definer` (22 of 24); not definer: mls_device_key_history_is_append_only; mls_device_revocation_audit_is_append_only
+- search_path: 21 of 24 pin it to the empty schema; 1 pin it to something wider (mls_device_key_history_record); 2 pin it nowhere (mls_device_key_history_is_append_only; mls_device_revocation_audit_is_append_only)
 
 Three readings of that list are the ones an administrator actually needs.
 
@@ -394,16 +394,20 @@ The two functions a client token cannot call are the platform-scheduled pruning 
 boundary above depends on a client behaving, and neither does the ledger: `mls_devices` is written only by
 `register_mls_device`, `revoke_mls_device` and the recorder trigger.
 
-`anon` appears in exactly two of the 23 ACLs, and both are trigger functions: `mls_device_key_history_record` and
-`mls_device_key_history_is_append_only`. That is harmless while they stay `returns trigger`, because Postgres
-refuses the direct call (`0A000 trigger functions can only be called as triggers`) before any body runs. It is a
+`anon` appears in exactly three of the 24 ACLs, and all three are trigger functions:
+`mls_device_key_history_record`, `mls_device_key_history_is_append_only` and — since `P02-039` —
+`mls_device_revocation_audit_is_append_only`. That is harmless while they stay `returns trigger`, because Postgres
+refuses the direct call (`0A000 trigger functions can only be called as triggers`) before any body runs; the claim
+was measured for the ledger pair, and the third one is new here, so what is claimed about it is only that its body
+raises a constant and that `tools/p02-039-tests/` runs it. It is a
 statement about a return type, so it is enforced rather than remembered: rule H6 of
 `tools/verify-mls-key-history-ledger.py` fails the day either one stops being a trigger function, and the same rule
 fails if the append-only guard's body grows a data access.
 
-21 of the 23 pin `search_path` to the empty schema. The two that do not are that same trigger pair, and the wider
-pin belongs to the recorder, which has to resolve the ledger table it writes; a third variation would be the shape
-of a search-path hijack, so `tools/verify-directory-trust-doc.py` refuses one.
+21 of the 24 pin `search_path` to the empty schema. The three that do not are that trigger trio, and the wider pin
+belongs to the recorder, which has to resolve the ledger table it writes; a fourth variation would be the shape of a
+search-path hijack, so `tools/verify-directory-trust-doc.py` refuses one. The new guard pins nothing on purpose:
+like the ledger's, its body reads no object, so a pinned path would be an authority with nothing to use it on.
 
 And the limit that no grant can express: `revoke_mls_device` retires a row in the directory. It does not evict the
 device from an MLS group, and it cannot — group removal is a separate path (`P02-026`). Revoking here changes who
@@ -464,6 +468,26 @@ rows, not version arithmetic), a duplicate identity still answers `EE021` at a f
 refusal never reached stays usable. `tools/verify-key-update-quota.py` guards placement relative to P02-036's
 clause, the quota-only delta through *both* markers, the duplicate exemption, the single meaning of `EE033`, and the
 witness list.
+
+A revocation leaves two records, and `P02-039` added the second one. `revoke_mls_device` already set
+`lifecycle = 'revoked'` with `retired_at`, and the recorder trigger appended the ledger row that says *what* the key
+was; nothing recorded *who* retired it, so the app's promise that removing a device is "recorded" rested on a
+timestamp. There is now `public.mls_device_revocation_audit`: the retiring account, the role the call arrived on,
+the GoTrue session and the installation id copied from `device_sessions` at that moment, the key version and the
+prior lifecycle. It holds no key material — the ledger is where a reader goes for the key — and it has **no policy
+and no grant to any role**, so no client reads it, including the account whose device was retired; the row is
+evidence for whoever investigates, which is also why the actor columns sit on a separate table rather than on
+`mls_devices`, where the conversation-participant read policy would have made them peer-visible. `actor_role` can
+only be `authenticated` today because the RPC's ACL allows nothing else, and `channel` has a CHECK admitting one
+value, so a second writer has to widen a constraint in a migration someone reads. UPDATE and TRUNCATE of the table
+are refused by trigger (`EE034`); DELETE is left open deliberately, because account erasure must still reach it.
+`tools/p02-039-tests/` runs the seven-file chain and asserts the retirement is unchanged, that every refusal —
+`EE401`, both `EE022` paths, and another account's device — writes nothing at all, that the copied installation id
+survives the deletion of the session row it came from, and that no client role can select or insert;
+`tools/verify-revocation-audit.py` guards the column set, the insert's position after the UPDATE, the actor's
+provenance in the request rather than in an argument, and that the eligibility predicate the client's copy is pinned
+to is stated identically in both statements of the body — the copy guard reads their union, which is right for its
+own question and blind to a read and a write that drift apart.
 To re-check any of it against a running project, this is the whole query. Catalog views only, `SELECT` only, no
 row content:
 

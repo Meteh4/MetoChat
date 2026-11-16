@@ -1,0 +1,12 @@
+{
+  "name": "metochat-p02-039-tests",
+  "private": true,
+  "type": "module",
+  "description": "P02-039 revocation audit record, executed against real Postgres (PGlite).",
+  "scripts": {
+    "test": "node revoke-audit.test.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.4.4"
+  }
+}

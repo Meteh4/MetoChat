@@ -14806,3 +14806,88 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 - **Kalan:** `-038` sınırlı dizin sayfalama/response boyutu (`verify-mls-directory-completeness.py` bugün
   "one unbounded ordered RPC" diye PASS diyor — yani hedef ölçülmüş durumda), `-039` iptal denetim alanları;
   §P02-E'de `-055 [OWNER]` sahibin.
+
+### AUDIT-368 — P02-039 kapandı: iptal eden kim, sırrı olmayan ayrı bir tabloda (2026-11-16)
+
+- **Kabulün iki ismi zaten vardı, üçüncüsü yoktu:** `revoke_mls_device` `lifecycle='revoked'` + `retired_at`
+  yazıyor ve kayıtçı tetikleyici ledger'a `revoked` satırı ekliyordu — *ne zaman* ve *neyi* kayıtlıydı. Ölçülen
+  eksik **kim**di, ve daha kesini: migration ağacının hiçbirinde `sub` dışında bir JWT claim okunmuyor, yani
+  sunucu çağıranın oturumunu hiç bilmiyordu. Kutu "audit alanları" istiyordu; biz alanı yanlış yere koyarsak
+  kaydın kendisi sızıntı olacaktı.
+- **Alan `mls_devices`'a eklenmedi, ayrı tablo açıldı.** `mls_devices`'ın ikinci SELECT politikası sohbet
+  katılımcılarına peer satırlarını okutuyor; `actor_*` orada olsaydı "hangisini kimin iptal ettiği" sohbettekilere
+  görünürdü. `public.mls_device_revocation_audit` politikasız ve grant'sız: **sıfır** politika, sıfır client grant,
+  RLS açık. Bu, "istemci okuyamaz" iddiasını yetki sorusu olmaktan çıkarıp satır sayımı yaptı — şahit üç rol için de
+  `42501` görüyor ve sahibin okuyabildiğini de doğruluyor (okunamayan kayıt delil değildir).
+- **Cihaz kimliği join edilmedi, kopyalandı.** `actor_device_id`, çağrı anında `device_sessions`'tan okunup
+  yazılıyor. Gerekçe şahitte: oturum satırını siliyoruz (sign-out) ve kayıt cihazı söylemeye devam ediyor.
+  Join-only tasarımda o satır boşalırdı ve "cihaz yoktu" ile "satır gitti" ayırt edilemezdi — boşluğun kendisi
+  yanıltıcı delil.
+- **`p_reason` argümanı konmadı, imza değiştirilmedi.** Çağıranın verdiği gerekçe kanıt değil iddiadır; kutu
+  "istemcinin sessizce uyduramayacağı bir yüzey" istiyor. Bu yüzden Kotlin'e dokunulmadı ve **Gradle iddiası yok**
+  — gerekmedi de. Sonuç olarak A6 kuralı `revoke_mls_device`'ın argüman listesini ve `returns void`'ını kilitli
+  tutuyor: yarın imza değişirse kapı bunu "UX kutusunun işi" diye reddediyor.
+- **Kasten korunmayan üç şey, satırda da yazılı:** (i) audit insert'in etrafında `exception handler` **yok** —
+  sessiz boşluk, bariz yokluktan kötüdür; (ii) `DELETE` reddedilmiyor, hesap silme cascade'i erişebilsin diye
+  (`UPDATE`/`TRUNCATE` `EE034` ile ret), ve cascade'in kaydı sildiği **test edildi**, savunulmadı — ledger'ın
+  retention sınırı devralındı, burada seçilmedi; (iii) `actor_role` bugün yalnız `authenticated` olabilir
+  (`service_role` fonksiyona `42501` alıyor — şahit ölçtü), ama yarın ikinci bir role grant verilirse kayıt
+  kendisi söyleyecek; `channel` tek değere CHECK'li, ikinci yazan yolu açmak, migrasyonda görünen bir CHECK değişikliğidir.
+- **Yazım sırasında şahidin yakaladıkları:** ilk taslak service_role'ün iptal edebildiğini iddia ediyordu (PGlite
+  `42501` verdi → cümle dokümana girmeden daraldı); bir yorumdaki kaçırılmış kesme işareti dosya uygulanırken
+  `42601` verdi; `mls_devices` satırının peer-politika gerekçesi olmadan kolon eklemeye kalktığım için tasarım
+  değişti. Kapının kendi testi de gerçek bir hata buldu: grant replay'i `on table` arıyordu ve
+  `revoke all on public.x` satırını görmüyordu — artık opsiyonel.
+- **Komşu kapı bilerek kırmızıya döndü, iğne yumuşatılmadı:** `verify-directory-trust-doc.py` yeni tetikleyici
+  fonksiyonunu saydı (23→24); README'nin altı üretilen satırı `--report` ile yeniden üretildi, elle yazılmış iki
+  cümle ("two of the 23", "21 of the 23") ağaca göre düzeltildi. `verify-mls-key-history-ledger.py`'ya dokunulmadı
+  ve geçiyor — `table_ddl()` "ledger'dan söz eden her dosya" demek ve bu başlık söz ediyor, o yüzden bu kontrol
+  ayrıca yapıldı. `verify-mls-revoke-claims.py`'nın R4/R5 başlıkları artık **ne yaptığını** söylüyor: R4 birleşim
+  okur (istemci satır bazında teklif ettiği için doğru), R5 yazının *hedefine* bakar — P02-039'un ikinci yazısı
+  grup durumu olmadığı için R5'in susması tasarım, boşluk değil; sapmayı A5 kapatıyor.
+- **Komşunun test çimentosu da bu adımda düzeltildi:** `test_verify_mls_revoke_claims.py` MIGRATIONS listesinde
+  `20270118131400` yoktu — yani suite, kazanmış tanımı değil **bayat** gövdayı sorguluyor ve `MIGRATIONS[-1]`
+  davaları artık hiç uygulanmayan bir dosyayı mutasyona uğratıyordu (P02-037'deki `verify-registration-quota`
+  vakasının aynısı, ters yönde). Dosya listeye eklendi, R5 davasının iğnesi yeni gövdeye taşındı. Birlikte
+  geldiği ikinci düzeltme: `latest_rpc_body` artık yorum satırlarını düşürüyor, çünkü üç kural gövdeyi regex'le
+  okuyor ve R5'in listesinde düz `welcome` sözcüğü var — P02-039 gövdeyi düzyazıyla doldurunca, bir *yorum*
+  R5'i yanlış reddedebilir ya da R4'e sunucu kapsamı uydurabilirdi. Yeni vaka tam bunu iddia ediyor: zehirli
+  yorumu ekle, hiçbir kuralın kıpırdamadığını ve `rpc writes`/`server lifecycle` çıktısının değişmediğini gör.
+- **Sayımlar (araç çıktısı):** `tools` **443** test OK; `tools/verify-*.py` = 28, giriş noktası = 34;
+  `tools/verify-revocation-audit.py` A1-A7 + 24 mutasyon davası; şahit `tools/p02-039-tests/` 11 grup
+  (`cd tools/p02-039-tests && npm install && npm test`); census `P02` 63 / 37 / 26, toplam 818 / 280 / 537.
+- **SAHİBE DÜŞEN — tek adım, sonra iki kutu birden kapanıyor:** bu turda canlıda ölçülen: en son kayıtlı sürüm
+  `20270118131200`, `mls_device_revocation_audit` **yok**, ledger 2 tetikleyici. Yani sıradaki `supabase db push`
+  hem `-037`'nin `20270118131300`'ünü hem `-039`'un `20270118131400`'ünü uygulayacak. Push sonrası salt-okunur
+  geri okuma (katalog görüntüsü, satır içeriği yok):
+
+  ```sql
+  select
+    (select coalesce(max(version), '(none)') from supabase_migrations.schema_migrations) as newest_recorded,
+    (select count(*) from information_schema.columns
+      where table_schema = 'public' and table_name = 'mls_device_revocation_audit')            as audit_columns,
+    (select count(*) from pg_policies where tablename = 'mls_device_revocation_audit')          as audit_policies,
+    (select count(*) from pg_trigger t join pg_class c on c.oid = t.tgrelid
+      where c.relname = 'mls_device_revocation_audit' and not t.tgisinternal)                   as audit_triggers,
+    (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname = 'revoke_mls_device')                           as revoke_overloads,
+    (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname = 'revoke_mls_device'
+        and p.prosrc like '%mls_device_revocation_audit%')                                      as naming_audit,
+    (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname = 'revoke_mls_device'
+        and p.prosrc like '%current_auth_session_id%')                                          as reading_session,
+    (select count(*) from pg_trigger t join pg_class c on c.oid = t.tgrelid
+      where c.relname = 'mls_device_key_history' and not t.tgisinternal)                        as ledger_triggers;
+  ```
+
+  Beklenen: `newest_recorded = 20270118131400`, `audit_columns = 12`, `audit_policies = 0`,
+  `audit_triggers = 2`, `revoke_overloads = naming_audit = reading_session = 1`, `ledger_triggers = 2`.
+  Ayrı bir satırda `has_table_privilege('authenticated','public.mls_device_revocation_audit','select')` ve aynı
+  sorgunun `anon` hali **false** olmalı; `false` beklenen bu iki alan, push'tan *önce* sorulursa hata verir
+  (tablo yok), o yüzden sırası önemli. Sonuç bu bölümün altına eklenir; `-037` ve `-039` kutularının
+  "PENDING OWNER CHECK" cümleleri o zaman kapanır.
+- **Kalan:** `-038` sınırlı dizin sayfalama — `verify-mls-directory-completeness.py` bugün D3'te RPC'yi
+  "limit'siz, tek cümle" diye **zorunlu** tutuyor ve D1 istemcinin satır düşürmesini yasaklıyor; kutu o iki
+  iddiayı tersine çevirip Kotlin decode döngüsü gerektiriyor, yani **sahip koşusu borcuyla** gelir. §P02-E'de
+  `-055 [OWNER]` sahibin; `-003`, `-026/-027/-028`, `-035`, `-056..-059`, `-063` açık.

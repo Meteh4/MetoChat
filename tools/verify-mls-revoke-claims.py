@@ -20,12 +20,22 @@ WHAT IT CHECKS, and where each rule comes from:
                    "It is not removed from encrypted conversations" passes and the confident "has been removed
                    from all groups" fails. That distinction is the whole rule; a plain word ban would be
                    satisfied by deleting the disclosure, which is worse than the over-claim.
-  R4 ELIGIBILITY   the client's predicate must equal the server's WHERE clause, read out of the migration
-                   that defines `revoke_mls_device`, plus the current-device exclusion. Widening it offers a
-                   button that only gets refused; narrowing it hides a revoke the user is entitled to.
-  R5 SCOPE         the deployed RPC must still touch only the directory row. If a future migration makes it
-                   write group state, this rule fails on purpose: the copy that says "this does not remove the
-                   device from a group" would then be the lie, and it must be rewritten in the same change.
+  R4 ELIGIBILITY   the client's predicate must equal the server's, read out of the migration that defines
+                   `revoke_mls_device` plus the current-device exclusion. Widening it offers a button that only gets
+                   refused; narrowing it hides a revoke the user is entitled to. Since P02-039 the server states the
+                   set twice (the locking read and the UPDATE) and this rule reads the *union* of the occurrences —
+                   deliberately, because the client offers revoke per row, not per statement. A body whose two
+                   statements disagree is therefore invisible here and visible in A5 of
+                   tools/verify-revocation-audit.py, which requires them to be identical.
+  R5 SCOPE         the deployed RPC must not write MLS *group* state. If a future migration makes it, this rule
+                   fails on purpose: the copy that says "this does not remove the device from a group" would then
+                   be the lie, and it must be rewritten in the same change. It is a check on the target of the
+                   write, not on the count of them: `P02-039` added a second write (the `mls_device_revocation_audit`
+                   record) and R5 does not and should not refuse it — a revocation leaving an audit row does not
+                   make "it does not evict you from the group" false. What the *combination* of the two writes
+                   guarantees is guarded by tools/verify-revocation-audit.py instead: the record has to be written
+                   after the retirement, in the definition that wins the chain, with the eligibility set stated
+                   identically in both statements of that body.
 
 Static only. It does not compile Kotlin and does not run the SQL; the behaviour of the RPC is witnessed in
 tools/p03-098-tests/.
@@ -96,10 +106,17 @@ def read(root: Path, rel: str) -> str:
 
 
 def latest_rpc_body(root: Path) -> tuple[str, str]:
-    """The text of the most recent migration definition of revoke_mls_device, plus its filename.
+    """The text of the most recent migration definition of revoke_mls_device, comments removed, plus its filename.
 
     Latest, not first: the function was created, then replaced (the EE-code pass), and a guard that read the
     original would be checking a body nobody runs.
+
+    Comments are stripped before any rule looks at the body, because P02-039 made the body carry a lot of prose
+    and three rules read it with regexes that cannot tell code from a sentence: R4's `lifecycle in (...)` union,
+    R5's `GROUP_WRITES` list (which contains the bare word `welcome`), and the SET-column extraction that fills
+    `rpc writes`. A comment that merely *mentions* a group table would have made R5 refuse a correct migration,
+    and a comment that quotes the eligibility predicate would have made R4 report a server scope the server does
+    not have. Prose must not be able to move a verdict in either direction, so it is removed first.
     """
     bodies: list[tuple[str, str]] = []
     for path in sorted(root.glob("supabase/migrations/*.sql")):
@@ -109,7 +126,7 @@ def latest_rpc_body(root: Path) -> tuple[str, str]:
             text,
             re.S | re.I,
         ):
-            bodies.append((path.name, m.group(1)))
+            bodies.append((path.name, SQL_COMMENT.sub("", m.group(1))))
     if not bodies:
         raise FileNotFoundError("no migration defines public.revoke_mls_device")
     return bodies[-1]
@@ -276,6 +293,8 @@ def r4_eligibility(files: dict[str, str], rpc_body: str) -> tuple[list[str], dic
 # ---------------------------------------------------------------------------------------------
 # R5 scope
 # ---------------------------------------------------------------------------------------------
+
+SQL_COMMENT = re.compile(r"/\*.*?\*/|--[^\n]*", re.S)
 
 GROUP_WRITES = (r"insert into public\.mls_group", r"update public\.mls_group", r"mls_group_commits", r"remove_member", r"welcome")
 

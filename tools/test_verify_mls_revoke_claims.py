@@ -24,9 +24,13 @@ SPEC.loader.exec_module(verifier)
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# The chain in order, because `latest_rpc_body` takes the *last* definition it can find: leaving P02-039's file
+# out would have this whole suite interrogating the body the deployed database no longer runs, and every
+# `MIGRATIONS[-1]` case below silently mutating a superseded file.
 MIGRATIONS = (
     "supabase/migrations/20270118123900_mls_device_registration.sql",
     "supabase/migrations/20270118130400_mls_refusal_errcodes.sql",
+    "supabase/migrations/20270118131400_mls_revocation_audit.sql",
 )
 
 
@@ -190,6 +194,22 @@ class Fixture(unittest.TestCase):
         fired = self.rules_that_fired("R4")
         self.assertTrue(any("but the server accepts ['active', 'pending_approval', 'replaced']" in e for e in fired), fired)
 
+    def test_prose_in_the_body_moves_no_verdict(self):
+        # P02-039 filled the function with reasoning, so a sentence became a possible input to three regexes:
+        # R4's lifecycle union, R5's group-write list (which includes the bare word `welcome`) and the SET-column
+        # read behind `rpc writes`. This comment quotes all of them and must change nothing.
+        _, before = verifier.check(self.root)
+        self.mutate(
+            MIGRATIONS[-1],
+            "    if v_user is null then",
+            "    -- lifecycle in ('replaced'); insert into public.mls_group_commits; welcome; retired_at = now()\n"
+            "    if v_user is null then",
+        )
+        errors, after = verifier.check(self.root)
+        self.assertEqual([], errors, errors)
+        for key in ("server lifecycle (from the migration)", "rpc writes"):
+            self.assertEqual(before[key], after[key], f"{key} was read out of a comment, not out of code")
+
     def test_r4_current_device_exclusion_cannot_be_dropped(self):
         self.mutate(
             verifier.CTR,
@@ -213,8 +233,8 @@ class Fixture(unittest.TestCase):
     def test_r5_rpc_gaining_group_writes_reopens_the_copy(self):
         self.mutate(
             MIGRATIONS[-1],
-            "    get diagnostics v_updated = row_count;",
-            "    insert into public.mls_group_commits (group_id) select group_id from public.mls_devices where device_id = p_device_id;\n\n    get diagnostics v_updated = row_count;",
+            "    insert into public.mls_device_revocation_audit (",
+            "    insert into public.mls_group_commits (group_id) select group_id from public.mls_devices where device_id = p_device_id;\n\n    insert into public.mls_device_revocation_audit (",
         )
         fired = self.rules_that_fired("R5")
         self.assertTrue(any("now writes group state" in e for e in fired), fired)
