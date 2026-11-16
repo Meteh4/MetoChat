@@ -14385,6 +14385,32 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   (mesajları bu yüzden gözlemi taşıyacak şekilde kurmuştum), ona göre düzeltirim. -031'in fork'u owner'da
   duruyor: `SessionRepository.signOut`'un dönüş tipi.
 
+### AUDIT-357 — run 11: -033 kapandı; küme dört kutudan üçünün ölçümüyle bitti
+
+* **Koşu:** `./gradlew --console=plain :core:data:jvmTest --tests "*.SessionLocalDataOwnerTest"` →
+  `BUILD SUCCESSFUL in 27s`; `> Task :core:data:jvmTest` koştu, `There were failing tests` yok. Yanındaki
+  `grep` satırı çalışmadı (satır devamı kaçışı yolu iki argümana böldü), ama artık gereksiz: hükmü koşunun
+  kendisi verdi.
+* **Neden tek başına yeterli bir kanıt:** filtrelı koşuda Gradle hiçbir şey eşleşmezse **kırmızı** döner —
+  `No tests found for given includes`. Yeşil, iki yarımı birden kapatıyor — sınıf koştu ve 14 vaka geçti.
+  Bu, "görev koştu ≠ benim vakam koştu" borcumu kapatan şeyin tam kendisi; kutuya da yazıldı.
+* **Kapanan iddia:** P02-033'ün kabulü (B'nin yetkisiyle A'nın temizlik kaydının tekrarlanmaması) artık üç satır
+  aralığı hakkında bir argüman değil: A'nın çıkışında silme başarısız oldu, B kendi el değiştirmesini tamamladı,
+  sonraki retry `false` döndü **ve** mağazaya tekrar dokunmadı. Vakayı geçiren şey teori değil, dosyanın kendi
+  şekliydi — çok geçişli vakalar `UnconfinedTestDispatcher` scope'u `finally`'de iptal ediyor (`:188-208`,
+  `:377-407`). Run 9'daki "tek eksik `advanceUntilIdle()`" teşhisim eksikmiş; yanlış haliyle kutunun yanında
+  duruyor, çünkü okunacak kısmı o.
+* **Kümenin dökümü:** -030 ölçümle kapandı (kod zaten doğru, testi yok — bu eksiklik kutuda yazılı), -033 ve
+  -034 koşuyla, -031 açık ve owner'da: `signOut()` her zaman `Success(Unit)` döndüğü için kutunun *yasakladığı*
+  iddia zaten yok, istenen *ayrım* ise `SessionRepository.signOut`'un dönüş tipini ve her çağıranı değiştiriyor.
+* **Sayaç dersi, araçla yakalandı:** Total satırını güncellerken `Applicable remaining` sütununu unuttum; census
+  `FAIL: Total row is (818, 269, 549), the phase rows sum to (818, 269, 548)` dedi. Yani \"üç sayı birlikte
+  oynar\" kuralı bir teamül değil, bir çıktı. Sonuç: `P02` 63 / 27 / 36, toplam 818 / 269 / 548, `PASS`.
+* **Sıradaki:** cihazsız ve derlemesiz iddia edilebilir bir şey bırakmadım — açık `[VERIFY]` yok, P03-054 ve
+  -031 owner kararı, P03-087/-088/-089 `cargo` istiyor, iki cihaz kutuları (P03-057…-085) sizde. İsterseniz
+  -031'in fork'unu konuşalım: \"sunucu iptali belirsiz\" durumunu ayrı bir sonuç olarak taşıyalım mı, yoksa
+  bugünkü \"yerel temizlik tamam, sunucu bilinmiyor\" davranışı kabul mü — kararı siz verin, ben kodu yazayım.
+
 ### AUDIT-358 — P07-047: ağaçtaki tek kırmızı statik kapı, cihazsız ve iğne silinmeden kapatıldı
 
 * **Ölçüm önce:** `bash scripts/verify-rich-push.sh` → `125 checks, 1 failure(s)`, rc=1; `git status --porcelain`
@@ -14418,28 +14444,34 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   kutu kalmadı**: açık `[GUARD]` yok, `[VERIFY]` yok; kalan 547 kutunun 290'ı `[OWNER]`, 23'ü `[OWNER][DECISION]`,
   258'i `[IMPL]` ve bunlar ya Gradle ya iki cihaz ya da `cargo` istiyor.
 
-### AUDIT-357 — run 11: -033 kapandı; küme dört kutudan üçünün ölçümüyle bitti
+### AUDIT-359 — P02-029: çıkışın kapsamı kodda da kopyada da bağlandı; üçüncü cihazsız kapanış
 
-* **Koşu:** `./gradlew --console=plain :core:data:jvmTest --tests "*.SessionLocalDataOwnerTest"` →
-  `BUILD SUCCESSFUL in 27s`; `> Task :core:data:jvmTest` koştu, `There were failing tests` yok. Yanındaki
-  `grep` satırı çalışmadı (satır devamı kaçışı yolu iki argümana böldü), ama artık gereksiz: hükmü koşunun
-  kendisi verdi.
-* **Neden tek başına yeterli bir kanıt:** filtrelı koşuda Gradle hiçbir şey eşleşmezse **kırmızı** döner —
-  `No tests found for given includes`. Yeşil, iki yarımı birden kapatıyor — sınıf koştu ve 14 vaka geçti.
-  Bu, "görev koştu ≠ benim vakam koştu" borcumu kapatan şeyin tam kendisi; kutuya da yazıldı.
-* **Kapanan iddia:** P02-033'ün kabulü (B'nin yetkisiyle A'nın temizlik kaydının tekrarlanmaması) artık üç satır
-  aralığı hakkında bir argüman değil: A'nın çıkışında silme başarısız oldu, B kendi el değiştirmesini tamamladı,
-  sonraki retry `false` döndü **ve** mağazaya tekrar dokunmadı. Vakayı geçiren şey teori değil, dosyanın kendi
-  şekliydi — çok geçişli vakalar `UnconfinedTestDispatcher` scope'u `finally`'de iptal ediyor (`:188-208`,
-  `:377-407`). Run 9'daki "tek eksik `advanceUntilIdle()`" teşhisim eksikmiş; yanlış haliyle kutunun yanında
-  duruyor, çünkü okunacak kısmı o.
-* **Kümenin dökümü:** -030 ölçümle kapandı (kod zaten doğru, testi yok — bu eksiklik kutuda yazılı), -033 ve
-  -034 koşuyla, -031 açık ve owner'da: `signOut()` her zaman `Success(Unit)` döndüğü için kutunun *yasakladığı*
-  iddia zaten yok, istenen *ayrım* ise `SessionRepository.signOut`'un dönüş tipini ve her çağıranı değiştiriyor.
-* **Sayaç dersi, araçla yakalandı:** Total satırını güncellerken `Applicable remaining` sütununu unuttum; census
-  `FAIL: Total row is (818, 269, 549), the phase rows sum to (818, 269, 548)` dedi. Yani \"üç sayı birlikte
-  oynar\" kuralı bir teamül değil, bir çıktı. Sonuç: `P02` 63 / 27 / 36, toplam 818 / 269 / 548, `PASS`.
-* **Sıradaki:** cihazsız ve derlemesiz iddia edilebilir bir şey bırakmadım — açık `[VERIFY]` yok, P03-054 ve
-  -031 owner kararı, P03-087/-088/-089 `cargo` istiyor, iki cihaz kutuları (P03-057…-085) sizde. İsterseniz
-  -031'in fork'unu konuşalım: \"sunucu iptali belirsiz\" durumunu ayrı bir sonuç olarak taşıyalım mı, yoksa
-  bugünkü \"yerel temizlik tamam, sunucu bilinmiyor\" davranışı kabul mü — kararı siz verin, ben kodu yazayım.
+* **Neden bu kutu:** -031 owner kararı beklerken, aynı ailenin kabulü *ölçülebilir* tek açık kutusu oydu ve
+  kabulu iki yasak içeriyor: GLOBAL Auth logout'u çağırma, tarihsel silme iddia etme. İkisi de satır sayısı ile
+  değil, iğne ile doğrulanabiliyor — yani run 9/run 10 döngüsüne (Gradle paste'i) gerek yok.
+* **Ölçüm, sonra muhafız:** `SignOutScope` üretimde tek yerde ve yalnız `LOCAL` (`SupabaseAuthRepository.kt:245`);
+  `auth.clearSession()` uzak çağrının `onFailure` kolunda; `SessionRepository.signOut()` parametresiz (`:15`);
+  `DeviceSessionRepository`'da `revoke(deviceSessionId: String)` (`:31`) ve `revokeOthers()` (`:39`); kriptografik
+  iptal `DeviceSecurityCenter:84`'te ve **isimli bir sonuç tipi** döndürüyor. Kopya: 12 anahtarın tamamı okundu,
+  silinme iddiası yok.
+* **İki dürüstlük detayı, ikisi de test oldu.** (1) Bandın uyarısı "bu cihazda kalır ve çıkışta kaybolur" diyor —
+  bu bir silinme iddiası değil, doğru bir ifşa; iğnem önce ona değiyordu, daralttım ve "şifrelenmemiş metin
+  muhafıza değmez" davasını yazdım. (2) Muhafızın kendisi de yanıltıcı olabilir: `GLOBAL` kelimesini bir *yorumda*
+  görmek kırmızı vermemeli — yorumlar atılıyor. P07-047'de öğrendiğim şey burada iki yönde de işe yaradı.
+* **Mutasyonlar (18 dava, hepsi yeşil):** LOCAL→GLOBAL; `auth.signOut()`'ı parametresiz bırak (varsayılanı miras
+  almak); `auth.clearSession()`'ı sil; ikinci ve geniş kapsamlı bir çağrı noktası ekle; `signOut`'a boolean
+  parametre ekle; `revokeOthers`'ı `SessionRepository`'ye taşı; merkezin `revoke`'ını yeniden adlandır; sonucunu
+  `EmptyResult`'a düzleştir; kopyaya "geçmişin silindi" ekle; "this device" ifadesini çıkar; **yeni** bir
+  `values-tr/strings.xml` oluşturup içine silme cümlesi koy (locale kapsaması gerçek); anahtarların tamamını
+  desen dışına taşı (bıktınlığa karşı dava). Locale taraması derinlikle değil yapıyla yapılıyor: `values*` +
+  `composeResources`/`res`, `build/` hariç.
+* **Sayımlar ölçüldü, yazılmadı:** `tools/verify-*.py` = 21 (ls sayımı), `tools` takımı = 306 test
+  (unittest discover), giriş noktası = 27 (21 + 5 script + design-system-reuse). Census: `P02` 63 / 28 / 35,
+  toplam 818 / 271 / 546.
+* **-031 artık daha dar bir soru:** ayrım ağaçta emsalli (`DeviceRevokeOutcome`) ve UI'da karşılığı *hazır ama
+  erişilemez* (`profile_error_sign_out` — `signOut()` hiç hata döndüremediği için hiçbir zaman görünmüyor). Yani
+  karar "yeni API tasarla" değil; "bu iki parçayı birleştir ve o string'i dürüstçe çevir mi, yoksa bugünkü
+  davranış kabul mü". Muhafız not olarak yazıyor; string'i not'tan kurtarmak için silmeyin.
+* **Sıradaki:** cihazsız kapatabileceğim bir şey bırakmadım — açık `[GUARD]`/`[VERIFY]` yok, kalan 546 kutu Gradle,
+  iki cihaz, `cargo` ya da owner kararı istiyor. Run 12 borcum yok; istersen -031'in kararını ver, ben kodu ve
+  şahidini aynı turda kurayım.

@@ -10,10 +10,10 @@ remain open.
 
 ## 1. Why this document exists
 
-The repository has **26 separate verifier entry points** and no aggregate runner — 20 `tools/verify-*.py`,
+The repository has **27 separate verifier entry points** and no aggregate runner — 21 `tools/verify-*.py`,
 5 `scripts/verify-*`, and `tools/design-system-reuse-check.py`, counted on 2026-11-16 rather than copied
 forward (nine at the time of the original P00-105 sweep; `verify-migration-schemas.py` was added under
-P00-109; `verify-mls-revoke-claims.py` under P03-098; `verify-realtime-hints-only.py` and `verify-cursor-derived-not-stored.py` under P03-050/P03-051; `verify-send-receive-invariants.py` under P03-056). Nothing recorded
+P00-109; `verify-mls-revoke-claims.py` under P03-098; `verify-realtime-hints-only.py` and `verify-cursor-derived-not-stored.py` under P03-050/P03-051; `verify-send-receive-invariants.py` under P03-056; `verify-signout-separation.py` under P02-029). Nothing recorded
 which of them actually pass, so a red check could sit unnoticed — or worse, be assumed broken and
 ignored. Two problems were found by running all of them and reading the failures:
 
@@ -39,10 +39,11 @@ Exit codes measured directly, not through a pipe (see §5 on that measurement tr
 | `python3 tools/verify-realtime-hints-only.py` | 0 | **P03-050**: every Realtime consumer answers `Flow<Unit>` (typing/presence waived, named, payload shape checked), the peer envelope stays in one file, the six survivability lines are in place, the MLS commit path has no notification input; 19 mutation cases |
 | `python3 tools/verify-cursor-derived-not-stored.py` | 0 | **P03-051**: both sync streams derive their read position from committed state (Room rows / the vault epoch), the page lands in the transaction that follows the fetch, no storage schema element holds a sync position; 12 mutation cases |
 | `python3 tools/verify-send-receive-invariants.py` | 0 | **P03-056**: ADR 0048 §2.3.2 keeps every send/receive invariant and its line citations, `submit(...)` cannot produce ciphertext (no `prepare`/`commit`/`SealedContent` in its body, comments stripped so the documented recovery route does not fire), ≥10 rejection paths revoke the fenced capability, the timeout stays `DeliveryUnknownException`, and the catch-up loop still refuses a page that cannot advance its derived cursor |
+| `python3 tools/verify-signout-separation.py` | 0 | **P02-029**: logout names `SignOutScope.LOCAL`, keeps its local clear on the failure path, keeps three operations on three owners, and no sign-out string in any locale claims an erasure |
 | `bash scripts/verify-chat-encryption-ui.sh` | 0 | **Repaired under P00-105** (§3) |
 | `bash scripts/verify-rich-push.sh` | 0 | **Repaired under P07-047** (§3a): 127 checks, was 125 with one red; the two relocated clauses are now bound to the files that own them |
 | `bash scripts/verify-widgets.sh` | 0 | ADR 0049 structure |
-| `python3 -m unittest discover -s tools -p 'test_*.py'` | 0 | **288 tests** (76 at the P00-105 baseline) |
+| `python3 -m unittest discover -s tools -p 'test_*.py'` | 0 | **306 tests** (76 at the P00-105 baseline) |
 | `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` | 0 | **15 tests** |
 | `python3 tools/verify-room-schemas.py --current-only` | 0 | **Owner export landed 2026-11-09** (§4) |
 | `python3 tools/verify-room-schemas.py` | 0 | **Green since 2026-11-16**: `15.json` is a named, dated waiver (P00-107 closed as N/A), and the PASS line prints `(1 waived: 15)` (§4) |
