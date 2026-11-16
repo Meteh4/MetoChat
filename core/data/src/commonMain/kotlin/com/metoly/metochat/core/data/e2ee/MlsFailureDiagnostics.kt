@@ -53,6 +53,8 @@ internal enum class MlsFailureCode(
      * is the same — the bound is the server's, and retrying cannot move it.
      */
     KeyPackageQuotaExceeded("key_package_quota_exceeded"),
+    /** `register_mls_device`: the account opened its share of new devices in the current window (P02-036). */
+    DeviceRegistrationQuotaExceeded("device_registration_quota_exceeded"),
     /** The DS refused an Add because the group is at the 150-leaf ceiling (P03-021b). */
     GroupLeafLimitExceeded("group_leaf_limit_exceeded"),
     /**

@@ -292,6 +292,25 @@ check(not any(row_start.search(line) and line.startswith(" ") for line in roadma
       "a Roadmap status update row continues on an orphaned line")
 
 
+# The baseline's entry-point census is a sentence in a document, and every closed box adds a gate to the tree.
+# The §1.3 roadmap table drifted exactly this way until `tools/count-roadmap-census.py` was written for it, so the
+# two numbers in that sentence are compared to the filesystem instead of being maintained by hand.
+baseline = text("docs/qa/static-verification-baseline.md")
+tool_gates = sorted(x.name for x in root.glob("tools/verify-*.py"))
+script_gates = sorted(x.name for x in root.glob("scripts/verify-*"))
+census = re.search(
+    r"has \*\*(\d+) separate verifier entry points\*\* and no aggregate runner — (\d+) `tools/verify-\*\.py`",
+    baseline,
+)
+check(census is not None,
+      "the baseline no longer states its entry-point census where this check can read it")
+if census:
+    check(int(census.group(2)) == len(tool_gates),
+          f"the baseline counts {census.group(2)} `tools/verify-*.py`; the tree has {len(tool_gates)}")
+    check(int(census.group(1)) == len(tool_gates) + len(script_gates) + 1,
+          f"the baseline counts {census.group(1)} entry points; the tree gives {len(tool_gates)} in tools/ "
+          f"+ {len(script_gates)} in scripts/ + design-system-reuse-check.py")
+
 print(f"{checks} checks, {len(failures)} failure(s)")
 for failure in failures:
     print(f"  FAIL: {failure}")

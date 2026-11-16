@@ -14721,3 +14721,45 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 - **Kalan:** `P02-D` kesitinde `-036`, `-037`, `-038`, `-039` hâlâ açık; dördü de sunucu tarafında kota/sayfa
   davranışı istiyor, yani kod + run ister, cihazsız kapanacak son kutu ben değildim. Kesitteki `-055 [OWNER]`
   incelemesi de sahibin.
+
+### AUDIT-366 — P02-036 kapandı: kayıt tavanı satırdan okunuyor, sayaçtan değil (2026-11-16)
+
+- **Kabulün iki yarısı da SQL'de:** "aşırı kayıtlar sınırlı ve genel bir hatayla başarısız olsun" ve "satır
+  yaratmasın". Bu yüzden kapının büyük kısmı üretime değil, tavanın **hangi tanımda** ve **nerede** durduğuna
+  bakıyor: `register_mls_device` history'de üç kez tanımlanıyor ve son dosya kazanıyor
+  (`20270118130400_mls_refusal_errcodes.sql` bir önceki), yani erken bir dosyaya yazılan gate ölü SQL olurdu.
+- **Neden deneme değil satır:** deneme zaten pahalıydı — challenge tek kullanımlık, süreli ve cihaz-bazlı
+  (`EE016`/`EE017`/`EE018`); anahtar paketleri cihaz başına 40; commit'ler dakikalık bütçeli. Sınırsız olan tek şey
+  kayıttı ve her kayıt `mls_device_key_history`'ye **silinemez** bir satır ekliyordu. Tavan bu yüzden yeni cihaz
+  kimliğinde.
+- **Üç bilinçli tercih** (migration başlığında da yazılı): sayaç tablosu yok, tavan satırlardan okunuyor; rotasyon
+  iki kez muaf (bilinen cihaz kısa devre + yalnız ilk görüşüm), çünkü kayıp kasa geri dönüşü birinin penceresini
+  beklememeli; ve serileştirme yok — `k` eşzamanlı yeni kayıt `8+k−1`'e inebilir, `profiles`'i kilitlemek buna
+  profil düzenleme/hesap silme ile deadlock kenarı eklerdi. Fatura kotası değil, taciz freni.
+- **Şahit artık sözcük değil, yürütme:** `tools/p02-036-tests/` beş migration'ı PGlite'ta oynatıp `set role
+  authenticated` + JWT shim'iyle RPC'yi çağırıyor (10 grup). Ret durumunda dizin satırı **ve** ledger eklemesi
+  sıfır; ikincisi `recorded_at` penceresiyle ölçülüyor — ayrıca "kabul edilmiş bir kayıt ledger'a gerçekten
+  yazıyor" kontrol davası var, yoksa sıfır sayımı boş tabloyu okuyor olabilirdi.
+- **Bir cümlem yanlıştı ve silinmek yerine düzeltildi:** "kapı claim'den *önce* olduğu için challenge yanmadı"
+  iddiasını test ettim — kapıyı claim'in sonrasına taşıdım ve şahit **yeşil kaldı**. Nedeni yerleşim değil
+  rollback: `raise` statement'ı iptal ettiği için `consumed_at = now()` yazımı da geri alıyor. Test artık bunu
+  kendi yorumunda yazıyor; doğrusu, yerleşimin refleksi **ucuz** kılması (kilit almadan cevap) ve `EE032`'nin
+  insert'ten önce oturmasının yaratılması yasak satırı gerçekten engellemesi.
+- **Kapı kendi işareti için bir kez düzeltme istedi:** bayrağı `-- P02-036:begin` yorumu olarak yazmıştım; paylaşılan
+  okuyucu (`verify-mls-key-history-ledger.read_history`) yorumları **siliyor**, yani kapı kendi okuyucusunda
+  görünmeyen bir imgeyi doğruluyor oluyordu. `select` no-op'u denendi, plpgsql kabul etmiyor
+  (`query has no destination for result data` — ilk koşu bunu döndürdü). İşaretleme `perform 'p02-036:begin';`
+  oldu: yorumdan sağ çıkar, etkisizdir, ve delta kuralı bayrakları clause ile birlikte siler.
+- **Delta kuralı neden ısrıcı:** Q2, işaretli blok çıkarılınca **önceki tanımın bayt bayt aynısını** üretmek
+  zorunda. Böylece "kota dışında hiçbir şeye dokunulmadı" cümlesi bir iddia değil kontrol. Testte bir dava var:
+  `for update;` satırı silinince Q1 suskun kalıyor ve yalnız Q2 ateş ediyor — yani eşzamanlılık sözleşmesini
+  sessizce değiştiren bir kota düzenlemesi yakalanıyor.
+- **Sayımlar:** yeni kapı `tools/verify-registration-quota.py` (Q1-Q5) + 19 mutasyon davası; `tools` takımı 402
+  test OK; `tools/verify-*.py` = 26, giriş noktası = 32 (bu iki sayı artık `scripts/verify-rich-push.sh`'te
+  ağaçla karşılaştırılıyor, 132 kontrol); `P02` 63 / 35 / 28, toplam 818 / 278 / 539.
+- **İstemci tarafı ve iddia edilmeyeni:** `MlsRemoteRejection.RegisterQuotaExceeded` →
+  `MlsFailureCode.DeviceRegistrationQuotaExceeded`, `retryable=false`; `MlsRemoteRejectionTest` 3 vaka **yazıldı ama
+  çalıştırılmadı** — bu kapanışta Gradle borcu yok, çünkü hiçbir kutu kabulü build'e bağlamıyor, ve hiçbir build
+  sonucu iddia edilmiyor. Tavan **değeri** (8/24h) de ölçüm değil karardır ve roadmap bunu ölçülmüş gibi
+  sunmuyor. Kalan: `-037` rotasyon kotası (bu kesitin muaf bıraktığı yol), `-038` sayfalama, `-039` iptal
+  denetim alanları; `-055 [OWNER]` sahibin.

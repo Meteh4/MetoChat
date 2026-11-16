@@ -75,6 +75,21 @@ internal enum class MlsRemoteRejection(
     /** `register_mls_device`: this account/device/key-version identity is already taken. */
     RegisterIdentityConflict("register_mls_device", "EE021", MlsFailureCode.AlreadyExists, false),
 
+    /**
+     * `register_mls_device`: this account already opened as many new device identities as its current window
+     * allows (P02-036). Not retryable, and the distinction from [CommitWriteQuotaExceeded] is the window: a
+     * one-minute budget can be outlasted by a resume, a 24-hour ceiling cannot, and pairing is a person's action
+     * — the honest advice is "try again later", not "spend another attempt now". The refusal also created no row
+     * and cost no challenge (measured in `tools/p02-036-tests/`), so trying again *later* needs no new work beyond
+     * a fresh challenge if the old one aged out.
+     */
+    RegisterQuotaExceeded(
+        "register_mls_device",
+        "EE032",
+        MlsFailureCode.DeviceRegistrationQuotaExceeded,
+        false,
+    ),
+
     /** `request_mls_device_challenge`: no session. */
     ChallengeUnauthenticated("request_mls_device_challenge", "EE401", MlsFailureCode.SessionExpired, true),
 

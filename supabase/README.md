@@ -410,6 +410,31 @@ device from an MLS group, and it cannot — group removal is a separate path (`P
 the app encrypts to next, not what the departed device can still read. The user-facing wording is held to the same
 line by `tools/verify-mls-revoke-claims.py` (R3) and `tools/verify-session-device-copy.py`.
 
+Enrollment is the one place where a client token can *grow* a table, so it carries a ceiling (`P02-036`,
+`20270118131200_mls_device_registration_quota.sql`). `register_mls_device` refuses a ninth new device identity per
+account per rolling 24 hours: `device_registration_quota_exceeded`, raised as `EE032`, one fixed phrase with no
+counts, ceilings, device ids or key material in it. What the ceiling is for is the amplification, not the row: each
+registration also appends `mls_device_key_history`, which is append-only by trigger and cannot be trimmed, so an
+unbounded enrollment path would be an unbounded write into the one table that refuses deletion.
+
+Three choices in that gate are worth knowing before changing it. It counts from the rows rather than a counter
+table, because a counter is a second truth that can drift from the thing it claims to count. It exempts key
+rotation twice over — an already-known device short-circuits, and the count keeps only first sightings — because
+recovery from a lost vault must not have to wait out someone else's window; rotation's own limit is `P02-037`. And
+it deliberately does not serialise: the count is not taken under a lock, so `k` simultaneous registrations on a
+fresh account can land on `8 + k − 1`. Closing that would mean locking `profiles` for the insert, which adds a
+deadlock edge against profile edits and account deletion for a control that is an abuse brake, not a quota an
+account can run out of and should not be billed by.
+
+The behaviour is witnessed against a real Postgres in `tools/p02-036-tests/` (`npm test`; it replays
+`20270118123800 → 123900 → 124000 → 130400 → 131200` into PGlite and counts, rather than reading SQL text): the
+eighth row lands and the ninth is refused with `EE032`, the refusal leaves no directory row and no ledger append,
+the challenge it never reached stays usable, rotation at the ceiling still succeeds, freeing a row reopens the slot
+immediately, and one account's ceiling is not another's. `tools/verify-registration-quota.py` guards the ways that
+witness could go stale — the gate drifting behind the lock or the insert, a superseded definition, the delta
+stopping being quota-only, `EE032` acquiring a second meaning, and an acceptance assertion being deleted while the
+run stayed green.
+
 To re-check any of it against a running project, this is the whole query. Catalog views only, `SELECT` only, no
 row content:
 
