@@ -613,6 +613,20 @@ internal class MlsDeviceLifecycleCoordinator(
         // consume the Welcome only when this device was selected; an initialized group must never
         // receive a Welcome-shaped call, because its transition is the authenticated Commit path.
         val welcome = if (localEpoch == null) {
+            // This is the one path that consumes Welcome bytes, and it is the invitee's. A blank here means the
+            // server redacted an event that *is* addressed to this device — a redaction predicate that has gone
+            // wrong, not a page to skip. Refuse loudly: `transportBase64.decode("")` would otherwise hand native
+            // a zero-length Welcome and turn a server bug into an opaque protocol failure (P03-096).
+            if (event.welcome.isBlank()) {
+                log.w {
+                    "[MLS-DIAG] MLS group commit welcome redacted while needed epoch=${event.epoch} " +
+                        "code=${MlsFailureCode.GroupCommitWelcomeRedacted.value}"
+                }
+                groupId.fill(0)
+                commit.fill(0)
+                commitHash.fill(0)
+                return@withContext false
+            }
             runCatching { transportBase64.decode(event.welcome) }.getOrNull() ?: run {
                 groupId.fill(0)
                 commit.fill(0)

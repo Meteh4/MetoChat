@@ -215,12 +215,36 @@ def check_refusal_attribution(root: Path) -> None:
             fail(f"MlsFailureDiagnostics.kt has no {needed} code, so this refusal has nothing to be logged as")
 
 
+def check_projection_resolves(root: Path) -> None:
+    """R7 — the outer projection may name only columns the inner select list actually produces.
+
+    A rewrite that edits the inner list and forgets the outer one is invisible at `create or replace` time: plpgsql
+    does not resolve the SQL inside the body until the function runs, so the deploy is green and every call fails
+    42703. This happened while writing P03-096, which is why the rule exists.
+    """
+    _, _, body = current_definition(root)
+    inner = re.search(r"from\s*\(\s*select(.*?)from\s+public\.mls_group_commit_events", body, re.IGNORECASE | re.DOTALL)
+    outer = re.search(r"return\s+query\s+select(.*?)from\s*\(", body, re.IGNORECASE | re.DOTALL)
+    if not inner or not outer:
+        fail(f"the {RPC} body no longer has the inner-select/outer-projection shape R7 reads; update the rule "
+             f"deliberately, never by letting it go vacuous")
+    produced = set()
+    for token in re.findall(r"\b(?:e|o)\.([a-z_]+)\b|\bas\s+([a-z_]+)\b", inner.group(1)):
+        produced.update(x for x in token if x)
+    named = set(re.findall(r"\bo\.([a-z_]+)\b", outer.group(1)))
+    missing = sorted(named - produced)
+    if missing:
+        fail(f"public.{RPC} projects o.{', o.'.join(missing)} but the inner select does not produce it — the "
+             f"function will be created and then fail every call with 42703")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="repository root to audit")
     args = parser.parse_args()
     root = args.root.resolve()
-    for check in (check_bounded_response, check_single_overload, check_coded_refusal, check_client_loop,
+    for check in (check_bounded_response, check_single_overload, check_coded_refusal, check_projection_resolves,
+                  check_client_loop,
                   check_mapper_refuses, check_client_bounds, check_refusal_attribution):
         check(root)
     print(f"PASS: {RPC} returns bounded pages, keeps one overload, refuses a bad page size as {CODE}, "

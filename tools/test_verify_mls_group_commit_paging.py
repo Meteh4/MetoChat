@@ -36,6 +36,13 @@ EDITS: dict[str, tuple[str, str, str]] = {
     "no_byte_cap": (PAGING, "and (o.running_bytes <= max_response_bytes or o.page_row = 1)", ""),
     "no_first_row_exception": (PAGING, " or o.page_row = 1", ""),
     "gate_lost": (PAGING, "and c.group_e2ee_enabled", "and 1 = 1"),
+    # P03-096: a rewrite that edits the inner select list and forgets the outer projection. plpgsql creates the
+    # function happily; every call then fails 42703. This is the edit that bug class, and it is a real one.
+    "projection_dropped": (
+        PAGING,
+        "\n               e.sender_user_id, e.sender_device_id, e.recipient_device_ids, e.accepted_at,",
+        "",
+    ),
     "not_definer": (PAGING, "security definer\nset search_path = ''\n", "set search_path = ''\n"),
     "drop_missing": (PAGING, "drop function if exists public.get_mls_group_commit_events(uuid, bigint);", ""),
     "clamped": (PAGING, "raise exception 'group_commit_page_invalid' using errcode = 'EE029';", "p_limit := 64;"),
@@ -200,6 +207,9 @@ def main() -> int:
         print("  ok  vacuous schema is refused")
 
     # R3 — a refusal that is coded, caps that are named
+    # R7 — the projection must resolve against what the inner select produces
+    expect_fail("projection_dropped", "does not produce it")
+
     expect_fail("clamped", "clamps or ignores")
     expect_fail("uncoded", "not coded")
     expect_fail("literal_cap", "named constant")

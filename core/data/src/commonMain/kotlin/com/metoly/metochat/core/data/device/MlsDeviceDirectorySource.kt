@@ -109,7 +109,8 @@ internal data class MlsGroupCommitEventDto(
     @SerialName("epoch") val epoch: Long,
     @SerialName("commit") val commit: String,
     @SerialName("commit_hash") val commitHash: String,
-    @SerialName("welcome") val welcome: String,
+    /** Null when the server redacted it: the event is not addressed to this caller (P03-096). */
+    @SerialName("welcome") val welcome: String? = null,
     @SerialName("sender_user_id") val senderUserId: String,
     @SerialName("sender_device_id") val senderDeviceId: String,
     @SerialName("recipient_device_ids") val recipientDeviceIds: List<String> = emptyList(),
@@ -495,10 +496,14 @@ internal class SupabaseMlsDeviceDirectorySource(
         )
 
     private fun toGroupCommitEvent(row: MlsGroupCommitEventDto): MlsGroupCommitEvent? {
+        // `welcome` is deliberately NOT part of the validity test. The server sends NULL when the event is not
+        // addressed to this caller (P03-096), and existing members never read the field at all — treating a
+        // redaction as an unreadable row would fail every catch-up page for the majority of the group. The empty
+        // string is the marker the coordinator turns into a refusal if it *does* need the bytes.
         if (
             row.groupId.isBlank() || row.commit.isBlank() || row.commitHash.length != 64 ||
-            row.welcome.isBlank() || row.senderDeviceId.isBlank() || row.senderUserId.isBlank() ||
-            row.receiptId.isBlank()
+            row.senderDeviceId.isBlank() || row.senderUserId.isBlank() || row.receiptId.isBlank() ||
+            (row.welcome != null && row.welcome.isBlank())
         ) {
             return null
         }
@@ -508,7 +513,7 @@ internal class SupabaseMlsDeviceDirectorySource(
             epoch = row.epoch,
             commit = row.commit,
             commitHash = row.commitHash,
-            welcome = row.welcome,
+            welcome = row.welcome.orEmpty(),
             senderAccountId = row.senderUserId,
             senderDeviceId = row.senderDeviceId,
             recipientDeviceIds = row.recipientDeviceIds

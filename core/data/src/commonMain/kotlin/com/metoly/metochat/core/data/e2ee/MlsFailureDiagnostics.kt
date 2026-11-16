@@ -93,6 +93,12 @@ internal enum class MlsFailureCode(
      */
     GroupCommitCatchUpStalled("group_commit_catch_up_stalled"),
     /**
+     * The server redacted a Welcome this device actually needs (P03-096). Distinct from a redaction working as
+     * designed: existing members receive a blank `welcome` and never read it, so only an invitee's blank is a
+     * defect — and it is the caller's own device list that says so.
+     */
+    GroupCommitWelcomeRedacted("group_commit_welcome_redacted"),
+    /**
      * The server refused a commit-event page request because its size was out of range (P03-049). A client bug,
      * not a state to wait out: the page size this build sends is a constant, so retrying sends the same refusal.
      */

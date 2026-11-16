@@ -13281,3 +13281,43 @@ the work became: prove it from the live schema, and lock it.
   cannot be non-null through the query API. Stating the limit is cheaper than a reader assuming it was exercised.
 * Census re-asserted after this pass (no state change; box was already closed): **P03 98 / 43 / 55 — open `[IMPL]`
   32, open `[OWNER]` 23**; **Total 807 / 254 / 551**.
+
+### AUDIT-335 — P03-096: a member stops receiving Welcomes it cannot open, and a green deploy that would have failed every call
+
+* **Needs you, in order.** `git pull --ff-only origin arena/494d5dd6-metochat`, then
+  `supabase db push --linked` — it applies **one** migration, `20270118130800_mls_group_commit_welcome_redaction.sql`.
+  Then `./gradlew --console=plain :core:data:compileKotlinJvm :core:data:compileKotlinIosSimulatorArm64` — one new
+  `MlsFailureCode` entry and a nullable DTO field; no new SQLSTATE, so no new rejection arm. Afterwards I read the
+  live object to close it: `md5(prosrc)` against this file's body (the P03-095 method), the redaction predicate and
+  the `else 0` in the byte budget present, and the same named-parameter call shape resolving to
+  `get_mls_group_commit_events(uuid,bigint,integer)`.
+* What the change is: `welcome` is now `case when sender = me or recipients = '{}' or recipients && my_devices then
+  welcome end`. The client reads that field in exactly one branch — `if (localEpoch == null)`, the invitee joining
+  from a Welcome — so every other member was transferring ciphertext it cannot decrypt and never touches.
+  `recipient_device_ids` stays (it is membership information the Commit already carries), and the row stays (an
+  existing member must still process the Commit).
+* Two measurements worth repeating, because each decided a design detail rather than confirming it. The
+  visibility predicate was run as a 4-event × 5-caller `VALUES` truth table and `&&` agrees with the `EXISTS`
+  form on **all 20 cells**, including a caller with no device rows and a recipient id that matches no device — so
+  the cheaper operator ships with the tested meaning. And the function ran against a scratch clone of 32 events
+  (100-byte Commit + 1.2 MB Welcome each): the **sender got 6 rows, a redacted member got 32** from the same
+  call, because `running_bytes` counts a redacted Welcome as `0`. Without that, one group's oversized
+  invitations crowd the page and the invitee's Welcome arrives as an *empty page*, which P03-095 defines as
+  "caught up" — the silent-truncation class again, arriving from a direction the row cap alone would not have
+  caught.
+* **A green deploy is not evidence.** The first draft edited the inner select list and left the outer projection
+  naming four columns the inner list no longer produced. `create or replace function` succeeded, because plpgsql
+  does not resolve the SQL inside a body until it runs; every call would then fail
+  `42703: column o.sender_user_id does not exist`. I hit it while validating the probe, not while reviewing the
+  file. So: R7 of `tools/verify-mls-group-commit-paging.py` checks projection-against-inner-list, and
+  `projection_dropped` in the 26-case companion test reinstalls exactly this bug. The general rule for anyone
+  editing these functions: after changing a sub-select, *call* the function on a clone; do not re-read it.
+* Also self-corrected inside the same edit: my refusal path zeroed `groupIdForEpoch`, a buffer already wiped
+  earlier in the function, while leaving the freshly decoded `groupId` un-zeroed; the sibling branch's
+  `groupId.fill(0); commit.fill(0); commitHash.fill(0)` is the shape to copy. No tool flags this class — it shows
+  only when a refusal is read against the branch next to it.
+* `mls_group_commit_events` still holds **0 rows**, so this box is structural: no live measurement here involved
+  real group history, and the scratch objects were dropped (`tmp_p03_059_events`, `tmp_p03_059_devices`,
+  `tmp_p03_059_page`).
+* Census after this pass, recounted from the task lines and asserted equal to the table: **P03 99 / 44 / 55 — open
+  `[IMPL]` 32, open `[OWNER]` 23**; **Total 808 / 255 / 551**.
