@@ -49,6 +49,7 @@ TOKEN = "device_registration_quota_exceeded"
 # delta claim checkable instead of narrated.
 BEGIN = "perform 'p02-036:begin';"
 END = "perform 'p02-036:end';"
+MIGRATION = Path("supabase/migrations/20270118131200_mls_device_registration_quota.sql")
 HARNESS = Path("tools/p02-036-tests/registration-quota.test.mjs")
 PACKAGE = Path("tools/p02-036-tests/package.json")
 DIAGNOSTICS = Path("core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsFailureDiagnostics.kt")
@@ -128,46 +129,75 @@ def check(root: Path) -> tuple[list[str], list[str]]:
     defs = definitions(root)
     origin, body = defs[-1]
 
-    # Q1 -- position, in the definition a database would actually run.
-    if BEGIN not in body or END not in body:
-        errors.append(
-            f"Q1: the winning definition of public.{RPC} is in {origin} and does not carry the marked clause; the "
-            "ceiling is dead SQL, superseded by a later `create or replace`"
-        )
+    # Q1 -- position, and *which* definitions get checked. Every definition from this file onward is inspected, not
+    # just the winner, because a successor is what makes a mutation here invisible: when P02-037 replaced the
+    # function it carried this clause forward, so moving the gate inside 131200 changes nothing that a database
+    # runs. A rule that looked only at the winning body stayed green while the file that owns the claim stopped
+    # matching its own header -- which is precisely the "edited the wrong file" mistake this family guards against.
+    own_at = next((i for i, d in enumerate(defs) if d[0] == MIGRATION.name), None)
+    if own_at is None:
+        errors.append(f"Q1: {MIGRATION.name} does not define public.{RPC}, so there is nothing to place")
     else:
-        gate_at = body.index(BEGIN)
-        for marker, label in (
+        # `dict.fromkeys` keeps history order while collapsing the case where this file IS the winner.
+        to_check = [(i, defs[i]) for i in dict.fromkeys([own_at, len(defs) - 1])]
+    for index, (source, text) in to_check:
+        label = "winning" if index == len(defs) - 1 else "own"
+        if BEGIN not in text or END not in text:
+            errors.append(
+                f"Q1: the {label} definition of public.{RPC} ({source}) does not carry the marked clause; the "
+                "ceiling is dead SQL, superseded or dropped by a later `create or replace`"
+            )
+            continue
+        gate_at = text.index(BEGIN)
+        for marker, note in (
             ("for update", "the challenge row lock"),
             ("insert into public.mls_devices", "the insert"),
         ):
-            at = body.lower().find(marker)
+            at = text.lower().find(marker)
             if at != -1 and at < gate_at:
                 errors.append(
-                    f"Q1: the gate sits after {label}, so a refusal pays for {label} before answering"
+                    f"Q1: in the {label} definition the gate sits after {note}, so a refusal pays for {note} before "
+                    "answering"
                 )
-    if f"raise exception '{TOKEN}' using errcode = '{CODE}'" not in body:
-        errors.append(f"Q1: the gate no longer raises {TOKEN!r} as {CODE}; the client map is keyed by both")
+        if f"raise exception '{TOKEN}' using errcode = '{CODE}'" not in text:
+            errors.append(
+                f"Q1: the {label} definition no longer raises {TOKEN!r} as {CODE}; the client map is keyed by both"
+            )
 
-    # Q2 -- the delta is exactly the marked clause.
-    if len(defs) < 2:
-        errors.append(f"Q2: only one definition of public.{RPC} exists, so the delta has nothing to compare against")
-    elif strip_clause(body) != defs[-2][1]:
+    # Q2 -- the delta is exactly the marked clause, measured against the definition *this file* replaced. The
+    # predecessor is looked up by position in the history rather than as `defs[-2]`, because the chain grows: when
+    # P02-037 replaced the function again, the last-two pairing started comparing P02-036's file against its own
+    # successor and reported a correct migration as an unfaithful one. The claim being certified is "131200 added
+    # the quota and nothing else to 123900/130400's body", and that claim does not become false as files land
+    # after it.
+    if own_at is None:
+        errors.append(f"Q2: {MIGRATION.name} does not define public.{RPC}, so this guard has nothing to measure")
+    elif own_at == 0:
+        errors.append("Q2: this file is the first definition of public.%s, so the delta has no predecessor" % RPC)
+    elif strip_clause(defs[own_at][1]) != defs[own_at - 1][1]:
         errors.append(
-            f"Q2: removing the marked clause does not reproduce {defs[-2][0]}'s definition, so this file changes "
-            "more than the quota — the header promises otherwise, and 'no earlier hardening reverted' has to be a "
-            "check rather than a sentence"
+            f"Q2: removing the marked clause does not reproduce {defs[own_at - 1][0]}'s definition, so this file "
+            "changes more than the quota — the header promises otherwise, and 'no earlier hardening reverted' has "
+            "to be a check rather than a sentence"
         )
 
     # Q3 -- the code belongs to this refusal alone, and the token pairs with the SQL message.
     all_sql = "\n".join(sql for _n, sql in ledger().read_history(root))
     raisers = re.findall(r"raise exception\s+'([^']*)'\s+using errcode = '" + CODE + "'", all_sql, re.I)
-    if len(raisers) != 1:
+    # `len(raisers) == 1` was the first version of this rule and it was wrong in a way worth keeping in mind: the
+    # clause is carried forward verbatim by every later `create or replace`, so the same raise legitimately appears
+    # in several files. The invariant is about *meaning*, so it is (a) one distinct message across all of them and
+    # (b) one raise inside the definition that actually runs.
+    if set(raisers) != {TOKEN}:
         errors.append(
-            f"Q3: {CODE} is raised {len(raisers)} times in the migration history ({sorted(set(raisers))}); one "
-            "code, one meaning, or per-RPC keying stops being enough"
+            f"Q3: {CODE} is raised with {sorted(set(raisers)) or 'no'} message(s) across the history; it must "
+            f"carry {TOKEN!r} and nothing else, or per-RPC keying stops being enough"
         )
-    elif raisers[0] != TOKEN:
-        errors.append(f"Q3: {CODE} carries the message {raisers[0]!r}, not {TOKEN!r}")
+    elif body.count(f"raise exception '{TOKEN}' using errcode = '{CODE}'") != 1:
+        errors.append(
+            f"Q3: {CODE} is raised {body.count(chr(34) + TOKEN + chr(34)) or 'zero'} times inside the winning "
+            f"definition of public.{RPC}; a carried-forward clause must arrive exactly once"
+        )
     declared = re.search(r"DeviceRegistrationQuotaExceeded\(\"([a-z0-9_]+)\"\)", (root / DIAGNOSTICS).read_text())
     if not declared:
         errors.append("Q4: MlsFailureCode lost the DeviceRegistrationQuotaExceeded token")
@@ -211,7 +241,9 @@ def check(root: Path) -> tuple[list[str], list[str]]:
 
     ceiling = re.search(r"\) >= (\d+) then", body)
     notes.append(
-        f"winning definition: {origin}; {len(defs)} definitions of public.{RPC} replayed; window "
+        f"winning definition: {origin}; this guard's file: {MIGRATION.name}"
+        f"{' (carried forward since)' if origin != MIGRATION.name else ' (still the winner)'}; "
+        f"{len(defs)} definitions of public.{RPC} replayed; window "
         f"{window.group(1) + 'h' if window else 'unparsed'}; ceiling "
         f"{ceiling.group(1) if ceiling else 'unparsed'}; {len(WITNESS_ASSERTS)} witness assertions present"
     )

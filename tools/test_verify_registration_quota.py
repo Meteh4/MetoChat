@@ -104,14 +104,24 @@ class Fixture(unittest.TestCase):
         self.assertIn("ceiling 8", notes[0])
         # The note is a measurement, not a constant: it says which file owns the definition right now.
         self.assertIn(MIGRATION.name, notes[0])
-        self.assertIn("3 definitions", notes[0])
+        self.assertIn(
+            f"{len(guard.definitions(ROOT))} definitions of public.{guard.RPC} replayed",
+            notes[0],
+            "the note states how many definitions the replay found, so the reader can see the chain growing",
+        )
 
-    def test_the_repo_actually_defines_this_function_thrice(self):
-        # Guards the anchor above: if a future file replaces `register_mls_device`, the "winning definition"
-        # reasoning in the header changes and this suite's expectations must change with it, not rot.
+    def test_the_chain_has_grown_and_the_clause_rode_along(self):
+        # The property that mattered when this guard was written was "my file is the winning definition", and
+        # P02-037 falsified it honestly: `20270118131300` re-creates the function with P02-036's clause carried
+        # forward verbatim. So the durable claims are the two below — this file is in the chain, and the *last*
+        # definition still contains the clause — while "last == mine" was a snapshot that had to expire.
         found = guard.definitions(ROOT)
-        self.assertLessEqual(3, len(found))
-        self.assertEqual(MIGRATION.name, found[-1][0])
+        names = [name for name, _b in found]
+        self.assertIn(MIGRATION.name, names)
+        self.assertNotEqual(MIGRATION.name, names[-1], "the fixture expects a successor to exist")
+        self.assertIn(guard.BEGIN, found[-1][1])
+        self.assertIn(guard.END, found[-1][1])
+        self.assertEqual(4, len(found), "123900, 130400, 131200, 131300 — update this if a fifth replaces it")
 
     # -- Q1 position -------------------------------------------------------------------------
 
@@ -155,8 +165,11 @@ class Fixture(unittest.TestCase):
         )
         errors = self.only("Q1")
         self.assertTrue(any("dead SQL" in e and "20270118139999_supersede.sql" in e for e in errors), errors)
-        # Q1 also notices the missing raise, because the superseding body has neither the marker nor the code.
-        self.assertEqual(2, len(errors), errors)
+        # Exactly one, not two: a body without the marker is reported once and the position/raise checks are
+        # skipped for it, because complaining about the placement of a clause that is not there is noise. The
+        # *other* definition checked here — this file's own — still carries the clause correctly and stays quiet,
+        # which is the point of splitting the report by label.
+        self.assertEqual(1, len(errors), errors)
 
     # -- Q2 the delta ------------------------------------------------------------------------
 
@@ -168,10 +181,13 @@ class Fixture(unittest.TestCase):
         self.assertIn("more than the quota", errors[0])
 
     def test_strip_clause_deletes_the_clause_and_nothing_else(self):
-        body = guard.definitions(ROOT)[-1][1]
-        stripped = guard.strip_clause(body)
+        # Measured on the pair Q2 itself uses — this file against the definition it replaced — because the last
+        # two entries in the history are no longer that pair.
+        defs = guard.definitions(ROOT)
+        at = next(i for i, (name, _b) in enumerate(defs) if name == MIGRATION.name)
+        stripped = guard.strip_clause(defs[at][1])
         self.assertNotIn("p02-036", stripped)
-        self.assertEqual(guard.definitions(ROOT)[-2][1], stripped)
+        self.assertEqual(defs[at - 1][1], stripped)
         self.assertIn("for update", stripped, "the comparison is of whole function bodies, not of the gate alone")
 
     def test_the_delta_comparison_is_literal_not_normalised(self):
@@ -196,7 +212,7 @@ class Fixture(unittest.TestCase):
                   "raise exception 'challenge_consumed' using errcode = 'EE032';")
         errors = self.only("Q3")
         self.assertEqual(1, len(errors), errors)
-        self.assertIn("raised 2 times", errors[0])
+        self.assertIn("challenge_consumed", errors[0], "the second meaning is named in the failure")
 
     def test_the_sql_message_and_the_kotlin_token_must_stay_paired(self):
         self.edit(MIGRATION, "raise exception 'device_registration_quota_exceeded'",

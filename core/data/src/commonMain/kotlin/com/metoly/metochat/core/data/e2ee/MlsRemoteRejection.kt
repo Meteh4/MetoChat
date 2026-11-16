@@ -90,6 +90,21 @@ internal enum class MlsRemoteRejection(
         false,
     ),
 
+    /**
+     * `register_mls_device`: this device has already replaced its own key as many times as its current window
+     * allows (P02-037). Shares the ceiling's non-retryability with [RegisterQuotaExceeded] but not its meaning:
+     * the account having too many devices and one device churning keys are different owner actions, and the
+     * second one usually means a client bug or a leaked session rather than a person pairing hardware. Not
+     * retryable for the same window reason, and a refused rotation cost nothing (no row, no ledger append, no
+     * consumed challenge — measured in `tools/p02-037-tests/`).
+     */
+    RegisterKeyUpdateQuotaExceeded(
+        "register_mls_device",
+        "EE033",
+        MlsFailureCode.KeyUpdateQuotaExceeded,
+        false,
+    ),
+
     /** `request_mls_device_challenge`: no session. */
     ChallengeUnauthenticated("request_mls_device_challenge", "EE401", MlsFailureCode.SessionExpired, true),
 

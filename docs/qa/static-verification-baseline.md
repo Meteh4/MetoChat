@@ -10,12 +10,12 @@ remain open.
 
 ## 1. Why this document exists
 
-The repository has **32 separate verifier entry points** and no aggregate runner — 26 `tools/verify-*.py`,
+The repository has **33 separate verifier entry points** and no aggregate runner — 27 `tools/verify-*.py`,
 5 `scripts/verify-*`, and `tools/design-system-reuse-check.py`, counted on 2026-11-16 rather than copied
 forward (nine at the time of the original P00-105 sweep; `verify-migration-schemas.py` was added under
 P00-109; `verify-mls-revoke-claims.py` under P03-098; `verify-realtime-hints-only.py` and
 `verify-cursor-derived-not-stored.py` under P03-050/P03-051; `verify-send-receive-invariants.py` under P03-056;
-`verify-signout-separation.py` under P02-029; `verify-key-history-adr.py` under P02-052; `verify-push-cleanup-retry.py` under P02-032; `verify-session-device-copy.py` under P02-054; `verify-directory-trust-doc.py` under P02-040; `verify-registration-quota.py` under P02-036). The two numbers in this sentence are now checked against the tree by `scripts/verify-rich-push.sh`, because every closed box adds a gate and a census that lives only in prose drifts silently. Nothing recorded
+`verify-signout-separation.py` under P02-029; `verify-key-history-adr.py` under P02-052; `verify-push-cleanup-retry.py` under P02-032; `verify-session-device-copy.py` under P02-054; `verify-directory-trust-doc.py` under P02-040; `verify-registration-quota.py` under P02-036; `verify-key-update-quota.py` under P02-037). The two numbers in this sentence are now checked against the tree by `scripts/verify-rich-push.sh`, because every closed box adds a gate and a census that lives only in prose drifts silently. Nothing recorded
 which of them actually pass, so a red check could sit unnoticed — or worse, be assumed broken and
 ignored. Two problems were found by running all of them and reading the failures:
 
@@ -48,9 +48,10 @@ Exit codes measured directly, not through a pipe (see §5 on that measurement tr
 | `python3 tools/verify-push-cleanup-retry.py` | 0 | **P02-032**: the owed push cleanup is persisted, the retry is derived and stays silent while signed out, and `unregister_device_token` scopes the delete to `auth.uid()` — so no retry can reach another account, and the guard's P2 slices a brace-matched function body rather than the rest of the file |
 | `bash scripts/verify-widgets.sh` | 0 | ADR 0049 structure |
 | `python3 tools/verify-session-device-copy.py` | 0 | **P02-054**: the key-revocation copy never says "session", the sign-out copy never says "key", deletion verbs survive only inside a negation, ADR 0038 keeps the four-row table, and the two RPC families stay in disjoint files |
-| `python3 -m unittest discover -s tools -p 'test_*.py'` | 0 | **402 tests** (measured 2026-11-16; 331 when this row was last recounted, 76 at the P00-105 baseline) |
+| `python3 -m unittest discover -s tools -p 'test_*.py'` | 0 | **418 tests** (measured 2026-11-16; 402 after P02-036, 331 at the row's previous recount, 76 at the P00-105 baseline) |
 | `python3 tools/verify-directory-trust-doc.py` | 0 | **P02-040**: `supabase/README.md` carries the MLS directory boundary, its table and lists are generated from `supabase/migrations/` rather than typed, no sentence hands the database a credential check it does not perform, the quoted migration sentences still exist, and the re-check query stays SELECT-only |
 | `python3 tools/verify-registration-quota.py` | 0 | **P02-036**: the enrollment ceiling is in the *winning* definition of `register_mls_device` and ahead of both the challenge lock and the insert; deleting the marked clause reproduces the previous body byte for byte, so the file cannot quietly change more than the quota; `EE032` still means exactly one thing across the whole migration history; the client maps it to a local token with `retryable = false`; and the PGlite witness in `tools/p02-036-tests/` still asserts both halves of the acceptance and is still wired to `npm test` |
+| `python3 tools/verify-key-update-quota.py` | 0 | **P02-037**: the per-device key-update ceiling is in the winning definition *and* in the file that owns the claim, sits after P02-036's clause and ahead of the challenge lock and the insert; stripping both marked clauses walks the chain back to `130400`; a call whose `(device, key_version)` row already exists is exempt so `EE021` keeps its meaning; `EE033` carries one message, is mapped to a local token with `retryable = false`, and its reported ceiling is read from the clause rather than from the first number in the body — which is how a neighbour's `8` got printed as this box's `4` in the first draft |
 | `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` | 0 | **15 tests** |
 | `python3 tools/verify-room-schemas.py --current-only` | 0 | **Owner export landed 2026-11-09** (§4) |
 | `python3 tools/verify-room-schemas.py` | 0 | **Green since 2026-11-16**: `15.json` is a named, dated waiver (P00-107 closed as N/A), and the PASS line prints `(1 waived: 15)` (§4) |

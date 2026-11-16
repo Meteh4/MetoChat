@@ -435,6 +435,35 @@ witness could go stale — the gate drifting behind the lock or the insert, a su
 stopping being quota-only, `EE032` acquiring a second meaning, and an acceptance assertion being deleted while the
 run stayed green.
 
+Key updates carry their own ceiling on the branch P02-036 leaves open (`P02-037`,
+`20270118131300_mls_device_key_update_quota.sql`): at most **4 new `key_version` rows per device per rolling 24
+hours**, refused as `EE033 key_update_quota_exceeded`. The split is deliberate and it is the reason two numbers
+exist instead of one. Counting rotations inside the device ceiling would bill recovery to the device budget, and
+an account that lost a vault would be told to wait a day; counting new devices inside this one would let the same
+8-per-day control be spent on key churn instead. Read together they are one rule — a fixed number of permanent
+rows per account per window, whichever path produced them, and the ceiling in the header above plus this one makes
+the worst case 8 × (1 + 4) = 40 rows and 40 ledger appends per account per window, which is arithmetic on two
+judgements rather than a measurement of traffic.
+
+Two properties of this gate are worth knowing before editing it. A call whose `(device, key_version)` row already
+exists is **not** charged: `mls_devices_identity_unique` would refuse it at the insert as `EE021`
+(`device_identity_conflict`) at no cost, and letting the quota answer first would replace a true message — you
+already registered that — with a false one — wait until tomorrow. And no monotonicity rule is imposed on
+`key_version`: it looks like the stronger control, but the read path already takes the highest version, history is
+append-only and cannot be rewritten by any client call (the only `UPDATE` on `mls_devices` in the whole migration
+history is `revoke_mls_device` setting `lifecycle = 'revoked'`), and a strict increase rule would put a new
+refusal on the recovery path for a device whose local state is behind the server's. Nothing in the shipped client
+rotates today — `MlsDeviceLifecycleCoordinator` registers the version it reads back, `own?.version ?: 1` — so any
+legitimate use of this budget is recovery plus retries, which is what makes 4 a comfortable ceiling and also why it
+is not worth tuning tighter on evidence the product does not have yet.
+
+`tools/p02-037-tests/` runs the same six-file chain and asserts both halves of the acceptance plus the exemptions:
+the fifth update in a window is refused with no row and no ledger append, a second device of the same account keeps
+its own budget, descending `key_version` churn spends the budget exactly like ascending churn (the ceiling counts
+rows, not version arithmetic), a duplicate identity still answers `EE021` at a full window, and the challenge a
+refusal never reached stays usable. `tools/verify-key-update-quota.py` guards placement relative to P02-036's
+clause, the quota-only delta through *both* markers, the duplicate exemption, the single meaning of `EE033`, and the
+witness list.
 To re-check any of it against a running project, this is the whole query. Catalog views only, `SELECT` only, no
 row content:
 

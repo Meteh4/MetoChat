@@ -14763,3 +14763,46 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   sonucu iddia edilmiyor. Tavan **değeri** (8/24h) de ölçüm değil karardır ve roadmap bunu ölçülmüş gibi
   sunmuyor. Kalan: `-037` rotasyon kotası (bu kesitin muaf bıraktığı yol), `-038` sayfalama, `-039` iptal
   denetim alanları; `-055 [OWNER]` sahibin.
+
+### AUDIT-367 — P02-037 kapandı: rotasyon tavanı, komşu kutunun bilerek açtığı dala kondu (2026-11-16)
+
+- **Kabulün üçüncü kelimesi ölçüm istiyordu:** "hızlı anahtar değişimi **tarihi** sınırsız yeniden yazamasın".
+  Tarih zaten yazılamıyor — ledger append-only (canlı tabloda iki tetikleyici, `db push` sonrası yeniden
+  sayıldı) ve `mls_devices` üzerinde tüm migration tarihinde tek `UPDATE` var, o da `revoke_mls_device`'ın
+  `lifecycle='revoked'` satırı. Bu yüzden kutunun gerçekten açığı **sıklık**tı; cümleyi "tarih artık
+  sınırlı" diye kapatmak, olmayan bir şeyi var gibi göstermek olurdu.
+- **Neden ayrı bir tavan:** P02-036 rotasyonu bilerek muaf tuttu (kayıp kasa geri dönüşü cihaz bütçesini
+  harcamasın). Muafiyetin kendisi boşluk yaratıyor; kontrol o dalın üstüne konmalı. Tek sayıya indirmek iki
+  hatadan birine düşüyor: rotasyonu cihaz kotasına saymak geri yüklemeyi bekletir, yeni cihazı bu kotaya saymak
+  tacizi cihaz bütçesinden yer.
+- **Mükerrer kimlik charge edilmiyor:** `(device, key_version)` satırı zaten olan çağrı kota **öncesinde**
+  serbest bırakılıyor; çünkü o çağrı insert'te `EE021`'e düşecek ve hiçbir satır üretmeyecek. Kural olmadan
+  tavanı dolu bir cihaz "yarın dene" ile "bunu zaten kaydettin" arasında bir yer değiştirirdi — testte
+  ayrıca W1/W2'nin **suskuun** kaldığı doğrulanıyor: bu semantik delik yerleşim ya da delta kuralıyla
+  yakalanamaz, o yüzden kendi kuralı var.
+- **Monotonluk kuralı konmadı ve gerekçesi yazıldı:** `key_version` artış zorunluluğu daha güçlü görünür,
+  ama okuma en yüksek versiyonu alıyor, düşük versiyon aktif satırın yerine geçemiyor ve kural geri yükleme
+  yoluna yeni bir ret eklerdi. "Güçlü görünen" kontrol ile gereken kontrol aynı şey değil.
+- **Bugünkü gerçek trafik sıfır:** `MlsDeviceLifecycleCoordinator` `own?.version ?: 1` ile **okuduğu** versiyonu
+  kaydediyor — istemci hiç rotasyon yapmıyor. Bu hem tavanın değerini (4 = rahat) hem de Gradle borcu
+  olmamasını açıklıyor; sayı bir karar olarak başlıkta duruyor, ölçüm gibi sunulmadı.
+- **İki kapı hatası, ikisi de test olarak kaldı:** (i) `--report` sayıları fonksiyon gövdesinde ilk eşleşmeyle
+  okuyordu ve P02-036'nın `8`'ini bu kutunun tavanı olarak basıyordu — artık işaretli clause okunuyor ve bir test
+  tam bunu iddia ediyor; (ii) `verify-registration-quota.py`'nin delta kuralı `defs[-2]`'yi "önceki tanım"
+  sanıyordu; P02-037 kazanınca **doğru** bir migration'ı sadakatsiz ilan etti (Q3 de "history'de tam bir kez"
+  dediği için taşıma ile bozuldu). İkisi de "kural kendi dosyasına bakmalı, zincir uzayınca kural bayatlar"
+  dersine bağlandı: Q2 artık kendi dosyası ↔ yerine koyduğu tanımı karşılaştırıyor, Q1 kendi **ve** sonraki
+  tanımı kontrol ediyor, Q3 anlam kümesini sayıyor.
+- **Şahidin kendi ölçüm tuzağı:** ret sonrası ledger"ı toplam yerine **delta** olarak okumak zorundayız, çünkü
+  kayıtçı tetikleyici UPDATE'te de satır ekliyor ve pencere kaydırmak için yaptığımız `UPDATE` beş satır
+  ekledi; ayrıca bob'un alice'ın cihaz kimliğini kaydetmesi `signing_key_fingerprint`'in **hesaplar-arası**
+  açık-satır UNIQUEna çarpıyor — ayrı versiyon kullanmak zorunda kaldık, yoksa kırmızı farklı bir şeyi
+  ölçecekti.
+- **Sayımlar:** yeni kapı `tools/verify-key-update-quota.py` (W1-W5) + 16 mutasyon davası; `tools` takımı 418
+  test OK; `tools/verify-*.py` = 27, giriş noktası = 33 (`scripts/verify-rich-push.sh` bu iki sayıyı artık ağaçla
+  karşılaştırıyor — bu adımda tam da gerektiği gibi yakaladı); şahit `tools/p02-037-tests/` 10 grup; census
+  `P02` 63 / 36 / 27, toplam 818 / 279 / 538. Üretim Kotlin'i yalnız iki satır genişledi (token + eşleme);
+  `MlsRemoteRejectionTest` 5 vakaya çıktı, **çalıştırılmadı** — build iddiası yok.
+- **Kalan:** `-038` sınırlı dizin sayfalama/response boyutu (`verify-mls-directory-completeness.py` bugün
+  "one unbounded ordered RPC" diye PASS diyor — yani hedef ölçülmüş durumda), `-039` iptal denetim alanları;
+  §P02-E'de `-055 [OWNER]` sahibin.

@@ -5,6 +5,7 @@ package com.metoly.metochat.core.data.e2ee
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
@@ -13,7 +14,8 @@ import kotlin.test.assertTrue
  * WHY THESE THREE. The enum's whole design claim is that a code means nothing on its own — the migration history
  * reuses SQLSTATEs across functions, which is why [MlsRemoteRejection] is keyed by RPC. So the useful tests are
  * not "does the entry exist" but "does it exist *for the right function*, and does it refuse to answer for
- * another one". The third case is the one a future edit can break silently: the token string is the contract the
+ * another one" — and, for the two ceilings on the registration path, that they refuse to answer for *each
+ * other*. The third case is the one a future edit can break silently: the token string is the contract the
  * coordinator logs and the diagnostics key on, and the SQL message it mirrors is
  * `device_registration_quota_exceeded` in `20270118131200_mls_device_registration_quota.sql`.
  */
@@ -34,6 +36,30 @@ class MlsRemoteRejectionTest {
         assertEquals(
             MlsRemoteRejection.Unclassified,
             MlsRemoteRejection.classify(rpc = "publish_mls_key_package", sqlState = "EE032"),
+        )
+    }
+
+    @Test
+    fun keyUpdateQuotaIsTypedAndNotRetryable() {
+        val refusal = MlsRemoteRejection.classify(rpc = "register_mls_device", sqlState = "EE033")
+        assertEquals(MlsRemoteRejection.RegisterKeyUpdateQuotaExceeded, refusal)
+        assertEquals(MlsFailureCode.KeyUpdateQuotaExceeded, refusal.code)
+        assertFalse(refusal.retryable, "an update window is not outlasted by an immediate retry either")
+    }
+
+    @Test
+    fun theTwoRegistrationCeilingsKeepSeparateMeanings() {
+        // Same function, same shape of refusal, different owner action. They share an RPC, which is exactly why
+        // the classifier needs the code as well: collapsing them would tell a person with too many devices to
+        // rotate a key, and tell a churning device to buy hardware.
+        val byRpc = "register_mls_device"
+        assertNotEquals(
+            MlsRemoteRejection.classify(rpc = byRpc, sqlState = "EE032").code,
+            MlsRemoteRejection.classify(rpc = byRpc, sqlState = "EE033").code,
+        )
+        assertEquals(
+            "key_update_quota_exceeded",
+            MlsRemoteRejection.classify(rpc = byRpc, sqlState = "EE033").code.value,
         )
     }
 

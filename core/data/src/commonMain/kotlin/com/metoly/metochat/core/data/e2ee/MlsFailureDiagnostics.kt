@@ -55,6 +55,8 @@ internal enum class MlsFailureCode(
     KeyPackageQuotaExceeded("key_package_quota_exceeded"),
     /** `register_mls_device`: the account opened its share of new devices in the current window (P02-036). */
     DeviceRegistrationQuotaExceeded("device_registration_quota_exceeded"),
+    /** `register_mls_device`: this device rotated more times than its window allows (P02-037). */
+    KeyUpdateQuotaExceeded("key_update_quota_exceeded"),
     /** The DS refused an Add because the group is at the 150-leaf ceiling (P03-021b). */
     GroupLeafLimitExceeded("group_leaf_limit_exceeded"),
     /**
