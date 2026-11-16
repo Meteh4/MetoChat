@@ -14954,3 +14954,70 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   vakası var.
 - **Sahibe düşen:** bir şey yok — bu kutu config'i değiştirmedi (bilerek; `jwt_exp` kısaltmak oturum
   sürtüşmesi olan bir sahip kararı). İstenirse gerçek deneysel sayı `P04-054`'ün işi.
+
+### AUDIT-371 — P02-028 kapandı: iptal edilen cihazın bildirimi de gidiyor (SQL), ve şahit kendi hatasını yakaladı (2026-11-16)
+
+- **Kutu neden cihazsız kapatılabilir, neden önce ölçüm gerekliydi:** kabul "temizlik cihaz-kapsamlı ve sonuçlu
+  olsun" diyordu. Şık gelen birleştirme (`device_tokens.token = device_sessions.device_id`) **çalışmazdı**: ikisi de
+  "kurulum kimliği" ama farklı kaynaklar — `token` FCM'in Firebase Installation ID'si
+  (`AndroidPushTargets`: `metochat.push` / `firebase_installation_id`), `device_sessions.device_id` ise uygulamanın
+  kendi ürettiği UUID (`AndroidDeviceIdentity.installationId()`, tercih anahtarı `device_installation_id`). Bunu
+  yazmadan önce ikisini de dosyadan okudum; join kuran bir migrasyon sessizce hiçbir satırı silmezdi ve bunu
+  söyleyen bir test de olmazdı.
+- **Zincirin ölçümü (neden gerçekten boşluktu):** `device_tokens` altı migration'dan geçiyor — `20261016120000`
+  (kendisi), `20261023120000` (bir var-mı kontrolü), `20261030120000` + `20270118122100` (hesap silme, `where
+  user_id = me`), `20261031120000` (DSAR) ve `20270118120000` (QR restore) — ve **tek cihazlık** bir temizlik yolu
+  hiç yoktu. Yani satırı silebilecek iki şey vardı: cihazın kendisinin izin vermesi ve hesabın silinmesi.
+  Uzaktan oturumu kapatılan cihaz tam da ikincisini yapmaz.
+- **Yapılan:** `device_tokens.session_id` (nullable, FK yok, index yok — gerekçeleri migrasyon başlığında), yazımı
+  `public.current_auth_session_id()` ile claim'den; `on conflict` tarafında da yeniden bağlanıyor (cihaz el
+  değiştirirse eski sahibin bağını taşıması, bir sonraki iptalin *bir başkasının* cihazını susturması demekti).
+  `revoke_device_session` ve `revoke_other_device_sessions` bitirdikleri oturumların kayıtlarını siliyor; ilki kaç
+  kayıt sildiğini döndürüyor. `unregister_device_token` `returns void` → `returns integer` ve kısayol kolu artık
+  `return 0` — "eşleşme yok" ile "sessizlik" ayrı olgular.
+- **İki bilinçli red:** `auth.sessions`'a foreign key + cascade (GoTrue o tabloda satırları iptal *kararı olmayan*
+  sebeplerle siliyor; cascade bildirimleri sustururdu) ve backfill (eski satırlara bugünün çağıranının oturumunu
+  yazmak, o cihazların bir sonraki iptalde silinmesi demekti; NULL kaldı ve şahit bunu bir grup olarak ölçüyor).
+- **Postgres'in öğrettiği:** dönüş tipini yerinde değiştirmek mümkün değil (`create or replace function` →
+  "cannot change return type"); ilk taslak PGlite'te tam buradan patladı. Çözüm drop + create; ama drop, ACL'i ve
+  `comment on function`'ı da götürüyor. Bu yüzden dosya `revoke/grant execute` çiftini ve ADR 0038 cümlesini
+  yeniden uyguluyor, ve kapının C8'i bunu **iki yönden** istiyor: drop varsa regrant zorunlu (yoksa her istemci
+  `42883`), dönüş tipi değişmediyse drop *yasak* (gereksiz drop sessiz bir yetki sıfırlaması).
+- **Şahidin kendi hatası, düzeltilmiş haliyle:** `tools/p02-028-tests` içinde iç içe geçen `as(...)` blokları
+  sonunda `reset role` yapıyordu; bu, dış bloğun kalan okumalarını tablo sahibiyle (RLS'i atlayarak)
+  çalıştırıyordu. Grup 4'teki "alice bob'un satırını göremez" beklentisi patlayınca ortaya çıktı; rol ve üç GUC
+  artık snapshot/restore ediliyor. Ayrıca `auth.*` stub'ları okumaları bilerek sahip rolünde yapılıyor — canlıda
+  `auth` istemci yüzeyi değil, bu yüzden rol-kapsamlı bir okuma olmayan bir yetkiyi modellemiş olurdu.
+- **Sahibe düşen (tek adım):** dosya **uygulanmadı**; `supabase db push` sonrası şu salt-okunur sorgu
+  `7 / integer / integer / true / 0` vermeli:
+
+  ```sql
+  select
+    (select count(*) from information_schema.columns
+      where table_schema = 'public' and table_name = 'device_tokens')          as device_tokens_cols,
+    (select data_type from information_schema.routines
+      where routine_schema = 'public' and routine_name = 'unregister_device_token') as unregister_returns,
+    (select data_type from information_schema.routines
+      where routine_schema = 'public' and routine_name = 'revoke_device_session')    as revoke_one_returns,
+    has_function_privilege('authenticated', 'public.revoke_device_session(uuid)', 'execute') as acl_restored,
+    (select count(*) from pg_trigger t join pg_class c on c.oid = t.tgrelid
+      where c.relname = 'device_tokens')                                        as triggers;
+  ```
+
+  `triggers` **0** kalmalı: bu tablo append-only değil, satırlarının kaybolması *gereken* bir şey — `-039`'daki
+  muhafızın buraya kopyalanması yanlış olurdu. `acl_restored = false` çıkarsa drop+create sonrası grant
+  geri konmamış demektir; o durumda migrasyon dosyası düzeltilmeli, canlıda elle grant verilmemeli.
+- **Kutuyla birlikte tazelenen komşular — ve çıkan bir kapı hatası:** `docs/security/revocation-latency.md` §2 artık
+  4. madde olarak "push satırı oturumla birlikte gidiyor"u sayıyor; §3'e de "bir push önizlemesi mesaj değildir;
+  FCM'e bırakılmış bir bildirim hiçbir veritabanının ulaşamayacağı yerdedir" maddesi girdi — `-028`, `-035`'in
+  ölçtüğü pencereyi kapatmıyor, bir tanesini daraltıyor. `supabase/README.md` §5'e "Which device a registration
+  belongs to" eklendi. **Ama bu ekleme `-035`'in kapısını geçici olarak yanlış yeşile düşürdü:** kural "`§3.2`
+  kontrastı `revoke_other_device_sessions` adını anıyor mu" şeklinde *isim* arıyordu ve push maddesi aynı adı kendi
+  cümlesinde anınca kural, paragraf bayatlamışken sessizce geçti. Önce "paragrafa indirge" denedi; o da yanıldı
+  (paragraf *kontrol etmeyen* fonksiyonları sayıyor, eklenen isim orada zaten vardı). Kural şimdi belgelerden
+  değil **makine-okunur bir bildirim satırından** okunuyor: `> session-checks: …` — küme zincirle birebir
+  eşleşmeli, iki yönde de (fazla isim de kırmızı). Şahit 22 → **26** dava çıktı; dördü tam bu ders için yazıldı
+  (bildirimsiz kırmızı, eksik isim kırmızı, uydurma isim kırmızı, *düzyazıyı özgürce yeniden yazmak yeşil*).
+- **İddia edilmeyenler:** Gradle/kotolun değişikliği yok (bu yüzden build sonucu yok); sayıların kimseye
+  *gösterildiği* iddia edilmiyor — iki çağrı noktası da gövdeyi atıyor (ölçüldü), UI'a taşımak ayrı bir ürün
+  kararı.

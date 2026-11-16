@@ -1,0 +1,12 @@
+{
+  "name": "metochat-p02-028-tests",
+  "private": true,
+  "type": "module",
+  "description": "P02-028 push-registration cleanup, executed against real Postgres (PGlite).",
+  "scripts": {
+    "test": "node push-cleanup.test.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.4.4"
+  }
+}

@@ -60,7 +60,7 @@ REQUIRED_DOC_PHRASES = (
     ("says the values are project configuration, not schema", "not schema"),
     ("states that a signed token is not itself revoked", "is not revoked"),
     ("states that no MLS function checks its session still exists", "require_auth_session"),
-    ("keeps the contrast, naming the path that does check", "revoke_other_device_sessions"),
+    ("declares which functions do, in a machine-readable line", "> session-checks:"),
     ("carries the outbox residual instead of inventing a new one", "outbox"),
     ("names the self-revocation exception, which is not a cache", "structural exception"),
     ("admits the Realtime number it does not have", "not measured"),
@@ -182,6 +182,37 @@ def check(root: Path) -> Findings:
                      "exist, which is precisely the authority it denies having.")
     if "wflcfgmqwymgqnuuxwqc" not in doc:
         f.red.append("the document must name which project the numbers came from.")
+
+    # The contrast, re-derived rather than keyword-matched. A required *name* can be satisfied by any mention of
+    # that name — this project found that out when the document grew a second paragraph about
+    # `revoke_other_device_sessions` in the push-cleanup context and the "is the contrast still stated" check went
+    # quietly green on an unrelated sentence. What has to hold is that every function the chain measured as a
+    # session-checking one is named: the set, not a substring.
+    # The contrast, declared rather than keyword-matched. Two drafts of this rule failed before it was written this
+    # way: a required *name* is satisfied by any mention of that name (the file names `revoke_other_device_sessions`
+    # in the push item too), and scoping the search to §3.2's paragraph still passed once `revoke_mls_device` was
+    # added to the chain as a checker — because the paragraph lists the functions that do *not* check, in the same
+    # breath. What can be compared is a declaration, so the document makes one: a line of the form
+    # `> session-checks: a, b, c` whose set must equal the set this gate measures. Reword the prose freely; the
+    # claim has to move with the schema.
+    decl = re.search(r"(?m)^>[ \t]*session-checks:[ \t]*(?P<names>[^\n]+)$", doc)
+    if decl:
+        declared = {n.strip().strip("`") for n in decl.group("names").split(",") if n.strip()}
+        measured = set(fx["checked"])
+        if declared != measured:
+            missing, extra = sorted(measured - declared), sorted(declared - measured)
+            if missing:
+                f.red.append("the chain measures " + ", ".join(missing) + f" as calling {SESSION_HELPER}(), but the "
+                             "document's `> session-checks:` line does not declare it. The claim and the schema have "
+                             "parted; update the declaration and the sentence above it together.")
+            if extra:
+                f.red.append("the `> session-checks:` line declares " + ", ".join(extra) + ", which no longer calls "
+                             f"{SESSION_HELPER}() anywhere in the chain ({fx['migration_files']} migrations read). "
+                             "Either the check was removed from those functions or the declaration was written "
+                             "ahead of a change that did not land.")
+    else:
+        f.red.append("the `> session-checks:` declaration line is gone, so nothing in this document can be compared "
+                     f"against the {len(fx['checked'])} function(s) the chain measures as calling {SESSION_HELPER}().")
 
     # The re-measured claim, both halves: the MLS device path checks nothing, the session path checks everything.
     drifted = bool(fx["mls_checked"])

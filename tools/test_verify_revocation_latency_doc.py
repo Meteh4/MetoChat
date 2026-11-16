@@ -119,9 +119,39 @@ class Fixture(unittest.TestCase):
         self.edit(DOC, "is not revoked", "is unaffected")
         self.assertTrue(any("is not revoked" in e for e in self.red()), self.red())
 
-    def test_dropping_the_contrast_is_red(self):
-        self.edit(DOC, "revoke_other_device_sessions", "the session RPCs")
-        self.assertTrue(any("revoke_other_device_sessions" in e for e in self.red()), self.red())
+    def test_dropping_a_name_from_the_declaration_is_red(self):
+        # The claim lives in a machine-readable line, so this is the mutation that means "the document no longer
+        # states the contrast": the prose may say anything and cannot satisfy the rule.
+        self.edit(DOC, ", revoke_other_device_sessions\n", "\n")
+        red = self.red()
+        self.assertEqual(1, len(red), red)
+        self.assertIn("does not declare", red[0])
+
+    def test_deleting_the_declaration_line_is_red(self):
+        self.edit(DOC, "session-checks:", "session-checks (removed):")
+        self.assertTrue(any("declaration line is gone" in e for e in self.red()), self.red())
+
+    def test_declaring_a_function_that_does_not_check_is_red(self):
+        # The rule cuts both ways, so the line cannot be padded into permanent greenness.
+        self.edit(DOC, "revoke_other_device_sessions\n", "revoke_other_device_sessions, revoke_mls_device\n")
+        red = self.red()
+        self.assertEqual(1, len(red), red)
+        self.assertIn("no longer calls", red[0])
+
+    def test_rewording_the_prose_alone_is_green(self):
+        # Anti-brittleness, and the reason the declaration exists: §3.2 can be rewritten by hand for a reader, and
+        # as long as the declared set still matches the chain the document is not stale.
+        self.edit(DOC, "The MLS path does not check whether the caller's session still exists; the device-session "
+                       "path does.", "Nothing on the MLS path looks up the caller's session; the session RPCs do.")
+        self.assertEqual([], self.red())
+
+    def test_a_new_checking_function_forces_the_doc_to_move(self):
+        # The other direction: the chain grows a checker, and the document cannot stay written against the old set.
+        self.edit(AUDIT_MIG, "    v_session uuid := public.current_auth_session_id();",
+                  "    v_session uuid := public.current_auth_session_id();\n    perform public.require_auth_session();")
+        red = self.red()
+        self.assertTrue(any("does not declare" in e for e in red), red)
+        self.assertTrue(any("revoke_mls_device" in e for e in red), red)
 
     # -- the chain: the gate re-measures, in both directions -----------------------------------
 
@@ -132,8 +162,10 @@ class Fixture(unittest.TestCase):
                   "    v_session uuid := public.current_auth_session_id();\n    perform public.require_auth_session();")
         self.edit(DOC, "§4's copy rule", "§4's copy rule, which the maintainer will update")
         red = self.red()
-        self.assertEqual(1, len(red), red)
-        self.assertIn(guard.DRIFT_MARKER, red[0])
+        # Two findings, not one: the prose needs the marker and the declared set needs the new name. Neither can be
+        # waved at with a sentence containing the word "update".
+        self.assertTrue(any(guard.DRIFT_MARKER in e for e in red), red)
+        self.assertTrue(any("does not declare" in e for e in red), red)
 
     def test_mls_path_gaining_the_check_is_red(self):
         self.edit(AUDIT_MIG, "    v_session uuid := public.current_auth_session_id();",
@@ -145,14 +177,15 @@ class Fixture(unittest.TestCase):
         # able to pass. This case exists so the rule cannot become a ban on improving the schema.
         self.edit(AUDIT_MIG, "    v_session uuid := public.current_auth_session_id();",
                   "    v_session uuid := public.current_auth_session_id();\n    perform public.require_auth_session();")
-        self.assertTrue(any("revoke_mls_device now call" in e for e in self.red()), "drift alone should be red")
-        # The marker is the only thing that can satisfy it, and a word like "update" elsewhere must not.
         red = self.red()
-        self.assertEqual(1, len(red), red)
-        self.assertIn(guard.DRIFT_MARKER, red[0])
+        self.assertTrue(any("revoke_mls_device now call" in e for e in red), "drift alone should be red")
+        self.assertTrue(any("does not declare" in e for e in red), red)
         doc = self.root / DOC
-        # Declared on its own line, which is what the gate anchors on; the prose mention in §5 is not a declaration.
-        doc.write_text(doc.read_text(encoding="utf-8") + f"\n{guard.DRIFT_MARKER}\n", encoding="utf-8")
+        # An honest update moves both pins: the declared set, and the marker — declared on its own line, which is
+        # what the gate anchors on; the prose mention of it in §5 is not a declaration.
+        text = doc.read_text(encoding="utf-8").replace(
+            "revoke_other_device_sessions\n", "revoke_other_device_sessions, revoke_mls_device\n", 1)
+        doc.write_text(text + f"\n{guard.DRIFT_MARKER}\n", encoding="utf-8")
         self.assertEqual([], self.red())
 
     def test_marker_without_drift_is_red(self):

@@ -41,7 +41,12 @@ From the migration chain, in the order the database runs them (`revoke_mls_devic
 1. the device row is retired — `lifecycle_state` → `revoked`, `revoked_at` set, epoch bumped;
 2. **after** that UPDATE, the append-only audit record is inserted (`P02-039`), so the record cannot describe a
    retirement that did not happen;
-3. the notification hub is called for the other devices of the account.
+3. the notification hub is called for the other devices of the account;
+4. and since `P02-028`, the departing device's row in `device_tokens` is deleted by the same statements that end its
+   session — `revoke_device_session()` and `revoke_other_device_sessions()` remove the registrations bound to the
+   sessions they end, scoped by `user_id = auth.uid()`, and the first answers with how many went. Measured before
+   that file existed: `device_tokens` is mentioned by six migrations and not one of them was a per-device path, so
+   the only things that ever removed a push row were that device agreeing to remove it and the account's deletion.
 
 What that buys on the **data plane** is immediate, and it is immediate because of policies, not because of anything
 the RPC does to the caller:
@@ -79,8 +84,15 @@ Read this section as the list of promises the app must not make.
    the token carries no account, `EE022` when the row is gone or already retired.
    `tools/verify-revocation-latency-doc.py` re-measures both halves of that sentence on every run and fails red if
    the MLS path starts calling the helper, because then §4's copy rule is forbidding a promise the backend could
-   suddenly keep.
-3. **A Realtime socket keeps its subscription until something ends it.** Realtime authorizes a channel at subscribe
+   suddenly keep. The half it compares is the declaration below, not this paragraph's wording — the prose may be
+   rewritten freely, the set may not disagree with the schema.
+3. **A push preview is not a message, and a database cannot reach either one twice.** `P02-028` closed the way a
+   retired installation could keep *learning* about an account — its OS notification, previews included — by
+   deleting its registration from the server. What it cannot retract is whatever that device already stored, or a
+   push already handed to FCM: `P02-005`'s outbox sentence above still bounds that, and it is the reason this
+   section lists residues instead of declaring the window shut.
+
+4. **A Realtime socket keeps its subscription until something ends it.** Realtime authorizes a channel at subscribe
    time, from the access token the socket was opened with; it does not re-ask the database whether that device should
    still be connected. So a client that was subscribed when it was retired stays subscribed until the client
    re-authenticates, reconnects, or closes. This project documents the *consequence*, not a platform number: we have
@@ -89,14 +101,18 @@ Read this section as the list of promises the app must not make.
    plaintext content", and `P03-050` decided the hint is never authority; hint-triggered reads
    go through the policies of §2, which *do* stop at the next statement. A revoked device can therefore still see a
    hint for a channel it was on; it cannot use that hint to read private state it has lost.
-4. **The self-revocation path has one structural exception, and it is not a cache.** `mls_devices`'s policy ORs in
+5. **The self-revocation path has one structural exception, and it is not a cache.** `mls_devices`'s policy ORs in
    `lifecycle_state in ('pending_approval','active') and user_id = auth.uid()` — self-view, deliberately, so a user
    can see and revoke their own device. Revoking *the only session you are currently connecting with* therefore
    leaves that session able to read its own device rows until the session book itself is gone. That is one device and
    one account, and it is the reason the app must not describe logout as "bu cihazı oturumdan çıkardı".
-5. **The account's other plane is a different question.** Session *termination* is `P02-030`, and the observed
+6. **The account's other plane is a different question.** Session *termination* is `P02-030`, and the observed
    restart behaviour behind it is AUDIT-319 in `docs/qa/e2ee-owner-handoff.md`. Nothing here closes it; §1's
    `sessions_*` zeros are the config-side half of that box, listed here so the two are not conflated.
+
+> session-checks: register_device_session, touch_device_session, list_device_sessions, revoke_device_session, revoke_other_device_sessions
+>
+> *Declared, not narrated: the gate compares this line against the chain. If a function starts or stops calling `require_auth_session()`, this line is the thing that has to change — and §4's copy rule with it.*
 
 ## 4. Copy the product may and may not use
 
@@ -106,8 +122,8 @@ rejects these words in the shipped strings' revocation/logout copy and in this f
 | Do not write | Why the backend cannot support it | Write instead |
 | --- | --- | --- |
 | "anlık olarak tüm oturumlar kapatıldı" · "sessions revoked instantly everywhere" | no token revocation list; the access token lives out `jwt_exp` | "bu cihazın anahtarı iptal edildi; cihazın oturumu artık veri okuyamıyor" |
-| "gerçek zamanlı bağlantısı kesildi" · "its Realtime connection was cut" | nothing in this repository closes a socket, and §3.3 has no measured number for it | "kanal bildirimleri, cihazın bağlantısı kapanana ya da yeniden kimlik doğrulayana kadar sürebilir" |
-| "hesap artık hiçbir yere erişemiyor" | §2's outbox residual and §3.4's self-revocation exception | say what the audit record says: the retirement happened, by whom, of which device (`P02-039`) |
+| "gerçek zamanlı bağlantısı kesildi" · "its Realtime connection was cut" | nothing in this repository closes a socket, and §3's Realtime item has no measured number for it | "kanal bildirimleri, cihazın bağlantısı kapanana ya da yeniden kimlik doğrulayana kadar sürebilir" |
+| "hesap artık hiçbir yere erişemiyor" | §2's outbox residual and §3's self-revocation exception | say what the audit record says: the retirement happened, by whom, of which device (`P02-039`) |
 
 The English/Turkish strings themselves are owned by `MetoChat_E2EE_Roadmap.md`'s disclosure rules and checked by
 `tools/verify-product-claims.py`; this table is the boundary those strings may not cross, with the measurement that
@@ -116,7 +132,9 @@ justifies each line.
 ## 5. Maintenance: what has to move if this stops being true
 
 `tools/verify-revocation-latency-doc.py` re-measures §2/§3 against the migration chain on every run and quotes this
-file's own sentences back at it. It cannot re-read the project's auth configuration — no repository file contains it
+file's own sentences back at it. Two things in here are machine-readable on purpose — the `> session-checks:` line in
+§3 and the drift marker below — because a rule that looks for a *name* in prose is satisfied by any sentence that
+happens to contain it, which is how the first two drafts of that check went quietly green. It cannot re-read the project's auth configuration — no repository file contains it
 — so the config table in §1 goes stale silently unless someone looks. That asymmetry is handled with one convention:
 if the chain ever starts checking the caller's session on the MLS device path (which would make §3.2 wrong and §4's
 copy rule obsolete), the gate demands that this file declare its drift marker. The marker means nothing unless the measurement disagrees, and the gate also

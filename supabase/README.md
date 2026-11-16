@@ -802,6 +802,24 @@ none of which are shared between Android and iOS.
    `METO_APPLE_CAPABILITIES=YES` in `iosApp/Configuration/Local.xcconfig` (it signs the
    `aps-environment` entitlement; needs a paid Apple Developer Program team) and rebuild in Xcode.
 
+#### Which device a registration belongs to
+
+`device_tokens` has one row per app installation, keyed by `(platform, token)` where the token is the FCM
+installation id (Android) or the APNs device token (iOS). Since
+`20270118131500_push_registration_session_binding.sql` each row also remembers `session_id` — the GoTrue session
+that was written into it by `register_device_token`, read from the access token and never from an argument. That
+single binding is what lets the *account owner* clean up after a device that cannot be trusted to clean up after
+itself: `revoke_device_session()` and `revoke_other_device_sessions()` delete the registrations belonging to the
+sessions they end, scoped by `user_id = auth.uid()`, and both answer with how much they removed
+(`unregister_device_token()` now returns a count too, where it used to return void).
+
+Two things this deliberately does not do. It does not add a foreign key to `auth.sessions`: GoTrue deletes rows of
+that table for reasons that are not a revocation decision, and a cascade would unsubscribe devices on them. And it
+does not backfill: a row written before the column exists keeps `session_id NULL`, is not reachable through this
+path, and still goes when the device signs itself out, when the account is deleted, or when the sender's staleness
+rule retires it. `tools/verify-push-cleanup-scoping.py` guards the shape and
+`tools/p02-028-tests/` executes the behaviour, including the NULL case as a measurement rather than an apology.
+
 ### 5.1 Where each value comes from
 
 | Value | Where it comes from |
