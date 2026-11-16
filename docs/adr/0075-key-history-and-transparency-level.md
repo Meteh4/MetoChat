@@ -139,5 +139,9 @@ The trade was recorded before the choice was made, and no option was recommended
   `tools/verify-key-history-adr.py` exists so the document cannot drift into prose: it requires the sections
   listed here, re-reads every quoted sentence from its source file, requires this file to carry the owner's
   recorded choice once the roadmap records it, and refuses a draft that quietly upgrades itself into an approval.
+- The enforcement under option A sees the copy that lives **in this repository**: the 12 shipped string files and
+  `README.md`, which is what `tools/verify-product-claims.py` walks. Store-listing text is not in the tree, so it
+  is bound by the decision rather than by the lint — a listing sentence would need the same disclaimer written
+  into it by whoever edits the console, and that edit is not verifiable from here.
 - Nothing measured here says this level is *sufficient* for any threat model. It says what the level **is**,
   which is the only claim the copy is allowed to make.

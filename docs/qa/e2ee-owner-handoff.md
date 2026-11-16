@@ -14572,6 +14572,11 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   `tools/verify-key-history-adr.py` artık iki yönlü bağlı: kutu kapalıysa ADR kararın kime ait olduğunu ve kopya
   kuralını taşımak zorunda (ikisini de silerse kırmızı), kutu açıksa "bekliyor" cümlesini istiyor. Kapının kendi
   notu da düzeltildi — eskiden kapalı kutuyu "not confirmed" diyordu, şimdi "decided by the owner".
+- **Kuralın gördüğü yüzey ölçüldü, varsayılmadı:** `tools/verify-product-claims.py` 12 string dosyası +
+  README'yi dolaşıyor; ağaçtaki tek mağaza varlığı `docs/branding/play-store-512.png` ve o bir görsel — listing
+  metni repoda değil. `-053`'ün A kararı konsola yazılacak cümleyi de bağlıyor, ama lint oraya ateş edemez; ADR
+  bunu "Recorded limits" maddesi olarak söylüyor, kuralı olduğundan geniş tanımlamamak için.
+
 - **Sayımlar ve bir şüphe giderildi:** `tools` takımı **335 OK**. Toplam 339 olacak diye saymıştım; dosya dosya
   bakınca `test_verify_product_claims.py`'nin 18 değil 22 metodu olduğu çıktı (CASES girdisi başına metod
   saymıyor), yani +2 +2 = 335 ve hiçbir dava düşmemiş. `tools/verify-*.py` = 22 ve giriş noktası = 28 değişmedi
