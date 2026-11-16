@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.data.paging
 
+import com.metoly.metochat.core.database.LocalTransactions
 import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.fake.FakePagingStateDao
 import com.metoly.metochat.core.data.fake.ImmediateTransactions
@@ -143,6 +144,7 @@ class KeysetPagerTest {
         revalidateStoredPages: Boolean = false,
         keepItemsAheadOfFirstPage: Boolean = false,
         local: PagedLocalSource<Item, TimeKey> = stored,
+        transactions: LocalTransactions = ImmediateTransactions,
         beforeFetch: suspend (after: TimeKey?, limit: Int) -> Unit = { _, _ -> },
         onRemoteItemsRemoved: suspend (List<String>) -> Unit = {},
     ): KeysetPager<Item, TimeKey> = KeysetPager(
@@ -150,7 +152,7 @@ class KeysetPagerTest {
         config = PagerConfig(pageSize, maxStoredItems, resetOnGap, revalidateStoredPages, keepItemsAheadOfFirstPage),
         local = local,
         pagingStates = pagingStates,
-        transactions = ImmediateTransactions,
+        transactions = transactions,
         keyOf = { it.key },
         idOf = { it.id },
         order = NewestFirst,
@@ -488,6 +490,33 @@ class KeysetPagerTest {
     }
 
     @Test
+    fun aPageWhoseCommitDiesIsFetchedAgainFromTheSamePosition() = runTest {
+        // P03-103: the window the whole derived-cursor design is supposed to survive. The server answered with
+        // a page and the local write died before any of it landed, so the read position must not have moved.
+        serverItems(8, 7, 6, 5)
+        val transactions = CommitRefusingTransactions()
+        val pager = pager(transactions = transactions)
+
+        observe(pager)
+
+        // One attempt, one head fetch, nothing loaded: the refusal was really exercised, which is what keeps
+        // this from passing vacuously if the fake below is ever neutered.
+        assertEquals(1, transactions.attempts)
+        assertEquals(listOf<TimeKey?>(null), cursors)
+        assertFalse(latest.isLoaded)
+
+        advanceTimeBy(retryDelay(0) + 1.seconds)
+
+        // The retry asked for the same position the failed attempt had, so the page arrives rather than being
+        // skipped forever: two head fetches with the same null cursor, then a loaded first page.
+        assertEquals(2, transactions.attempts)
+        assertEquals(listOf<TimeKey?>(null, null), cursors)
+        assertEquals(1, events.count { it is PagerEvent.RefreshFailed })
+        assertEquals(listOf("m8", "m7"), shownIds)
+        assertTrue(latest.isLoaded)
+    }
+
+    @Test
     fun failedLoadMoreThrowsAndKeepsTheList() = runTest {
         serverItems(1, 2, 3, 4, 5)
         val pager = pager()
@@ -555,5 +584,24 @@ class KeysetPagerTest {
 
         assertEquals(setOf("m5", "m4", "m3"), stored.rows.value.keys)
         assertEquals(false, pagingStates.rows.value.getValue("items").endReached)
+    }
+}
+
+/**
+ * A [LocalTransactions] that refuses the first [refusals] commits by throwing before the block runs.
+ *
+ * Rollback itself is Room's job and cannot be modelled here; what this covers is the half the pager decides
+ * on its own - the page never reached the store, so the position it derives on the next refresh is the
+ * position it had before the failure.
+ */
+private class CommitRefusingTransactions(private val refusals: Int = 1) : LocalTransactions {
+
+    var attempts: Int = 0
+        private set
+
+    override suspend fun <R> write(block: suspend () -> R): R {
+        attempts++
+        if (attempts <= refusals) throw IllegalStateException("the commit died before the page landed")
+        return block()
     }
 }

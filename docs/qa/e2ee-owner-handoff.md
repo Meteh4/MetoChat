@@ -14105,3 +14105,41 @@ the work became: prove it from the live schema, and lock it.
   tek backtick'le bozar. İkisini de dizinden geri yükledim ve ölçtüm: her iki dosyada da çift backtick sayısı
   HEAD ile birebir aynı (157/157 ve 8/8). Kural: bulduğun her çift backtick'i silme — önce orada *neden*
   olduğunu oku; tarama artık yalnızca kendi eklediğim satırlara bakıyor.
+
+### AUDIT-347 follow-up — 5. koşu: teşhis **daraltıldı**, onaylanmadı
+
+* **Koşmanız gereken iki satır.**
+
+  ```bash
+  git log --oneline -1
+  grep -A12 "confirming deletion" feature/profile/impl/build/test-results/jvmTest/TEST-*ProfileAccountDeletionViewModelTest.xml
+  ```
+
+  İkincisi istisnanın **expected/actual metnini** veriyor. Bu projede satır numarası delil değil (4. ve 5.
+  koşuların ikisi de kırmızıyı `:140`'a — vakanın `runTest` satırına — bağladı), ama iki değer hangi
+  `assertEquals`'u kırdığını kesin söyler. Bunu tahminlerim tükendiği için istiyorum, rahatlık için değil.
+
+* **Ne değişti.** `deleteCalls` çelişkisi gerçekti ve daha sert bir doğrulama ile artık bağlı; 5. koşu aynı
+  hatayı vermeye devam ettiği için o çelişkinin **kırılan satır olmadığını** kabul ediyorum. Kutudaki ve
+  önceki changelog satırındaki "kapandı/proof" okunabilecek cümleler `narrowed` olarak düzeltildi (yeni satır
+  `Run 5: ... narrowed, not confirmed`).
+
+* **Bu turda tükettiğim tahminler — hepsi ağaçtan ölçüldü, hiçbiri kırmızıyı açıklamıyor:** harness `state`
+  için canlı bir collector tutuyor (`backgroundScope.launch { viewModel.state.collect {} }`), dolayısıyla
+  `WhileSubscribed` combine'ı aboneli ve `state.value.sheet` canlı (cast NPE atamaz); `updateDeleteAccountSheet`
+  sheet'i senkron yazıyor; `confirmDeleteAccount` launch'tan önce iki alan hatasını da temizliyor;
+  `RequestDeleteAccountCode` sheet'i tek başına açıyor (dosyanın ilk vakası koşarak doğruluyor); ve altı
+  doğrulamanın altısı üretimle tutarlı. Yedinci bir "okuyarak buldum" iddiası sorumsuzluk olurdu.
+
+* **Boş durmadım:** P03-103'ün iki testi için gerekli ölçümü aldım (aşağıdaki kutu), ve depolama düzeltmelerim
+  iki ayrı koşuda yeşil kalmaya devam etti. Kapılar: `Ran 270 tests OK`, census **818 / 263 / 554** PASS.
+
+* **Bu turda boş durmadım — P03-103'ün bir yarısını yazdım.** `KeysetPagerTest.aPageWhoseCommitDiesIsFetched…`
+  artık var: pager'ı, bloğu çalıştırmadan **önce** throw eden bir `LocalTransactions` sahtesinden geçiriyor ve
+  asıl iddiayı değerle kuruyor — tekrar istenen imleç `listOf(null, null)`, sahtenin deneme sayısı (1 → 2) ve
+  tam bir `RefreshFailed`. Test harness'ine varsayılanlı bir `transactions` parametresi ekledim; mevcut vakaların
+  hiçbiri değişmedi. **Koşulmadı** (bu sandbox'ta Gradle yok). İki anti-vakuum iddiası bilerek içinde: sahte bir
+  gün etkisizleşirse test kendi kendine kırmızıya döner — bugün `FakeSecurityCenter`'da yediğimiz dersin
+  tekrarı olmasın. İkinci yarı (stall reddi) yazılmadı: `MlsDeviceLifecycleCoordinator`'ın harness'i native +
+  kasa double'ları istiyor; onu körlemesine kurmak yarının kutusunu üretirdi. Kutu `[ ]` — kapanması sizin
+  `:core:data:jvmTest` koşunuza bağlı.
