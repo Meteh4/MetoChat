@@ -143,6 +143,13 @@ internal enum class MlsRemoteRejection(
     CommitEpochConflict("commit_mls_message", "EM020", MlsFailureCode.StaleEpoch, true),
 
     /**
+     * `commit_mls_message`: this conversation's one-minute write budget is spent (P03-055). Retryable because the
+     * window reopens on its own — unlike the KeyPackage ceilings, where a refusal means stock is gone and a retry
+     * would only spend another claim.
+     */
+    CommitWriteQuotaExceeded("commit_mls_message", "EE028", MlsFailureCode.ConversationWriteQuotaExceeded, true),
+
+    /**
      * `accept_mls_group_commit`: the conversation row is gone or no longer MLS-enabled. Named apart from a
      * missing group state, because nothing local can repair it — and `claim_mls_key_package` does *not* raise
      * this code, which is why the entry is keyed to the commit path rather than shared.

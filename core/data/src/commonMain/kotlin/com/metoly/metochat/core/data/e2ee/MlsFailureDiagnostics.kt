@@ -74,6 +74,12 @@ internal enum class MlsFailureCode(
      * sender believes the group is complete (P03-021a).
      */
     DirectoryRowUnrecognized("directory_row_unrecognized"),
+    /**
+     * A conversation's own write budget is spent (P03-055). Distinct from a KeyPackage quota: the ceiling here
+     * is a window that reopens by itself, so the reply to the user is "wait", not "your group is too big" and
+     * not "your stock is gone".
+     */
+    ConversationWriteQuotaExceeded("conversation_write_quota_exceeded"),
     SealFailed("seal_failed"),
     ConfirmationUnknown("confirmation_unknown"),
     DeliveryUnknown("delivery_unknown"),

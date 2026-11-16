@@ -13148,3 +13148,50 @@ the work became: prove it from the live schema, and lock it.
 * Roadmap consequence: P03-021a's box moved from LANDED to CLOSED on this measurement and P03-023's box gained a
   dated re-measurement line. Census unchanged: **P03 97 / 41 / 56**, **Total 806 / 252 / 552** — re-derived from
   the task lines in the same pass and asserted against the table rather than eyeballed.
+### AUDIT-331 — P03-055: the write budget, and the trigger timing that only a live run could show
+
+* Why this box and not another. The open `[IMPL]` P03 lines split into two groups: the ones that need the
+  OpenMLS/native boundary (`P03-012a`, `P03-012b`, `P03-022`, `P03-075`… — `last_resort` has no producer at
+  all, only a comment in `20270118130000` saying so) and the ones that are server invariants I can write,
+  measure, and hand you as one migration. P03-055 was in the second group with **no** prior partial landing,
+  which made it the largest unclaimed item there.
+* What the migration is. `20270118130600_mls_conversation_write_budget.sql` adds one table
+  (`public.mls_conversation_write_budget`: `conversation_id` PK, `window_start`, `writes`, `bytes` — counters,
+  no content), one enforcement function (`consume_mls_write_budget(uuid, bigint)`, security definer, locked
+  search_path, caps as named constants), one trigger function, and one `after insert … for each row` trigger on
+  `public.mls_messages`. Caps: 600 writes and 67,108,864 stored characters per conversation per minute,
+  refused as `EE028`. RLS is enabled with no policies and the table is revoked from `anon`/`authenticated`, so
+  a writer cannot reset or read its own budget.
+* The measurement that changed the design. The plan was a BEFORE INSERT trigger. Before shipping it, the whole
+  body was run against a scratch `public.tmp_p03_056_*` clone on the dev project, and BEFORE INSERT fires for a
+  row that `on conflict do nothing` discards — so the retried send that `commit_mls_message` resolves through
+  its idempotency constraint would have consumed quota while writing nothing, and a lost-response retry loop
+  would have frozen a conversation for a minute. AFTER INSERT is the fix; the same clone run showed the
+  duplicate charging nothing (writes 1, bytes 48 — the row's own 5 + 43 characters), a refusal rolling back its
+  own charge, the window replacing rather than accumulating, and
+  `EXPLAIN` reporting `Conflict Arbiter Indexes: …_pkey` for the charge, i.e. one indexed row operation. That
+  last point is the reason the counters are a table and not a `count(*)`: a quota whose check scans history is
+  the unbounded work the box is trying to prevent.
+* What is deliberately not bounded, and why that is not a hole. `mls_group_commit_events` gets no budget: it is
+  unique on (conversation_id, group_id, epoch), so its row count *is* the epoch count, and one row's size is
+  already capped by `char_length(commit)`/`char_length(welcome)` ≤ 6,000,000 plus the 64-package batch limit and
+  the 40-row mailbox ceiling that produces them. The budget is per conversation, not per sender — per-sender
+  allowances are a group-size multiplier away from being no bound at all.
+* Client side, one arm: `MlsRemoteRejection.CommitWriteQuotaExceeded` maps `EE028` on `commit_mls_message` to
+  `MlsFailureCode.ConversationWriteQuotaExceeded` with `retryable = true`. It is the only arm in that enum with a
+  true ceiling and a retry: `MlsRpcAttempt.permanent` is what turns a refusal into "stop, an owner must read
+  this", and a window that reopens in sixty seconds is not that.
+* Guard: `tools/verify-mls-write-budget.py` (Q1 server-only + cascade, Q2 AFTER/FOR EACH ROW/insert-only,
+  Q3 coded refusal with constant caps, Q4 exactly one client arm for `EE028`, retryable, Q5 the charge reads
+  `NEW.`, Q6 the enforcer is the single place caps live) with `tools/test_verify_mls_write_budget.py` — 20 tests,
+  every rule shown firing on a doctored copy of the shipped file, including the BEFORE-trigger case.
+* Needs you, in order. `git pull --ff-only origin arena/494d5dd6-metochat`, then `supabase db push --linked` —
+  that applies **two** pending migrations now: `20270118130500` (P03-023's claim floor, still unapplied; the dev
+  history is at 133 rows / `20270118130400`) and `20270118130600`. Then
+  `./gradlew --console=plain :core:data:compileKotlinJvm :core:data:compileKotlinIosSimulatorArm64` for the new
+  enum entry and arm. Afterwards I will read the live state to close both boxes: trigger bound and enabled,
+  `authenticated` lacking both table and function privileges, `EE028` present in the deployed function body, and
+  the claim floor's `> 10` count back to 1.
+* Nothing here erases or rewrites data: the new table is empty at creation, the trigger only observes future
+  inserts, and no existing function body was modified — so an already-`db push`ed environment needs no repair.
+* Census after this edit, recounted from the task lines: **P03 97 / 42 / 55 — open `[IMPL]` 32, open `[OWNER]` 23**; **Total 806 / 253 / 551**.
