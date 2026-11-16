@@ -79,7 +79,7 @@ pattern it used, because two plausible patterns here differ by exactly the gate 
 | --- | ---: | ---: | ---: |
 | P00 | 126 | 98 | 27 |
 | P01 | 60 | 40 | 20 |
-| P02 | 63 | 24 | 39 |
+| P02 | 63 | 25 | 38 |
 | P03 | 107 | 53 | 54 |
 | P04 | 66 | 0 | 66 |
 | P05 | 49 | 0 | 49 |
@@ -90,7 +90,7 @@ pattern it used, because two plausible patterns here differ by exactly the gate 
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 1 | 10 |
-| **Total** | **818** | **266** | **551** |
+| **Total** | **818** | **267** | **550** |
 
 Recounted from the task lines on **2026-11-15**, same rule, because the table had drifted again: it still read `P03 | 96 | 33 | 63` while the task lines said `97 / 38 / 59`. Four boxes closed since that date (P03-011, P03-015, P03-017, P03-019) and one was adopted and closed the same day (P03-093, whose `20270118130400` migration is now applied and verified live): 33 + 5 = 38 and 96 + 1 = 97, so the arithmetic and the task lines agree. My first draft of this note also named P03-013 and P03-014 as closed; `git log -S'[x] **P03-013'` returns nothing, because neither was ever ticked — P03-013 carries a *blocked behind P03-014* measurement and P03-014 a *PART LANDED* one. Corrected against the commit history rather than against recollection, which is the same failure mode this protocol is meant to remove. Calibration before trusting the counter: 11 of 12 P-phases reproduced the old numbers byte-exactly, so the only movement is real work — and the M-gate rows needed their own pattern, since gates are written `**M00 [OWNER]**` with no `-NNN` suffix and a phase-shaped regex counted them 0/0/0 while claiming to count every task line.
 **2026-11-09 P03-027 update:** the owner’s concrete rerun returned **BUILD SUCCESSFUL** for the targeted data tests (30 actionable tasks), the database migration test (11 actionable tasks), and Room KSP (5 tasks up-to-date); generated `23.json` was reviewed and tracked, and both current-schema and migration/schema cross-checks passed. P03-027 is now closed on the local atomic boundary evidence. Recount: P03 **96/14/82**, total **805/225/580**. The full Room history verifier remains blocked only by the pre-existing missing `15.json`; this is not a claim of a full-suite pass.
@@ -107,6 +107,8 @@ its `FAIL` line, which is the only reason all three columns moved together this 
 
 **2026-11-16 P03-103 closure recount:** both derived-cursor witnesses executed green in run 8, so `P03` moves
 to 107 / 53 / 54 and the total to 818 / 266 / 551 — census numbers read from the tool, as ever.
+
+**2026-11-16 P02-030 closure recount:** the box closed on measurement of shipped code rather than on a run, so `P02` moves to 63 / 25 / 38 and the total to 818 / 267 / 550 with `Total tasks` unchanged — a `[ ]` becoming `[x]` moves two columns, never the first. The other three boxes of the session-cleanup cluster stay open: -031 waits on an owner decision about `signOut`'s return type, -033 and -034 have code or witnesses in the tree that no Gradle run has executed yet. Numbers are the census tool's own again.
 
 <!-- PROGRESS_SNAPSHOT_END -->
 
@@ -676,11 +678,55 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P02-027 [IMPL]** Add a durable, resumable, rate-aware MLS Remove-proposal/commit operation for cryptographic device revocation across every conversation the device participates in. **Acceptance:** removal from Auth sessions or the directory alone is not treated as removal from future epoch secrets; pending revocations survive restart and are tracked per conversation until committed, because one revoked device can require dozens of commits (ADR 0064, P00-074). **BLOCKED BY MLS GROUP FOUNDATION (AUDIT-300):** this operation cannot be soundly implemented before P03 defines and implements real per-group state, commit ordering, persistence and typed failure/retry boundaries. A fake queue without a committed OpenMLS Remove would falsely claim revocation. Keep open; no substitute via Auth-session revocation.
 - [ ] **P02-028 [IMPL]** Delete/revoke the departing device's push registration through its authenticated cleanup path. **Acceptance:** cleanup is device-scoped and result-bearing.
 - [ ] **P02-029 [IMPL]** Separate current-session logout, other-session logout, and cryptographic device revocation in domain APIs. **Acceptance:** normal logout does not accidentally invoke GLOBAL Auth logout or claim historical erasure.
-- [ ] **P02-030 [IMPL]** Preserve `SignOutScope.LOCAL` for normal current-session logout. **Acceptance:** the corrected MC-021 behavior is retained.
+- [x] **P02-030 [IMPL]** Preserve `SignOutScope.LOCAL` for normal current-session logout. **Acceptance:** the corrected MC-021 behavior is retained.
+      **CLOSED 2026-11-16 (AUDIT-354) by measurement — the behavior the box was opened to protect is the
+      behavior shipped.** `SupabaseAuthRepository.signOutLocally()` calls `auth.signOut(SignOutScope.LOCAL)`
+      (`:245`) and the local session is cleared regardless of what the network says: the remote call is
+      wrapped in `suspendRunCatching`, and its failure path falls through to `auth.clearSession()` (`:246-249`)
+      under the comment \"local data is always cleared, even when offline\" (`:242`). That is MC-021's
+      correction intact. Recorded honestly rather than glossed: **nothing pins it** — `SupabaseAuthRepository`
+      has no test file anywhere in the tree and no fake of Supabase's `Auth` exists to build one with, so a
+      guard was considered and not minted rather than pretending coverage. If the scope ever needs to differ
+      per call site, that is a product decision, not a line edit.
 - [ ] **P02-031 [IMPL]** Represent remote logout failure separately from successful local cleanup. **Acceptance:** offline logout does not report that the server session was definitely revoked.
+      **MEASURED 2026-11-16 (AUDIT-354, box stays open): the half the acceptance forbids already
+      holds; the half it asks for does not, and it is an API decision rather than an edit.** `signOut()` returns
+      `AppResult.Success(Unit)` unconditionally (`:83-87`), so it never claims the server session was revoked —
+      the negative clause is satisfied today. What is missing is the *separation*: after the remote call fails,
+      the caller cannot tell \"revoked\" from \"local cleanup only, server state unknown\", because
+      `EmptyResult<AuthError>` has no room for it and `signOutLocally()` swallows the throwable into a log line
+      (`:246-249`). Carrying that distinction out means changing `SessionRepository.signOut`'s return type and
+      every caller plus the copy a screen would show for \"not revoked\" — which is a decision for the owner,
+      not a refactor to slip in beside a cleanup box. Left open with the exact shape named so the next reader
+      starts at the fork instead of rediscovering it.
 - [ ] **P02-032 [IMPL]** Add a durable account/device-bound cleanup retry record for failed remote logout/push cleanup. **Acceptance:** retry cannot target a different account after sign-in changes.
 - [ ] **P02-033 [IMPL]** Retry pending cleanup only when its original account/session authority is available. **Acceptance:** the app does not use account B's credentials to mutate account A's cleanup record.
+      **WITNESS WRITTEN 2026-11-16 (AUDIT-354), awaiting `:core:data:jvmTest`.** Measured first: the
+      protection is structural, in `LocalDataOwner` — `failedHandover` is a single slot, written only by the
+      *current* failure (`failErase`, `:179-182`) and cleared only by the *current* success (`:242`), and any
+      new `AuthState` decision runs its own handover through the same `erase(newOwner)` (`:140-151`), while
+      `vault.erase(departing)` takes the owner from the store at that moment (`:214-215`) rather than from a
+      remembered id. So account B's credentials cannot mutate account A's cleanup record — but until a case
+      ran it, that was an argument about three line ranges. New case
+      `aFailedHandoverCannotBeReplayedOnceADifferentAccountOwnsTheDevice` in `SessionLocalDataOwnerTest`
+      drives exactly the sequence the acceptance names: A signs out, the store refuses the erase, B signs in
+      and completes its own handover, and the retry afterwards answers `false` with the recorded erases
+      showing one completed wipe and no replay.
 - [ ] **P02-034 [IMPL]** Bound cleanup retries and expose a non-sensitive pending state. **Acceptance:** repeated offline failure does not create an infinite hot loop.
+      **FIX WRITTEN 2026-11-16 (AUDIT-354), awaiting `:core:data:jvmTest`.** Both clauses measured, and they
+      came out differently. *Bounded retries:* satisfied by construction — the retry is user-initiated
+      (`LocalBlockedState.retry() = owner.retryErase()`, `:50`), `retryErase()` answers `false` when no
+      handover is pending (`:185`), and the collector is `distinctUntilChanged()`+`collectLatest` over
+      decisions (`:136-140`), so a persistently offline store cannot spin: there is no self-retrying loop to
+      bound. *Non-sensitive pending state:* this one was **not** satisfied, and not by omission — the shipped
+      `BlockedReason.EraseUnfinished(val target: String?)` carried the account id into the type a screen
+      renders, and `LocalBlockedStateTest` had a case asserting it (`:66-71`, named
+      `aFailedEraseBlocksWithTheAccountItWasHandingTheDeviceTo`). After a handover that failed mid-way the
+      person at the screen may be the *next* account, so the block told them who the previous one was. Fixed
+      at the type rather than at the call site: `EraseUnfinished` is now a `data object` naming nothing, while
+      the identity stays in `LocalOwnerState.EraseFailed`, where `retryErase` reads it. Stated at its real size: `BlockedReason` has no production reader yet (only `LocalBlockedState.kt` and its test reference it), so nothing reached a user — the fix lands on the contract before a screen starts rendering it. The rewritten case
+      keeps teeth — it asserts the id is absent from the rendered value, so re-adding the field fails even if
+      the equality is updated to match.
 - [ ] **P02-035 [IMPL]** Document JWT-expiry and Realtime-authorization cache limits after revocation. **Acceptance:** the product does not promise instantaneous global invalidation where the backend cannot provide it.
 
 ### P02-D — Directory abuse controls
@@ -2209,6 +2255,7 @@ This roadmap is complete for the chosen release only when all applicable impleme
 | 2026-11-16 | P03-103's second witness is written: the coordinator now has a test file at all / AUDIT-351 | `MlsDeviceLifecycleCoordinatorCatchUpTest` drives catch-up three ways — a page it cannot advance past (refused, `false`, cursors `[0, 1]`), the same fixture that does advance (accepted, `true`, cursors `[0, 1, 2]`), and a vault holding epoch 5 (first page requested at 5, not 0). Both halves of the box are now written and one is already green; it stays `[ ]` until the owner's `:core:data:jvmTest` executes the new file. Note the assertion shape: a failed join and a stalled catch-up both return `false`, so the cursor trail and the epoch-read count do the distinguishing — a bare `assertFalse` would have passed for the wrong reason |
 | 2026-11-16 | P03-056 closed: the send/receive doc now states the retry invariants, and a guard keeps them honest / AUDIT-352 | ADR 0048 documented the flow while mentioning MLS zero times, so §2.3.2 was written from measured code rather than from the box's summary: serialization once before the fence, an unknown result revokes rather than renews, a durable row is never proof, one client id owns one staged operation, security refusals keep their type, and the receive side refuses a page that cannot advance its derived cursor. `tools/verify-send-receive-invariants.py` fails if the section loses a claim or citation **or** if `submit` grows a way to produce ciphertext; 18 mutation cases pin both, and one of them found a real hole in the first draft (a rename of the credential-block outcome went unseen until the check targeted the declaration). `P03` recount 107 / 52 / 55 |
 | 2026-11-16 | Run 8: P03-103 closed — both derived-cursor witnesses are now executed, not argued / AUDIT-353 | `--continue :core:data:jvmTest` came back `BUILD SUCCESSFUL in 33s` with the task executed and no failure line, which is the run P03-051 was closed *without*: the pager's crash-refetch case (green in run 7) and the coordinator's stalled-page refusal (green in run 8) are both observations now. The new file produced no warnings of its own. Closed on task-execution plus a measured absence of any test filter in `build-logic`, and the box records the one command that would falsify it (`--tests "*.MlsDeviceLifecycleCoordinatorCatchUpTest"`) — because "the task ran" and "my case ran" are two different claims, and this session has paid for confusing them twice. `P03` recount 107 / 53 / 54 |
+| 2026-11-16 | Oturum temizliği kümesi ölçüldü: bir kutu kapandı, bir bug düzeltildi, ikisi karar bekliyor / AUDIT-354 | P02-030/-031/-033/-034 tek bir kod ailesi (`SupabaseAuthRepository.signOutLocally` + `LocalDataOwner`/`LocalBlockedState`), o yüzden dördü birlikte ölçüldü. -030 ölçümle kapandı: `SignOutScope.LOCAL` `:245`'te, çevrimdışıyken yerel temizlik koşulsuz `:246-249`, MC-021 düzeltmesi yerinde — ama onu tutan tek test yok ve bu dürüstçe yazıldı. -033 için yapısal argümanı testle değiştiren yeni şahit `aFailedHandoverCannotBeReplayedOnceADifferentAccountOwnsTheDevice` yazıldı. -034'te gerçek bir sızıntı bulundu ve düzeltildi: `BlockedReason.EraseUnfinished(val target: String?)` ekranın render ettiği tipe hesap kimliğini taşıyordu; artık `data object`, kimlik `LocalOwnerState.EraseFailed`'de kalıyor. -031 `signOut()`'un dönüş tipini değiştirdiği için owner kararına bırakıldı. Kod bu turda hiç derlenmedi — `:core:data:jvmTest` (run 9) gelmeden -033 ve -034 kapanmaz. |
 | 2026-11-16 | Owner's Gradle run landed the compile-proof this box could not generate locally; two of my own test assertions were wrong and are fixed / AUDIT-345 follow-up | `./gradlew :core:data:jvmTest :feature:profile:impl:jvmTest` on `fdc38d4`: **all four modules containing my change compiled** (`:core:domain:compileKotlinJvm`, `:core:data:compileKotlinJvm`, `:feature:profile:impl:compileKotlinJvm` + `compileTestKotlinJvm`), so the missing-import risk and the syntax risk are closed by the real toolchain, not by my scan. `:feature:profile:impl:jvmTest` = 63 tests, **6 failed**. Two were mine and both were the fake, not the feature: `FakeSecurityCenter.load()` had an expression body and therefore never recorded the call, so `loadCalls.size - loadsBefore` was `0 - 0` in both revoke tests. Fixed by making the fake count; the assertions ("re-read before saying anything") were right and stay. I also tightened one to check the write names the displayed `keyVersion` (`"other" to 2`), because a fake that ignores the version would let a version-blind call pass. Four failures are not reachable from my diff and are reported, not smoothed: `StorageViewModelTest` (x2), `ProfileAccountDeletionViewModelTest`, and `a failed bulk sign-out...` — I verified my `strings.xml` change is **purely additive** (0 removed/modified lines) and that the only Harness edit is `deviceSecurityCenter = securityCenter` (null for existing tests, named args, position irrelevant), and I abandoned two of my own explanations when reading disproved them (the test pins `TimeZone.UTC`, so it is not a timezone thing). Classification needs one command at `fdc38d4^`, offered to the owner rather than guessed at. `:core:data:jvmTest` never ran (build aborted first), so the four new center tests are still unexecuted. Census unchanged: **P03 106/49/57, P07 47/0/47, Total 816/261/554**. |
 | 2026-11-16 | P03-098 opened by measurement: "remove device" revokes a session, not the MLS leaf / AUDIT-339 | Across 1715 Kotlin files `revoke_mls_device` appears in one — `MlsRemoteRejection.kt`, mapping refusals for an RPC nothing calls. The RPC is deployed, definer, self-scoped, and every reader already honours `mls_devices.lifecycle` (`get_mls_key_packages`, `publish_mls_key_package`, `get_mls_key_package_stock`, `acknowledge_mls_group_commit`, `accept_mls_group_commit`); `DevicesViewModel` wires only the `device_sessions` revoke use cases while the Devices screen already renders a `"Revoked"` state. Deliberately **not** adopted: calling the RPC would set `revoked`, stop new KeyPackages being served, and read like eviction in every log — while MLS access follows the group tree, not the flag, so the leaf keeps decrypting future epochs until a Remove+Commit lands. `get_mls_conversation_devices`' missing lifecycle filter is intentional (it returns the column for exactly that rendering). Box covers the action, the commit, and copy that does not overstate. |
 | 2026-11-16 | P03-023 and P03-055 verified live after the owner's push; the client arm compiled green / AUDIT-332 | History 135 rows, newest `20270118130600`, both `130500`/`130600` recorded. Live `claim_mls_key_package`: 1 overload, exactly one `> 10`, `EE027` named and coded, definer + locked search path, `authenticated` yes / `anon` no. Live budget: table with RLS and 0 policies and no client DML, `FK → conversations(id) ON DELETE CASCADE`, `pg_get_triggerdef` → `AFTER INSERT … FOR EACH ROW` (`tgenabled = O`), `EXPLAIN` arbitrating on `mls_conversation_write_budget_pkey`, both functions unexecutable by clients, caps `600`/`67108864` in one place. `budget_rows = 0`, `mls_messages = 0` → the read wrote nothing. Owner build: `BUILD SUCCESSFUL in 47s` (9 executed), only the AUDIT-318-era warnings. Two lessons recorded: a mid-push read is not evidence (it showed the table without its functions at 133 rows), and `pg_trigger.tgtype`'s bit 2 means BEFORE, so a badly-named `is_after` flag reports `false` for a correct deployment. |

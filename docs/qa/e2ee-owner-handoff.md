@@ -14272,3 +14272,43 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 * **Sıradaki (benim tarafım, cihazsız):** P02-030 / -031 / -033 / -034 kümesi (oturum temizliği). Dördü de
   Kotlin ve kabulü testle ölçülebilir; henüz ölçmedim — önce ağacı okuyacağım. Rust FFI kutuları
   (P03-087/-088/-089) bu sandbox'ta derlenemiyor (`cargo` yok), onlar sizde duruyor.
+  *(Sonraki turda ölçüldü — aşağıdaki AUDIT-354; \"henüz ölçmedim\" artık geçerli değil, iz olarak duruyor.)*
+
+### AUDIT-354 — P02 oturum-temizliği kümesi: bir kutu ölçümle kapandı, bir sızıntı düzeltildi, ikisi bekliyor
+
+* **Neden tek seferde:** -030/-031/-033/-034 ayrı işler değil, aynı kod ailesinin dört yüzü
+  (`SupabaseAuthRepository.signOutLocally` + `LocalDataOwner` + `LocalBlockedState`). Birini ölçmek diğer üçünün
+  kabul cümlelerini de hareket ettiriyor; ayrı ayrı \"kapatıldı\" yazmak aynı satırları dört kez iddia etmek olurdu.
+* **-030 kapandı, ama neyle:** ağaçta *zaten doğru* — `SignOutScope.LOCAL` `:245`'te, yerel `clearSession()`
+  `:246-249`'de koşulsuz, MC-021 satırı \"fix cleanup assurance only\" diyor. Kutunun korktuğu regresyon yok.
+  Bunu `SupabaseAuthRepository`'e dokunan **hiç test olmadığı** için `[OWNER]`-doğrulanmış bir iddiayla değil,
+  ölçümle kapattım ve boşluğu kutuya yazdım: sahte bir koruyucu uydurmak, olmayan kapsamı var gibi göstermekti.
+* **-034 gerçek bir bulguydu, \"yapılacak iş\" olarak değil:** kabulün ikinci yarısı (\"non-sensitive pending
+  state\") ihlal edilmişti ve ihmalden değil — `BlockedReason.EraseUnfinished(val target: String?)` ekranın
+  render edeceği tipe hesap kimliğini *bilerek* taşıyordu, hatta `LocalBlockedStateTest:66-71` bunu
+  `aFailedEraseBlocksWithTheAccountItWasHandingTheDeviceTo` ile test edip *onaylıyordu*. Ortadaki karar tersine
+  döndü: kimlik `LocalOwnerState.EraseFailed`'de kalıyor (retry oradan okuyor), bloğa geçmiyor. Test artık
+  \"kimlik görünmüyor\"u da doğruluyor — alan geri eklenirse eşitlik güncellense bile kırmızıya döner. Birinci
+  yarısı (retry sınırı) ise inşaat olarak karşılanıyor: retry kullanıcı dokunuşu (`LocalBlockedState.retry():50`),
+  `retryErase()` bekleyen yoksa `false` (`:185`), collector `distinctUntilChanged()` — kendi kendini yeniden
+  deneyen bir döngü yok ki sayılsın. \"Sayacı olmayan\" bir özelliği sayar hale getirmek, olmayan bir derdi
+  çözmek olurdu; yazdım, kodu uydurmadım.
+* **-033 için argüman yerine şahit:** koruma yapısal (`failedHandover` tek yuva; `failErase` `:179-182` yazar,
+  başarılı `erase` `:242` temizler; `vault.erase(departing)` `:214-220` gideni kayıttan o an okur) — yani üç satır
+  aralığı hakkında *argüman*dı. `SessionLocalDataOwnerTest`'e `aFailedHandoverCannotBeReplayedOnceADifferentAccountOwnsTheDevice`
+  yazıldı: A çıkış yapar, silme başarısız olur, B girer ve kendi el değiştirmesini tamamlar, sonra retry `false`
+  döner ve `erased` yalnızca B'nin temizliğini gösterir. Beklentiyi gözlemden değil okumadan türettim —
+  koştuğumda ilk kırılacak satır orası olur, o zaman öngörüyü değil iddiayı düzeltirim.
+* **-031 owner kararı:** `signOut(): AppResult.Success(Unit)` her zaman (`:83-87`), yani kutunun *yasakladığı*
+  şey zaten yok (\"kesinlikle iptal edildi\" demiyor); *eksik* olan ayrım, ve onu taşımak `SessionRepository.signOut`
+  dönüş tipini + her çağıranı + \"iptal edilmedi\" ekran metnini değiştirmek demek. Temizlik kutusunun yanına
+  sıkıştırılacak refaktor değil, ürün kararı. Fork'u adlandırılmış bırakıyorum ki sonraki okuyucu yeniden
+  keşfetmesin.
+* **Durum, olduğundan büyük değil:** üç dosya değişti (`SessionLocalDataOwnerTest`, `LocalBlockedState`,
+  `LocalBlockedStateTest`), **hiçbiri bu turda derlenmedi** — sandbox'ta Gradle yok; yaptığım tek doğrulama
+  yapısal (parantez/küme dengesi, `EraseUnfinished(target=` gönderiminin kalmaması). Bu yüzden -033 ve -034
+  açık; tek kapatıcı şey run 9: `./gradlew --console=plain --continue :core:data:jvmTest`. Sayımlar census
+  aracının kendi `FAIL` satırından: `P02` 63 / 25 / 38, toplam 818 / 267 / 550.
+* **Sıradaki (benim tarafım):** run 9'un çıktısı gelince -033/-034 ya kapanır ya kırıldığı yerden düzelir;
+  -031 için kararı bekliyorum. Cihazsız ve derleme gerektirmeyen açık bir kutu kalmadı — `cargo` olmayan bu
+  ortamda P03-087/-088/-089 da sizde.

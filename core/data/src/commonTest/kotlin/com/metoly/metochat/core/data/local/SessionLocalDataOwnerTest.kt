@@ -418,6 +418,65 @@ class SessionLocalDataOwnerTest {
         check(!owner.retryErase()) { "an owner with no failed erase reported a successful retry" }
     }
 
+    @Test
+    fun aFailedHandoverCannotBeReplayedOnceADifferentAccountOwnsTheDevice() = runTest {
+        // P02-033. The hazard is a pending cleanup record outliving the session that wrote it: A signs out,
+        // the erase fails, and B signs in on the same device. If a retry could still see A's record, one
+        // later tap would wipe B's data in A's name -- one account's authority mutating another's cleanup
+        // record. What prevents it is structural: the single `failedHandover` slot is written only by the
+        // *current* failure (`LocalDataOwner.kt:179-182`) and cleared only by the *current* success (`:242`),
+        // and B's sign-in runs its own handover through the same `erase(newOwner)` path (`:145-151`). That is
+        // an argument until a case runs it, which is what this is.
+        val session = FakeSessionRepository(userId = OWNER)
+        val erased = mutableListOf<String>()
+        val metadata = FakeMetadataDao()
+        metadata.rows.value = mapOf(MetadataEntity.OWNER_USER_ID to STORED_OWNER)
+        val owner = SessionLocalDataOwner(
+            sessionRepository = session,
+            metadata = metadata,
+            eraser = FirstCallFailingEraser(erased),
+            vault = VaultEraser { VaultEraseOutcome.Complete },
+            files = FakeLocalFileStore(),
+            applicationScope = backgroundScope,
+        ).also { runCurrent() }
+
+        assertTrue(owner.state.value == LocalOwnerState.Active(OWNER), "the device did not start with its owner")
+        assertTrue(erased.isEmpty(), "an unchanged owner triggered an erase: $erased")
+
+        // A signs out and the store refuses the erase: A's handover is now the pending one, blocked.
+        session.authState.value = AuthState.SignedOut
+        advanceUntilIdle()
+        assertTrue(
+            owner.state.value == LocalOwnerState.EraseFailed(to = null),
+            "A's sign-out did not end blocked as expected: ${owner.state.value}",
+        )
+
+        // B signs in. Its own handover succeeds, and that success is what empties the pending slot.
+        session.authState.value = AuthState.SignedIn(AuthUser(id = OTHER))
+        advanceUntilIdle()
+        assertTrue(owner.userId.value == OTHER, "B never became the owner: ${owner.userId.value}")
+        assertTrue(
+            owner.state.value == LocalOwnerState.Active(OTHER),
+            "B's handover did not complete: ${owner.state.value}",
+        )
+
+        // The box's acceptance, stated as an observation: nothing of A's is left to replay.
+        assertTrue(!owner.retryErase(), "A's failed handover was still replayable after B owned the device")
+        assertTrue(erased == listOf("database-2"), "unexpected erase activity: $erased")
+    }
+
+    /** A store that fails the first erase it is asked for and completes every later one. */
+    private class FirstCallFailingEraser(private val erased: MutableList<String>) : LocalDataEraser {
+        private var calls = 0
+
+        override suspend fun eraseAll() {
+            calls += 1
+            if (calls == 1) throw IllegalStateException("the database is offline")
+            erased += "database-$calls"
+        }
+    }
+
+
     private fun TestScope.localDataOwner(
         session: FakeSessionRepository,
         files: FakeLocalFileStore,
