@@ -142,7 +142,7 @@ class DevicesViewModelTest {
         viewModel.onAction(DevicesAction.ConfirmationAccepted)
         advanceUntilIdle()
 
-        assertEquals(1, center.revokeCalls.size)
+        assertEquals(listOf("other" to 2), center.revokeCalls, "the write must name the version on screen")
         assertEquals(1, center.loadCalls.size - loadsBefore, "the screen may only speak from a fresh directory read")
         assertEquals(listOf<DevicesEffect>(DevicesEffect.KeyDistributionStopped(center.lastDeviceId)), effects)
     }
@@ -400,7 +400,9 @@ class DevicesViewModelTest {
         val revokeCalls = mutableListOf<Pair<String, Int>>()
         var lastDeviceId: String = "other"
 
-        override suspend fun load(): DeviceSecuritySnapshot = DeviceSecuritySnapshot(
+        override suspend fun load(): DeviceSecuritySnapshot {
+            loadCalls += Unit
+            return DeviceSecuritySnapshot(
             rows = listOf(
                 DeviceSecurityRow(
                     deviceId = "current",
@@ -429,6 +431,7 @@ class DevicesViewModelTest {
             ),
             notices = emptyList(),
         )
+        }
 
         override suspend fun approve(deviceId: String, keyVersion: Int, signingKeyFingerprint: String): Boolean = true
 

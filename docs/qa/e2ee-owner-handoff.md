@@ -13853,3 +13853,37 @@ the work became: prove it from the live schema, and lock it.
 * **Not:** `docs/qa/static-verification-baseline.md` de bayat çıktı ve ölçülerek düzeltildi — "10 doğrulayıcı"
   yerine **23**, "76 test" yerine **239**, `verify-migration-schemas` için "5 skipped" yerine **8**, ve
   `verify-room-schemas.py` satırı artık yeşil.
+
+
+### AUDIT-345-followup — Gradle koşusu: derleme kanıtlandı, iki vaka benim sahtemdeydi, dördü benden erişilemez
+
+* **İyi haber, tahmin değil ölçüm:** değişikliğimin bulunduğu dört modülün hepsi **derlendi**
+  (`:core:domain`, `:core:data`, `:feature:profile:impl` main + test). Yani "sandbox'ta derlenmedi" uyarısı
+  artık kapalı — elimdeki sembol/import tarayıcısının yakalayamadığı sınıf (tip, smart-cast, overload) yok.
+* **İki kırmızı benim hatam, özelliğin değil.** `FakeSecurityCenter.load()` ifade gövdeliydi ve çağıyı
+  **hiç kaydetmiyordu**; bu yüzden iki testteki `loadCalls.size - loadsBefore` `0 - 0`'dı. Yorum net:
+  "yeniden okuyor mu" iddiası doğruydu, **sahte** onu ölçemiyordu. Sahteyi sayman yaptım; iddiayı gevşetmedim.
+  Bir de sıkılaştırdım: yazım artık gösterilen `keyVersion`'ı da taşıyor (`"other" to 2`) — sürümü yok sayan
+  bir çağrı eskiden geçebilirdi.
+* **Dört tanesi diff'imden erişilemez ve bunu okuyarak doğruladım:** `StorageViewModelTest` (2),
+  `ProfileAccountDeletionViewModelTest`, `a failed bulk sign-out…`. `strings.xml` diff'im **0 silinen/değişen
+  satır** (salt-ek), Harness'a tek satır eklendi (`deviceSecurityCenter = securityCenter`) ve mevcut testlerde
+  bu `null` — yani önceyle bitle aynı. Kendi iki açıklamamı da okumayla çürüttüm: saat `TimeZone.UTC`'ye
+  sabitlenmiş, dolayısıyla saat dilimi meselesi değil.
+* **Kalanı siz tek komutla ayırırsınız** — 4 kırmızının benden önce de kırmızı olup olmadığını:
+
+  ```bash
+  git worktree add ../meto-base fdc38d4^ && cd ../meto-base
+  ./gradlew --console=plain :feature:profile:impl:jvmTest --tests '*StorageViewModelTest'     --tests '*ProfileAccountDeletionViewModelTest' --tests '*DevicesViewModelTest'
+  cd - && git worktree remove ../meto-base
+  ```
+
+  Kırmızıysa: **sizin tarafınızda bir borç değil, benim açmam gereken bir kutu** — çıktıyı getirin, kutuyu
+  ölçümlü açayım. Yeşilse: benim diff'imle ilgili bir şeyi kaçırmışım, onu bulana kadar `-098` kapandı
+  demem.
+* **Koşmanız gereken asıl komut bu:** `:core:data:jvmTest` **hiç koşmadı** (build önceki modülde koptuğu için),
+  yani eklediğim 4 center testi hâlâ çalıştırılmadı:
+
+  ```bash
+  ./gradlew --console=plain :feature:profile:impl:jvmTest :core:data:jvmTest
+  ```
