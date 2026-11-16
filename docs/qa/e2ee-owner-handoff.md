@@ -14216,3 +14216,31 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 * **Kutu kapanmıyor:** 2/2 yazıldı, 1/2 koşullu. İkinci koşu yeşil dönerse `[x]` olur; dönerse ve beklenen
   imza tutmazsa (ör. epoch okuma sayısı 3 değilse) bu elden geçirme vakanın kendi neden olduğunu yazacak —
   o yüzden beklentiler kaynak satırlarıyla (`:786`, `:812`) birlikte kutuda duruyor.
+
+### AUDIT-352 — P03-056 kapandı: belge + zorlama, cihaz gerekmeden
+
+* **Neden bu kutu:** run 7 sonrası cihazsız frontier tek bir `[VERIFY]`'a inmişti (o da sizin `:core:data:jvmTest`
+  koşunuz). Kalanı IMPL ve bir kısmı Rust/şema gerektiriyor. P03-056 belgeli + kapatabildiğim tek kutuydu ve
+  **kodda zaten var olan** bir değişmezi anlatıyordu — yani icat edilecek bir şey yoktu, ölçülecek bir boşluk
+  vardı.
+* **Ölçülen boşluk:** `docs/adr/0048-e2ee-messaging.md` gönderim/alım akışını anlatıyor ve **MLS'ten sıfır kez**
+  söz ediyordu. Reddetmelerin hepsi `MlsOutgoingMessageSender.kt`'de canlıydı: `ConfirmationUnknown`
+  (`:853-867`), bayt-bazında route karşılaştırması (`:349-352`, `:731-735`), yeniden başlatmada tek yetki olan
+  `confirmCommitted` (`:391-404`), pending haritanın staged operasyonu sahiplenmesi (`:605-608`), tipli
+  güvenlik reddi (`:326-343`) — ve alım tarafındaki `GroupCommitCatchUpStalled` reddi
+  (`MlsDeviceLifecycleCoordinator.kt:812-821`).
+* **Eklenen:** ADR 0048 §2.3.2. Kabuldaki cümle kodun kendi sözüyle doğrulandı: *"Never leave a reusable
+  capability behind after a send whose result is unknown. Recovery must come back through
+  `prepareAndCommit(existingEnvelope)`"* (`:1023-1029`) — yani cevaplanmamış bir sonuçtan *yeni şifreleme*
+  üreten bir yol yok, yapısal olarak yok.
+* **Zorlama:** `tools/verify-send-receive-invariants.py` (C1 belge iddiaları + atıflar + P03-038 limit
+  maddesi; C2 `submit` gövdesinde şifreleme üreten çağrı yok, ≥10 red yolu capability'i geri alıyor, timeout
+  tipli kalıyor; C3 fence'ler ve tipli çıktılar hâlâ çağrılıyor; C4 türetilmiş cursor ilerleyemeyen sayfayı
+  reddediyor). 18 mutasyon vakası `tools/test_verify_send_receive_invariants.py`. Araç takımı **288** test.
+* **İki dürüst kayıt:** (1) ilk taslağımda C2 kuralı, dosyanın *yorumdaki* `prepareAndCommit(existingEnvelope)`
+  sözünü ihlal sayıyordu — aşırı sert kural yine doğru kodu mahkûm ediyordu; yorumlar sıyrılıyor artık ve bunu
+  ayrı bir vaka sabitliyor (aynı metin, yorum olarak geçmeli, kod olarak yanmalı). (2) Vaka listesi muhafızda
+  gerçek bir delik buldu: `CredentialChangeBlocked` her yerde arandığı için bildirimi yeniden
+  adlandırılsa fark edilmiyordu; kontrol bildirimi hedefleyecek şekilde sıkılaştırıldı.
+* **Size düşen:** yok. Bu kutu sandbox'ta ölçüldü ve kapandı; tek bağlı açık uç P03-103'un ikinci tanığı —
+  `./gradlew --console=plain --continue :core:data:jvmTest`.

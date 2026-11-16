@@ -268,6 +268,73 @@ Limits, recorded rather than implied:
   *reordering* messages — invisible to the recipient by nature, and out of scope (Signal-class
   systems share it). Nothing in the client trusts server-supplied ordering for anything but display.
 
+### 2.3.2 The MLS path: atomicity, epoch, and retry invariants
+
+The flow above describes the sealed-envelope path. The MLS group path is the one that can advance a
+group's epoch, and it is documented here separately because its safety rests on refusals that a
+plausible-looking change can undo: retry a send by encrypting again, trust a durable row, read a page
+that made no progress as caught up. Each invariant below is a rule the code enforces, with the line
+that enforces it, so a future reader can check the claim instead of trusting it.
+
+- **Serialization happens once, before the fence.** An outgoing MLS message is prepared into an opaque
+  native candidate and lands as one of the typed outcomes of `MlsOutgoingCommitResult`
+  (`MlsOutgoingMessageSender.kt:204-212`). `Committed` means "it is now legal to submit the exact
+  transport"; `ProviderPending` means the outbox row is durable but the *provider flush* still needs its
+  retry (`:208`) — the retry it authorizes is the flush, never a new encryption.
+- **An unknown RPC result is not permission to serialize new ciphertext.** `submit()` accepts no
+  authority but the capability `prepareAndCommit` issues after native commit and status-2 confirmation,
+  bound to the RPC kind, the quote and the exact envelope, rechecked against the owner-bound native fence
+  immediately before the opaque RPC (`:829-844`). A missing or mismatched capability throws
+  `MessageError.ConfirmationUnknown` and the send stops (`:853-867`); it does not re-encrypt. On a
+  recovery attempt (`confirmBeforeSubmit`) the exact P03-044 lookup runs first and then *the same*
+  idempotent RPC once, to recover the public message projection — in the code's own words, "it is not a
+  new encryption attempt and cannot advance the MLS epoch" (`:840-843`).
+- **An unknown result revokes the capability rather than renewing it.** When a send is cancelled or
+  times out, the fenced capability is removed (`ready.remove(clientMessageId)`) and the timeout surfaces as
+  the typed `DeliveryUnknownException` — "never leave a reusable capability behind after a send whose result
+  is unknown. Recovery must come back through `prepareAndCommit(existingEnvelope)`, which marks the next
+  submission as confirmation-before-resend" (`:1023-1029`). The route back is *the existing envelope*: there
+  is no path from an unobserved response to a fresh serialization, by construction rather than by
+  convention.
+- **A durable row is never proof that provider state was flushed.** Retrying on the row alone is refused
+  twice: the transport projection is rebuilt from the row's immutable route and compared byte-for-byte
+  before the fence is consulted (`matchesExactTransport`, `:349-352`, `:731-735`), and after a process
+  restart only `confirmCommitted(groupId, serializedGroupState)` may authorize the network retry
+  (`:391-404`). The accident both prevent is specific and reachable: a server response for a *reused*
+  client id being paired with different bytes.
+- **One client id owns one staged operation.** Once the candidate is handed to the pending map,
+  cancellation or a provider refusal must retry *that* operation — "not prepare a second MLS message"
+  (`:605-608`). Pairing the opaque message with a different RPC kind or quote under the same id returns
+  `Refused` rather than reshaping the request for the server to apply (`:386-390`).
+- **Security refusals keep their own type.** `GroupUnresolved` and `CredentialChangeBlocked` are distinct
+  outcomes so that a caller "must be able to keep the message blocked without re-encrypting it, and must
+  not read a security refusal as an ordinary encryption error that resets the prepared plan"
+  (`:326-330`, `:333-343`). Likewise a failed native discard "must not be turned into a plaintext or
+  legacy retry" (`:816-820`).
+
+On the receiving side the same discipline is about the epoch rather than the candidate:
+
+- **The position is read, never stored.** Catch-up derives its start from `native.currentGroupEpoch`
+  (`MlsDeviceLifecycleCoordinator.kt:786-793`), where `Unavailable` is a refusal and only `Missing` is a
+  genuine zero. No sync position is persisted anywhere: P03-051 *refused* a durable cursor row, and
+  `tools/verify-cursor-derived-not-stored.py` enforces that refusal, which is why a crash costs a refetch
+  and cannot leave a cursor running ahead of the rows it describes.
+- **Only an empty page means caught up.** Epochs are contiguous because `accept_mls_group_commit` records
+  only `current + 1`, so one bounded page is enough to find what follows
+  (`MlsDeviceLifecycleCoordinator.kt:770-775`), and a short page means "cap reached", not "finished"
+  (P03-049, `:795-799`). A page that cannot move the cursor ends as `GroupCommitCatchUpStalled` and
+  `return false` (`:812-821`): a silent `true` there is how an unsyncable member looks healthy.
+- **One page, one transaction.** Each page is applied inside a single local transaction on both streams
+  (`KeysetPager`, and ADR 0067 §3's same-transaction rule), so the derived position and the rows it
+  describes move together or not at all.
+
+Recorded limits, so the section is not read as more witnessed than it is. `P03-038` (retry after a
+process restart returns *the same ciphertext bytes at the same epoch*) is open: the byte-for-byte
+comparison above is what the code requires, but no executed restart test has confirmed it end to end.
+The cursor guarantees are executed by `KeysetPagerTest` and
+`MlsDeviceLifecycleCoordinatorCatchUpTest`, and `tools/verify-send-receive-invariants.py` keeps this
+section and the refusals it describes from drifting apart.
+
 ### 2.4 Storage / RPC schema
 
 `public.messages` gains `ciphertext`, `nonce`, `sender_key_id` (all `text`, Base64) and
