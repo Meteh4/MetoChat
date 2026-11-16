@@ -12999,3 +12999,35 @@ the work became: prove it from the live schema, and lock it.
   (this bug) and `or replace` with a *changed* signature, which silently creates an overload and lets PostgREST
   answer "function is not unique".
 
+### AUDIT-327 — P03-093 verified live, which is what turns a mapping table from plausible into fed
+
+* The push succeeded, so the two boxes that recorded a limitation were edited to stop asserting it. AUDIT-325
+  ended with `Needs the owner: supabase db push`; that ask is answered here rather than erased from the file, and
+  P03-011's closure note said the registration codes "cannot be classified" — left as written it would have been
+  a stale red line in a closed box, so it now points at the fix.
+* Live read-back, one query per question, no inference from the file. Per-function
+  `regexp_count(pg_get_functiondef(oid), '(?i)using errcode')` and the same definition's `raise exception` count:
+  `register_mls_device` 8/8, `request_mls_device_challenge` 2/2, `revoke_mls_device` 2/2,
+  `mls_device_key_history_is_append_only` 1/1 — 13 total, exactly the number the generator claimed. Equality of
+  the two columns is the part that matters: 13 clauses proves the migration ran, while *equal raise counts*
+  proves no refusal in those four functions is still code-less.
+* The four side-effect claims, each measured rather than reasoned about. **Overloads:** `count(*) from pg_proc
+  where proname = …` is 1 for both `register_mls_device` and `request_mls_device_challenge`, so `create or
+  replace` found the existing identity — a stray overload would leave PostgREST answering "function is not
+  unique" for an RPC the app calls on every pairing. **Trigger:** still 1 non-internal trigger on
+  `mls_device_key_history`, so redefining its function did not detach the append-only guard.
+  **Attributes:** `prosecdef` true on all three client-facing functions and `proconfig` still `{search_path=""}`,
+  i.e. `security definer` and the `set search_path = ''` anti-hijack clause survived the replace.
+  **Grants:** `proacl` still lists `authenticated=X` (and `service_role=X`) on the three, as predicted from the
+  signature being unchanged; the trigger function keeps its pre-existing `{=X/postgres, anon=X, …}` list, which
+  is how it was created and is not reachable as an RPC anyway (`returns trigger` is not a PostgREST-callable kind).
+* Sync, re-counted: `supabase_migrations` = 133 rows, newest `20270118130400`, against 133 files in
+  `supabase/migrations` — no orphan row, no unapplied file, which is the state the repository has to stay in for
+  `supabase db push` to remain the only owner-side migration step.
+* My own predicate failed once during this verification: `proconfig @> array['search_path=']` returned 0 and looked
+  like a lost `set search_path`. The stored element is `search_path=""` — quoted — so the containment test simply
+  did not match. Reading `proconfig::text` and the function definition itself settled it in one query. A 0 from a
+  hand-written predicate is a measurement of the predicate, not of the database.
+* Census unchanged by this edit (no box flipped — both were already ticked): **P03 97 / 38 / 59** — open
+  `[IMPL]` 36, open `[OWNER]` 23.
+
