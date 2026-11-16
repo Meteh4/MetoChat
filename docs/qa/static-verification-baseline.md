@@ -10,10 +10,10 @@ remain open.
 
 ## 1. Why this document exists
 
-The repository has **24 separate verifier entry points** and no aggregate runner — 18 `tools/verify-*.py`,
+The repository has **25 separate verifier entry points** and no aggregate runner — 19 `tools/verify-*.py`,
 5 `scripts/verify-*`, and `tools/design-system-reuse-check.py`, counted on 2026-11-16 rather than copied
 forward (nine at the time of the original P00-105 sweep; `verify-migration-schemas.py` was added under
-P00-109; `verify-mls-revoke-claims.py` under P03-098; `verify-realtime-hints-only.py` under P03-050). Nothing recorded
+P00-109; `verify-mls-revoke-claims.py` under P03-098; `verify-realtime-hints-only.py` and `verify-cursor-derived-not-stored.py` under P03-050/P03-051). Nothing recorded
 which of them actually pass, so a red check could sit unnoticed — or worse, be assumed broken and
 ignored. Two problems were found by running all of them and reading the failures:
 
@@ -37,10 +37,11 @@ Exit codes measured directly, not through a pipe (see §5 on that measurement tr
 | `python3 tools/verify-migration-schemas.py` | 0 | **P00-109**: 13 migrations / 29 columns agree; **8** rebuilds skipped, 2 blocked (§4a) |
 | `python3 tools/verify-mls-revoke-claims.py` | 0 | **P03-098**: the device-revoke path is wired RPC→dialog, its copy states the limit it respects, and `canBeRevoked` equals the server's `WHERE` clause as read from the migration |
 | `python3 tools/verify-realtime-hints-only.py` | 0 | **P03-050**: every Realtime consumer answers `Flow<Unit>` (typing/presence waived, named, payload shape checked), the peer envelope stays in one file, the six survivability lines are in place, the MLS commit path has no notification input; 19 mutation cases |
+| `python3 tools/verify-cursor-derived-not-stored.py` | 0 | **P03-051**: both sync streams derive their read position from committed state (Room rows / the vault epoch), the page lands in the transaction that follows the fetch, no storage schema element holds a sync position; 12 mutation cases |
 | `bash scripts/verify-chat-encryption-ui.sh` | 0 | **Repaired under P00-105** (§3) |
 | `bash scripts/verify-rich-push.sh` | 0 | ADR 0050 wiring/trust-boundary structure |
 | `bash scripts/verify-widgets.sh` | 0 | ADR 0049 structure |
-| `python3 -m unittest discover -s tools -p 'test_*.py'` | 0 | **258 tests** (76 at the P00-105 baseline) |
+| `python3 -m unittest discover -s tools -p 'test_*.py'` | 0 | **270 tests** (76 at the P00-105 baseline) |
 | `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` | 0 | **15 tests** |
 | `python3 tools/verify-room-schemas.py --current-only` | 0 | **Owner export landed 2026-11-09** (§4) |
 | `python3 tools/verify-room-schemas.py` | 0 | **Green since 2026-11-16**: `15.json` is a named, dated waiver (P00-107 closed as N/A), and the PASS line prints `(1 waived: 15)` (§4) |

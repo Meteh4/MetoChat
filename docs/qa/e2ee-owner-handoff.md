@@ -14058,3 +14058,43 @@ the work became: prove it from the live schema, and lock it.
 
 * **Bu turda ayrıca P03-050 kapandı** (`AUDIT-346`): Realtime artık yapısal olarak işaret, ve `tools/verify-realtime-hints-only.py`
   (H1–H6, 19 mutasyon vakası) bunu zorunlu kılıyor. Araç takımı `Ran 258 tests OK`, census `817 / 262 / 554` PASS.
+
+### AUDIT-348 — P03-051 **reddedilerek** kapandı: kalıcı cursor satırı inşa edilmiyor, sebebi artık zorunlu
+
+* **Koşmanız gereken bir şey yok** — bu iş sandbox'ta ölçüldü ve kapılandı. (Tek açık borç hâlâ P00-119'un
+  onay koşusu: `./gradlew --console=plain :feature:profile:impl:jvmTest`.)
+
+* **Ölçüm kutuyu tersine çevirdi.** Kalan yarı "mesaj tarafı + kalıcı imleç satırı" idi. Mesaj tarafında
+  imlecin *olmaması* bir eksik değil, kabul maddesinin doğru çalışmasının kendisi çıktı:
+  `KeysetPager.kt:240` okuma konumunu **zaten commit edilmiş satırlardan** türetiyor
+  (`rows.take(shown).lastOrNull()?.let(keyOf)`), sayfayı çekiyor ve `:245-246`'da aynı nefeste
+  `transactions.write` içinde yazıyor (Room `withWriteTransaction`, `LocalTransactions.kt:35`). Yazım
+  öncesi çökme → satırlar geri alınır → türetme aynı konumu verir → **güvenli refetch**. Commit akışı aynı
+  kuralın öbür yüzü: başlangıç `native.currentGroupEpoch(...)` (`MlsDeviceLifecycleCoordinator.kt:786`, `:800`),
+  yani kasada gerçekten duran epoch; sayfa konumu oynatamıyorsa `GroupCommitCatchUpStalled` ile **reddediyor**
+  (`:812-822`), "yakaladım" diye yalan söylemiyor.
+
+* **Kalıcı cursor satırı: REDDEDİLDİ, gerekçesiyle.** Depolanan konum, "ne kadarını uyguladım" sorusuna ikinci
+  bir cevap üretir; satırdan öne geçebilir ve restorasyon sonrası iki cevap uyuşmaz — kutunun var olma sebebi
+  tam olarak bu hata. Ayrıca ölçüldü: `core/database` altındaki 42 dosyanın hiçbirinde cursor/sync-position/
+  last-epoch kolonu yok, ve `core/data`'da böyle bir şeyin saklanabileceği bir preferences/DataStore katmanı
+  **hiç yok**. Yani "yarım kaldı" okuması yanlış olurdu; yarım olan bir şey yok, yanlış bir şey eklenmemesi
+  gerekiyor.
+
+* **Zorlama:** `tools/verify-cursor-derived-not-stored.py` (C1 türet→çek→yazım sırası ve aradaki pairing,
+  pager'da hiçbir kalıcı yazım yasağı; C2 şema taraması; C3 kasadan türeyen başlangıç + stall; C4 iki akışta da
+  kalıcı konum yasağı). `tools/test_verify_cursor_derived_not_stored.py` 12 mutasyon vakası — en önemlisi
+  `ConversationEntity`'e `sync_cursor` kolonu ekleyen vaka: kapı onu görmek zorunda. Bir vaka de kapının
+  kendine dönük: tarama dizini yok olursa "bulunamadı" demek yerine **kırmızı** veriyor (`scanned < 20`).
+  C2'nin çift bildirim hatasını da yolda düzelttim (aynı kolon hem `@ColumnInfo` hem `val` deseniyle
+  eşleşiyordu); bir bulgu bir satırdır.
+
+* **Adıyla açık kalan boşluk → P03-103 (yeni kutu):** "çökme sonrası güvenli refetch" ve stall reddi **hiçbir
+  koşuluştan geçmedi**. Ne pager'ın yazımını `transactions.write` içinde patlatan bir test var, ne
+  `GroupCommitCatchUpStalled`'ı adıyla doğrulayan bir test. Bugüne kadarki tüm cümlelerim ağaçtan ölçüldü; bu
+  ikisi ölçülemiyor çünkü kodu koşamıyorum. P03-051 bundan sonra "argüman" değil "gözlem" olsun diye P03-103
+  açıldı — sahibi sizin Gradle koşunuz.
+
+* **Census bu turda beni bir kez daha yakaladı:** kapanan + açılan kutu sonrası remaining kolonunu da
+  artırmıştım; `count-roadmap-census.py` "faz satırları (818, 263, 554) veriyor" diye kırmızı verdi ve §1.3'ü
+  ona göre düzelttim. §1.3 elle yazılmaz — kuralın bedeli ödenmeye devam ediyor.
