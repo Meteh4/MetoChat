@@ -32,7 +32,7 @@
     </plurals>
     <string name="profile_sticker_backup_sync_now">Sync now</string>
     <string name="profile_sticker_backup_sync_now_description">Retry backing up the sticker library</string>
-    <string name="profile_error_sign_out">Couldn't log out. Please try again.</string>
+    <string name="profile_error_sign_out">This device was signed out. Other sessions may still be active.</string>
     <string name="profile_action_save">Save</string>
 
     <!-- Account deletion / right to be forgotten (ADR 0036).

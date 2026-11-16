@@ -14506,3 +14506,42 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 - **Bir düzeltme daha:** `-052`'yi seçerken "cihazsız kapatabileceğim bir şey kalmadı" demiştim; o cümle yine
   yanlıştı. Etiket histogramı (`[OWNER]` / `[IMPL]` / `[DECISION]`) belge kutularını ayırt etmiyor — açık kalan
   545 içinde ADR ve kopya işleri var. `-053` owner kararı, `-031` owner tercihi bekliyor; run borcum yok.
+
+### AUDIT-361 — P02-031 kapandı: yasağın kendisi bağlandı, API değil (2026-11-16)
+
+- **Kabul yeniden okundu, çerçevem düzeltildi.** Kutunun başlığı "Represent remote logout failure separately from
+  successful local cleanup"; kabulü tek cümleydi: *çevrimdışı çıkış, sunucu oturumu kesin olarak iptal edildi diye
+  bildirmesin.* Bu bir API siparişi değil, bir **iddia yasağı**. Önceki turda ben bunu "tip sonucu bağla" olarak
+  çerçevelemiştim; kabul öyle demiyor, ve o yol `-029`'un yeni ayırdığı üç sahibi tekrar birleştirirdi.
+- **Ölçülen davranış:** `SupabaseAuthRepository.signOut()` (`:83-87`) uzak hatayı yutuyor, her zaman
+  `AppResult.Success(Unit)`; `signOutLocally()` (`:243-250`) başarısızlıkta `log.w` + `auth.clearSession()`
+  çağırıyor; `ProfileViewModel.signOutUser()` (`:633`) `AppResult.Failure` dallanmasına bakıyor ama arayüz tipi
+  bu dalı **ulaşılamaz** kılıyor — `-029`'da not olarak düşülen `profile_error_sign_out` gerçekliği bu. Cihaz-üstü
+  iddia yok: `profile_sign_out_body` "on this device" diyor; `profile_devices_sign_out_failed_toast` ve
+  `profile_devices_sign_out_others_failed_toast` dürüst *ve erişilebilir*, çünkü Devices ekranı kendi RPC'sini
+  kendisi yapar.
+- **Seçilen kol — davranış korunur, yasal kılınır.** Tip sonuç şimdi eklenirse: kullanıcı zaten dışarıda olduğu
+  için eyleyemeyeceği bir hata mesajı, `-054`'ün ayırdığı iki liste semantiğinin tekrar kaynaşması, ve burada
+  olmayan bir Gradle koşusu. Karşılığında kabulün istediği şey (yanlış iddianın imkânsız olması) koddan değil
+  sostan gelir. Onun yerine üç bağlayıcı iş yapıldı.
+- **(i) Sözleşme, çağıranın okuduğu yere yazıldı:** `SessionRepository.signOut()` arayüzüne KDoc — yerel temizlik
+  koşulsuz, uzak yarı en iyi çaba, ve "çağıran sunucu oturumunun iptal edildiğini bildiremez; `EmptyResult` bir
+  flattening'dir, vaat değil". Tip tek başına "düşülebilir global çıkış" gibi okunuyordu; artık okunmuyor.
+- **(ii) Ulaşılamaz string yalan söylemeye devam etmiyordu — edildi:** `profile_error_sign_out` "Couldn't log out.
+  Please try again." idi; yerel temizlik koşulsuz olduğu için bu, olan şeyi inkâr ederdi. Yeni metin: "This device
+  was signed out. Other sessions may still be active." Modül yalnız `values/` taşıyor, çeviri borcu sıfır.
+  String **silinmedi** — `-029`'un notu tam bunu söylemişti.
+- **(iii) S4 kapıya eklendi** (`tools/verify-signout-separation.py`): auth-kopyası küresel/tamamlanmış iptal
+  iddiası yapamaz; `profile_devices_*` muaftır, çünkü o işlemi yapan ekrandır (bu muafiyet olmasa kapı doğru
+  kopyayı yasaklardı); sözleşmenin iki cümlesi silinirse kırmızı; ve kapı `signOut()` flattening'ini **koddan**
+  okuyor — biri sonucu kaldırıp tip geri getirirse eski "ulaşılamaz" notu stale sayılır ve yeniden ölçüm ister.
+- **Kanıtlar:** 8 yeni mutasyon davası (`tools/test_verify_signout_separation.py` 26 test), aralarında negatif
+  dava da var — Devices kopyasında "signed out everywhere" yazınca kırmızı **vermemeli**. `tools` takımı 331 test
+  OK. `verify-compose-resources.py` 1451 XML değeriyle yeşil; baseline §2'deki 1379 bayattı, ölçülenle
+  değiştirildi. Üretim tarafında yalnız bir yorum bloğu ve bir string değeri değişti — ikisinin de semantiği yok,
+  bu yüzden derleme kanıtı borçlanılmadı.
+- **Sıradaki:** `-032` bu kümenin kalan `[IMPL]` kutusu ve cihazsız değil: kalıcı, hesaba/cihaza bağlı retry
+  kaydı Room + test + owner'ın Gradle koşusu demek. `-053` için üç seçenek ve gerekçeli önerim owner'a sunuldu
+  (A: mevcut seviye + kopya kuralı; B: operatör-imzalı checkpoint — maliyetli ama bağımsızlık getirmiyor; C:
+  `P11-004` tetiklenirse bağımsız tanık); karar owner'ın, kutu open kalıyor. `-032` için run istemiyorum; run
+  isteyen tek açık P02 kutusu o.

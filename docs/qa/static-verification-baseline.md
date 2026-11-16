@@ -30,7 +30,7 @@ Exit codes measured directly, not through a pipe (see §5 on that measurement tr
 | Command | Exit | Meaning |
 | --- | --- | --- |
 | `python3 scripts/verify-app-icons.py` | 0 | Android/iOS/desktop/Play icon structure OK |
-| `python3 scripts/verify-compose-resources.py` | 0 | 1379 XML values; no iOS bundle checked |
+| `python3 scripts/verify-compose-resources.py` | 0 | 1451 XML values (measured 2026-11-16; the row said 1379); no iOS bundle checked |
 | `python3 tools/design-system-reuse-check.py` | 0 | No new Material widgets; 25 files of known debt |
 | `python3 tools/verify-storage-erasure.py` | 0 | Ratchet holds: 3 known-unsafe baselined, no new offender |
 | `python3 tools/verify-product-claims.py` | 0 | **21 rules** (P06-018 added four), 12 locales + README, §6a disclosure present |
@@ -41,12 +41,12 @@ Exit codes measured directly, not through a pipe (see §5 on that measurement tr
 | `python3 tools/verify-realtime-hints-only.py` | 0 | **P03-050**: every Realtime consumer answers `Flow<Unit>` (typing/presence waived, named, payload shape checked), the peer envelope stays in one file, the six survivability lines are in place, the MLS commit path has no notification input; 19 mutation cases |
 | `python3 tools/verify-cursor-derived-not-stored.py` | 0 | **P03-051**: both sync streams derive their read position from committed state (Room rows / the vault epoch), the page lands in the transaction that follows the fetch, no storage schema element holds a sync position; 12 mutation cases |
 | `python3 tools/verify-send-receive-invariants.py` | 0 | **P03-056**: ADR 0048 §2.3.2 keeps every send/receive invariant and its line citations, `submit(...)` cannot produce ciphertext (no `prepare`/`commit`/`SealedContent` in its body, comments stripped so the documented recovery route does not fire), ≥10 rejection paths revoke the fenced capability, the timeout stays `DeliveryUnknownException`, and the catch-up loop still refuses a page that cannot advance its derived cursor |
-| `python3 tools/verify-signout-separation.py` | 0 | **P02-029**: logout names `SignOutScope.LOCAL`, keeps its local clear on the failure path, keeps three operations on three owners, and no sign-out string in any locale claims an erasure |
+| `python3 tools/verify-signout-separation.py` | 0 | **P02-029 + P02-031**: logout names `SignOutScope.LOCAL`, keeps its local clear on the failure path, keeps three operations on three owners, and no sign-out string in any locale claims an erasure |
 | `bash scripts/verify-chat-encryption-ui.sh` | 0 | **Repaired under P00-105** (§3) |
 | `python3 tools/verify-key-history-adr.py` | 0 | **P02-052**: ADR 0075's 25 line anchors land inside the ranges the document cites, its 26 quoted sentences still exist in their sources *and* are still quoted in the document, and the draft still disclaims decision authority while `P02-053` is open; the guard fails rather than passing if the roadmap line it couples to cannot be located |
 | `bash scripts/verify-rich-push.sh` | 0 | **Repaired under P07-047** (§3a): 127 checks, was 125 with one red; the two relocated clauses are now bound to the files that own them |
 | `bash scripts/verify-widgets.sh` | 0 | ADR 0049 structure |
-| `python3 -m unittest discover -s tools -p 'test_*.py'` | 0 | **323 tests** (76 at the P00-105 baseline) |
+| `python3 -m unittest discover -s tools -p 'test_*.py'` | 0 | **331 tests** (76 at the P00-105 baseline) |
 | `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` | 0 | **15 tests** |
 | `python3 tools/verify-room-schemas.py --current-only` | 0 | **Owner export landed 2026-11-09** (§4) |
 | `python3 tools/verify-room-schemas.py` | 0 | **Green since 2026-11-16**: `15.json` is a named, dated waiver (P00-107 closed as N/A), and the PASS line prints `(1 waived: 15)` (§4) |

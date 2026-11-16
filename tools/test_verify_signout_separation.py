@@ -210,5 +210,85 @@ class TestCopyClaims(Fixture):
         self.assertTrue(any("stopped matching the tree" in e for e in self.errors()), self.errors())
 
 
+class TestS4OfflineLogoutClaims(Fixture):
+    """P02-031: an offline logout may not report that the server session was definitely revoked.
+
+    The box's acceptance is a prohibition on a claim, and the tree already satisfies it — so these cases are what
+    keeps it satisfied: the auth-path copy, the interface contract that tells a caller why the result type is not
+    a promise, and the pairing that forces a re-review if anyone un-flattens signOut().
+    """
+
+    def test_the_shipped_error_copy_is_honest_about_both_halves(self) -> None:
+        entries = guard.string_entries(self.root)
+        value = next(v for _, k, v in entries if k == "profile_error_sign_out").strip()
+        self.assertIn("This device was signed out", value)
+        self.assertIn("may still be active", value, "the remote half must stay uncertain: " + value)
+
+    def test_a_string_claiming_a_global_logout_is_refused(self) -> None:
+        self.edit(
+            STRINGS,
+            "<string name=\"profile_sign_out_body\">You will need to sign in again to see your chats on this "
+            "device.</string>",
+            "<string name=\"profile_sign_out_body\">You will need to sign in again to see your chats on this "
+            "device. You are now signed out on all devices.</string>",
+        )
+        self.assertTrue(any("S4:" in e and "global logout" in e for e in self.errors()), self.errors())
+
+    def test_the_devices_path_is_exempt_because_it_performs_the_operation(self) -> None:
+        """The negative case that keeps the rule honest: ending another session is that screen's own job."""
+        self.edit(
+            STRINGS,
+            "<string name=\"profile_devices_sign_out_others\">Sign out all other devices</string>",
+            "<string name=\"profile_devices_sign_out_others\">All other devices were signed out everywhere</string>",
+        )
+        self.assertEqual([], self.errors())
+
+    def test_copy_that_says_the_logout_itself_failed_is_refused(self) -> None:
+        """'Couldn't log out' would be false: the local clear happens whatever the server answers."""
+        self.edit(
+            STRINGS,
+            "<string name=\"profile_error_sign_out\">This device was signed out. Other sessions may still be "
+            "active.</string>",
+            "<string name=\"profile_error_sign_out\">Couldn't log out. Please try again.</string>",
+        )
+        self.assertTrue(any("local clear is unconditional" in e for e in self.errors()), self.errors())
+
+    def test_the_contract_must_state_the_certain_half(self) -> None:
+        self.edit(SESSION, "The local clear is unconditional: an", "The local clear is scoped: an")
+        self.assertTrue(any("contract no longer states the certain half" in e for e in self.errors()), self.errors())
+
+    def test_the_contract_must_keep_the_forbidden_claim_named(self) -> None:
+        self.edit(
+            SESSION,
+            "must not report that the server session was revoked",
+            "should stay quiet about the server session",
+        )
+        self.assertTrue(any("contract no longer states the forbidden claim" in e for e in self.errors()), self.errors())
+
+    def test_a_signout_without_a_contract_comment_is_refused(self) -> None:
+        text = (self.root / SESSION).read_text(encoding="utf-8")
+        start = text.index("    /**\n     * Ends the current session on this device.")
+        end = text.index("     */\n", start) + len("     */\n")
+        (self.root / SESSION).write_text(text[:start] + text[end:], encoding="utf-8")
+        self.assertTrue(any("lost its contract comment" in e for e in self.errors()), self.errors())
+
+    def test_unflattening_the_repository_forces_a_re_read(self) -> None:
+        """The guard's note is derived from code, so a change of shape cannot leave it asserting the old truth."""
+        self.edit(
+            REPO,
+            "    override suspend fun signOut(): EmptyResult<AuthError> {\n"
+            "        signOutLocally()\n"
+            "        recoveryInProgress.value = false\n"
+            "        return AppResult.Success(Unit)\n"
+            "    }",
+            "    override suspend fun signOut(): EmptyResult<AuthError> = runAuth(\"signOut\") {\n"
+            "        signOutLocally()\n"
+            "    }",
+        )
+        errors = self.errors()
+        self.assertEqual(1, len(errors), f"expected exactly the pairing error, got: {errors}")
+        self.assertIn("no longer flattens", errors[0])
+
+
 if __name__ == "__main__":
     unittest.main()

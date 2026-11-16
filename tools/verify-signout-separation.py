@@ -60,6 +60,17 @@ ERASURE_CLAIM = re.compile(
     r"|\b(deleted|erased|wiped|destroyed)\b[^.<]{0,60}(history|messages?|chats?|keys?)",
     re.IGNORECASE,
 )
+#: P02-031's prohibition, phrased the way copy actually overreaches: a completed *global* end of sessions. The
+#: Devices screen is exempt from this rule because ending another session is the operation it performs (P02-029
+#: and P02-054 keep the two lists apart); what must stay impossible is the auth path claiming it.
+GLOBAL_REVOCATION_CLAIM = re.compile(
+    r"(sign(?:ed|ing)? ?out|log(?:ged|ging)? ?out|revoked|ended|terminated)[^.<]{0,44}"
+    r"(everywhere|every device|all (other )?(devices|sessions|accounts)|every session)",
+    re.IGNORECASE,
+)
+#: Keys whose copy belongs to the Devices screen rather than the auth path.
+DEVICES_KEY_PREFIX = "profile_devices_"
+
 #: Past-tense completion in a locale that uses suffixes rather than auxiliaries (Turkish ships).
 ERASURE_CLAIM_TR = re.compile(r"(geçmiş|mesaj|sohbet|anahtar|cihaz)[^.<]{0,40}(silindi|kaldırıldı|yok edildi|temizlendi)", re.IGNORECASE)
 
@@ -169,14 +180,58 @@ def check(root: Path) -> tuple[list[str], list[str]]:
         errors.append("S3: profile_sign_out_body no longer says 'this device', so it reads as a global logout")
     notes.append(f"S3 sign-out strings scanned: {len(sign_out_copy)} across {len({n for n, _, _ in sign_out_copy})} file(s)")
 
-    # --- recorded, not enforced ----------------------------------------------------------------------------
-    if "profile_error_sign_out" in dict((key, value) for _, key, value in entries) and re.search(
+    # --- S4: P02-031 -- an offline logout never reports that the server session was revoked -----------------
+    auth_copy = [(name, key, value) for name, key, value in sign_out_copy if not key.startswith(DEVICES_KEY_PREFIX)]
+    if not auth_copy:
+        errors.append("S4: no auth-path sign-out copy left to check -- the exemption swallowed the rule")
+    for name, key, value in auth_copy:
+        if GLOBAL_REVOCATION_CLAIM.search(value):
+            errors.append(
+                f"S4: {name} {key} reports a completed global logout, which the auth path cannot know: "
+                f"{value.strip()[:88]!r}"
+            )
+    error_copy = {key: value for _, key, value in entries if key == "profile_error_sign_out"}
+    if error_copy:
+        # The local clear is unconditional, so copy that says the *logout itself* failed is false about the half
+        # the app did complete. It is allowed to say the device is out and that the rest is unknown -- nothing more.
+        wording = next(iter(error_copy.values())).strip()
+        if re.match(r"^(couldn'?t|could not|failed to)\s+(log|sign)\s*out", wording, re.IGNORECASE):
+            errors.append(
+                f"S4: profile_error_sign_out says the logout failed ({wording[:64]!r}) while the local clear is "
+                "unconditional; it must state the local half as done and the remote half as unknown"
+            )
+    contract = re.search(r"/\*\*(?:(?!\*/).)*\*/\s*(?:@\w+\s*)*public suspend fun signOut\(\)", session_repository, re.DOTALL)
+    if contract is None:
+        errors.append(
+            "S4: SessionRepository.signOut() lost its contract comment -- the type alone reads as a fallible "
+            "global logout, which is the misunderstanding P02-031 is about"
+        )
+    else:
+        block = contract.group(0)
+        for required, why in (
+            ("local clear is unconditional", "the certain half"),
+            ("must not report that the server session was revoked", "the forbidden claim"),
+        ):
+            if required not in block:
+                errors.append(f"S4: signOut()'s contract no longer states {why}: {required!r}")
+
+    # Reachability, derived from the code rather than asserted: while the repository flattens its result, no
+    # failure can reach profile_error_sign_out. Un-flattening is allowed -- it is what the Devices screen's
+    # outcome type already does -- but then the copy has to be honest about both halves, which is checked above.
+    flattening = re.search(
         r"override suspend fun signOut\(\):[^{]*\{[^}]*Success\(Unit\)", code_only(repository), re.DOTALL
-    ):
+    )
+    if flattening and error_copy:
         notes.append(
             "note: profile_error_sign_out ships while signOut() returns Success unconditionally, so no logout "
             "failure can reach it -- the unreachable-copy half of P02-031; do not delete the string to fix it"
         )
+    elif not flattening:
+        errors.append(
+            "S4: signOut() no longer flattens its result, so P02-031's unreachable-copy note is stale -- re-read "
+            "the failure path, make the message reachable, and record the new measurement"
+        )
+    notes.append(f"S4 auth-path sign-out strings held to the no-global-claim rule: {len(auth_copy)}")
     return errors, notes
 
 
