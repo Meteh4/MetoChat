@@ -13106,15 +13106,45 @@ the work became: prove it from the live schema, and lock it.
   the last test: `READ_SIGNATURE` matched the interface stub first, the stub legitimately has nothing to audit,
   and the checker printed PASS while auditing nothing. Now `audited == 0` is itself a finding, and the reader
   test asserts a *missing* implementation fails rather than passes.
-* Needs the owner. There is no Gradle in this sandbox, so the client half is unbuilt:
+* Handed over, and measured: there is no Gradle in this sandbox, so the build was yours to run —
   `./gradlew --console=plain :core:data:compileKotlinJvm :core:data:compileKotlinIosSimulatorArm64
-  :core:data:jvmTest --tests '*MlsDeviceDirectoryMappingTest*'`. The filter is a glob on purpose (AUDIT-310's
-  lesson): a `--tests` filter that matches nothing fails the build, so a green run proves the two new mapping
-  cases executed rather than were skipped. The same compile also covers P03-023's `MlsRemoteRejection.ClaimQuotaExceeded` row. `20270118130500` is still
-  not applied — the linked history has 133 rows and stops at `20270118130400` — so `EE027` remains staged, and
-  P03-021a's verification is a compile, not a `db push`.
+  :core:data:jvmTest --tests '*MlsDeviceDirectoryMappingTest*'` → **`BUILD SUCCESSFUL in 1m 32s`, 51 actionable
+  tasks: 12 executed, 39 up-to-date**. Recorded in AUDIT-330 with the detail that makes it a verification rather
+  than a green light: both `:core:data` compile targets *executed* (so the strict reader and the new enum entry
+  built on JVM and iOS, not from cache), `compileTestKotlinJvm` ran with the same sources, and the `--tests` glob
+  is what turns the run into a test result — an unmatched filter fails the build (AUDIT-310), so the two new
+  mapping cases executed. P03-021a needed no `db push`, which is why its closure can be complete while P03-023's
+  is not.
 * One red that is not a red. `tools/verify-room-schemas.py` fails for the missing
   `core/database/schemas/…MetoDatabase/15.json`. That file is absent in the merge base too, and P00-107 records
   the owner's approved exclusion of exactly that recovery; do not "fix" it by fabricating an export.
 * Census after this edit, recounted from the task lines (N/A-approved lines subtracted from remaining, as the
   table's own prose defines it): **P03 97 / 41 / 56 — open `[IMPL]` 33, open `[OWNER]` 23**; **Total 806 / 252 / 552**.
+
+### AUDIT-330 — P03-021a verified on the owner's build; the same read proves P03-023 is still staged
+
+* What the build proved, and what it would have missed. The command was built to be falsifiable: the `--tests`
+  glob fails the build when it matches nothing, so `BUILD SUCCESSFUL` means
+  `aConversationRowKeepsTheIdentityTheCommitPathNeeds` and `anUnreadableConversationRowIsNullSoTheReaderCanRefuse`
+  actually ran — a bare `jvmTest` without the filter would have proven only that the module still compiles. Both
+  `:core:data:compileKotlinJvm` and `:core:data:compileKotlinIosSimulatorArm64` were executed rather than
+  `UP-TO-DATE`, which matters because the change is in `commonMain`: an iOS target that only re-linked would have
+  left the new `return@let` path unchecked on that backend.
+* What the build could not prove, stated so nobody over-reads it. `loadConversationDevices` still has no
+  PostgREST harness in `:core:data:jvmTest`, so *which* shapes the reader refuses is pinned by the mapper tests
+  plus `tools/verify-mls-directory-completeness.py`, not by an end-to-end call against a doctored row. The gap is
+  the same one every RPC-backed reader in this module has, and it is why D1–D4 exist as a static rule instead of
+  as an assertion that a fake could satisfy by accident.
+* Two warnings in that output are not from this change. `MlsOutgoingMessageSender.kt:466` "Condition is always
+  'true'" has been in the module's build log since AUDIT-318, and the remaining `Cast is redundant` /
+  `This declaration needs opt-in` lines are in unrelated test files. Nothing new appeared in the files this box
+  touched.
+* The still-open owner step is only the SQL one. `20270118130500` is unapplied: `supabase_migrations.schema_migrations`
+  has **133 rows with `20270118130400` newest**, and the live `claim_mls_key_package` definition contains **zero**
+  `> 10` comparisons and no `key_package_claim_quota_exceeded`. Until `supabase db push --linked` lands, `EE027`
+  cannot occur and `MlsRemoteRejection.ClaimQuotaExceeded` is dead code by construction — staged, not shipped.
+  This is the second time that history was read; the first read was against a query that referenced the repo path
+  as a table and never ran, so the number now on record is the one that came from `supabase_migrations` alone.
+* Roadmap consequence: P03-021a's box moved from LANDED to CLOSED on this measurement and P03-023's box gained a
+  dated re-measurement line. Census unchanged: **P03 97 / 41 / 56**, **Total 806 / 252 / 552** — re-derived from
+  the task lines in the same pass and asserted against the table rather than eyeballed.
