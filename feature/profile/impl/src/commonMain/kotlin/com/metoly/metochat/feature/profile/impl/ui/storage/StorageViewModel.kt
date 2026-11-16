@@ -10,6 +10,7 @@ import com.metoly.metochat.core.domain.media.usecase.ObserveStoredMediaUseCase
 import com.metoly.metochat.core.model.media.StoredMediaFile
 import com.metoly.metochat.core.model.media.downloadedAt
 import com.metoly.metochat.core.ui.format.MediaFormatter
+import com.metoly.metochat.core.ui.time.DateLabel
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
 import kotlin.time.Clock
 import kotlinx.collections.immutable.toImmutableList
@@ -22,8 +23,14 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.format
+import kotlinx.datetime.format.MonthNames
+import kotlinx.datetime.format.Padding
+import kotlinx.datetime.format.char
+import kotlinx.datetime.minus
 
 /** How long the store is followed after the screen goes away (the app's convention). */
 private const val STOP_TIMEOUT_MILLIS = 5_000L
@@ -136,13 +143,33 @@ private sealed interface Store {
 
 private fun StoredMediaFile.toFileUi(timeZone: TimeZone, today: LocalDate): StoredFileUi {
     val moment = downloadedAt
+    val day = MetoDateTimeFormatter.localDate(moment, timeZone)
     return StoredFileUi(
         path = path,
         fileName = fileName,
         kind = kind,
         size = MediaFormatter.fileSize(sizeBytes),
         sizeBytes = sizeBytes,
-        downloadedAt = MetoDateTimeFormatter.listTimestamp(moment, timeZone, today),
+        // The row is this file's only date, so the day has to be spelled out. `listTimestamp` was
+        // borrowed here until P00-119 and its contract is the chat list — a clock time for today, a
+        // bare weekday anywhere inside the last week — which reads correctly only in a list that is
+        // grouped by day. This list is not: a file saved last Thursday rendered as "Thu" with
+        // nothing to place it, and one saved today as a time under no heading at all. Today and
+        // Yesterday stay, because the "Manage by date" sheet on this same screen uses those words.
+        downloadedAt = when (day) {
+            today -> DateLabel.Today
+            today.minus(1, DateTimeUnit.DAY) -> DateLabel.Yesterday
+            else -> DateLabel.Text(day.format(dayMonthYearShort))
+        },
         savedToDevice = savedToDevice,
     )
+}
+
+/** "3 Oct 2025": the abbreviated form [MetoDateTimeFormatter] uses for dates outside the current year. */
+private val dayMonthYearShort = LocalDate.Format {
+    day(padding = Padding.NONE)
+    char(' ')
+    monthName(MonthNames.ENGLISH_ABBREVIATED)
+    char(' ')
+    year()
 }

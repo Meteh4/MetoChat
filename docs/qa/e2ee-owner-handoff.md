@@ -13891,16 +13891,8 @@ the work became: prove it from the live schema, and lock it.
 
 ### AUDIT-345-followup 2 — revoke vakaları yeşil; bir kırmızının sebebi Gradle beklemeden bulundu
 
-* **Koşmanız gereken tek komut.** `:core:data:jvmTest` **hâlâ koşmadı** — Gradle ilk başarısız modülde
-  durduğu için dört center testi derlenmekle kaldı, çalıştırılmadı):
-
-  ```bash
-  ./gradlew --console=plain --continue :feature:profile:impl:jvmTest :core:data:jvmTest
-  ```
-
-  `--continue` bu turda önemli: olmadan `:feature:profile:impl` kırıldığı anda ikinci modül hiç koşmuyor ve
-  "yeşil" sanıyoruz. Beklenen: `:core:data:jvmTest`'te `DefaultDeviceSecurityCenterTest`'in 4 yeni vakası koşar;
-  `:feature:profile:impl:jvmTest`'te benim 3 vaka **zaten yeşil**, P00-119'un 3 vakası kırmızı kalabilir.
+* **Koşmanız gereken tek komut.** *(Bu madde 2. koşu için yazıldı ve 3. koşuda **aşındı**: `:core:data:jvmTest`
+  o koşuda **koştu ve geçti** — aşağıdaki followup 3'e bakın; `--continue` artık bu iş için gerekmiyor.)*
 
 * **Durum:** -098'in 1. ve 3. maddeleri artık **çalıştırılmış testle** doğrulanmış hâlde (soru yazmadan önce,
   tek yazım, söylemeden önce yeniden okuma, bu kurulumun hiç teklif edilmemesi). Kutu yine açık — 2. madde
@@ -13925,3 +13917,69 @@ the work became: prove it from the live schema, and lock it.
   iki `loadCalls.size - loadsBefore` iddiası `0 - 0`'dı. Sahte saymayı öğrendi, iddialar olduğu gibi duruyor.
   Bir de sıktırdım: yazım artık gösterilen `keyVersion`'ı da taşıyor (`"other" to 2`) — sürümü yok sayan bir
   çağrı önceden geçebilirdi. Census **P00 126/97/28, Total 817/261/555** PASS.
+
+### AUDIT-345-followup 3 — 3. koşu: `:core:data` geçti, iki kırmızı kapandı, bir kırmızı **açık**; ve bir gün-etiketi hatası
+
+* **Şu an sizin koşmanız gereken tek satır** (yalnız profile modülü — `:core:data` borcu kalmadı):
+
+  ```bash
+  ./gradlew --console=plain :feature:profile:impl:jvmTest --tests '*confirming deletion*' -i
+  ```
+
+  Bu bir düzeltme denemesi değil, **teşhis**: kalan tek kırmızının hangi satırda koptuğunu Gradle'ın tek
+  satırlık özeti söylemiyor (aşağıya bakın), XML/HTML raporu söylüyor. Rapor yolu:
+  `feature/profile/impl/build/reports/tests/jvmTest/classes/`. Onu yapıştırırsanız vakayı da kapatırım.
+  Sonra tam modülü bir daha koşarsak, dokuduğum iki düzeltmenin gerçekten yeşerdiğini de görmüş oluruz.
+
+* **3. koşunun kesinleştirdikleri.** `> Task :core:data:jvmTest` FAILED satırı **olmadan** göründü — yani
+  `DefaultDeviceSecurityCenterTest`'in 4 yeni vakası artık *koştur*, "derlenmekle kaldı" demem 2. koşunun
+  çıkarımıydı ve yanlıştı. `63 tests completed, 3 failed`: bulk-sign-out enjeksiyon düzeltmesi gerçek
+  araç zincirinde tuttu. Bu turda yazdığım üç belge de (kutu, changelog, followup 2) o eski cümleyi
+  taşıyordu; followup 2'deki madde şimdi "aşındı" diye işaretli — changelog satırı ise tarih olarak duruyor,
+  çünkü hangi koşuda neyin inanıldığını silmek defteri bozar.
+
+* **Benim hatam, ölçümle düzeltildi: Gradle özeti satır numarası olarak `runTest` girişini veriyor.**
+  `StorageViewModelTest.kt:88`'in bir assertion olduğunu yazmıştım; `git show HEAD:…` ile bakıldığında 88.
+  satır `fun theListShowsWhatTheStoreHolds() = runTest(dispatcher) { }`. Aynı şey `:140` için de doğru. Yani
+  "satır numarasından sınıflandırma" yöntemi bu projede çalışmıyor; vakanın gövdesini okumak zorunlu. Bu
+  kuralı P00-119'un kutusuna da yazdım, bir daha aynı hatayı kurmayalım diye.
+
+* **Kapanan kırmızı 1 — test hatası (`markingTheLastFileOffEndsTheSelection`).** Eylemden hemen sonra
+  `state.value.isSelectionMode` okunuyordu; oysa `state`, `StandardTestDispatcher` üzerinde
+  `stateIn(WhileSubscribed)` ile üretiliyor, yani okuma eylem-öncesi değeri görüyor. Kardeş silme vakası
+  önce `advanceUntilIdle()` çağırıyor; harness'ın `:58-61` yorumu zaten "collector'ı açık tut" diyor.
+  Üretime dokunmadım — `Selection.toggled` belgelendiği gibi son dosya işaretten çıkarılınca seçmeyi
+  bitiriyor (`StorageViewModel.kt:74`, `:124`). Sadece eksik drain satırı eklendi, assertion'a dokunulmadı.
+
+* **Kapanan kırmızı 2 — bu bir üretim hatasıydı (`theListShowsWhatTheStoreHolds`).**
+  `StorageViewModel.toFileUi` satır etiketi için `MetoDateTimeFormatter.listTimestamp`'ı ödünç almıştı;
+  o fonksiyonun sözleşmesi sohbet listesi: bugün için saat, son bir hafta içindeki gün için çıplak gün adı.
+  Bu kısayol ancak güne göre bölümlenmiş listede doğru okunur — `StorageScreen.kt`'te gün başlığı/`groupBy`
+  hiç yok (grep boş dönüyor), dolayısıyla `StorageFileRow.kt:97`'deki `"${file.size} · ${file.downloadedAt}"`
+  dosyanın gördüğü **tek** tarih. Sonuç: geçen perşembe indirilen dosya "Thu" yazıyordu, yeri yok; bugün
+  indirilen saat yazıyordu, başlık yok; ve `DateLabel.Today` — ne testin istediği, ne önizlemin gösterdiği,
+  ne de aynı ekrandaki "Manage by date" sayfasının sözlüğü — hiçbir koşu tarihinde ulaşılamaz durumdaydı.
+  Düzeltme `toFileUi`'da: Today / Yesterday / "8 Oct 2026". Ortak formatter'a dokunmadım; `listTimestamp`
+  sohbet ve grup listesinde kendi testleriyle duruyor. İki önizleme örneği ödünç biçimin yearsız halini
+  taşıyordu, onları hizaladım (hiçbir test onları okumuyor). Fixture'ın saat `Clock`'u enjekte ettiği için
+  (`StorageViewModelTest.kt:62-71`) bu bir saat-duyarlı test değil; kutuda da bu gerekçeyle yazdım.
+
+* **Açık kalan: `confirming deletion validates fields, clears errors on edit, and signs out on success`.**
+  Vakadaki her iddiayı üretimden yeniden türettim ve **hepsi tutuyor**: `EmailMismatch` RPC'den önce
+  istemci tarafında dönüyor (`deleteCalls` 0 kalır), `InvalidOrExpiredCode → DeleteAccountCodeError.InvalidOrExpired`
+  eşlemesi `confirmDeleteAccount`'ta var, `ProfileViewModel.kt:337-338` her `…Edited` eyleminde tam adlandırılan
+  alanı sıfırlıyor, `EmailValidator.normalize` + `OtpCodeValidator.normalize` `" User@Example.com "` →
+  `"user@example.com"`, `" 12345678 "` → `"12345678"` yapıyor, `signOut()` yalnız `Success`'te koşuyor, ve
+  harness'ın iki varsayılanı da `Success(Unit)` — yani bulk vakasını açıklayan "enjeksiyon yok" sınıfı burada
+  yok. Kırılmayı söyleyen satır elimde değil; o yüzden buraya **karar yazmıyorum**. Bu, P00-105'in refusal'ı:
+  "kod mu bayat test mi" cevabı okumadan gelmez, tahminden gelmez.
+
+* **Kanıtlanmamış olan, adıyla:** bu sandbox'ta Gradle yok — iki düzeltme de (etiket + drain) derlenmedi ve
+  koşmadı. Yukarıdaki komutun ilk işi bu borcu kapatmak. `tools` takımı bende yeşil: `Ran 239 tests OK`,
+  revoke guard PASS, census **817 / 261 / 555** PASS. (Not: o 239 koşusunun stdout'unda gördüğüm `FAIL: T1…T6`
+  satırları mutation senaryolarının *beklenen* bulguları — HEAD worktree'si birebir aynı listeyi basıyor;
+  "yeni kırmızı" diye paniklemem boşaydı, sonucu `Ran/OK` satırı verir.)
+
+* **P03-098 tarafında durum değişmedi:** kutu hâlâ `[ ]`, çünkü 2. madde (grup commit'inin yaprakları
+  dışarıda bırakması) `P03-102`'de ve P04'ü bekliyor. 1. ve 3. maddeler artık koşturulmuş test + PGlite ile
+  doğrulanmış hâlde duruyor.

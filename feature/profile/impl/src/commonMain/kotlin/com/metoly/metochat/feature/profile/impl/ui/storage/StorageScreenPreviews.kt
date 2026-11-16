@@ -34,7 +34,7 @@ private val PreviewFiles = persistentListOf(
         kind = MediaFileKind.Audio,
         size = "96 KB",
         sizeBytes = 98_304,
-        downloadedAt = DateLabel.Text("5 Oct"),
+        downloadedAt = DateLabel.Text("5 Oct 2026"),
         savedToDevice = false,
     ),
     StoredFileUi(
@@ -43,7 +43,7 @@ private val PreviewFiles = persistentListOf(
         kind = MediaFileKind.Document,
         size = "1.2 MB",
         sizeBytes = 1_258_291,
-        downloadedAt = DateLabel.Text("3 Oct"),
+        downloadedAt = DateLabel.Text("3 Oct 2026"),
         savedToDevice = false,
     ),
 )

@@ -162,6 +162,11 @@ class StorageViewModelTest {
         advanceUntilIdle()
 
         viewModel.onAction(StorageAction.EnterSelectionMode("c/u/1/0.jpg"))
+        // The state is shared and produced on the test dispatcher, so the action has to be *run* before the
+        // row can answer -- every other case in this file advances first (see the delete case above). Without
+        // this the assertion below reads the pre-action state and fails while the guarantee it tests holds:
+        // Selection.toggled ends the selection when the last file is unmarked, exactly as its own doc says.
+        advanceUntilIdle()
         assertTrue(viewModel.state.value.isSelectionMode)
 
         viewModel.onAction(StorageAction.ToggleFile("c/u/1/0.jpg"))
