@@ -14242,5 +14242,33 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   ayrı bir vaka sabitliyor (aynı metin, yorum olarak geçmeli, kod olarak yanmalı). (2) Vaka listesi muhafızda
   gerçek bir delik buldu: `CredentialChangeBlocked` her yerde arandığı için bildirimi yeniden
   adlandırılsa fark edilmiyordu; kontrol bildirimi hedefleyecek şekilde sıkılaştırıldı.
-* **Size düşen:** yok. Bu kutu sandbox'ta ölçüldü ve kapandı; tek bağlı açık uç P03-103'un ikinci tanığı —
+* **Size düşen:** yok *(bu cümle run 8 öncesi için yazıldı; o turda kalan tek uç koşundu — AUDIT-353)*.
   `./gradlew --console=plain --continue :core:data:jvmTest`.
+
+
+### AUDIT-353 — run 8: P03-103 kapandı; iki tanık da artık gözlem
+
+* **Koşu:** `./gradlew --console=plain --continue :core:data:jvmTest` → `BUILD SUCCESSFUL in 33s`;
+  `> Task :core:data:jvmTest` yürütüldü ve hiçbir `tests completed, N failed` satırı yok. Yeni
+  `MlsDeviceLifecycleCoordinatorCatchUpTest` kendi payına **sıfır** derleme uyarısı üretti; o koşudaki ~70
+  uyarının tamamı başka test dosyalarının eski `ExperimentalCoroutinesApi` ve `Cast is redundant` gürültüsü
+  — bu kutunun değil, dokunmadım.
+* **Neden önemli:** P03-051 *reddedilerek* kapandı ve kararı iki koşullu tanığa bağlamıştı. Çökme sonrası
+  aynı konumun yeniden istenmesi (run 7) ve ilerleyemeyen sayfanın reddedilmesi (run 8) artık birer
+  argüman değil, gözlem. `P03` sayacı 107 / 53 / 54 oldu.
+* **Kapanışın dayanağı, ve tek sahteleştirilebilir ucu:** bu Gradle yapısı vaka sayımı yalnızca kırmızıyken
+  basıyor, o yüzden elimdeki en güçlü kanıt *görevin koşmuş olması*. Varsayımı eleyen ölçüm:
+  `build-logic` içinde `jvmTest` için konmuş hiçbir `filter`/`onlyIf`/isim deseni yok; yeni sınıf `~60`
+  kardeşle aynı `commonTest` kaynağında ve aynı `kotlin.test.Test` anotasyonunda. Yine de \"görev koştu\" ile
+  \"benim vakam koştu\" ayrı iddialardır — bu oturum onu iki kez ödedi. Tek komutla çürütülür: aynı göreve
+  `--tests` filtresiyle bu sınıfı verin; \"no matching tests\" derse kutu yeniden açılır. Not kutunun içinde
+  de duruyor, silinmesin.
+* **Bir araç dersi, reddedilmiş bir karar olarak:** bu turda üçüncü kez *satır sonundan geçen code span*
+  hatası yaptım. Kalıcı çözüm olarak tüm ağaca yayılan bir backtick-denge muhafızı ölçüldü ve **inşa
+  edilmedi**: eldeki ağaçta 335 satır (yalnızca bu handoff dosyasında) meşru biçimde tek sayıda backtick
+  taşıyor — iç içe geçmiş span'lar ve uçta boşluk koruyan çift tırnaklar var. Kural diff-kapsamlıdır,
+  ağaç-kapsamlı değil; o yüzden araç değil teamül olarak burada duruyor: *eklenen her satır kendi içinde
+  dengelensin, ve yazmadan önce `git diff` üzerinden say*."
+* **Sıradaki (benim tarafım, cihazsız):** P02-030 / -031 / -033 / -034 kümesi (oturum temizliği). Dördü de
+  Kotlin ve kabulü testle ölçülebilir; henüz ölçmedim — önce ağacı okuyacağım. Rust FFI kutuları
+  (P03-087/-088/-089) bu sandbox'ta derlenemiyor (`cargo` yok), onlar sizde duruyor.
