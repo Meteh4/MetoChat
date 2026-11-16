@@ -15180,9 +15180,10 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   tasarlandı) · `read_overloads` **1** · `read_is_definer` **true** · `read_cfg` `search_path=""` ·
   `read_refuses` / `read_probes` / `read_ordered` **true / true / true** · `read_exec_authenticated` **true**,
   `read_exec_anon` **false** · `ceiling_exec_authenticated` **false**, `ceiling_exec_anon` **false** ·
-  `new_tables` **0** · `mls_devices_user_triggers` **0** (`mls_devices`'ta dokunulmazlık tetikleyicisi
-  *olmamalı*) · `mls_devices_columns` **12** (bu kutu kolon eklemedi — bu son sayı zincirin *ürettiği* değer,
-  canlıdan daha önce okunmuş bir değer değil; yani bir drift kontrolü, bir geri-okuma değil).
+  `new_tables` **0** · `mls_devices_columns` **12** (bu kutu kolon eklemedi; sayı zincirin ürettiği değer — bir
+  drift kontrolü, daha önce canlıdan okunmuş bir sayı değil) · `mls_devices_user_triggers` **1**, adı
+  `mls_devices_key_history`. `mls_devices`'ta *dokunulmazlık* tetikleyicisi olmamalı ama *kayıtçı* olmalı; bu
+  sayının doğru hâli ve yanlış öyküsü aşağıdaki CANLI SONUCU maddesinde.
 
   İki ölçüm tuzağı koşarak yakalandı, kayıt için: (a) `::regproc` argüman listesi almaz — `prosrc` okumak
   isteyen her alt sorgu `::regprocedure` yazmalı; (b) argümansız fonksiyon için bile parantez gerekir
@@ -15191,6 +15192,41 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   `inserted_at` gibi bir kolona *güvenilmedi*: bu depoda daha önce yalnızca `version` / `name` / `statements`
   okundu, o yüzden en yeni sürüm `max(version)` ile alınıyor (sürümler sayısal dizi, leksikaks sıralama doğru).
 
-  `ceiling_exec_*` canlıda `service_role` için `true` çıkabilir — P02-039'da ölçlenen platform varsayılanı; bu
+  `ceiling_exec_*` canlıda `service_role` için `true` çıkabilir — P02-039'da ölçülen platform varsayılanı; bu
   dosya o yetkiyi vermedi ve `public/anon/authenticated` için geri aldı. `ceiling_exec_authenticated = true`
   çıkarsa revoke çalışmamış demektir: `grant`'la düzeltme, migration dosyasını düzelt.
+
+- **CANLI SONUCU (2026-11-16, sahibin `db push`'ı):** on dokuz sütunun on sekizi beklenen değeri verdi;
+  dokuzuncusu **benim beklentimin** hatasıydı, kurulumun değil. Ölçülen: `ledger_rows` 145, `newest_version`
+  `20270118131600`, `ceiling_overloads` 1, `ceiling_body` tam `\n    select 10000\n`, `ceiling_is_definer` false,
+  `read_overloads` 1, `read_is_definer` true, `read_cfg` `search_path=""`, `read_refuses`/`read_probes`/`read_ordered`
+  true/true/true, `read_exec_authenticated` true, `read_exec_anon` false, `ceiling_exec_authenticated` **false**,
+  `ceiling_exec_anon` **false** (revoke canlıda da çalıştı — `service_role` öngörülmedi ve sorulmadı), `new_tables` 0,
+  `mls_devices_columns` 12, `mls_devices_user_triggers` **1** — ben **0** yazmıştım.
+- **`1` ne, `0` neden yanlış:** `mls_devices_key_history` = `20270118124000`'ün kayıtçısı
+  (`AFTER INSERT OR UPDATE … FOR EACH ROW EXECUTE FUNCTION mls_device_key_history_record()`), yani `-037`/`-039`
+  zincirinin parçası; `-038` hiçbir şey eklemedi. Hatanın şekli önemli: sorguyu *koşmuştum* — PGlite'ta, **üç
+  dosyalık** bir zincirin üstünde (123800 → 124700 → 131600). Tetikleyiciyi kuran 124000 o zincirde yoktu. Yani
+  "koşarak ölçtüm" ile "doğru ağaçta ölçtüm" aynı şey değil; `-028`'in dersini bu sefer ben bir daraltılmış
+  fixture'a uyguladım ve fark sahibiyle buluşunca ortaya çıktı. Beklenti, genişletilmiş zincirde
+  (123800 → 123900 → 124000 → 130400 → 124700 → 131600) yeniden ölçüldü ve kimlik sorgusuyla birlikte buraya
+  kondu; bundan sonra bu dosyadaki her sayı hangi ağaçta ölçüldüğüyle anılacak.
+- **Kimlik sorgusu (kopyala-yapıştır, salt-okunur):**
+
+  ```sql
+  select t.tgname, p.proname as function_name, pg_get_triggerdef(t.oid) as definition,
+         (t.tgtype & 1) <> 0 as for_each_row, t.tgenabled <> 'D' as enabled
+    from pg_trigger t join pg_proc p on p.oid = t.tgfoid
+   where t.tgrelid = 'public.mls_devices'::regclass and not t.tgisinternal;
+  ```
+
+  Beklenen, ölçüldüğü hâliyle — **tek satır**: `mls_devices_key_history` / `mls_device_key_history_record` /
+  `CREATE TRIGGER mls_devices_key_history AFTER INSERT OR UPDATE ON public.mls_devices FOR EACH ROW EXECUTE
+  FUNCTION mls_device_key_history_record()` / true / true. `pg_get_triggerdef`'e dönme sebebim de kayıt: `tgtype`
+  bitlerini elle çözmeye çalıştım (`INSERT=8, UPDATE=16` sandım; gerçek `INSERT=4, DELETE=8, UPDATE=16`) ve
+  sorgum `on_delete: true` dedi — okuduğu şey UPDATE'ti. Yanlış yorumlanabilir bir sayı döndürmektense Postgres'e
+  tanımı kendi cümlesiyle yazdırmak daha ucuz bir doğruluk.
+- **Kutu için sonuç değişmedi:** tavan canlıda, `EE035` gövdede, `mls_devices`'a bu kutu tetikleyici eklemedi;
+  `-038` kapalı kaldı. Şahidin README'si artık ölçmediği sayıyı (tetikleyici muhasebesi) açıkça dışarıda
+  bırakıyor — ölçmediği bir şeyi iddia etmemek için. İki yazım düzeltmesi de aynı geçişte: `ölçlenen` →
+  `ölçülen`, ve bu maddenin kendi cümleleri.

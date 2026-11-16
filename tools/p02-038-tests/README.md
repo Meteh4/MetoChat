@@ -55,6 +55,13 @@ npm test
   re-derived.
 - **Nothing is written through the app's RPCs.** Rows go in as the owner because the subject is the read's bound;
   `register_mls_device`'s path is `tools/p02-036-tests/`'s subject.
+- **The chain is three files, not six.** This fixture applies `20270118123800` → `124700` → `131600`, so
+  `mls_devices` here carries **no** user trigger — while the deployed table carries one, the `mls_devices_key_history`
+  recorder from `20270118124000`. That asymmetry is not a bug in the bound; it is a bug in a *read-back expectation*
+  this file helped produce: the SQL in `docs/qa/e2ee-owner-handoff.md` was executed against exactly these three files
+  and reported `0` triggers, and the owner's live database correctly answered `1`. Measuring a number is not the
+  same as measuring it on the tree the reader will run it on. So: nothing in this directory measures the trigger
+  census, the ledger appends, or the enrollment path — say so in prose rather than quietly generalising a fixture.
 - **The stub tables are the stub tables.** `profiles`, `conversations`, `conversation_participants` and
   `device_keys` (the last only so `20270118123800`'s own additive-migration guard finds its legacy directory) are
   minimal; only the predicates this read uses are real.
