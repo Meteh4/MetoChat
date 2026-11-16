@@ -18,6 +18,21 @@ ROOT = Path(__file__).resolve().parents[1]
 DATABASE = "com.metoly.metochat.core.database.MetoDatabase"
 SCHEMA_ROOT = ROOT / "core/database/schemas" / DATABASE
 SOURCE = ROOT / "core/database/src/commonMain/kotlin/com/metoly/metochat/core/database/MetoDatabase.kt"
+
+# Historical exports the owner has decided will never be produced. Per-version on purpose, and each entry has to
+# cite a dated decision: flipping `exportSchema = false` would have "fixed" this by stopping the check for every
+# future version too, which is not what was decided and is not reviewable as a diff.
+WAIVED_EXPORTS: dict[int, str] = {
+    15: (
+        "owner decision 2026-11-16, repeating the P00-107 N/A of 2026-11-09: the export will never be produced, "
+        "because version 15 was a pre-release intermediate and no installed client upgrades through it, so there "
+        "is no trusted artifact or build to recover the original compiler output from. Accepted residual, named "
+        "rather than hidden: the two adjacent steps in tools/verify-migration-schemas.py stay blocked and are "
+        "reported as `14->15 (missing export 15.json)` and `15->16 (missing export 15.json)`, so the column "
+        "deltas those Room migrations declare are never compared against a compiled schema. The migration SQL "
+        "itself is unchanged and still validated in place."
+    ),
+}
 BUILD_FILE = ROOT / "core/database/build.gradle.kts"
 
 
@@ -28,15 +43,45 @@ def current_version(source: str) -> int:
     return int(matches[0])
 
 
+def waiver_errors(version: int, waived: dict[int, str]) -> list[str]:
+    """A waiver is only valid as a recorded, dated, historical decision.
+
+    Two things make an exemption rot silently, and both are refused here: an entry that cites nobody, and an
+    entry covering the current version. The second is the important one -- waiving a historical gap costs the two
+    cross-checks beside it, while waiving the *current* export would mean entity changes stop being reviewed
+    indefinitely, which is a different decision than the one on record.
+    """
+    errors: list[str] = []
+    for waived_version, reason in sorted(waived.items()):
+        if not isinstance(reason, str) or not re.search(r"\d{4}-\d{2}-\d{2}", reason):
+            errors.append(
+                f"Room export {waived_version}.json is waived without a dated owner decision. Name who decided it "
+                "and when, in this file, so the exemption can be traced instead of inherited."
+            )
+        if waived_version == version:
+            errors.append(
+                f"Room export {waived_version}.json is the CURRENT version and cannot be waived. Skipping a "
+                "historical export is a scope decision; skipping the current one stops reviewing entity changes "
+                "from now on. Export it, or change the compiler setting deliberately."
+            )
+    return errors
+
+
 def validate_exports(
     schema_root: Path,
     versions: range,
     tracked: set[Path] | None = None,
+    waived: dict[int, str] | None = None,
 ) -> list[str]:
+    waived = WAIVED_EXPORTS if waived is None else waived
     errors: list[str] = []
     for version in versions:
         path = schema_root / f"{version}.json"
         if not path.is_file():
+            # A waived version is excused only for being absent; if it ever shows up it is still validated,
+            # because a file that exists has no business being wrong.
+            if version in waived:
+                continue
             errors.append(f"Missing Room export: {path}")
             continue
         if tracked is not None and path.resolve() not in tracked:
@@ -115,7 +160,7 @@ def main() -> int:
         print(f"Room schema check cannot start: {error}", file=sys.stderr)
         return 1
     versions = range(version, version + 1) if args.current_only else range(1, version + 1)
-    errors = validate_exports(SCHEMA_ROOT, versions, tracked)
+    errors = validate_exports(SCHEMA_ROOT, versions, tracked) + waiver_errors(version, WAIVED_EXPORTS)
     unexpected = unexpected_exports(SCHEMA_ROOT, version)
     if args.current_only:
         # --current-only answers "is the current version exported and well-formed". An
@@ -132,7 +177,9 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
-    print(f"Room schema exports verified for version(s) {versions.start}..{versions.stop - 1}.")
+    excused = [v for v in versions if v in WAIVED_EXPORTS and not (SCHEMA_ROOT / f"{v}.json").is_file()]
+    extra = f" ({len(excused)} waived: {', '.join(str(v) for v in excused)})" if excused else ""
+    print(f"Room schema exports verified for version(s) {versions.start}..{versions.stop - 1}{extra}.")
     return 0
 
 

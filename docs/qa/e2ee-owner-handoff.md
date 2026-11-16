@@ -13745,3 +13745,26 @@ the work became: prove it from the live schema, and lock it.
   with the checkbox lines, so a lost edit shows up as a red gate instead of a false closure. Re-applied as one
   read, one write.
 
+
+### AUDIT-344 — 15.json kapandı: gate artık yeşil, ve kararın bedeli silinmedi
+
+* **Sizin tarafınızda komut yok.** Kararınız (`15.json` asla üretilmeyecek) doğru yere yazıldı: araca. Roadmap'te
+  P00-107 artık `[x]`, ama "yapıldı" olarak değil — **N/A olarak, sahibi siz olan tarihli bir karar olarak**.
+* **Neden `exportSchema = false` demediğim, görüş olarak önemli.** Gate'i susturmanın en kolay yolu Room'a
+  "şema dışa aktarma" dedirtmekti; bu, `15` için verdiğiniz kararı **gelecekteki her versiyona** sirayet ettirirdi
+  ve diff'te görünmezdi. Bunun yerine araca tek satırlık, **adlandırılmış** bir muafiyet koydum:
+  `WAIVED_EXPORTS = {15: "<tarihli owner kararı>"}`. Üç şey bunu çürümez kılıyor: (1) geçen koşu, neyi
+  es geçtiğini kendi satırında söylüyor — `verified for version(s) 1..24 (1 waived: 15)`; (2) tarihi olmayan bir
+  muafiyet koşuyu **kırıyor**, yani "bir daha kimse bakmasın" diye sessizce genişleyemez; (3) muafiyet **o anki
+  versiyonu** kapsayamıyor — geçmişteki bir boşluktan vazgeçmek başka, bundan sonra entity değişikliklerini hiç
+  gözden geçirmemek başka bir karar ve ikisi aynı kutuya yazılamaz.
+* **Bedeli silipten gizlemeyi tercih ettim.** `verify-migration-schemas.py` hâlâ iki adımı bloklu raporluyor:
+  `14->15 (missing export 15.json)` ve `15->16 (missing export 15.json)`. Yani bu iki Room迁移asyonunun ilan
+  ettiği kolon farkları derlenmiş bir şemayla karşılaştırılamıyor; kararın gerçek maliyeti bu ve bir araçta sayı
+  olarak durmaya devam ediyor. Bunu "sorun yok" diye yumuşatmadım.
+* **Bir de kendi hatamı ölçerek düzelttim.** "PUBLIC girdisi yok mu" diye bakarken `relacl::text not like
+  '%=%a%'` yazmıştım; sahibin kendi girdisi (`postgres=arwdDxtm/postgres`) `=a` içerdiği için sorgu olmayan bir
+  çelişki raporladı. ACL metnine LIKE çekmek yetki kontrolü değil; doğrusu `aclexplode` + `grantee = 0`. Aynı
+  cümleyi bu sefer araç testi olarak bıraktım (muafiyet listesi kendi kurallarını ihlal ederse koşu kırılıyor).
+* Testler 11 → 17. Bu, P00-105'ten beri **ilk tamamen yeşil Room kapısı**. Census: **P00 125/97/26**,
+  **Total 814/261/551**.

@@ -2,6 +2,8 @@
 
 import importlib.util
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +13,8 @@ SPEC = importlib.util.spec_from_file_location("verify_room_schemas", MODULE_PATH
 assert SPEC is not None and SPEC.loader is not None
 verifier = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(verifier)
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class VerifyRoomSchemasTest(unittest.TestCase):
@@ -33,6 +37,45 @@ class VerifyRoomSchemasTest(unittest.TestCase):
         }
         path.write_text(json.dumps(bundle), encoding="utf-8")
         return path.resolve()
+
+    def test_shipped_tree_passes_with_the_recorded_waiver(self):
+        # The positive control for the owner's 15.json decision: the gate must be green AND say what it excused,
+        # so a passing run never reads as "everything was checked".
+        result = subprocess.run(
+            [sys.executable, str(MODULE_PATH)], capture_output=True, text=True, cwd=ROOT
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("1 waived: 15", result.stdout)
+
+    def test_waiver_only_excuses_the_version_it_names(self):
+        current = self.write_schema(3)  # 1 and 2 are absent; only 2 is waived
+        errors = verifier.validate_exports(
+            self.schemas, range(1, 4), {current}, waived={2: "owner decision 2026-11-16: never produced"}
+        )
+        self.assertEqual([f"Missing Room export: {self.schemas / '1.json'}"], errors)
+
+    def test_a_waived_export_is_still_validated_if_it_appears(self):
+        # "Waived" means "may be absent", not "may be wrong": someone who later drops a bad file in place must
+        # still be refused rather than silently covered by the exemption.
+        broken = self.schemas / "2.json"
+        broken.write_text(json.dumps({"formatVersion": 1, "database": {"version": 9, "identityHash": "x", "entities": []}}), encoding="utf-8")
+        errors = verifier.validate_exports(self.schemas, range(2, 3), set(), waived={2: "owner decision 2026-11-16"})
+        self.assertTrue(any("must be 2" in message for message in errors), errors)
+
+    def test_waiver_without_a_dated_decision_is_refused(self):
+        errors = verifier.waiver_errors(24, {15: "we do not have it"})
+        self.assertTrue(any("without a dated owner decision" in message for message in errors), errors)
+
+    def test_waiver_cannot_cover_the_current_version(self):
+        # Waiving a historical gap costs the two cross-checks beside it; waiving the current export would stop
+        # reviewing entity changes from now on. That is a different decision and this refuses it.
+        errors = verifier.waiver_errors(15, {15: "owner decision 2026-11-16: skipping the current one"})
+        self.assertTrue(any("CURRENT version and cannot be waived" in message for message in errors), errors)
+
+    def test_the_recorded_waiver_satisfies_its_own_rules(self):
+        # Guards the exemption list itself, so it cannot be widened into meaninglessness later.
+        version = verifier.current_version(verifier.SOURCE.read_text(encoding="utf-8"))
+        self.assertEqual([], verifier.waiver_errors(version, verifier.WAIVED_EXPORTS))
 
     def test_current_version_requires_schema_export(self):
         self.assertEqual(verifier.current_version("exportSchema = true\nconst val VERSION: Int = 21"), 21)
