@@ -15139,35 +15139,57 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   `supabase_migrations` satırı hariç hepsi canlı katalogda aynı biçimde çalışır:
 
   ```sql
-  select (select count(*) from supabase_migrations.schema_migrations) as ledger,
-         (select version from supabase_migrations.schema_migrations
-           order by inserted_at desc limit 1) as newest;
-  -- beklenti: ledger 144 → 145, newest 20270118131600
-
-  select count(*)::int as overloads,
-         bool_or(prosecdef) as read_is_definer,
-         max(proconfig::text) as read_cfg,
-         max(prosrc) like '%mls_directory_too_large%' as refuses,
-         max(prosrc) like '%limit public.mls_directory_row_limit() + 1%' as probes
-    from pg_proc where oid = 'public.get_mls_conversation_devices(uuid)'::regprocedure;
-  -- beklenti: 1 / true / {"search_path=\"\""} / true / true
-
-  select count(*)::int as ceiling_overloads,
-         max(prosrc) as ceiling_body,
-         bool_or(prosecdef) as ceiling_is_definer
-    from pg_proc where proname = 'mls_directory_row_limit';
-  -- beklenti: 1 / "\n    select 10000\n" / false
-
-  select has_function_privilege('authenticated', 'public.get_mls_conversation_devices(uuid)', 'execute') as read_exec,
-         has_function_privilege('authenticated', 'public.mls_directory_row_limit()', 'execute') as ceiling_exec,
-         has_function_privilege('anon',          'public.mls_directory_row_limit()', 'execute') as ceiling_anon;
-  -- beklenti: true / false / false.  `service_role` için bir şey iddia edilmiyor: P02-039'da ölçülen
-  -- platform varsayılanı canlıda `true` verebilir; bu dosya o yetkiyi vermedi, `public/anon/authenticated`
-  -- için geri aldı. `ceiling_exec = true` çıkarsa revoke çalışmamıştır — `grant` ile düzeltmeyin, dosyayı düzeltin.
-
-  select (select count(*) from pg_tables where tablename like 'mls_directory%') as new_tables,
-         (select count(*) from pg_trigger t join pg_class c on c.oid = t.tgrelid
-           where c.relname = 'mls_devices' and not t.tgisinternal) as mls_devices_triggers;
-  -- beklenti: 0 / 0 — bu kutu ne tablo ekledi ne tetikleyici; `mls_devices`ın kullanıcı tetikleyicisi
-  -- OLMAMALI (satırlarının kaybolması bu tablonun işi).
+  select
+    (select count(*) from supabase_migrations.schema_migrations)                      as ledger_rows,
+    (select max(version) from supabase_migrations.schema_migrations)                   as newest_version,
+    (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname = 'mls_directory_row_limit')            as ceiling_overloads,
+    (select prosrc from pg_proc where oid = 'public.mls_directory_row_limit()'::regprocedure)
+                                                                                       as ceiling_body,
+    (select prosecdef from pg_proc where oid = 'public.mls_directory_row_limit()'::regprocedure)
+                                                                                       as ceiling_is_definer,
+    (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname = 'get_mls_conversation_devices')       as read_overloads,
+    (select prosecdef from pg_proc where oid = 'public.get_mls_conversation_devices(uuid)'::regprocedure)
+                                                                                       as read_is_definer,
+    (select array_to_string(proconfig, ',') from pg_proc
+      where oid = 'public.get_mls_conversation_devices(uuid)'::regprocedure)           as read_cfg,
+    (select prosrc like '%mls_directory_too_large%' from pg_proc
+      where oid = 'public.get_mls_conversation_devices(uuid)'::regprocedure)           as read_refuses,
+    (select prosrc like '%limit public.mls_directory_row_limit() + 1%' from pg_proc
+      where oid = 'public.get_mls_conversation_devices(uuid)'::regprocedure)           as read_probes,
+    (select prosrc like '%order by d.user_id, d.device_id, d.key_version desc%' from pg_proc
+      where oid = 'public.get_mls_conversation_devices(uuid)'::regprocedure)           as read_ordered,
+    has_function_privilege('authenticated', 'public.get_mls_conversation_devices(uuid)', 'execute')
+                                                                                       as read_exec_authenticated,
+    has_function_privilege('anon', 'public.get_mls_conversation_devices(uuid)', 'execute')
+                                                                                       as read_exec_anon,
+    has_function_privilege('authenticated', 'public.mls_directory_row_limit()', 'execute')
+                                                                                       as ceiling_exec_authenticated,
+    has_function_privilege('anon', 'public.mls_directory_row_limit()', 'execute')      as ceiling_exec_anon,
+    (select count(*) from pg_tables where tablename like 'mls_directory%')             as new_tables,
+    (select count(*) from pg_trigger t join pg_class c on c.oid = t.tgrelid
+      where c.relname = 'mls_devices' and not t.tgisinternal)                          as mls_devices_user_triggers,
+    (select count(*) from information_schema.columns where table_schema='public' and table_name='mls_devices')
+                                                                                       as mls_devices_columns;
   ```
+
+  Beklentiler — **bu sorgu PGlite'ta uygulandı ve koşularak üretildi**, tahmin değil; tek satırın tek hücresi
+  karışırsa hangi maddenin oynadığı doğrudan okunur: `144 → 145` / `20270118131600` · `ceiling_overloads` **1** ·
+  `ceiling_body` tam `\n    select 10000\n` · `ceiling_is_definer` **false** (helper `security invoker`, öyle
+  tasarlandı) · `read_overloads` **1** · `read_is_definer` **true** · `read_cfg` `search_path=""` ·
+  `read_refuses` / `read_probes` / `read_ordered` **true / true / true** · `read_exec_authenticated` **true**,
+  `read_exec_anon` **false** · `ceiling_exec_authenticated` **false**, `ceiling_exec_anon` **false** ·
+  `new_tables` **0** · `mls_devices_user_triggers` **0** (`mls_devices`'ta dokunulmazlık tetikleyicisi
+  *olmamalı*) · `mls_devices_columns` **12** (bu kutu kolon eklemedi).
+
+  İki ölçüm tuzağı koşarak yakalandı, kayıt için: (a) `::regproc` argüman listesi almaz — `prosrc` okumak
+  isteyen her alt sorgu `::regprocedure` yazmalı; (b) argümansız fonksiyon için bile parantez gerekir
+  (`'public.mls_directory_row_limit()'::regprocedure`) — ikisi de sorguyu patlatır, sessizce yanlış değer vermez,
+  yani sahibe gitmeden önce koşmamak bu sefer de aynı hatayı tekrar üretirdi. `supabase_migrations` için
+  `inserted_at` gibi bir kolona *güvenilmedi*: bu depoda daha önce yalnızca `version` / `name` / `statements`
+  okundu, o yüzden en yeni sürüm `max(version)` ile alınıyor (sürümler sayısal dizi, leksikaks sıralama doğru).
+
+  `ceiling_exec_*` canlıda `service_role` için `true` çıkabilir — P02-039'da ölçlenen platform varsayılanı; bu
+  dosya o yetkiyi vermedi ve `public/anon/authenticated` için geri aldı. `ceiling_exec_authenticated = true`
+  çıkarsa revoke çalışmamış demektir: `grant`'la düzeltme, migration dosyasını düzelt.
