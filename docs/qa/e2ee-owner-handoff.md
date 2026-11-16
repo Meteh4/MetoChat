@@ -15071,6 +15071,14 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   `conversation_participants_pkey(conversation_id, user_id)` sol tarafı servis ediyor. "İndeks ekle" refleksi
   bu yüzden yazılmadı. Tablolar bugün **1** ve **6** satır: canlı proje sorunu sergileyemez; burada söyleyeceğim
   her "büyük küme" sayısı gözlenmiş değil, gelecek bir durum tanımı olurdu.
+- **DÜZELTME (aynı turun devamında, AUDIT-374'te ölçüldü):** bu bölümün "schema'da bugün hiçbir katılımcı
+  sınırı yok (ölçüldü)" cümlesi **yanlış**. Sınır var ve iki yıldır canlıda: `20261015120800` içindeki
+  `create_group_conversation` (`invited_count + 1 > 100`) ve `add_group_members` (`existing_member_count +
+  new_member_count > 100`) `group_too_many_members` / `MC015` ile reddediyor; ayrıca
+  `mls_conversation_groups.leaf_count` `between 1 and 150` CHECK'ine sahip. Yanlışlığın şekli öğretici: ben
+  *kısıt* aradım (`pg_constraint` biçimi), sınır *fonksiyon gövdesinde* `raise` olarak duruyordu — bir
+  gövde-içi tavan, constraint grep'ine görünmez. Doğru sayım için `raise exception` metinleri de taranmalı;
+  bu yüzden `-038`'i kapatırken icat edilecek bir sayı yoktu, zaten var olan iki sayı vardı.
 - **Seçenek A (önerim) — sayıyı şemaya koymak:** grup başına **maksimum katılımcı** sınırı (CHECK/trigger), sonra
   okumanın tavanı bu kısıttan *türetilir*; `-038` türetilmiş tavan + üzerinde refüz + D3'ün "refüz biçimli sınır"a
   izin verecek şekilde yeniden yazımı olarak kapanır. Bedeli: ürün davranışı değişir ("N'den büyük grup MLS
@@ -15083,3 +15091,83 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   kararı). B seçilirse tek bir Gradle komutuyla kapanır; hangi modüllere dokunacağını o zaman söyleyeceğim
   (`:core:data` + ilgili testler bekleniyor).
 - **Bu turun diğer tarafı:** `-028` canlıya alındı ve geri okundu (AUDIT-372) — kutu kapalı, bekleyen adımı yok.
+
+### AUDIT-374 — P02-038 kapandı: tavanı icat etmedim, zaten olan iki tavanı çarptım (2026-11-16)
+
+- **Karar devri ve ölçümün yön değiştirmesi:** "en profesyonel çözümü sen seç" denince ilk iş `-038`'in
+  gerekçesini yeniden ölçmek oldu; AUDIT-373'ün "sayı uydurulmak zorunda" varsayımı yanlıştı (yukarıdaki
+  DÜZELTME maddesi). Şemada zaten **100 katılımcı** (`MC015`) ve **150 yaprak** (CHECK) sınırı var. Yani
+  eksik olan ürün kararı değil, okumanın kendi boyutuydu: katılımcı sayısı sınırlı, ama satır sayısı
+  katılımcı × hesabın *hiç budanmamış* cihaz geçmişi. `grep -rn "delete from public.mls_devices"
+  supabase/migrations/` → yalnızca hesap silme cascade'i; yani çarpan gerçekten sınırsız.
+- **Seçilen şekil — refüz, sayfa değil.** Kutunun başlığı "pagination" diyor; kabulü "sınırsız iş üretemesin".
+  Bu satır seti bir *üyelik kararının* girdisi (`MlsDeviceLifecycleCoordinator`, iki çağrı noktası da başarısız
+  okumada `return null` / `return false` ile reddediyor — ölçüldü). Sayfa, kısmi bir kümenin tam görünmesi
+  demek; D1/D3 ve `20270118124700`'in kendi yorumu bunun için var. Tavan bu yüzden cevabın **önünde**:
+  `select count(*) … (limit tavan + 1)` → üstündeyse `EE035 mls_directory_too_large`, sıfır satır.
+- **Sayı türetildi:** `public.mls_directory_row_limit()` = **10 000** = 100 katılımcı × 100 cihaz nesli; tek
+  yerde duruyor (`language sql immutable set search_path=''`, gövdesi `select 10000`), yorumunda P02-038 ve
+  türetme yazıyor. Bayt karşılığı *tahmin edilmedi*, ölçüldü: şahit bu projeksiyonun satır başına JSON
+  uzunluğunu **250 B** buldu → tavan ≈ 2,4 MB; gerçek parmak izleri daha uzun, yani bu bir alt sınır.
+- **İki reddedilen refleks:** (1) *indeks* — gereksiz, AUDIT-373 ölçtü; (2) *backfill/pruning* — dizinin ne
+  olduğunu değiştirir, `-038`'in yanına sıkıştırılmadı; doğrusu ayrı bir kutu kararı.
+- **Yardım eden kapı, kızaran kapı:** `verify-mls-directory-completeness.py` D3'ü `limit` kelimesini görünce
+  kırmızıya döndü — sebebi benim yazdığım *yorum* satırıydı (`(limit ceiling + 1)` ifadesi). D3 artık (a) SQL
+  yorumlarını Kotlin'deki gibi düşüyor, (b) cevabı `return query`'den sonrası sayıyor, (c) tek istisnayı **tam
+  metniyle** tanıyor: alıntıladığım probe biçimi + `EE035` refüzü; refüz yoksa veya `limit` başka biçimdeyse
+  yine kırmızı. Kapa cümlesi de değişti: eskisi "one unbounded ordered RPC" diyordu, artık tavanın
+  refüz-biçimli olduğunu söylüyor.
+- **Kapının kendi hatası:** `verify-directory-fetch-bound.py` B8'in istemci tarafdaki kontrolü yanlış yazılmıştı
+  (`dirntry…` diye bozuk bir iğne) ve *hiçbir ağaçta* tutmayacaktı — yani sessiz bir garanti. Yakalayan şey,
+  mutasyon testlerinin başındaki `test_shipped_tree_is_green`: temiz ağaç kırmızıysa iğne yanlıştır. Ders:
+  "bulgu üretmeyen kontrol" ile "kontrol yok" aynı görünür; bu yüzden her kural en az bir kez kırmızıya
+  zorlanıyor (35 mutasyon vakası).
+- **Şahit:** `tools/p02-038-tests/` — 11 grup, 40 001 satıra kadar üretilmiş geçmişiyle; tam sınır (10 000)
+  *cevaplanıyor*, 10 001 reddediliyor, `explain (analyze)`'da probe'un `Limit` düğümü 10 001 satır okuyor
+  (4× büyük kümede bile), `authenticated` tavan fonksiyonunu çağıramıyor (`42501`) ama okuma çağırabiliyor,
+  ve `-038`'ten önceki tanımın çıktısıyla satır satır + sıra ile aynı.
+- **Kotlin'e dokunulmadı;** tek değişiklik sunucu tarafında. Çağrı noktası aynı RPC'yi aynı tek argümanla
+  gönderiyor, `EE035`'i isimlendiren bir `MlsRemoteRejection` kolu eklenmedi (P03-097'nin gerekçesiyle aynı:
+  sınıflandırılmamış refüz zaten *retryable*), dolayısıyla iddia edilen Gradle sonucu yok.
+- **Kalan sınır (dürüst olanı):** tavan bir güvenlik supabı, ürün limiti değil. `mls_devices` budanmadığı
+  sürece bir hesabın geçmişi büyür; kalıcı çözüm geçmişin budanması ya da okumanın gerçek kullanım
+  nesillerine daraltılması — ikisi de dizinin anlamını değiştirir, bu yüzden `-038`'in içine konmadı.
+  `get_mls_key_packages`'a tavan konmadı: 40'lık yayın tavanıyla *normal* çalışmada dolar, refüz iyi
+  hijyeni cezalandırırdı (gerekçe migration başlığında).
+- **Sahibe düşen — `supabase db push` sonrası salt-okunur geri okuma.** Sorguların beklentileri burada
+  PGlite'ta *koşularak* elde edildi (AUDIT-372'nin dersi: bekleniyi yazan kişi önce kendisi çalıştırmalı);
+  `supabase_migrations` satırı hariç hepsi canlı katalogda aynı biçimde çalışır:
+
+  ```sql
+  select (select count(*) from supabase_migrations.schema_migrations) as ledger,
+         (select version from supabase_migrations.schema_migrations
+           order by inserted_at desc limit 1) as newest;
+  -- beklenti: ledger 144 → 145, newest 20270118131600
+
+  select count(*)::int as overloads,
+         bool_or(prosecdef) as read_is_definer,
+         max(proconfig::text) as read_cfg,
+         max(prosrc) like '%mls_directory_too_large%' as refuses,
+         max(prosrc) like '%limit public.mls_directory_row_limit() + 1%' as probes
+    from pg_proc where oid = 'public.get_mls_conversation_devices(uuid)'::regprocedure;
+  -- beklenti: 1 / true / {"search_path=\"\""} / true / true
+
+  select count(*)::int as ceiling_overloads,
+         max(prosrc) as ceiling_body,
+         bool_or(prosecdef) as ceiling_is_definer
+    from pg_proc where proname = 'mls_directory_row_limit';
+  -- beklenti: 1 / "\n    select 10000\n" / false
+
+  select has_function_privilege('authenticated', 'public.get_mls_conversation_devices(uuid)', 'execute') as read_exec,
+         has_function_privilege('authenticated', 'public.mls_directory_row_limit()', 'execute') as ceiling_exec,
+         has_function_privilege('anon',          'public.mls_directory_row_limit()', 'execute') as ceiling_anon;
+  -- beklenti: true / false / false.  `service_role` için bir şey iddia edilmiyor: P02-039'da ölçülen
+  -- platform varsayılanı canlıda `true` verebilir; bu dosya o yetkiyi vermedi, `public/anon/authenticated`
+  -- için geri aldı. `ceiling_exec = true` çıkarsa revoke çalışmamıştır — `grant` ile düzeltmeyin, dosyayı düzeltin.
+
+  select (select count(*) from pg_tables where tablename like 'mls_directory%') as new_tables,
+         (select count(*) from pg_trigger t join pg_class c on c.oid = t.tgrelid
+           where c.relname = 'mls_devices' and not t.tgisinternal) as mls_devices_triggers;
+  -- beklenti: 0 / 0 — bu kutu ne tablo ekledi ne tetikleyici; `mls_devices`ın kullanıcı tetikleyicisi
+  -- OLMAMALI (satırlarının kaybolması bu tablonun işi).
+  ```

@@ -12,8 +12,13 @@ Rules
         ``filterNotNull`` on the decode), and refuses with an explicit unrecognized-row branch;
     D2  every refusal the read can produce names an MLS failure code, so a refused commit is diagnosable
         and not just "read failed";
-    D3  the RPC backing the read is one unbounded, deterministically ordered statement — no ``limit``,
-        ``offset``, or ``fetch first`` anywhere in its current definition;
+    D3  the RPC backing the read answers the whole set in one deterministically ordered statement — no
+        ``limit``, ``offset``, or ``fetch first`` on the answer. Since P02-038 the definition may also carry one
+        ``limit`` *before* the answer: the overflow probe, whose ``limit ceiling + 1`` exists so that a read too
+        large to be complete can be refused instead of trimmed. The exception is named, not open — the probe's
+        text is matched exactly, it must bound the same predicate the answer reads, and it must be paired with the
+        ``EE035`` refusal. A bound that silently shortens the answer is still the failure this rule was written
+        for; a bound that makes the call fail loudly is the same guarantee at a different layer.
     D4  every caller of the read handles the failure branch, because a completeness guarantee is only as
         strong as the refusal it propagates to.
 """
@@ -37,6 +42,17 @@ NULL_BRANCH = "if (entry == null)"
 FAILURE_CODE = "DirectoryRowUnrecognized"
 ORDER_BY = re.compile(r"\border\s+by\b", re.IGNORECASE)
 TRUNCATION = re.compile(r"\b(?:limit|offset|fetch\s+first)\b", re.IGNORECASE)
+# P02-038's overflow probe, spelled out completely on purpose: a count of the answer's own rows, capped at the
+# ceiling plus one, whose only permitted use is to raise. Naming `mls_directory_row_limit` here couples the two
+# guards, and that coupling is the point — the allowance cannot be satisfied by any other `limit`.
+OVERFLOW_PROBE = re.compile(
+    r"select\s+count\(\*\)\s+into\s+\w+\s+from\s+\(\s*select\s+1\s+from\s+public\.conversation_participants"
+    r"\s+\w+\s+join\s+public\.mls_devices\s+\w+\s+on[^)]*?where[^)]*?limit\s+public\.mls_directory_row_limit"
+    r"\(\)\s*\+\s*1\s*\)",
+    re.IGNORECASE | re.DOTALL,
+)
+PROBE_REFUSAL = re.compile(r"raise\s+exception\s+'mls_directory_too_large'\s+using\s+errcode\s*=\s*'EE035'", re.I)
+SQL_COMMENT = re.compile(r"--[^\n]*")
 
 
 def fail(message: str) -> None:
@@ -134,10 +150,28 @@ def check_sql(root: Path) -> None:
     if found is None:
         fail(f"no migration defines public.{RPC_NAME} — the conversation directory read has no server")
     name, body = found
-    if TRUNCATION.search(body):
+    # Prose must neither satisfy nor mask a code rule — the same reason check_reader strips Kotlin comments. A
+    # migration comment that says "no limit here" is not a bound, and until this line existed it was also not
+    # distinguishable from one: the P02-038 header comment's `limit ceiling + 1` tripped D3 by itself.
+    body = SQL_COMMENT.sub(" ", body)
+    cut = body.lower().find("return query")
+    answer = body[cut:] if cut >= 0 else body
+    probe = body[:cut] if cut >= 0 else ""
+    if TRUNCATION.search(answer):
         fail(
             f"{name}: public.{RPC_NAME} truncates with "
-            f"{TRUNCATION.search(body).group(0)!r}, which makes a partial device set look complete (P03-021a)"
+            f"{TRUNCATION.search(answer).group(0)!r}, which makes a partial device set look complete (P03-021a)"
+        )
+    leftover = OVERFLOW_PROBE.sub(" ", probe)
+    if TRUNCATION.search(leftover):
+        fail(
+            f"{name}: public.{RPC_NAME} carries {TRUNCATION.search(leftover).group(0)!r} outside the exact "
+            "P02-038 overflow probe — an unrecognised bound cannot be shown to guard the answer's rows (P02-038)"
+        )
+    if OVERFLOW_PROBE.search(probe) and not PROBE_REFUSAL.search(probe):
+        fail(
+            f"{name}: the overflow probe counts rows but nothing refuses them, so the ceiling is decoration; a "
+            "size bound has to end in `raise exception 'mls_directory_too_large'` (P02-038)"
         )
     if not ORDER_BY.search(body):
         fail(f"{name}: {RPC_NAME} returns rows without an order, so callers cannot detect a changed set")
@@ -179,8 +213,9 @@ def main() -> int:
     check_sql(root)
     check_callers(root)
     print(
-        "PASS: MLS conversation directory read is one unbounded ordered RPC, refuses instead of dropping "
-        "rows, and every caller propagates the refusal"
+        "PASS: MLS conversation directory read answers the whole set in one ordered statement, its only bound "
+        "is P02-038's refusing overflow probe, it refuses instead of dropping rows, and every caller "
+        "propagates the refusal"
     )
     return 0
 

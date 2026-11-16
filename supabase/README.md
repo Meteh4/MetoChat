@@ -381,20 +381,24 @@ signature. None of them verifies a signature, and that is the whole point of lis
 seven is a well-formed claim, not a checked one. The credential is consumed when a client joins it to a group,
 and `P02-056` is the open box that makes the client refuse one it cannot validate.
 
-- Client-callable MLS functions (15 of 24): accept_mls_group_commit; acknowledge_mls_group_commit; claim_mls_key_package; commit_mls_message; confirm_mls_message; get_mls_conversation_devices; get_mls_group_commit_events; get_mls_key_package_stock; get_mls_key_packages; get_or_create_mls_group; publish_mls_key_package; register_mls_device; request_mls_device_challenge; revoke_mls_device; send_mls_message
-- Not callable from a client token (2): consume_mls_write_budget; prune_mls_key_packages
+- Client-callable MLS functions (15 of 25): accept_mls_group_commit; acknowledge_mls_group_commit; claim_mls_key_package; commit_mls_message; confirm_mls_message; get_mls_conversation_devices; get_mls_group_commit_events; get_mls_key_package_stock; get_mls_key_packages; get_or_create_mls_group; publish_mls_key_package; register_mls_device; request_mls_device_challenge; revoke_mls_device; send_mls_message
+- Not callable from a client token (3): consume_mls_write_budget; mls_directory_row_limit; prune_mls_key_packages
 - Trigger functions (7): charge_mls_message_write_budget; enforce_mls_attempt_binding_update; handoff_mls_group_creator_before_profile_delete; mls_device_key_history_is_append_only; mls_device_key_history_record; mls_device_revocation_audit_is_append_only; require_mls_canonical_ledger_row
 - MLS functions whose ACL still lists `anon` (3): mls_device_key_history_is_append_only; mls_device_key_history_record; mls_device_revocation_audit_is_append_only
-- `security definer` (22 of 24); not definer: mls_device_key_history_is_append_only; mls_device_revocation_audit_is_append_only
-- search_path: 21 of 24 pin it to the empty schema; 1 pin it to something wider (mls_device_key_history_record); 2 pin it nowhere (mls_device_key_history_is_append_only; mls_device_revocation_audit_is_append_only)
+- `security definer` (22 of 25); not definer: mls_device_key_history_is_append_only; mls_device_revocation_audit_is_append_only; mls_directory_row_limit
+- search_path: 22 of 25 pin it to the empty schema; 1 pin it to something wider (mls_device_key_history_record); 2 pin it nowhere (mls_device_key_history_is_append_only; mls_device_revocation_audit_is_append_only)
 
 Three readings of that list are the ones an administrator actually needs.
 
-The two functions a client token cannot call are the platform-scheduled pruning and budget paths, so nothing in the
-boundary above depends on a client behaving, and neither does the ledger: `mls_devices` is written only by
-`register_mls_device`, `revoke_mls_device` and the recorder trigger.
+The three functions a client token cannot call are the platform-scheduled pruning and budget paths and
+`mls_directory_row_limit` (`20270118131600_mls_directory_fetch_bound.sql`), so nothing in the boundary above
+depends on a client behaving, and neither does the ledger: `mls_devices` is written only by `register_mls_device`,
+`revoke_mls_device` and the recorder trigger. The third one is not a path but the ceiling, and it is unreachable on
+purpose: a size limit a client could call is a size limit a client could negotiate, and the answer it bounds is the
+set of devices an MLS group is about to be built from. It is `immutable`, so the value cannot move underneath a
+running query either — changing it takes a migration.
 
-`anon` appears in exactly three of the 24 ACLs, and all three are trigger functions:
+`anon` appears in exactly three of the 25 ACLs, and all three are trigger functions:
 `mls_device_key_history_record`, `mls_device_key_history_is_append_only` and — since `P02-039` —
 `mls_device_revocation_audit_is_append_only`. That is harmless while they stay `returns trigger`, because Postgres
 refuses the direct call (`0A000 trigger functions can only be called as triggers`) before any body runs; the claim
@@ -404,10 +408,19 @@ statement about a return type, so it is enforced rather than remembered: rule H6
 `tools/verify-mls-key-history-ledger.py` fails the day either one stops being a trigger function, and the same rule
 fails if the append-only guard's body grows a data access.
 
-21 of the 24 pin `search_path` to the empty schema. The three that do not are that trigger trio, and the wider pin
+22 of the 25 pin `search_path` to the empty schema. The three that do not are that trigger trio, and the wider pin
 belongs to the recorder, which has to resolve the ledger table it writes; a fourth variation would be the shape of a
 search-path hijack, so `tools/verify-directory-trust-doc.py` refuses one. The new guard pins nothing on purpose:
 like the ledger's, its body reads no object, so a pinned path would be an authority with nothing to use it on.
+
+One consequence of that ceiling belongs to the operator, not the app: `get_mls_conversation_devices` may now answer
+`EE035 mls_directory_too_large` instead of a row set, and that is a *third* outcome to distinguish from "RLS
+refused you" and "this group has no devices". The read refuses rather than paging because its rows decide who joins
+a group; the ceiling is 10 000 rows, which is 100 participants (the `MC015` group cap, enforced in
+`create_group_conversation` and `add_group_members`) times 100 device generations each, and reaching it means a
+group's members have accumulated history the schema never prunes. `tools/verify-directory-fetch-bound.py` pins that
+shape — one literal, one probe, a refusal in front of the answer — and `tools/p02-038-tests/` ran it against real
+Postgres, including the row at which the answer stops being returned.
 
 And the limit that no grant can express: `revoke_mls_device` retires a row in the directory. It does not evict the
 device from an MLS group, and it cannot — group removal is a separate path (`P02-026`). Revoking here changes who
