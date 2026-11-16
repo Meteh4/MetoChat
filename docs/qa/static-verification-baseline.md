@@ -10,12 +10,12 @@ remain open.
 
 ## 1. Why this document exists
 
-The repository has **28 separate verifier entry points** and no aggregate runner — 22 `tools/verify-*.py`,
+The repository has **29 separate verifier entry points** and no aggregate runner — 23 `tools/verify-*.py`,
 5 `scripts/verify-*`, and `tools/design-system-reuse-check.py`, counted on 2026-11-16 rather than copied
 forward (nine at the time of the original P00-105 sweep; `verify-migration-schemas.py` was added under
 P00-109; `verify-mls-revoke-claims.py` under P03-098; `verify-realtime-hints-only.py` and
 `verify-cursor-derived-not-stored.py` under P03-050/P03-051; `verify-send-receive-invariants.py` under P03-056;
-`verify-signout-separation.py` under P02-029; `verify-key-history-adr.py` under P02-052). Nothing recorded
+`verify-signout-separation.py` under P02-029; `verify-key-history-adr.py` under P02-052; `verify-push-cleanup-retry.py` under P02-032). Nothing recorded
 which of them actually pass, so a red check could sit unnoticed — or worse, be assumed broken and
 ignored. Two problems were found by running all of them and reading the failures:
 
@@ -45,6 +45,7 @@ Exit codes measured directly, not through a pipe (see §5 on that measurement tr
 | `bash scripts/verify-chat-encryption-ui.sh` | 0 | **Repaired under P00-105** (§3) |
 | `python3 tools/verify-key-history-adr.py` | 0 | **P02-052**: ADR 0075's 25 line anchors land inside the ranges the document cites, its 26 quoted sentences still exist in their sources *and* are still quoted in the document, and the draft still disclaims decision authority while `P02-053` is open; the guard fails rather than passing if the roadmap line it couples to cannot be located |
 | `bash scripts/verify-rich-push.sh` | 0 | **Repaired under P07-047** (§3a): 127 checks, was 125 with one red; the two relocated clauses are now bound to the files that own them |
+| `python3 tools/verify-push-cleanup-retry.py` | 0 | **P02-032**: the owed push cleanup is persisted, the retry is derived and stays silent while signed out, and `unregister_device_token` scopes the delete to `auth.uid()` — so no retry can reach another account, and the guard's P2 slices a brace-matched function body rather than the rest of the file |
 | `bash scripts/verify-widgets.sh` | 0 | ADR 0049 structure |
 | `python3 -m unittest discover -s tools -p 'test_*.py'` | 0 | **331 tests** (76 at the P00-105 baseline) |
 | `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` | 0 | **15 tests** |

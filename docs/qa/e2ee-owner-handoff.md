@@ -14587,3 +14587,39 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   kümenin tek *build isteyen* kutusu: kalıcı retry kaydı + test + owner'ın Gradle koşusu; ona girerken tek
   komut söyleyeceğim. B ve C yolları kapalı değil — ADR onları `-053`'ün seçmediği şeyler olarak tutuyor, C için
   tetikleyici `P11-004`.
+
+### AUDIT-363 — P02-032 kapandı: kayıt isteniyordu, ağaçta kalıcı hedef + türetilen retry + sunucu bağlaması var (2026-11-16)
+
+- **Kutuya girmeden önceki sorum şuydu:** `-033` ve `-034` "pending cleanup"ı kapatmışken `-032`'nin farkı ne?
+  Ölçülen cevap: **kalıcılık**. Onu aramak için `core/data/.../auth` ve `/user` dizinlerinde `retry|pending`
+  taraması yapıldı — çıkış oturumu için kalıcı bir kayıt **yok**; ama push yarısı için kayıt *başka bir ad altında*
+  zaten var, aşağıda.
+- **Kayıt:** `AndroidPushTargets` FID'i `metochat.push` / `firebase_installation_id` tercihinde tutuyor; sınıfın
+  kendi açıklaması "in memory for the running app and on disk for the next start" (`:16-21`). `observe()`
+  `loadStored(context)` ile diski geri okuyor (`:32-34`, `:57-65`), `store()` yazıyor (`:67-77`),
+  `onTargetUnregistered` düşürülen hedefi siliyor. Yani "ödenecek temizlik" süreç ölümünden sağ çıkıyor — bir
+  kuyruğun satın alacağı tam olarak buydu, ve ikinci bir hakikat kaynağı olarak değil *tek kaynak* olarak duruyor.
+- **Retry türetiliyor, kuyruktan okunmuyor:** `DefaultPushRegistrationRepository.sync()` hesap + hedef + izin +
+  erişilebilirliği her turda yeniden okuyor (`:53-62`) ve `owner.userId.value == null` ise **hiçbir şey yapmadan**
+  dönüyor (`:74`). Bu iki yanı birden bağlıyor: oturum yokken yanlış hesaba yönelme ihtimali yok, ve
+  `shouldReceive` dalı düşerse `unregisterDevice(target)` yedeğe geçiyor (`:85-90`) — yani imza sonrası kalan hedef
+  bir sonraki girişte temizleniyor.
+- **Bağlama clientta değil sunucuda:** `unregister_device_token(p_token text)` — `security definer`,
+  `set search_path = ''`, `me := auth.uid()`, oturumsuz `not_authenticated` (`MC401`), ve silme
+  `where token = normalized_token and user_id = me`.Kabul cümlesinin güvencesi bu satır; istemciye yazılacak bir
+  kayıt onu ne güçlendirirdi ne de gevşetirdi. Oturumsuz retry'ın *uygulanamaz* olması da buradan geliyor.
+- **`-029`'un yanı:** `SignOutUseCase` iki temizliği de yakalamadan çağırıyor (`:22-23`), bu yüzden yerel temizlik
+  bir sunucu yanıtına bağlanamıyor. Kapıya bunu *yakalayan* kural kondu: biri `val cleanup = …` ile sonucu
+  yakalarsa `verify-push-cleanup-retry.py` bunu `-029` tehlikesi olarak raporluyor.
+- **Kuyruk neden eklenmedi:** türetilmiş durumun zaten uzlaştırdığı bir şeyi ikinci bir kaynağa çevirmek, bayatlama riski demek; üstelik kayıt oturumsuz çalışamayacağı için tek kazanç "bir sonraki girişte aynı hesabı
+  beklemek" olurdu — ki türetilen yol bunu zaten yapıyor. Kutu **üretim kodu değişmeden** kapandı.
+- **Kapı kendi iki kusurumu gösterdi:** (i) `$$` dilimi açılışı bulup RPC gövdesini dışarıda bırakıyordu → P3
+  üç cümleyi "kayıp" sayıyordu; (ii) `sync()`in gövdesi diye dosya sonuna kadar alınınca, `removeCurrentTarget()`
+  aynı çağrıyı taşıdığı için retry silinmişken yeşil kalıyordu. İkisi de *yanlış yeşil* — iğneyi gevşetmek
+  yerine gövdeyi parantez eşleştirmesiyle kestim (`body_of`), ve her iki hatayı birer davayla sabitledim.
+- **Kanıtlanmayan, iddia edilmeyen:** A'nın kalan kaydının B ile giriş yapılmış bir kurulumda *bildirim olarak
+  görünür olup olmadığı*. O sorunun cevabı `PushPreviewEnricher`'ın mühür açma sınırında; bu turda okunmadı, o
+  yüzden kapatma cümlesinde yok. `-032`'nin kabulü onu istemiyor; merak edilirse ayrı ölçüm ister.
+- **Sayımlar:** yeni kapı `tools/verify-push-cleanup-retry.py` (P1 7/7 olgu, P2-P4) + 14 mutasyon davası;
+  `tools` takımı 349 test OK; `tools/verify-*.py` = 23, giriş noktası = 29; census 818 / 275 / 542
+  (`P02` 63 / 32 / 31). Bu kümede build isteyen açık kutu kalmadı — `-032` de cihazsız kapandı.
