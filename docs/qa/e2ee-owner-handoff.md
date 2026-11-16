@@ -14017,3 +14017,44 @@ the work became: prove it from the live schema, and lock it.
 * **Koşmanız gereken tek şey yok** — bu kapı araçsıza, sandbox'ta koştum: `python3 tools/verify-realtime-hints-only.py`
   PASS, `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 258 tests OK`, census **817 / 262 / 554** PASS.
   Profile modülündeki tek kırmızı için istediğim teşhis komutu hâlâ `AUDIT-345-followup 3`'te duruyor.
+
+### AUDIT-347 — 4. koşu: iki kırmızı koşarak kapandı, sonuncusu vakanın kendi çelişkisi çıktı
+
+* **Şu an tek komut** (doğrulama koşusu — bundan sonrası bende):
+
+  ```bash
+  ./gradlew --console=plain :feature:profile:impl:jvmTest
+  ```
+
+  Beklenen: `63 tests completed` ve **failure yok**; `:core:data:jvmTest` zaten UP-TO-DATE. Yeşil gelirse
+  P00-119'un kabul maddesinin birinci şıkkı (modülün 0 ile çıkması) sağlanmış olur ve kutuyu kapatırım.
+
+* **4. koşunun getirdikleri.** `:feature:profile:impl:compileKotlinJvm` depolama düzeltmelerimi **temiz derledi** —
+  ki tek gerçek risk `kotlinx.datetime.format` builder'ının özellik modülünden de çözülmesiydi; o tartışma kapandı.
+  Modül `63 tests completed, 1 failed` verdi: `theListShowsWhatTheStoreHolds` **üretim düzeltmesiyle**,
+  `markingTheLastFileOffEndsTheSelection` **drain eklenmesiyle** yeşil. `:core:data:jvmTest` UP-TO-DATE — 3. koşudaki
+  geçeri hâlâ duruyor. Yani bugün yazdığım "koşulmadı" kayıtlarının tamamı artık gereksiz; kutuda düzeltildi.
+
+* **Son kırmızıyı rapor için beklemedim; vaka kendisiyle çelişiyordu.** Zincir şu:
+  sahte depo **koşulsuz** kaydediyor (`ProfileAccountDeletionViewModelTest.kt:327` — `harness.deleteCalls += email to code`,
+  enjekte edilmiş sonucu döndürmeden *önce*). Vaka `:163-:165`'te biçimi geçerli bir kod gönderip **sunucudan**
+  `InvalidOrExpiredCode` reddi alıyor — ve o red, `:167`'nin doğruladığı şeyin ta kendisi. Yani o çağrı depoya
+  **değmek zorunda**; `deleteCalls`'da ikinci bir kayıt bırakır. `:185` ise "tam olarak bir kayıt" bekliyordu.
+  İki iddia aynı anda doğru olamaz; **yanlış olan sayıydı**, kod değil. Bu yüzden `:155` (`deleteCalls.size == 0`,
+  istemci-taraflı e-posta uyuşmazlığı RPC'ye dokunmamalı) olduğu gibi dururken, `:185` tüm geçmişi doğrulayacak
+  şekilde **sertleştirildi**: `listOf("user@example.com" to "123456", "user@example.com" to "12345678")`.
+  Yeni hali eskisinden daha fazla şey bağlıyor — sessiz bir retry olmadığını ve iki çağrının da normalize edilmiş
+  argüman taşıdığını da iddia ediyor. Assertion gevşetilmedi, hiçbir davranış affedilmedi.
+
+* **Satır-ataması artık gözlem değil, kural.** Kırılan doğrulama `:185`'teydi; Gradle yine `:140` dedi (vakanın
+  `runTest` satırı). Yani rapor XML'i de satırı taşımıyordu — yalnız expected/actual metnini taşırdı. Bugün
+  "rapor lazım" dediğim her şey ağaçtan ölçüldü; handoff'a bunu yazıyorum ki sıradaki agent aynı bekleme işine
+  girmesin. Bu projede `fun x() = runTest { ... }` gövdesindeki bir hatanın Gradle özeti satıra değil **kovana**
+  bağlanır; sınıflandırma vakanın gövdesini okuyarak yapılır.
+
+* **Kutuda kalmaya devam eden iki dürüst kayıt:** (1) P00-119 bir koşu daha bekliyor (kabulün ilk şıkkı için);
+  (2) 4. koşunun getirdiği iki uyarı bana ait değil ve bu kutunun değil: `ProfileViewModel.kt:245` gereksiz safe-call
+  (avatar birleştirme), `BlockedUsersViewModel.kt:52` kullanılmayan ifade.
+
+* **Bu turda ayrıca P03-050 kapandı** (`AUDIT-346`): Realtime artık yapısal olarak işaret, ve `tools/verify-realtime-hints-only.py`
+  (H1–H6, 19 mutasyon vakası) bunu zorunlu kılıyor. Araç takımı `Ran 258 tests OK`, census `817 / 262 / 554` PASS.

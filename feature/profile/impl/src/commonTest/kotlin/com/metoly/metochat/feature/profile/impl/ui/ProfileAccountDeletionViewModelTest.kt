@@ -182,7 +182,15 @@ class ProfileAccountDeletionViewModelTest {
             advanceUntilIdle()
 
             assertNull(harness.viewModel.state.value.sheet)
-            assertEquals(listOf("user@example.com" to "12345678"), harness.deleteCalls)
+            // Two calls, not one. The rejected OTP above *had* to reach the repository: a refusal the server
+            // returns is the only thing that can put InvalidOrExpired on the field, and the fake records every
+            // call it receives. Expecting a single entry here contradicted the assertion at :167, and the code
+            // under test was the side telling the truth. Asserting the whole history rather than the last
+            // element also pins the absence of a silent retry, and that both calls carried normalised arguments.
+            assertEquals(
+                listOf("user@example.com" to "123456", "user@example.com" to "12345678"),
+                harness.deleteCalls,
+            )
             assertEquals(1, harness.signOutCount)
         }
 
