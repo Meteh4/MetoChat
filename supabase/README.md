@@ -820,6 +820,11 @@ path, and still goes when the device signs itself out, when the account is delet
 rule retires it. `tools/verify-push-cleanup-scoping.py` guards the shape and
 `tools/p02-028-tests/` executes the behaviour, including the NULL case as a measurement rather than an apology.
 
+Deployed 2026-11-16 and read back (AUDIT-372): 4 registrations existed and 3 carried no binding at that moment —
+which is the expected state, not a defect. A device that keeps being used re-binds itself on its next
+`sync()`, because the upsert updates `session_id` too; only an installation that never opens the app again stays
+unbound, and that one belongs to the account-deletion cascade and the sender's staleness rule.
+
 ### 5.1 Where each value comes from
 
 | Value | Where it comes from |

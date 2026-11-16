@@ -15021,3 +15021,38 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 - **İddia edilmeyenler:** Gradle/kotolun değişikliği yok (bu yüzden build sonucu yok); sayıların kimseye
   *gösterildiği* iddia edilmiyor — iki çağrı noktası da gövdeyi atıyor (ölçüldü), UI'a taşımak ayrı bir ürün
   kararı.
+
+### AUDIT-372 — P02-028 canlıya alındı; ölçümü bozan iki sorgu *benim* sorgumdu (2026-11-16)
+
+- **Push başarılı, kutu kapandı.** Sahip `supabase db push` koştu; salt-okunur katalog geri okuması
+  (`wflcfgmqwymgqnuuxwqc`, satır içeriği yok) beklenen her değeri verdi: en son kayıtlı sürüm
+  `20270118131500`, migration defteri **144**, `device_tokens` **7** kolon ve `session_id` **nullable**, kolon
+  yorumu dosyada yazıldığı metinle canlıda duruyor. Dört fonksiyon da `security definer` + `search_path=""`;
+  `register_device_token` hâlâ `returns void` ve gövdesi claim'i okuyor; diğer üçü `returns integer`,
+  `unregister_device_token` ile `revoke_device_session` gövdelerinde `get diagnostics` var; iki revoke gövdesi ve
+  unregister gövdesi `delete from public.device_tokens` içeriyor. `authenticated` EXECUTE dördünde **true**,
+  `anon` **false** — yani drop+create'in götürdüğü ACL gerçekten geri konmuş (C8'in varlık sebebi tam buysa,
+  ölçülmüş oldu). `service_role` true: P02-039'da not düşülen platform varsayılan yetkisi, bu dosyanın verdiği bir
+  yetki değil.
+- **İki yanlış, ikisi de benim sorgumda — ve sahibin verdiği tablo onları yakaladı:**
+  1. `count(*) from pg_trigger` filtresiz yazılmıştı; `2` geldi. İkisi de `RI_ConstraintTrigger_c_18354/18355`
+     (`tgisinternal = true`), yani `user_id → profiles` foreign key'inin kendi iç tetikleyicileri. Doğrusu
+     `where not t.tgisinternal` ile saymak: **0** kullanıcının tanımladığı tetikleyici, ve `device_tokens`ta
+     dokunulmazlık tetikleyicisi *olmamalı* — satırlarının kaybolması bu tablonun işi (`-039`'deki muhafız buraya
+     kopyalansaydı hesap silme ve oturum iptali bozulurdu).
+  2. Kolon yorumunu `pg_description`'da `objsubid = 5` ile aramıştım; doğrusu `classoid = 'pg_class'::regclass` +
+     `objsubid = 7` (attnum 5 `created_at`'e denk geliyor). Yorumun "kayıp" görünmesi ölçüm hatasıydı, canlı bir
+     eksik değil.
+  Ders kutu satırına da yazıldı: **ölçülmemiş bir beklenti, doğruladığım cümle kadar bir iddiadır.** Bir geri-okuma
+  sorgusu yazarken onu da en az bir kez kendim koşmalıyım; ilki PGlite'ta, ikincisi (buradaki gibi) sahibe
+  vermeden önce projenin kendi oturumunda.
+- **Kalıntı artık bir madde değil, sayı:** tabloda **4** kayıt var ve **3**ü `session_id IS NULL` — yani bugün canlı
+  kurulumun dörtte üçü yeni yoldan erişilemez durumda. Bu kalıcı değil: `DefaultPushRegistrationRepository.sync()`
+  açılışta, öne gelince ve bağlantı yenilenince kaydettiriyor, upsert'in çakışma kolu da `session_id`yi bağlıyor;
+  yani *kullanılmaya devam eden* her kurulum bir sonraki eşzamanlamada kendi bağını kendisi yazıyor, uygulama
+  güncellemesi gerekmez. Erişilemez kalan, bir daha hiç açılmayacak kurulum — ki o zaten hesap silme cascade'inin ve
+  gönderenin bayatlama kuralının sahiplendiği durum. Elle backfill, başlıkta gerekçelendirilen sebeple yine
+  reddedildi: dünkü satırlara bugünün oturumunu yazmak, o cihazları bir sonraki iptalde yanlış hesabın eline
+  bırakırdı.
+- **Sahibe düşen:** yok. Bu kutunun bekleyen adımı bu okumayla kapandı; `§P02-E`'deki `-055 [OWNER]` ve `-038`'i
+  istediğimde gelecek tek Gradle komutu dışında bir şey beklemiyor.
