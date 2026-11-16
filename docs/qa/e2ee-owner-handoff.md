@@ -15463,3 +15463,31 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 - **Sahibe düşen:** hiçbir şey çalıştırılmadı; notun SQL'i operatörün kendi okuması olarak orada duruyor. Kuyrukta
   `-032`, `-012`, `-030` (P04) kaldı — bunlar ADR/Kotlin ölçümü; hangisinin kapanabildiğini sıradaki turda
   ölçüp yazacağım.
+
+### AUDIT-380 — P04-032 kapandı: kutu *eksik sayı* değil, *sessiz kayma* hakkında (2026-11-16)
+
+- **Ölçülen:** `epoch_ceiling = 5` ağaçta **tek sayı**; üç yerde tanımlı — `native/mls-core/src/operational_policy.rs:16`
+  (`const MAX_PAST_EPOCHS: usize = 5`; kendi testi `:183`'te `max_past_epochs() == Some(MAX_PAST_EPOCHS)`),
+  `MlsLeafProcessingStore.kt:72` (`MAX_RETAINED_PAST_EPOCHS: Long = 5L`; `reachFor()` bunu
+  `currentEpoch - epoch > 5 → OutsideRetainedEpochs` olarak kullanıyor) ve ADR 0078 §2'nin **karar satırı**
+  (`MaxEpochs(5)`). Ayrı bir "catch-up" sabiti **yok** — grep'le doğrulandı; yani kabulün "tanımlı ve tutarlı"
+  yarısı zaten duruyor, risk kaymaydı ve kapı onu yakalıyor.
+- **Rotalama (kabulun asıl yarısı):** `OutsideRetainedEpochs` → `MlsLeafRefusalReason.OutsideRetainedEpochs`
+  (`GroupStateUnavailable` yalnız ledger satırı hiç yoksa; `else ->` ile ezilmiyor) ve → `GroupEpochAccess.OutsideRetainedEpochs`;
+  enum'un kendi KDoc'u iddiayı sınırlıyor: *"no server answer may be read as one of these values"*. Plaintext
+  uydurma yolu yok: kayıt yoksa cevap `Unknown` ve satır mühürlü kalıyor.
+- **İki kapı hatası, ikisi de benim:** (1) ADR'de `MaxEpochs(0)` §Context'te **upstream varsayılanı** olarak geçiyor
+  (ret-ediş nedeni); ilk düzenleme onu okuyup "kotlin 5 ≠ adr 0" dedi — kural artık karar satırına çapalanmış.
+  (2) "resync" yasak cümlesi negasyonu cümlenin yalnız bir tarafında arıyordu; *"A resync that 'recovers from the
+  server' is not available"* doğru cümlesi de, kapının kendi açıklaması da işaretlendi — artık cümlenin tamamına
+  bakıyor ve **doğru biçim geçiyor, yalancı biçim kırmızı veriyor** (testte ikisi de var).
+- **Resync gerekliliği** bir *yetenek* olarak değil gereklilik olarak yazıldı: geçmişe erişim P08/ADR 0079'un
+  kullanıcının kimlik malzemesiyle girdiği bilinçli karar; DS yalnızca ciphertext sakladığı için "sunucudan
+  yakala" diye bir yol yok; tavanı değiştirmek üç dosyalık bir iş ve SR-40/P09 forward-secrecy cümlesinin yeniden
+  yazılmasını gerektiriyor; sayının kendisini ölçme işi `P04-048`/`P04-049`'da.
+- **Ne iddia edilmedi:** Kotlin/Rust/SQL **değiştirilmedi**; `MlsLeafProcessingStoreTest.kt` var (kapsadığı şey
+  ölçüldü) ama **koşturulmadı** — Gradle/cihaz sonucu yok. Ekranda gerçekten "geçmiş yok" durumunun görünmesi
+  `P04-049`'un işi; kapı kaynak düzeyinde rotanın hâlâ orada olduğunu kanıtlıyor, render'ı değil.
+- **Yeşiller:** 37 `tools/verify-*.py` rc=0; `Ran 639 tests … OK` (624 + 15); rich-push **132 / 0**; census
+  `818 / 288 / 529` PASS. Bu gecenin kapanışı: `-013`, `-012`, `-024`, `-030`, `-032` — beş kutu, dört commit,
+  canlı projeye **hiçbir şey yazılmadı**.
