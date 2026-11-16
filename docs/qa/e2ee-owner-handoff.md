@@ -13185,13 +13185,38 @@ the work became: prove it from the live schema, and lock it.
   Q3 coded refusal with constant caps, Q4 exactly one client arm for `EE028`, retryable, Q5 the charge reads
   `NEW.`, Q6 the enforcer is the single place caps live) with `tools/test_verify_mls_write_budget.py` — 20 tests,
   every rule shown firing on a doctored copy of the shipped file, including the BEFORE-trigger case.
-* Needs you, in order. `git pull --ff-only origin arena/494d5dd6-metochat`, then `supabase db push --linked` —
-  that applies **two** pending migrations now: `20270118130500` (P03-023's claim floor, still unapplied; the dev
-  history is at 133 rows / `20270118130400`) and `20270118130600`. Then
-  `./gradlew --console=plain :core:data:compileKotlinJvm :core:data:compileKotlinIosSimulatorArm64` for the new
-  enum entry and arm. Afterwards I will read the live state to close both boxes: trigger bound and enabled,
-  `authenticated` lacking both table and function privileges, `EE028` present in the deployed function body, and
-  the claim floor's `> 10` count back to 1.
+* Handed over, and now done: you pulled, pushed both pending migrations, and compiled. Read back against the
+  development project (AUDIT-332): history **135 rows / `20270118130600` newest**, the budget table live with RLS
+  and no policies and no client privileges, `pg_get_triggerdef` rendering `AFTER INSERT … FOR EACH ROW`,
+  `EXPLAIN` naming `mls_conversation_write_budget_pkey` as the conflict arbiter, both functions definer-owned with
+  a locked search path and unexecutable by `authenticated`/`anon`, and the claim floor's single `> 10` with its
+  `EE027` in place. The `:core:data` compile for the client arm was `BUILD SUCCESSFUL in 47s`, 9 tasks executed,
+  both targets rebuilt — its only warnings are the ones on record since AUDIT-318.
 * Nothing here erases or rewrites data: the new table is empty at creation, the trigger only observes future
   inserts, and no existing function body was modified — so an already-`db push`ed environment needs no repair.
 * Census after this edit, recounted from the task lines: **P03 97 / 42 / 55 — open `[IMPL]` 32, open `[OWNER]` 23**; **Total 806 / 253 / 551**.
+
+### AUDIT-332 — both pending boxes read back live, and two ways a verification can lie
+
+* The push landed, so P03-023 and P03-055 are shipped rather than staged. `supabase_migrations.schema_migrations`
+  has 135 rows, newest `20270118130600`, with `20270118130500` and `20270118130600` both recorded. Deployed
+  state, read rather than inferred: `claim_mls_key_package` = 1 overload, one `> 10` comparison, `EE027` named
+  *and* coded, definer with `search_path=""`, `authenticated` yes / `anon` no. Budget = table + 2 functions +
+  1 trigger; table has RLS on with 0 policies and no DML privilege for `authenticated`/`anon`; `EXPLAIN` shows the
+  charge arbitrating on `mls_conversation_write_budget_pkey`; `budget_rows = 0` and `mls_messages` rows = 0, i.e.
+  the verification itself wrote nothing.
+* **First way a verification can lie: reading a push in flight.** Mid-push my own read reported 133 rows with the
+  new *table* present but its functions absent — which looks exactly like a half-applied migration and would have
+  justified a "the push went wrong" report. It didn't: a migration applies statement by statement, so an
+  in-flight snapshot is not evidence about the end state. Both boxes therefore cite only the post-push read, and
+  the sentence is in P03-023's box so a future reader does not repeat the inference.
+* **Second way: decoding a catalog flag wrong.** `pg_trigger.tgtype`'s second bit is *BEFORE*, not AFTER, so
+  `tgtype & 2 = false` is precisely the AFTER proof; a query that names that column `is_after` reports
+  `false` for a correct deployment and reads as a contradiction with the guard. `pg_get_triggerdef` (which
+  rendered `AFTER INSERT … FOR EACH ROW`, `tgtype = 5`) is the authority to quote, and `information_schema.triggers`
+  disagrees on the detail level: its `action_order` is an integer and `action_reference` does not exist here (PG 17.11).
+* Why the *floor* number is asserted as "exactly one" rather than "at least one". R10 checks the deployed body
+  contains the comparison; the read here counts it. One is the design — the floor is a single predicate inside the
+  existing conditional UPDATE — and a count of two would mean someone added a second, differently-scoped floor.
+* Census after this pass, recounted from the task lines and asserted equal to the table (no box changed state, so
+  the counts are stable): **P03 97 / 42 / 55 — open `[IMPL]` 32, open `[OWNER]` 23**; **Total 806 / 253 / 551**.
