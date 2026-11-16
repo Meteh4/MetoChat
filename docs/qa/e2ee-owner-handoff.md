@@ -14352,3 +14352,35 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   `No tests found for given includes` derse `-034` yeniden açılır; `SessionLocalDataOwnerTest` içinde hâlâ
   kırmızı varsa drenaj tek sebep değilmiş demektir, o zaman mesajdaki gözlenen değere göre düzeltirim.
   -031 için fork hâlâ owner'da: `SessionRepository.signOut`'un dönüş tipi.
+
+### AUDIT-356 — run 10: hedefli koşu kapanışı doğruladı, kendi şahidim hâlâ kırmızı
+
+* **Koşu:** `:core:data:jvmTest --tests "*.SessionLocalDataOwnerTest" --tests "*.LocalBlockedStateTest"` →
+  `20 tests completed, 1 failed`. İki sınıf da eşleşti (14 + 6 = 20) ve tek kırılma benimki.
+* **Bununla bir iddia kapandı:** -034'te kapanışı *tüm modül koştu, benim vakam namedirildi* çıkarımına
+  dayandırmıştım. Sahteleştirme komutu tam burada devreye girdi ve **negatif döndü**: filtrelı koşu
+  `LocalBlockedStateTest`'i gerçekten çalıştırdı, o da geçti. Kapanış artık çıkarım değil, gözlem.
+* **Kendi teşhisim eksikmiş — ve kutu bunu yakalattı.** Run 9'dan sonra "tek eksik drenaj" demiştim;
+  `advanceUntilIdle()` dosyada dururken vaka yine aynı yerde kırıldı. Tekrar teorileştirmek yerine ağacın
+  *kanıtladığı* şekle geçtim: bu dosyada ardışık `AuthState` geçişleri olan vakalar harness'ı kullanmıyor,
+  `CoroutineScope(UnconfinedTestDispatcher(testScheduler))` kurup `finally { scope.cancel() }` ile temizliyor
+  (`:188-208`, `:377-407`), aralarda `advanceUntilIdle()`. Vaka o kalıba yeniden yazıldı.
+* **Süreç dersi, kendime not:** konsol çıktısı `AssertionError`'ı *vakanın giriş satırına* yıkıyor — yani iki
+  koşudur hangi assert'in kırıldığını bana söylemeyen bir sinyal üzerinde çalıştım. Oysa mesaj raporda duruyor.
+  Bundan sonra kırmızı bir vakayı düzeltmek isterken isteyeceğim şey **koşunun kendisi + rapor dosyasının
+  ilgili bloğu**; "bir daha koş da görelim" devri kapandı.
+* **Değişmeyen şey:** ürün kodu iki kırmızıda da yerinden kıpırdamadı. -033'ün kabulü (B'nin kimliğiyle A'nın
+  temizliğinin tekrarlanmaması) yapısal okumaya göre hâlâ tutuyor, ama kutu kapalı değil — şahit yeşil
+  dönmeden kapanmayacak. Sayımlar değişmedi: `P02` 63 / 26 / 37, toplam 818 / 268 / 549.
+* **Sıradaki (sizden):** aynı hedefli komut, *artı* rapor bloğu:
+
+  ```
+  ./gradlew --console=plain :core:data:jvmTest \
+    --tests "*.SessionLocalDataOwnerTest"
+  grep -A 6 '<failure' core/data/build/test-results/jvmTest/\
+    TEST-com.metoly.metochat.core.data.local.SessionLocalDataOwnerTest.xml | head -24
+  ```
+
+  `grep` hiçbir şey basarsa vaka geçmiş demektir ve -033 kapanır; bir şey basarsa içinde gözlenen değer var
+  (mesajları bu yüzden gözlemi taşıyacak şekilde kurmuştum), ona göre düzeltirim. -031'in fork'u owner'da
+  duruyor: `SessionRepository.signOut`'un dönüş tipi.
