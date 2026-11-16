@@ -14195,3 +14195,24 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   iki-cihaz oturumu), `P03-068` → `-098`'den sonra; ayrıca `tmp_p03_100_*` çökme temizliği ve 249
   anahtarlık `mls_staged_commit` birikimi. `:feature:settings:*` ve `:core:notifications:*` hakkında
   hâlâ hiçbir şey iddia edilmiyor — koşulmadılar.
+### AUDIT-351 — P03-103'un ikinci tanığı yazıldı: koordinatörün ilk test dosyası
+
+* **Ne değişti:** `core/data/…/e2ee/MlsDeviceLifecycleCoordinatorCatchUpTest.kt` — üç vaka. Kutunun
+  ikinci yarısı (koordinatörün takılma reddi) artık ölçülmeyi bekliyor. `MlsDeviceLifecycleCoordinator`
+  1143 satır ve **bugüne kadar hiçbir test dosyası yoktu**; tek kurulum yeri `DataModule.kt:262`.
+* **Vakalar:** (1) istemcinin geçemediği bir sayfa → `false`, istenen cursor'lar `[0, 1]`, epoch okuma
+  sayısı `3`; (2) aynı demet ama sayfalar ilerliyor → `true`, cursor'lar `[0, 1, 2]`; (3) kasa 5. epoch'u
+  tutuyor → ilk sayfa `5`'den isteniyor, `0`'dan değil (P03-051'in "konum türetilir" iddiasının doğrudan
+  şahidi).
+* **Neden boolean yetmedi:** `joinAcceptedEventInternal` başarısız olursa da takılma durumunda da fonksiyon
+  `false` dönüyor. Ayırt eden şey cursor izi ve join sayımı — salt `assertFalse` yanlış sebeple geçebilirdi.
+  Bu, P00-119'un dört koşullu turda öğrettiği biçimin ta kendisi.
+* **Koşmanız gereken tek komut:** `./gradlew --console=plain --continue :core:data:jvmTest`. Yeni dosya
+  `commonTest`'te, yani run 7'de `:core:data:compileTestKotlinJvm`'in gördüğü derlemeyle aynı kapıdan
+  geçecek; `--continue`'ı artık alışkanlık yapın (run 6 tam olarak ondan yarım kaldı).
+* **Bilinen maliyet:** test dosyası ~250 satırın çoğu double. `MlsDeviceDirectorySource` ve
+  `MlsNativeOutgoingAdapter` üyelerinin çoğunda varsayılan impl olduğu için yalnızca ilgilenilen üç-imza
+  ezildi — double'ların şişmemesinin sebebi bu, yoksa 17 üyelik bir arayüzü doldurmak olurdu.
+* **Kutu kapanmıyor:** 2/2 yazıldı, 1/2 koşullu. İkinci koşu yeşil dönerse `[x]` olur; dönerse ve beklenen
+  imza tutmazsa (ör. epoch okuma sayısı 3 değilse) bu elden geçirme vakanın kendi neden olduğunu yazacak —
+  o yüzden beklentiler kaynak satırlarıyla (`:786`, `:812`) birlikte kutuda duruyor.
