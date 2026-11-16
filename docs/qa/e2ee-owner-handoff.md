@@ -13419,3 +13419,59 @@ the work became: prove it from the live schema, and lock it.
 * Housekeeping: the clone objects behind the five cases (`tmp_p03_060_messages`, `tmp_p03_060_ledger`, the tmp
   function and trigger) were all dropped, and nothing in this pass wrote to a real table — the only writes were to
   `tmp_` clones and one `do $$ raise $$` block that only raises.
+
+
+### AUDIT-338 — P03-097 is live; and the two things I could only have learned by running it
+
+* **Applied and verified on the deployed object.** History **137 → 138**, newest `20270118130900`. The function
+  exists once, is `security definer`, has the locked search path, and is **not** executable by `anon` or
+  `authenticated` — which is the part a reviewer can only check in the catalog, never in the file. Its stored
+  `prosrc` is `md5 01845b442394b10191b010099bc2b6a1` at **900 bytes**, equal to this repository's migration text,
+  so what your clients hit and what I measured are the same bytes. `pg_get_triggerdef` on the real table reads
+  `CREATE TRIGGER messages_projection_requires_ledger_row BEFORE INSERT ON messages FOR EACH ROW EXECUTE FUNCTION
+  require_mls_canonical_ledger_row()`; there is exactly **one** such trigger and `messages` went from 11 to **12**
+  user triggers, so nothing pre-existing was displaced.
+* **Cost, since `messages` is a hot table with an unusual number of triggers already:** both guard lookups hit
+  indexes that already exist for other reasons — the ledger probe uses `mls_messages_conversation_client_key
+  (conversation_id, client_id)` and the exemption probe the unique `messages_sender_client_key (sender_id,
+  client_id)`, a single-row fetch with `conversation_id` rechecked. Two bounded index probes per MLS insert; no
+  sequential scan. No new index was added, deliberately: if a future writer changes those keys, Q7's three-key
+  assertion fails before a slow query does.
+* **The one branch the live project could not witness is now witnessed anyway, and that is why this section
+  exists.** Your `mls_messages` table has **0 rows**, so "a ledger row exists → the projection is admitted" — the
+  branch that lets *every legitimate send through* — could not be demonstrated on production data without
+  writing to a real table, which I will not do. `tools/p03-097-tests/projection-ledger-pairing.test.mjs` closes it:
+  it loads your migration file verbatim into PGlite on a fixture that reproduces the production asymmetry
+  (`mls_messages` RLS-on, zero policies, no grants for `authenticated`), and asserts **7 cases green** — the
+  client role's direct read of the ledger fails `42501` while the definer trigger reads it fine; ledger present →
+  admitted; ledger absent → `EE031` with its own message; non-MLS row untouched; a second sender reusing an
+  admitted `client_id` refused; and the re-send written exactly as `send_mls_message` writes it
+  (`on conflict (sender_id, client_id) do nothing`), which comes back **admitted and 0 rows written** — the
+  exemption doing its job on a row the trigger saw before `DO NOTHING` discarded it.
+* **Two silent traps in my own first drafts, recorded because they are the reason to run things.** A stubbed
+  `gen_random_uuid()` that returned a constant made the fixture reject its own second row, so a `23505` from the
+  primary key was in danger of being read as "the guard admitted it"; and `assert.notMatch` is not a function in
+  `node:assert`, which would have made the most important assertion in the file never run. Both only surfaced by
+  executing the probe. `create or replace function` validating nothing was the -096 lesson; this is the same
+  lesson one level down, in the test itself.
+* **A correction to what I told you in AUDIT-337.** I said the `tools/p03-04*-tests` harnesses replay the whole
+  migration chain. They do not — each builds a slim fixture and applies **three selected** migrations, and none
+  of them creates `public.messages`. So their passing (all five, run here: `@electric-sql/pglite` installed into
+  the sandbox) is evidence that the ledger-side semantics stay undisturbed, not coverage of the projection path.
+  The probe above is the coverage. Also: you do not need `node` for anything in this box — installing PGlite here
+  is why I stopped asking you to run them.
+* **Your dev data still shows the defect, and I left it that way on purpose:** `mls_messages` **0** rows, `messages`
+  rows carrying `mls_transport` **2**. A `BEFORE INSERT` trigger reaches no backwards, and deleting rows whose
+  provenance I have not read is not what this box authorized. The exemption clause is what keeps those two rows
+  from becoming a hazard: a re-send of either is admitted by the existing-projection branch, which is the same
+  branch the probe exercised.
+* **Still yours to do, when convenient, and it is app-level:** send **one** message in an MLS-enabled group from a
+  logged-in dev build. Expect delivery plus one ledger row and one `messages` row with `mls_transport` set. If it
+  ever fails with `EE031`, that is a defect in the send ordering worth its own box — not a reason to loosen the
+  guard, which was the point of the exercise.
+* Housekeeping: the scratch objects from the verbatim live probe (`require_mls_canonical_ledger_row`, an empty
+  `tmp_p03_060b_projection` clone and its trigger) were dropped after the auth blip cleared; a follow-up read
+  gives `tmp_p03_%` = **0**, and the pre-existing guard trigger count on `messages` was unchanged apart from ours.
+* Census recomputed from the task lines by `tools/count-roadmap-census.py`: **P03 100 / 45 / 55**, **Total 809 /
+  256 / 551**. The box is `[x]` on the deployed object plus executed behavior, with the on-device send above
+  recorded as outstanding confirmation.
