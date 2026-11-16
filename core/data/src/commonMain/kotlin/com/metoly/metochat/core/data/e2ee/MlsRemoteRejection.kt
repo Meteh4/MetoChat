@@ -150,6 +150,13 @@ internal enum class MlsRemoteRejection(
     CommitWriteQuotaExceeded("commit_mls_message", "EE028", MlsFailureCode.ConversationWriteQuotaExceeded, true),
 
     /**
+     * `get_mls_group_commit_events`: the page size sent was outside 1..max_page. Non-retryable on purpose —
+     * every other refusal here is retryable or terminal because the *server* knows something the client does not,
+     * while this one says the client sent a request it should never build (P03-049).
+     */
+    GroupCommitPageInvalid("get_mls_group_commit_events", "EE029", MlsFailureCode.GroupCommitPageInvalid, false),
+
+    /**
      * `accept_mls_group_commit`: the conversation row is gone or no longer MLS-enabled. Named apart from a
      * missing group state, because nothing local can repair it — and `claim_mls_key_package` does *not* raise
      * this code, which is why the entry is keyed to the commit path rather than shared.

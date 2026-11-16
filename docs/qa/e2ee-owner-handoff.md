@@ -13220,3 +13220,37 @@ the work became: prove it from the live schema, and lock it.
   existing conditional UPDATE — and a count of two would mean someone added a second, differently-scoped floor.
 * Census after this pass, recounted from the task lines and asserted equal to the table (no box changed state, so
   the counts are stable): **P03 97 / 42 / 55 — open `[IMPL]` 32, open `[OWNER]` 23**; **Total 806 / 253 / 551**.
+
+### AUDIT-333 — a bounded group-commit read, the box I chose for it being the wrong box
+
+* **Needs you, in order.** `git pull --ff-only origin arena/494d5dd6-metochat`, then
+  `supabase db push --linked` — it applies **one** pending migration, `20270118130700_mls_group_commit_event_paging.sql`
+  (P03-095: the RPC gets `p_limit`, a row cap, a byte budget, an `EE029` refusal, and a `drop function` of the old
+  2-argument overload). Then
+  `./gradlew --console=plain :core:data:compileKotlinJvm :core:data:compileKotlinIosSimulatorArm64` — three new
+  `MlsFailureCode` entries and one new `MlsRemoteRejection` arm, and the source's method was **renamed**
+  (`loadGroupCommitEvents` → `loadGroupCommitEventPage`), so any hand-written fake or future caller of the old name
+  fails at compile rather than silently at runtime. Afterwards I will read the live state to close it: exactly one
+  overload of `get_mls_group_commit_events` with `p_limit` in its signature, the `42725` ambiguity gone, the caps in
+  the deployed body, and `authenticated` able to execute / `anon` not.
+* What was measured, not reasoned: the deployed definition came from `pg_get_functiondef` (no cap of any kind), the
+  clone run produced `6 rows / 7,200,000 bytes` for `p_limit` 32 and 64, `4` for 4, `0 rows` above the newest
+  epoch, an 18 MB first row returned, the same row second cutting the page at 1, and `EE029: group_commit_page_invalid`
+  for `p_limit` 65. The live table has **0 rows**, so this is a structural fix, not a volume emergency — said plainly
+  because a green read-back of an empty table proves the shape only.
+* **The box was the wrong box, and that is worth keeping.** The probe started at P03-049, whose acceptance is
+  confidentiality — "another device/account cannot read another leaf's Welcome through direct table access". That is
+  already true, and now verified: `mls_group_commit_events` and `mls_messages` have RLS on, **0 policies**, and no
+  client DML grants, and the RPC gates on membership. The unbounded response I actually fixed is a different defect,
+  so it got its own number (P03-095) instead of being folded into -049's closure. -049 stays open, with its real
+  residual named: the RPC sends every participant the `welcome` blob and `recipient_device_ids` of every event, so a
+  member can hold Welcome ciphertext addressed to someone else (undecryptable — defense-in-depth and metadata, not a
+  plaintext leak). Recording that is the honest alternative to closing a box I only partly addressed.
+* `pg_attribute.attnotnull` decided whether this design is a bound or a hole. The byte budget sums
+  `char_length(commit) + char_length(welcome)` with no `coalesce`; had either column been nullable, `running_bytes`
+  would go NULL, `NULL <= max_response_bytes` is false, and a row in the **middle** of a page would vanish while
+  looking exactly like a cap — an epoch silently skipped, the failure class this box exists to prevent. Both are
+  NOT NULL, measured. The rule to keep: any predicate built on an aggregate over nullable text needs either a
+  `coalesce` or a not-null proof, because the failure mode is "row disappears" and not "row appears".
+* Census after this pass, recounted from the task lines and asserted equal to the table: **P03 98 / 43 / 55 — open
+  `[IMPL]` 32, open `[OWNER]` 23**; **Total 807 / 254 / 551**.

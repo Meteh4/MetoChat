@@ -147,6 +147,13 @@ internal data class DeviceKeyHistoryEntry(
 )
 
 /**
+ * Events per call for [MlsDeviceDirectorySource.loadGroupCommitEventPage]. Deliberately the server's own default
+ * (P03-049) rather than a client-chosen number: the RPC caps a response at `max_page` rows and ~8 MiB of base64,
+ * so a smaller client request only adds round-trips and a larger one is refused with `EE029`.
+ */
+internal const val MlsGroupCommitEventPageSize: Int = 32
+
+/**
  * Reads the MLS directory and its history from the server.
  *
  * Both reads are **best-effort and non-fatal**: an installation that cannot reach the directory still has a ledger and a session, and crashing a settings screen over a
@@ -196,10 +203,22 @@ internal interface MlsDeviceDirectorySource {
         keyPackages: List<String>,
     ): AppResult<MlsGroupCommitReceipt, String> = AppResult.Failure("MLS commit acceptance unavailable")
 
-    suspend fun loadGroupCommitEvents(
+    /**
+     * One bounded page of the conversation's group Commit events above [afterEpoch], oldest epoch first.
+     *
+     * Empty means caught up; non-empty means ask again from the newest epoch you processed. Those are the only
+     * two readings. A page must never be read as a complete history, because the server caps a response by rows
+     * *and* by bytes and returns a lone oversized row to keep a reader's cursor moving — so a short page can mean
+     * "the cap was reached", not "there is nothing more" (P03-049).
+     *
+     * A row this build cannot interpret fails the read as [MlsFailureCode.GroupCommitRowUnrecognized] rather than
+     * being skipped: skipping is how a member ends up trusting a group state that never saw an intermediate
+     * Commit, which is the P03-021a rule applied to epochs.
+     */
+    suspend fun loadGroupCommitEventPage(
         conversationId: String,
         afterEpoch: Long,
-    ): AppResult<List<MlsGroupCommitEvent>, String> = AppResult.Success(emptyList())
+    ): AppResult<List<MlsGroupCommitEvent>, String> = AppResult.Failure("MLS group commit events unavailable")
 
     /** Records recipient acknowledgement only after native OpenMLS has joined the exact event. */
     suspend fun acknowledgeGroupCommit(
@@ -436,49 +455,68 @@ internal class SupabaseMlsDeviceDirectorySource(
             },
         )
 
-    override suspend fun loadGroupCommitEvents(
+    override suspend fun loadGroupCommitEventPage(
         conversationId: String,
         afterEpoch: Long,
     ): AppResult<List<MlsGroupCommitEvent>, String> =
         suspendRunCatching {
-            supabase.postgrest.rpc(
-                "get_mls_group_commit_events",
-                buildJsonObject {
-                    put("p_conversation_id", conversationId)
-                    put("p_after_epoch", afterEpoch)
-                },
-            ).decodeList<MlsGroupCommitEventDto>().mapNotNull { row ->
-                if (
-                    row.groupId.isBlank() || row.commit.isBlank() || row.commitHash.length != 64 ||
-                    row.welcome.isBlank() || row.senderDeviceId.isBlank() || row.senderUserId.isBlank() ||
-                    row.receiptId.isBlank()
-                ) {
-                    log.w { "invalid MLS group commit event skipped code=${MlsFailureCode.InvalidInput.value}" }
-                    null
-                } else {
-                    MlsGroupCommitEvent(
-                        receiptId = row.receiptId,
-                        groupId = row.groupId,
-                        epoch = row.epoch,
-                        commit = row.commit,
-                        commitHash = row.commitHash,
-                        welcome = row.welcome,
-                        senderAccountId = row.senderUserId,
-                        senderDeviceId = row.senderDeviceId,
-                        recipientDeviceIds = row.recipientDeviceIds
-                            .filter { it.isNotBlank() }
-                            .distinct(),
-                        acceptedAt = row.acceptedAt,
-                    )
+            supabase.postgrest
+                .rpc(
+                    "get_mls_group_commit_events",
+                    buildJsonObject {
+                        put("p_conversation_id", conversationId)
+                        put("p_after_epoch", afterEpoch)
+                        put("p_limit", MlsGroupCommitEventPageSize)
+                    },
+                ).decodeList<MlsGroupCommitEventDto>()
+                .let { rows ->
+                    // An unreadable event used to be `mapNotNull`-ed away and the shortened list returned as
+                    // Success, so a sync round could report a group as caught up while an epoch in the middle of
+                    // it was never joined. Refusing puts the hole where it can be acted on (P03-049).
+                    val events = ArrayList<MlsGroupCommitEvent>(rows.size)
+                    for (index in rows.indices) {
+                        val event = toGroupCommitEvent(rows[index])
+                        if (event == null) {
+                            return@let AppResult.Failure(
+                                "MLS group commit event row $index unrecognized code=" +
+                                    MlsFailureCode.GroupCommitRowUnrecognized.value,
+                            )
+                        }
+                        events += event
+                    }
+                    AppResult.Success(events)
                 }
-            }
         }.fold(
-            onSuccess = { AppResult.Success(it) },
+            onSuccess = { it },
             onFailure = { failure ->
-                log.w { "MLS group commit event read failed code=${failure.mlsFailureCode().value}" }
-                AppResult.Failure("MLS group commit event read failed")
+                log.w { "MLS group commit event page read failed code=${failure.mlsFailureCode().value}" }
+                AppResult.Failure("MLS group commit event page read failed")
             },
         )
+
+    private fun toGroupCommitEvent(row: MlsGroupCommitEventDto): MlsGroupCommitEvent? {
+        if (
+            row.groupId.isBlank() || row.commit.isBlank() || row.commitHash.length != 64 ||
+            row.welcome.isBlank() || row.senderDeviceId.isBlank() || row.senderUserId.isBlank() ||
+            row.receiptId.isBlank()
+        ) {
+            return null
+        }
+        return MlsGroupCommitEvent(
+            receiptId = row.receiptId,
+            groupId = row.groupId,
+            epoch = row.epoch,
+            commit = row.commit,
+            commitHash = row.commitHash,
+            welcome = row.welcome,
+            senderAccountId = row.senderUserId,
+            senderDeviceId = row.senderDeviceId,
+            recipientDeviceIds = row.recipientDeviceIds
+                .filter { it.isNotBlank() }
+                .distinct(),
+            acceptedAt = row.acceptedAt,
+        )
+    }
 
     override suspend fun acknowledgeGroupCommit(
         receiptId: String,

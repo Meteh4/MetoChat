@@ -752,12 +752,17 @@ internal class MlsDeviceLifecycleCoordinator(
                 !it.joined && it.conversationId == conversationId
             }
             if (stagedForConversation.isNotEmpty()) {
-                val allEvents = when (val result = source.loadGroupCommitEvents(conversationId, 0L)) {
-                    is AppResult.Success -> result.data
-                    is AppResult.Failure -> return false
-                }
                 for (staged in stagedForConversation) {
-                    val event = allEvents.firstOrNull { it.receiptId == staged.receiptId }
+                    // One bounded page, not the whole history. This used to read `loadGroupCommitEvents(
+                    // conversationId, 0L)` — every Commit event the conversation ever had, for the only purpose
+                    // of finding this device's own receipt — so a new member's first sync grew with the group's
+                    // age (P03-049). Epochs are contiguous, because `accept_mls_group_commit` records only
+                    // `current + 1`, so the wanted event is the first row above `staged.epoch - 1`.
+                    val page = when (val result = source.loadGroupCommitEventPage(conversationId, staged.epoch - 1)) {
+                        is AppResult.Success -> result.data
+                        is AppResult.Failure -> return false
+                    }
+                    val event = page.firstOrNull { it.receiptId == staged.receiptId }
                         ?: return false
                     if (!joinAcceptedEventInternal(conversationId, event, ByteArray(0))) return false
                 }
@@ -773,14 +778,35 @@ internal class MlsDeviceLifecycleCoordinator(
                 }
             }
             groupId.fill(0)
-            val events = when (val result = source.loadGroupCommitEvents(conversationId, afterEpoch)) {
-                is AppResult.Success -> result.data.sortedBy { it.epoch }
-                is AppResult.Failure -> return false
+            // Read one bounded page at a time and stop only on an empty one. The server caps a response by rows
+            // and by bytes, so a short page means "cap reached" just as easily as "nothing more" — and only
+            // "no rows above my epoch" may be read as caught up (P03-049). Processing inside the loop is what
+            // makes this memory-bounded: the group state advances by each page and the page itself is dropped,
+            // so a device six months behind costs the same as one epoch behind.
+            var cursor = afterEpoch
+            while (true) {
+                val page = when (val result = source.loadGroupCommitEventPage(conversationId, cursor)) {
+                    is AppResult.Success -> result.data.sortedBy { it.epoch }
+                    is AppResult.Failure -> return false
+                }
+                if (page.isEmpty()) return true
+                var newest = cursor
+                for (event in page) {
+                    if (!joinAcceptedEventInternal(conversationId, event, ByteArray(0))) return false
+                    if (event.epoch > newest) newest = event.epoch
+                }
+                if (newest <= cursor) {
+                    // Rows came back at or below the epoch this device already holds, so the cursor cannot move
+                    // and the next round would re-read the same page forever. The refusal is the point: a silent
+                    // `return true` here is how an unsyncable member looks healthy.
+                    log.w {
+                        "[MLS-DIAG] group commit catch-up stalled newest=$newest cursor=$cursor " +
+                            "code=${MlsFailureCode.GroupCommitCatchUpStalled.value}"
+                    }
+                    return false
+                }
+                cursor = newest
             }
-            for (event in events) {
-                if (!joinAcceptedEventInternal(conversationId, event, ByteArray(0))) return false
-            }
-            return true
         }
 
     /**

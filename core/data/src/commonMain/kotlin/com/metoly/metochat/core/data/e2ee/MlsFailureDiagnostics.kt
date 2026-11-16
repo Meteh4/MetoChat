@@ -80,6 +80,23 @@ internal enum class MlsFailureCode(
      * not "your stock is gone".
      */
     ConversationWriteQuotaExceeded("conversation_write_quota_exceeded"),
+    /**
+     * A group Commit event row this build cannot interpret (P03-049). Mirrors [DirectoryRowUnrecognized] for the
+     * epoch stream: skipping an unreadable Commit event would advance the sync round as if the device had joined
+     * that epoch, so the read fails instead and the group state stays exactly where it was.
+     */
+    GroupCommitRowUnrecognized("group_commit_row_unrecognized"),
+    /**
+     * The bounded commit-event page came back without moving this device's epoch forward (P03-049). The cursor is
+     * the local group epoch, so a page that cannot advance it would be re-read forever; refusing makes the
+     * livelock visible rather than silent.
+     */
+    GroupCommitCatchUpStalled("group_commit_catch_up_stalled"),
+    /**
+     * The server refused a commit-event page request because its size was out of range (P03-049). A client bug,
+     * not a state to wait out: the page size this build sends is a constant, so retrying sends the same refusal.
+     */
+    GroupCommitPageInvalid("group_commit_page_invalid"),
     SealFailed("seal_failed"),
     ConfirmationUnknown("confirmation_unknown"),
     DeliveryUnknown("delivery_unknown"),
