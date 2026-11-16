@@ -387,3 +387,8 @@ beginGroup("account deletion still reaches the table");
 
 console.log(notes.join("\n"));
 console.log(`push cleanup: ${groups} groups of assertions passed (${refusals} refusals observed in the file)`);
+
+// PGlite's runtime leaves the WASM instance alive after the last query, and a process that exits around it returns a
+// non-zero status with no error — the assertions can all pass while `npm test` reports failure. Closing makes the
+// exit code mean what the printed summary already claimed.
+await db.close();

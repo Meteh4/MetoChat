@@ -189,3 +189,9 @@ assert.match(row.wiring, /BEFORE INSERT ON messages FOR EACH ROW/, `unexpected w
 ok("live shape: definer, locked search path, not client-executable, one BEFORE INSERT FOR EACH ROW trigger");
 
 console.log(`\nAll ${checked} cases green for ${MIGRATION}`);
+
+// This file used to have no package.json and no way to run it from a fresh clone: node_modules is
+// gitignored, so the `@electric-sql/pglite` import above resolves only inside a sandbox that happened to
+// have one. It also never settled its exit status, so a green line printed while the process returned 99.
+// Both are fixed by the manifest in this directory and by closing the handle here.
+await db.close();

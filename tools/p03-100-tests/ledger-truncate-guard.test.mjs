@@ -401,3 +401,9 @@ await x(`
 console.log(lines.join("\n"));
 console.log(`\nAll ${pass} observations green for tools/p03-100-tests/ledger-truncate-guard.test.mjs`);
 if (DEBUG) console.log("\nexecuted:\n" + trail.join("\n"));
+
+// This file used to have no package.json and no way to run it from a fresh clone: node_modules is
+// gitignored, so the `@electric-sql/pglite` import above resolves only inside a sandbox that happened to
+// have one. It also never settled its exit status, so a green line printed while the process returned 99.
+// Both are fixed by the manifest in this directory and by closing the handle here.
+await db.close();

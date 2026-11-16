@@ -63,4 +63,35 @@ It does **not** validate the ACL string (PGlite resolves grants against locally 
 production row count, or pg_cron. Rehearsal is not acceptance; it only means the first time these
 statements touch the live project, the remaining surprises are about the data.
 
+## Replayed chain — what this directory can and cannot measure
 
+Every migration this witness replays, per file, with full timestamps. The list is the boundary of the claim:
+a number quoted in a roadmap or handoff that depends on a file **not** named here was measured on a tree that
+does not contain it — which is how AUDIT-374's `mls_devices_user_triggers = 0` was produced against a
+three-file fixture and then contradicted by the live database. `tools/verify-witness-hygiene.py` reads both
+sides of this table, so a chain that drifts without it goes red.
+
+| file | count | migrations replayed, in the order the file lists them | run by |
+|---|---|---|---|
+| `account-deletion-queue.test.mjs` | 2 | `20270118120000_restore_qr_e2ee.sql`, `20270118122100_account_deletion_registry_queue.sql` | `npm test` |
+| `attachment-deletion-retry.test.mjs` | 1 | `20270118122600_attachment_deletion_retry.sql` | `npm test` |
+| `attachment-guard-error-codes.test.mjs` | 4 | `20270118121100_upload_reservation.sql`, `20270118121200_promote_reserved_uploads.sql`, `20270118123200_attachment_guard_error_codes.sql`, `20270118123500_held_path_error_code.sql` | `npm test` |
+| `avatar-sticker-client-delete.test.mjs` | 2 | `20270118123100_registered_objects_undeletable_by_client.sql`, `20270118123700_avatar_and_sticker_client_delete_guard.sql` | `npm test` |
+| `catalog-removal-physical-state.test.mjs` | 1 | `20270118123000_catalog_removal_physical_state.sql` | `npm test` |
+| `conventional-media-backfill.test.mjs` | 1 | `20270118122500_conventional_media_reference_backfill.sql` | `npm test` |
+| `dangling-reference-repair.test.mjs` | 2 | `20270118122500_conventional_media_reference_backfill.sql`, `20270118122800_dangling_reference_repair.sql` | `npm test` |
+| `dry-run-report.test.mjs` | 13 | `20261108120000_retention_job.sql`, `20261110120000_restrict_retention_job.sql`, `20261129120000_preserve_message_hidden.sql`, `20270118120300_retention_storage_safety_guard.sql`, `20270118120400_storage_deletion_journal.sql`, `20270118120500_attachment_object_registry.sql`, `20270118120600_attachment_object_references.sql`, `20270118120700_attachment_reference_capture.sql`, `20270118121100_upload_reservation.sql`, `20270118121400_attachment_deletion_candidates.sql`, `20270118121500_retention_mark_deletion_candidates.sql`, `20270118121600_retention_run_log_lifecycle_counts.sql`, `20270118121700_attachment_deletion_dry_run_report.sql` | `npm test` |
+| `dsar-export-cleanup.test.mjs` | 2 | `20261031120000_dsar_data_export.sql`, `20270118122200_dsar_export_cleanup_registry_queue.sql` | `npm test` |
+| `group-photo-reference-transition.test.mjs` | 3 | `20261015120800_group_photos_and_membership_events.sql`, `20261020120000_group_photo_removal.sql`, `20270118120900_group_photo_registration.sql` | `npm test` |
+| `idempotent-upload-reservation.test.mjs` | 1 | `20270118123300_idempotent_upload_reservation.sql` | `npm test` |
+| `journal-append-only.test.mjs` | 1 | `20270118122900_journal_append_only.sql` | `npm test` |
+| `link-preview-cleanup.test.mjs` | 3 | `20261106120100_link_preview_hardening.sql`, `20270118121000_remaining_media_class_registration.sql`, `20270118122300_link_preview_cleanup_registry_queue.sql` | `npm test` |
+| `orphan-inventory.test.mjs` | 3 | `20270118120400_storage_deletion_journal.sql`, `20270118120500_attachment_object_registry.sql`, `20270118122000_attachment_orphan_candidate_inventory.sql` | `npm test` |
+| `registered-objects-client-delete.test.mjs` | 1 | `20270118123100_registered_objects_undeletable_by_client.sql` | `npm test` |
+| `registry-invariant-sweep.test.mjs` | 0 | *(none — schema built inline)* | `npm test` |
+| `registry-physical-reconciliation.test.mjs` | 1 | `20270118122700_registry_physical_state_reconciliation.sql` | `npm test` |
+| `retention-hidden.test.mjs` | 3 | `20261108120000_retention_job.sql`, `20261110120000_restrict_retention_job.sql`, `20261129120000_preserve_message_hidden.sql` | `npm test` |
+| `retention-lifecycle-counts.test.mjs` | 11 | `20261108120000_retention_job.sql`, `20261110120000_restrict_retention_job.sql`, `20261129120000_preserve_message_hidden.sql`, `20270118120300_retention_storage_safety_guard.sql`, `20270118120500_attachment_object_registry.sql`, `20270118120600_attachment_object_references.sql`, `20270118120700_attachment_reference_capture.sql`, `20270118121100_upload_reservation.sql`, `20270118121400_attachment_deletion_candidates.sql`, `20270118121500_retention_mark_deletion_candidates.sql`, `20270118121600_retention_run_log_lifecycle_counts.sql` | `npm test` |
+| `stale-export-references.test.mjs` | 1 | `20270118123400_reconcile_stale_export_references.sql` | `npm test` |
+| `sticker-tombstone-release.test.mjs` | 1 | `20270118123600_sticker_tombstone_release.sql` | `npm test` |
+| `worker-schedule.test.mjs` | 1 | `20270118122400_attachment_deletion_worker_schedule.sql` | `npm test` |

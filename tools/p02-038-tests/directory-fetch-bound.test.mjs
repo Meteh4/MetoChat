@@ -343,3 +343,8 @@ const megabytes = ((CEILING * width) / (1024 * 1024)).toFixed(1);
 console.log(`directory fetch bound: ${results.length} groups of assertions passed`);
 console.log(`  measured row width ${width} bytes → the ceiling bounds a maximal answer near ${megabytes} MB;`
   + ` without it the answer is as long as the accounts' unpruned history`);
+
+// PGlite's runtime leaves the WASM instance alive after the last query, and a process that exits around it returns a
+// non-zero status with no error — the assertions can all pass while `npm test` reports failure. Closing makes the
+// exit code mean what the printed summary already claimed.
+await db.close();

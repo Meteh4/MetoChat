@@ -294,3 +294,9 @@ async function register(user, device, version, lifecycle) {
 
 console.log(lines.join("\n"));
 console.log(`\nAll ${pass} observations green`);
+
+// This file used to have no package.json and no way to run it from a fresh clone: node_modules is
+// gitignored, so the `@electric-sql/pglite` import above resolves only inside a sandbox that happened to
+// have one. It also never settled its exit status, so a green line printed while the process returned 99.
+// Both are fixed by the manifest in this directory and by closing the handle here.
+await db.close();

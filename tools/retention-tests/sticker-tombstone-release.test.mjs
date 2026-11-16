@@ -175,5 +175,8 @@ ok("the repair removes it", await refs(), []);
 await db.exec(repair);
 ok("and a second run is a no-op", await refs(), []);
 
+// Closing the handle is not cosmetic: a Node process that exits with a live PGlite instance returns a
+// non-zero status with no message, so this file printed `PASS — n/n checks` while `npm test` was red.
+await db.close();
 console.log(`\n${failures === 0 ? "PASS" : "FAIL"} — ${checks - failures}/${checks} checks`);
 if (failures > 0) process.exitCode = 1;

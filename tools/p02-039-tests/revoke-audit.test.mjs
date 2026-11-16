@@ -365,3 +365,8 @@ console.log(
   `revocation audit: 12 groups of assertions passed (${succeeded} successful retirements, ${total} records, ` +
   `${refusals} written under a channel other than 'rpc', ${refused} refusals observed in the file)`,
 );
+
+// PGlite's runtime leaves the WASM instance alive after the last query, and a process that exits around it returns a
+// non-zero status with no error — the assertions can all pass while `npm test` reports failure. Closing makes the
+// exit code mean what the printed summary already claimed.
+await db.close();

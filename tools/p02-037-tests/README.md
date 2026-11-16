@@ -24,3 +24,15 @@ otherwise test nothing), and bob's row in group 9 uses a distinct `key_version` 
 **What this is not.** A green run says the SQL behaves on a fresh database. It does not say the migration is
 deployed, and it does not measure the value 4 — that is a judgement recorded as one in the migration header.
 It also does not prove the ceiling is exact under concurrency: like `P02-036`, the count is not serialised.
+
+## Replayed chain — what this directory can and cannot measure
+
+Every migration this witness replays, per file, with full timestamps. The list is the boundary of the claim:
+a number quoted in a roadmap or handoff that depends on a file **not** named here was measured on a tree that
+does not contain it — which is how AUDIT-374's `mls_devices_user_triggers = 0` was produced against a
+three-file fixture and then contradicted by the live database. `tools/verify-witness-hygiene.py` reads both
+sides of this table, so a chain that drifts without it goes red.
+
+| file | count | migrations replayed, in the order the file lists them | run by |
+|---|---|---|---|
+| `key-update-quota.test.mjs` | 6 | `20270118123800_mls_device_directory.sql`, `20270118123900_mls_device_registration.sql`, `20270118124000_mls_device_key_history.sql`, `20270118130400_mls_refusal_errcodes.sql`, `20270118131200_mls_device_registration_quota.sql`, `20270118131300_mls_device_key_update_quota.sql` | `npm test` |

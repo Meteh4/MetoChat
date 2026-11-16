@@ -67,7 +67,31 @@ npm test
   minimal; only the predicates this read uses are real.
 - **`Actual Rows` is a plan measurement.** Group 5 shows the probe stops early by the shape Postgres reports, not
   by elapsed time. A plan that reads 10 001 rows in a colder cache is still 10 001 rows, and that is the property.
+- **Two files, two questions, two chains.** `directory-fetch-bound.test.mjs` asks whether P02-038's ceiling binds;
+  `directory-scoping.test.mjs` asks whether the directory has a per-conversation dimension at all — the question
+  P02-063 has to answer before designing a malicious-AS heuristic — and it exists because that question is about
+  *this* RPC, not about a new one. The scoping file applies a fourth migration (`20270118124000`, the key-history
+  recorder) precisely so its ledger and trigger statements are measured on a tree that contains them; the bound
+  file deliberately does not, and therefore says nothing about triggers.
+- **The status is part of the result.** This directory used to print `11 groups of assertions passed` and exit
+  **99**: a Node process that exits with PGlite's WASM instance still open returns non-zero with no message, so
+  every assertion can pass while `npm test` reports failure. The fix is `await db.close()` after the last query —
+  now required of every witness by `tools/verify-witness-hygiene.py`. Anyone re-running either file should read
+  the exit status, not the last line.
 - **A green run is not a deployment.** An unapplied migration is a hypothesis; this makes it a hypothesis that has
   been executed on a fresh database. The live read-back lives in `docs/qa/e2ee-owner-handoff.md` (AUDIT-374).
 
 `node_modules/` is gitignored, so the checkout carries `package.json` + the lockfile and nothing else.
+
+## Replayed chain — what this directory can and cannot measure
+
+Every migration this witness replays, per file, with full timestamps. The list is the boundary of the claim:
+a number quoted in a roadmap or handoff that depends on a file **not** named here was measured on a tree that
+does not contain it — which is how AUDIT-374's `mls_devices_user_triggers = 0` was produced against a
+three-file fixture and then contradicted by the live database. `tools/verify-witness-hygiene.py` reads both
+sides of this table, so a chain that drifts without it goes red.
+
+| file | count | migrations replayed, in the order the file lists them | run by |
+|---|---|---|---|
+| `directory-fetch-bound.test.mjs` | 3 | `20270118123800_mls_device_directory.sql`, `20270118124700_mls_conversation_device_checkpoint.sql`, `20270118131600_mls_directory_fetch_bound.sql` | `npm test` |
+| `directory-scoping.test.mjs` | 4 | `20270118123800_mls_device_directory.sql`, `20270118124000_mls_device_key_history.sql`, `20270118124700_mls_conversation_device_checkpoint.sql`, `20270118131600_mls_directory_fetch_bound.sql` | `npm test` |

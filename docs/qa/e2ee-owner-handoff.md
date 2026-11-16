@@ -15230,3 +15230,69 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   `-038` kapalı kaldı. Şahidin README'si artık ölçmediği sayıyı (tetikleyici muhasebesi) açıkça dışarıda
   bırakıyor — ölçmediği bir şeyi iddia etmemek için. İki yazım düzeltmesi de aynı geçişte: `ölçlenen` →
   `ölçülen`, ve bu maddenin kendi cümleleri.
+
+### AUDIT-375 — P02-063 keşfi: şahitlerin yeşil satırı doğruyu söyledi, çıkış kodu söylememiş (2026-11-16)
+
+- **Neden bu kutu:** `-056…-063` içinde cihaza/Gradle'a en az bağlı olanı `-063`'tü, ama kabulü bir *varsayım*
+  taşıyor: "bir hesabın bir konuşmada görünen parmak izi" — yani konuşma başına cihaz durumu. Bunu kod okuyarak
+  değil, koşarak ölçmek mümkün: `tools/p02-038-tests/directory-scoping.test.mjs` (8 grup, `npm test` rc=0;
+  zincir `20270118123800` → `124000` → `124700` → `131600`).
+- **Ölçülen (koşulan, çıkarım değil):** `mls_devices`'ta konuşma/grup adı taşıyan kolon **yok**; okuma cihazları
+  yalnız `d.user_id = cp.user_id` ile bağlıyor ve bu join gövdede **iki** kez geçiyor (taşma yoklaması + cevap);
+  cevabın okuduğu ilişkiler tam olarak `conversation_participants` + `mls_devices`. Sonuç: aynı anda iki paylaşılı
+  konuşma, aynı eşit için **birebir aynı satırları** veriyor. İki okumayı ayıran tek meşru neden **zaman** —
+  v1'i emekli edip v2'yi yayınlamak iki okumayı farklılaştırıyor, ama birinci konuşmayı *yeniden* okumak ikinciyle
+  aynı cevabı veriyor. Üyelik tek filtre: tek konuşmada olan eşit orada görünüyor, hiç paylaşımı olmayan hesap
+  hiçbir yerde görünmüyor. Cevapta anı işaretleyen hiçbir şey yok: tek argüman (`p_conversation_id`) ve tam altı
+  OUT kolonu — `as_of`/epoch/checkpoint/token **yok**.
+- **Açıklayıcı kanal zaten şemada:** `mls_device_key_history` + kayıtçı tetikleyici (bu zincirde `mls_devices`
+  üzerindeki tek kullanıcı tetikleyicisi olarak ölçüldü: `['mls_devices_key_history']`), append-only,
+  `authenticated`'a yalnız `SELECT`, RLS = kendi hesabı ∪ konuşma katılımcıları — ölçüldü: paylaşımı olan eşitin
+  geçmişi okunuyor, olmayanınki okunmuyor. Yani bir §4.8 uyarısı *yeni bir RPC gerektirmeden* kendini
+  açıklayabilir. `-063` yine **açık**: Kotlin'e dokunulmadı, Gradle sonucu yok, hiçbir şey deploy edilmedi.
+- **Bu turun asıl bulgusu kendi doğrulama yöntetime denk geldi.** `-038`'in şahidini "geçti" diye kaydetmişim —
+  bastığı satır doğruydu; çıkış kodu değildi. `HEAD`'deki hâllerini geri alıp **tek tek koşarak** ölçülen kırmızı
+  liste (on dosya, hepsi yeşil özet basıp sıfır olmayan kodla çıkıyor — Node, PGlite'ın WASM örneği açıkken
+  mesaj vermeden 99/100 dönüyor):
+
+  | şahit (HEAD hâli) | bastığı satır | rc |
+  |---|---|---|
+  | `p02-028-tests/push-cleanup` | `10 groups of assertions passed` | 100 |
+  | `p02-037-tests/key-update-quota` | `10 groups …` | 100 |
+  | `p02-038-tests/directory-fetch-bound` | `11 groups …` | 100 |
+  | `p02-039-tests/revoke-audit` | `12 groups …` | 100 |
+  | `retention-tests/avatar-sticker-client-delete` | `PASS — 15/15 checks` | 99 |
+  | `retention-tests/registry-invariant-sweep` | `PASS — 14/14 checks` | 99 |
+  | `retention-tests/sticker-tombstone-release` | `PASS — 24/24 checks` | 100 |
+  | `p03-097-tests/projection-ledger-pairing` | `All 7 cases green` | 100 |
+  | `p03-098-tests/revoke-device-behaviour` | `All 26 observations green` | 100 |
+  | `p03-100-tests/ledger-truncate-guard` | `All 29 observations green` | 100 |
+
+  İlk dört satır bu dosyada ve yol haritasında *geçmiş* kanıtlar olarak duruyor; sayılarının kendisi doğru, sadece
+  "yeşil" kelimesi `npm test`'in perspektifinden doğru değildi. Son üç satır ayrı bir kusur taşıyordu: o üç dizinde
+  hiç `package.json` yoktu (`node_modules/` gitignore'da), yani taze bir klon onları **koşamaz** — yukarıdaki rc,
+  bu turda manifest sağlandıktan sonraki hâllerinin ölçümü; öncesindeki başarısızlık `ERR_MODULE_NOT_FOUND`.
+  `retention-tests`'ın üç dosyası da o dizinin `scripts.test` zincirinde değildi: ne koşuyorlardı ne de
+  başarılarını bildirebiliyorlardı; zincir artık 22 değil **25** dosya koşuyor.
+- **Düzeltme (makineyi ikna eden, prose değil):** üç dosyaya `await db.close()`, üçüne manifest + kilit
+  (`p03-042-tests` kalıbı), `retention-tests`in `npm test` zincirine 3 dosya, ve her şahit dizininin README'sine
+  **hangi migration zincirini uyguladığını** tablo hâlinde üreten bir bölüm (kapının kendisiyle aynı regex'le, yani
+  tablo ile dosyalar ayrı dünyalardan değil). Yeni kapı `tools/verify-witness-hygiene.py`: status'un
+  yerleştiğini (`close` ya da üst seviye `process.exit`; `process.exitCode = 1` *yerleşmiş sayılmaz*), her
+  `*.test.mjs`in `scripts.test`te adının geçtiğini, manifestin varlığını/geçerliliğini, ve uygulanan her
+  `NNNNNNNNNNNNNN_ad.sql` zaman damgasının README'de bulunmasını zorunlu kılıyor.
+- **Kapının kendisi de iki hatayla doğdu, mutasyon testleri yakaladı:** (1) çok katı — `process.exit(...)` ile
+  çıkan ve gayet yeşil olan altı retention şahidini "close yok" diye suçluyordu; (2) çok zayıf — manifest
+  bozuksa erken `return` edip teşhisi yutuyor, "hiç şahit yok" diyordu. 19 mutasyon vakası bu ikisini de sabitler;
+  `tools/test_verify_witness_hygiene.py`. Bir vakada README'deki tabloyu silmek yetmedi, çünkü README aynı
+  damgayı düzyazıda de anıyordu — kapının kuralı "dosyada geçsin" olduğu için vaka düzyazıyı da silmek zorundaydı;
+  bu, kuralın *nereden* okuduğunu test eden bir vaka olarak kaldı.
+- **Düzeltmeden sonra ölçülen:** `npm test` — **17 şahit dizini, 41 dosya, hepsi rc=0**; yukarıdaki on dosyanın
+  onunda da yeşil özet *aynen* basılıyor, yani düzeltme iddiayı değiştirmedi, status'u iddiaya uydurdu.
+  Sayaçlar: `tools/verify-*.py` **32**, doğrulama girdisi **38**, `tools` birim testi **554** (19 yeni),
+  `scripts/verify-rich-push.sh` **132 kontrol / 0 hata**, census **818 / 283 / 534** — `-063` keşif olduğu için
+  tick'lenmedi, oynama yok.
+- **Sahibe düşen:** hiçbir şey deploy edilmedi, hiçbir şey paste'lenmeyecek. Tek anlamlı fark: bu dizinleri bir CI
+  ya da kabuk döngüsü koşuyorsa, `-038`'in şahidi de dahil dördü *kırmızı görünüyordu* ve artık yeşil; taze
+  klonlarda her dizinde bir kez `npm ci` gerekir (bu zaten öyleydi — eksik olan, üç dizinin `npm ci`'lenecek
+  bir manifeste hiç sahip olmamasıydı).

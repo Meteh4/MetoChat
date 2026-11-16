@@ -278,3 +278,8 @@ await as(alice, async () => {
 console.log(
   `key-update quota: 10 groups of assertions passed (ceiling ${UPDATES}/24h per device, over that EE033 + no row + no append)`,
 );
+
+// PGlite's runtime leaves the WASM instance alive after the last query, and a process that exits around it returns a
+// non-zero status with no error — the assertions can all pass while `npm test` reports failure. Closing makes the
+// exit code mean what the printed summary already claimed.
+await db.close();

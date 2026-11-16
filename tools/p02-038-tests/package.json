@@ -4,7 +4,7 @@
   "type": "module",
   "description": "Local execution of the P02-038 directory-fetch bound migration against real Postgres (PGlite).",
   "scripts": {
-    "test": "node directory-fetch-bound.test.mjs"
+    "test": "node directory-fetch-bound.test.mjs && node directory-scoping.test.mjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.4.4"
