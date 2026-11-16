@@ -13351,3 +13351,71 @@ the work became: prove it from the live schema, and lock it.
   this; `tmp_p03_%` census on the dev project returns **0 tables / 0 functions**, i.e. the scratch objects are gone.
 * Census re-asserted, no state change in this pass: **P03 99 / 44 / 55 — open `[IMPL]` 32, open `[OWNER]` 23**;
   **Total 808 / 255 / 551**.
+
+
+### AUDIT-337 — P03-097 landed and needs one command: a deploy, one real send, and two harness runs you can run
+
+* **What I need from you is three commands, and the middle one is the only thing that can embarrass me.** No Gradle
+  run is required this time — no Kotlin file changed — but the trigger guards a write path, so it needs one real
+  send, not just a successful apply:
+  1. `git pull --ff-only`
+  2. `supabase db push --linked` — must apply **`20270118130900`** (history 137 → **138**)
+  3. `node tools/p03-042-tests/message-commit-idempotency.test.mjs` and
+     `node tools/p03-044-tests/message-commit-confirmation.test.mjs` — these replay the whole migration chain in
+     PGlite, and `@electric-sql/pglite` is **not installed in my sandbox**, so I could reason about them but not run
+     them. They are the closest thing to an integration test of this trigger that exists.
+  Then, from a logged-in dev build, send **one** message in an MLS-enabled group and tell me whether it delivered.
+  That is the acceptance: `mls_messages` 1 row, `messages` 1 row with `mls_transport` non-null, no error.
+* **What the change is, in one line.** `send_mls_message` was the only definer RPC writing the table every client
+  reads, and it never touched the ledger that the write budget (P03-055) and the dedupe/arbiter (P03-040/-042..044)
+  live on — `prosrc` references to `mls_messages`: **0**. A `BEFORE INSERT` guard on `public.messages` now refuses
+  `EE031` for any row carrying `mls_transport` with no `mls_messages` row for the same `(conversation_id, sender_id,
+  client_id)`. The existing `messages_group_encryption_guard` was read first: it enforces shape (`EM015`) and its
+  `prosrc` also contains no `mls_messages` reference, so nothing already deployed covered this.
+* **Why it cannot break the happy path, from your code rather than from my inference.** `MlsOutgoingMessageSender`
+  confirms → commits only `if (!ledgerConfirmed)` → requires the committed row back via `matchesExact` → only then
+  calls `sendMlsMessage`, and every commit failure `throw`s first. So at the moment the projection insert runs, the
+  ledger row provably exists. `EE031` intentionally has **no** `MlsRemoteRejection` arm: `classify` falls back to
+  `Unclassified(…, MlsFailureCode.RemoteRefused, retryable = true)`, which preserves the pending attempt and lets the
+  AUDIT-330 self-heal commit and re-drive. Mapping it would force a retryability decision I do not need to make, and
+  reusing `EE030` would have told the user their write cap was full.
+* **The one case where it can refuse something that used to succeed, stated up front.** A re-send of a
+  `client_message_id` whose ledger row **and** projection row have both been pruned is now refused instead of
+  silently re-created. I accepted that (the client does not re-send accepted messages, and re-projecting a row no
+  arbiter has seen is the very thing being prevented) — but it is the first place to look if a dev device reports a
+  send that suddenly fails after a retention sweep, and it would show up as `EE031` on `send_mls_message`.
+* **Your dev project already shows the defect, which is the strongest reason to take this box seriously and the
+  reason I did not treat it as theoretical:** `mls_messages` holds **0** rows while **2** rows of `public.messages`
+  carry `mls_transport`. Two projection rows exist that the write budget never charged and the dedupe arbiter never
+  saw. I left them in place — a `BEFORE INSERT` trigger cannot reach backwards, and deleting rows on an inference
+  about their provenance is not what this box authorized. If you want them explained, the read is
+  `select conversation_id, sender_id, client_id, mls_epoch, created_at from public.messages where mls_transport is not null`.
+* **One cleanup task is mine and is currently blocked by the connector's auth (401), not by you:** to test the
+  shipped text verbatim I created `public.require_mls_canonical_ledger_row()` plus an empty `public.tmp_p03_060b_projection`
+  clone with a trigger on it, and the auth dropped before I could drop them. Nothing on the real `messages` table is
+  affected — the trigger is attached only to the tmp clone, and the function is inert because no trigger on a real
+  table calls it. If I still cannot reconnect, these three lines remove them:
+  `drop trigger if exists messages_projection_requires_ledger_row on public.tmp_p03_060b_projection;`
+  `drop table if exists public.tmp_p03_060b_projection;` `drop function if exists public.require_mls_canonical_ledger_row();`
+  Dropping the function is safe and expected: `20270118130900` recreates it with `create or replace`.
+* **If the two node harnesses go red, that is a finding, not a reason to loosen the trigger.** My static read says
+  they cannot fire — they write the ledger via `commit_mls_message` and only the retention fixtures insert into
+  `messages` at all, with no `mls_transport` anywhere in `tools/*/*.mjs` — so an `EE031` from a harness means a test
+  projects without committing. Send me the failing line and I will treat it as a defect in that test's ordering.
+* Read-only check I will run myself on the deployed object, so you do not need to translate anything: `prosrc` md5 +
+  byte length against the shipped file's body (the -096 trick that turns clone evidence into production evidence),
+  `pg_trigger` shows exactly **one** `messages_projection_requires_ledger_row` and it is `INSERT OR UPDATE`-free
+  (i.e. before-insert, for each row), `prosecdef` true, `proconfig @> array['search_path=""]'`, and
+  `has_function_privilege('anon'/'authenticated', …, 'execute')` both **false**.
+* **Two measurements worth keeping, because they corrected my own notes.** `public.messages` has **6** RLS policies,
+  not the 1 I had jotted down: 2 readable-by-`authenticated` (`Participants can read the messages of their
+  conversations` = `using (is_conversation_participant(conversation_id))`, plus the broadcast read), 1 insert, 3 for
+  broadcast/presence. That is why P03-049's messages half stays open with a named question rather than being closed:
+  the read is participant-scoped and *cannot* be device-scoped under that policy, and tightening it is a bigger box
+  than this one. Separately, the census is now a tool — `python3 tools/count-roadmap-census.py` regenerates §1.3
+  from the task lines (P03 **100 / 44 / 56**, Total **809 / 255 / 552**) and refuses to pass when a row disagrees;
+  it earned its place by catching three bugs in its own first drafts, including one that would have made a
+  miscount look like a match.
+* Housekeeping: the clone objects behind the five cases (`tmp_p03_060_messages`, `tmp_p03_060_ledger`, the tmp
+  function and trigger) were all dropped, and nothing in this pass wrote to a real table — the only writes were to
+  `tmp_` clones and one `do $$ raise $$` block that only raises.

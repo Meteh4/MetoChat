@@ -16,7 +16,9 @@ Rules
     Q4  the client attributes ``EE028`` exactly once, on ``commit_mls_message``, as retryable;
     Q5  the charged byte count is derived from ``NEW.`` — a caller-supplied length would let a writer
         report zero and keep the ceiling for itself;
-    Q6  the table cascades with ``conversations``, which is the whole erasure story for these rows.
+    Q6  the table cascades with ``conversations``, which is the whole erasure story for these rows;
+    Q7  every ``public.messages`` row carrying ``mls_transport`` is paired with a canonical ``mls_messages`` row,
+        by a definer trigger that no client can call directly (P03-097).
 """
 
 from __future__ import annotations
@@ -33,6 +35,8 @@ TRIGGER_FN = "charge_mls_message_write_budget"
 REJECTION = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsRemoteRejection.kt"
 DIAGNOSTICS = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsFailureDiagnostics.kt"
 CODE = "EE028"
+GUARD_FN = "require_mls_canonical_ledger_row"
+PROJECTION_CODE = "EE031"
 
 
 def fail(message: str) -> None:
@@ -193,6 +197,121 @@ def check_charge_source(root: Path) -> None:
         fail(f"{name}: public.{TRIGGER_FN} no longer calls public.{ENFORCER}, so caps live in two places")
 
 
+def check_projection_pairing(root: Path) -> None:
+    """Q7 (P03-097): a projection row without its ledger row must not be writable."""
+    name, body = latest(root, rf"create\s+(?:or\s+replace\s+)?function\s+public\.{GUARD_FN}\b", f"public.{GUARD_FN}")
+    flat = squash(body)
+    if "new.mls_transport is null" not in flat.lower():
+        fail(
+            f"{name}: public.{GUARD_FN} no longer short-circuits on ``mls_transport is null``, so this rule would "
+            "also police unencrypted and legacy encrypted traffic, including forward_message and create_poll"
+        )
+    if "security definer" not in flat.lower():
+        fail(
+            f"{name}: public.{GUARD_FN} is not SECURITY DEFINER — public.mls_messages has RLS enabled with zero "
+            "policies and no client grants, so an invoker trigger raises 42501 inside every legitimate send"
+        )
+    if "set search_path = ''" not in flat:
+        fail(f"{name}: public.{GUARD_FN} is a definer function without a locked search path")
+    for column in ("conversation_id", "sender_id", "client_id"):
+        if f"m.{column} = new.{column}" not in flat:
+            fail(
+                f"{name}: the ledger lookup no longer matches on ``{column}``, so a row belonging to another "
+                f"conversation, sender, or client id authorizes this projection"
+            )
+    if f"errcode = '{PROJECTION_CODE}'" not in flat:
+        fail(
+            f"{name}: the refusal does not carry {PROJECTION_CODE}, so the client cannot tell a projection with "
+            "no ledger row from a generic write failure"
+        )
+    if PROJECTION_CODE == CODE:
+        fail(
+            f"the projection refusal reuses {CODE}, which public.{ENFORCER} already raises for the byte budget: "
+            "one SQLSTATE cannot mean two things, because MlsRemoteRejection resolves (rpc, code) pairs and a "
+            "client would be told its write cap was reached when a ledger row is simply missing"
+        )
+    every = [
+        squash(match.group(0))
+        for path in sorted((root / MIGRATIONS).glob("*.sql"))
+        for match in re.finditer(
+            rf"raise[^;]*errcode = '{PROJECTION_CODE}'[^;]*;",
+            strip_comments(path.read_text(encoding="utf-8")),
+            re.IGNORECASE,
+        )
+    ]
+    if not every:
+        fail(f"nothing raises {PROJECTION_CODE}, so the pairing rule cannot be told apart from any other refusal")
+    if len(every) > 1 or every[0] not in flat:
+        fail(
+            f"{PROJECTION_CODE} is raised {len(every)} time(s) and not solely inside public.{GUARD_FN}: a second "
+            "meaning for one SQLSTATE turns the client's diagnosis into a coin flip"
+        )
+    arms = re.findall(
+        r'\w+\(\s*"([^"]*)",\s*"' + PROJECTION_CODE + '"', (root / REJECTION).read_text(encoding="utf-8")
+    )
+    for arm in arms:
+        if arm != "send_mls_message":
+            fail(
+                f"{REJECTION}: {PROJECTION_CODE} is attributed to {arm!r}, but the pairing guard fires on the "
+                "insert into public.messages that send_mls_message performs"
+            )
+    if "public.tmp_" in flat or " from messages" in flat.lower():
+        fail(f"{name}: the guard reads an unqualified or scratch relation instead of public.mls_messages")
+
+    statements = [
+        (path.name, squash(match.group(0)))
+        for path in sorted((root / MIGRATIONS).glob("*.sql"))
+        for match in re.finditer(
+            r"create\s+trigger\s+\w+\b[^;]*?\bon\s+public\.messages\b[^;]*;",
+            strip_comments(path.read_text(encoding="utf-8")),
+            re.IGNORECASE,
+        )
+        if GUARD_FN in match.group(0)
+    ]
+    if not statements:
+        fail(
+            f"no trigger on public.messages calls public.{GUARD_FN}, so a projection row can still be durable "
+            "with no canonical ledger row behind it"
+        )
+    if len(statements) > 1:
+        fail(
+            f"{len(statements)} triggers on public.messages call public.{GUARD_FN}; the pairing rule is checked "
+            "twice per insert, and the older wiring can outlive a change to the newer one"
+        )
+    trig_name, statement = statements[-1]
+    if "before insert" not in statement.lower():
+        fail(
+            f"{trig_name}: the projection guard is not a BEFORE INSERT trigger — after the fact it can only log "
+            "an MLS row the read path has already started serving"
+        )
+    if "for each row" not in statement.lower():
+        fail(f"{trig_name}: the projection guard is not FOR EACH ROW, so a multi-row insert skips it entirely")
+    if re.search(r"\bwhen\s*\(", statement, re.IGNORECASE):
+        fail(
+            f"{trig_name}: the guard is additionally filtered by a WHEN clause, so the exemption lives in two "
+            "places and can drift apart from the one inside the function"
+        )
+
+    grants = squash(
+        "".join(
+            match.group(0)
+            for path in sorted((root / MIGRATIONS).glob("*.sql"))
+            for match in re.finditer(
+                rf"revoke[^;]*on function public\.{GUARD_FN}\b[^;]*;",
+                strip_comments(path.read_text(encoding="utf-8")),
+                re.IGNORECASE,
+            )
+        )
+    )
+    for grantee in ("anon", "authenticated"):
+        if grantee not in grants:
+            fail(
+                f"public.{GUARD_FN} is still executable by {grantee}: a caller-executable definer trigger "
+                "function probes whether a projection row already exists for someone else's client id, from the "
+                "refusal or its absence"
+            )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
@@ -203,9 +322,11 @@ def main() -> int:
     check_enforcement(root)
     check_client(root)
     check_charge_source(root)
+    check_projection_pairing(root)
     print(
         f"PASS: MLS per-conversation write budget is server-only, charged on every durable mls_messages write, "
-        f"refuses as {CODE}, and measures the row rather than the caller's claim"
+        f"refuses as {CODE}, and measures the row rather than the caller's claim; the public projection is "
+        f"paired with the canonical ledger row by a definer-only trigger refusing as {PROJECTION_CODE}"
     )
     return 0
 

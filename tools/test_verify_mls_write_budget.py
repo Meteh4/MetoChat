@@ -20,6 +20,7 @@ SPEC.loader.exec_module(guard)
 
 ROOT = Path(__file__).resolve().parents[1]
 SQL = ROOT / "supabase" / "migrations" / "20270118130600_mls_conversation_write_budget.sql"
+SQL2 = ROOT / "supabase" / "migrations" / "20270118130900_mls_projection_ledger_requirement.sql"
 REJECTION = ROOT / guard.REJECTION
 DIAGNOSTICS = ROOT / guard.DIAGNOSTICS
 
@@ -56,6 +57,31 @@ def stage(edits=None, *, drop_sql=False):
 
 def on_sql(old, new):
     return [(SQL, old, new)]
+
+
+def stage_projection(edits=None):
+    """Scratch root carrying both migrations, so Q7 sees the pairing rule and Q2 still sees its own trigger.
+
+    The projection guard reads every file in the migrations directory, so an isolated copy of SQL2 would pass
+    while the shipped pair could not: the older `after insert` trigger on public.messages must be visible for the
+    "exactly one trigger calls this function" count to mean anything.
+    """
+    root = Path(tempfile.mkdtemp(prefix="p03-097-"))
+    (root / "supabase" / "migrations").mkdir(parents=True, exist_ok=True)
+    for source in (SQL, SQL2, REJECTION, DIAGNOSTICS):
+        target = root / source.relative_to(ROOT)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        text = source.read_text(encoding="utf-8")
+        for path, old, new in edits or []:
+            if path == source:
+                assert text.count(old) == 1, f"sample matched {text.count(old)}x in {source.name}: {old[:70]!r}"
+                text = text.replace(old, new)
+        target.write_text(text, encoding="utf-8")
+    return root
+
+
+def on_sql2(old, new):
+    return [(SQL2, old, new)]
 
 
 def on_rejection(old, new):
@@ -225,6 +251,110 @@ class MlsWriteBudgetGuardTest(unittest.TestCase):
             "    perform public.another_budget_function(",
         ))
         self.assert_fails(lambda: guard.check_charge_source(self.root), "two places")
+
+
+class ProjectionPairingCases(unittest.TestCase):
+    """Q7 (P03-097): the ledger pairing rule fails on the shapes that would undo it."""
+
+    maxDiff = None
+
+    def assert_fails(self, action, needle):
+        failures.clear()
+        try:
+            action()
+        except SystemExit:
+            pass
+        self.assertTrue(
+            any(needle in message for message in failures),
+            f"expected a failure naming {needle!r}, got {failures}",
+        )
+
+    def assert_passes(self, action):
+        failures.clear()
+        action()
+        self.assertEqual([], failures, "the unmutated migration must satisfy Q7")
+
+    def test_the_shipped_migration_satisfies_the_rule(self):
+        self.root = stage_projection()
+        self.assert_passes(lambda: guard.check_projection_pairing(self.root))
+
+    def test_an_invoker_guard_is_detected(self):
+        # mls_messages is RLS-on / zero-policy / client-ungranted, so invoker = 42501 on every legitimate send.
+        self.root = stage_projection(on_sql2("security definer\n", ""))
+        self.assert_fails(lambda: guard.check_projection_pairing(self.root), "SECURITY DEFINER")
+
+    def test_a_two_key_ledger_lookup_is_detected(self):
+        self.root = stage_projection(on_sql2("                  and m.sender_id = new.sender_id\n", ""))
+        self.assert_fails(lambda: guard.check_projection_pairing(self.root), "sender_id")
+
+    def test_a_missing_sqlstate_is_detected(self):
+        self.root = stage_projection(on_sql2("errcode = 'EE031'", "errcode = 'EE401'"))
+        self.assert_fails(lambda: guard.check_projection_pairing(self.root), "does not carry EE031")
+
+    def test_an_after_insert_wiring_is_detected(self):
+        self.root = stage_projection(on_sql2("    before insert on public.messages", "    after insert on public.messages"))
+        self.assert_fails(lambda: guard.check_projection_pairing(self.root), "not a BEFORE INSERT trigger")
+
+    def test_a_row_filter_duplicated_in_the_trigger_is_detected(self):
+        self.root = stage_projection(
+            on_sql2("    before insert on public.messages", "    before insert on public.messages when (new.mls_transport is not null)")
+        )
+        self.assert_fails(lambda: guard.check_projection_pairing(self.root), "two places")
+
+    def test_a_client_executable_guard_is_detected(self):
+        self.root = stage_projection(
+            on_sql2("from public, anon, authenticated;", "from public, anon;")
+        )
+        self.assert_fails(lambda: guard.check_projection_pairing(self.root), "still executable by authenticated")
+
+    def test_a_guard_that_polices_non_mls_rows_is_detected(self):
+        self.root = stage_projection(
+            on_sql2("    if new.mls_transport is null then\n        return new;\n    end if;\n\n", "")
+        )
+        self.assert_fails(lambda: guard.check_projection_pairing(self.root), "forward_message")
+
+    def test_a_second_meaning_for_the_same_sqlstate_is_detected(self):
+        # The refusal has to stay uniquely identifiable. EE030 already belongs to the byte budget on
+        # commit_mls_message; borrowing a code for a second meaning makes the client's diagnosis a coin flip.
+        self.root = stage_projection(
+            on_sql2(
+                "comment on function public.require_mls_canonical_ledger_row() is",
+                "create or replace function public.some_other_writer() returns void language plpgsql as $$\n"
+                "begin\n"
+                "    raise exception 'someone_elses_problem' using errcode = 'EE031';\n"
+                "end;\n"
+                "$$;\n\n"
+                "comment on function public.require_mls_canonical_ledger_row() is",
+            )
+        )
+        self.assert_fails(lambda: guard.check_projection_pairing(self.root), "not solely inside")
+
+    def test_an_arm_on_the_wrong_rpc_is_detected(self):
+        text = REJECTION.read_text(encoding="utf-8")
+        anchor = '    Unclassified("", "", MlsFailureCode.RemoteRefused, true)'
+        self.root = stage_projection(
+            [
+                (
+                    REJECTION,
+                    anchor,
+                    '    ProjectionWithoutLedgerRow("claim_mls_key_package", "EE031", '
+                    "MlsFailureCode.RemoteRefused, true),\n" + anchor,
+                )
+            ]
+        )
+        self.assert_fails(lambda: guard.check_projection_pairing(self.root), "attributed to")
+
+    def test_double_wiring_of_the_same_guard_is_detected(self):
+        self.root = stage_projection(
+            on_sql2(
+                "comment on function public.require_mls_canonical_ledger_row() is",
+                "create trigger messages_projection_requires_ledger_row_copy\n"
+                "    before insert on public.messages\n"
+                "    for each row execute function public.require_mls_canonical_ledger_row();\n\n"
+                "comment on function public.require_mls_canonical_ledger_row() is",
+            )
+        )
+        self.assert_fails(lambda: guard.check_projection_pairing(self.root), "checked twice")
 
 
 if __name__ == "__main__":
