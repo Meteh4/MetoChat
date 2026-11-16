@@ -1,0 +1,31 @@
+-- P03-101: the MLS key ledger cannot be emptied by DELETE either, only by the cascade that erasure needs.
+--
+-- Why this file exists, and why it is not a repeat of 20270118131000. Reading the deployed ACL after that push:
+--
+--     mls_device_key_history   relacl = {postgres=arwdDxtm/postgres, service_role=arwdxtm/postgres,
+--                                        authenticated=r/postgres}
+--
+-- `D` (TRUNCATE) is gone from service_role, as intended. But `d` (DELETE) is still there. So closing TRUNCATE
+-- moved the worker role one statement sideways: `delete from public.mls_device_key_history` with no WHERE clause
+-- removes every row of the same table, and nothing on that path refuses it — the table's row trigger is
+-- BEFORE UPDATE (live tgtype 19) plus the new BEFORE TRUNCATE (34), and RLS never applies to a policy that does
+-- not exist for DELETE. The 20270118131000 header rejects a DELETE *trigger* on this table, and still does: a
+-- BEFORE DELETE row guard fires for the profiles cascade (measured), which is account deletion. That argument
+-- was never about the privilege.
+--
+-- So the privilege is the right lever here, and unlike TRUNCATE it is enforceable for the direct path only —
+-- which is the honest scope, because the cascade is deliberately left able to delete:
+--
+--   * a revoked DELETE is refused for the role (measured in tools/p03-100-tests, P3: `permission denied for
+--     table ledger`), and the live ACL above shows the same already-applied pattern on TRUNCATE;)
+--   * the foreign-key cascade is NOT gated by the child's ACL, because an RI cascade runs with the referencing
+--     table owner's privileges (measured, P6/P6b) — so `delete_account()`'s cascade keeps erasing history rows
+--     with this revoke in place, which is exactly what P06-038 requires and the reason the revoke is not
+--     described as "history can no longer be deleted".
+--
+-- `authenticated` is untouched (it holds `r` and nothing else, and reads are the point), `anon` holds nothing,
+-- and no migration anywhere deletes from this table (measured: zero `delete from public.mls_device_key_history`),
+-- so no shipped path needs the privilege being taken away. The journal needs nothing here: its service_role ACL is
+-- already `arxtm` — update and delete were revoked in 20270118122900, which is the model this file copies.
+
+revoke delete on public.mls_device_key_history from service_role;

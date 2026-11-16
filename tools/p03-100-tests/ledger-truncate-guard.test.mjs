@@ -275,9 +275,13 @@ await x(`
             id bigint generated always as identity primary key,
             note text
         );
-        grant all on public.mls_device_key_history to public, anon, authenticated, service_role;
-        grant all on public.storage_deletion_journal to public, anon, authenticated, service_role;
-        grant all on public.profiles to public, service_role;
+        -- named grantees only, because that is what the deployed ACL looks like: Supabase hands table
+        -- privileges to anon/authenticated/service_role directly and leaves no PUBLIC entry, which is why
+        -- 'revoke … from service_role' works there (live: no bare '=' line in mls_device_key_history.relacl).
+        -- Granting 'to public' as well would model a different database and quietly defeat every revoke below.
+        grant all on public.mls_device_key_history to anon, authenticated, service_role;
+        grant all on public.storage_deletion_journal to anon, authenticated, service_role;
+        grant all on public.profiles to service_role;
     `);
   // the two guard functions, lifted verbatim from the files that ship them
   await x(shippedFn("20270118130400_mls_refusal_errcodes.sql", "mls_device_key_history_is_append_only"));
@@ -338,6 +342,60 @@ await x(`
 
   const acl = await q(`select relacl::text a from pg_class where relname = 'mls_device_key_history'`);
   lines.push(`     acl after the shipped file: ${String(acl.rows[0]?.a ?? "").slice(1, 150)}`);
+}
+
+// ── P8 — the follow-up revoke, applied verbatim: closes the direct DELETE, leaves the cascade alone ────────
+{
+  // state left by P7: the ledger exists, service_role holds everything not yet revoked, and no DELETE guard
+  // exists on it by design (T3 refuses adding one).
+  const before = (await q(`select count(*)::int c from public.mls_device_key_history`)).rows[0].c;
+  await x(read("20270118131100_key_history_no_worker_delete.sql"));
+
+  const p = (await q(`insert into public.profiles default values returning id`)).rows[0].id;
+  await q(`insert into public.mls_device_key_history (user_id) values ('${p}')`);
+
+  await q(`set role service_role`);
+  const directDelete = await q(`delete from public.mls_device_key_history`);
+  const directTrunc = await q(`truncate public.mls_device_key_history`);
+  const append = await q(`insert into public.mls_device_key_history (user_id) values ('${p}')`);
+  await q(`reset role`);
+  ok("P8 the shipped revoke refuses a worker-role mass DELETE",
+      !!directDelete.err && msg(directDelete.err).includes("permission denied"),
+      msg(directDelete.err).slice(0, 60));
+  ok("P8b TRUNCATE stays refused on the same table (the -100 revoke and trigger are undisturbed)",
+      !!directTrunc.err && msg(directTrunc.err).includes("permission denied"), msg(directTrunc.err).slice(0, 50));
+  ok("P8c the append path is untouched — the ledger still records", append.err === null);
+
+  const cas = await q(`delete from public.profiles where id = '${p}'`);
+  const left = (await q(`select count(*)::int c from public.mls_device_key_history where user_id = '${p}'`)).rows[0].c;
+  ok("P8d and with DELETE revoked on the child, the account-deletion cascade still erases the ledger rows",
+      cas.err === null && left === 0, `err=${cas.err ? msg(cas.err).slice(0, 55) : "none"}, rows left=${left}`);
+
+  const acl = await q(`select relacl::text a from pg_class where relname = 'mls_device_key_history'`);
+  const entry = String(acl.rows[0]?.a ?? "").split(",").find((s) => s.startsWith("service_role")) ?? "(absent)";
+  ok("P8e the resulting ACL entry shows neither d nor D for service_role — the exact read that opened P03-101",
+      /service_role=arwxt/.test(entry) && !/[dD]/.test(entry.replace("service_role=", "").split("/")[0]),
+      entry);
+  lines.push(`     ledger rows across P8: ${before} -> ${(await q(`select count(*)::int c from public.mls_device_key_history`)).rows[0].c}`);
+}
+
+// ── P9 — why the grantee list matters: a PUBLIC entry defeats a role-scoped revoke ───────────────────────
+{
+  await q(`grant select on public.storage_deletion_journal to public`);
+  await q(`revoke select on public.storage_deletion_journal from anon`);
+  await q(`set role anon`);
+  const viaPublic = await q(`select count(*)::int c from public.storage_deletion_journal`);
+  await q(`reset role`);
+  ok(
+      "P9 a role that was revoked still reads through a PUBLIC entry, so 'revoke from public' is a different act than 'revoke from the role'",
+      viaPublic.err === null,
+      msg(viaPublic.err).slice(0, 60) || "read allowed via PUBLIC after the role revoke",
+  );
+  await q(`revoke select on public.storage_deletion_journal from public`);
+  await q(`set role anon`);
+  const after = await q(`select count(*)::int c from public.storage_deletion_journal`);
+  await q(`reset role`);
+  ok("P9b clearing the PUBLIC layer is what actually closes it", !!after.err && msg(after.err).includes("permission denied"), msg(after.err).slice(0, 50));
 }
 
 console.log(lines.join("\n"));

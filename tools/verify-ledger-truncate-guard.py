@@ -35,6 +35,11 @@ Rules:
       involved, and no revoke on the ledger would notice.
   T5  the refusal reuses each ledger's existing SQLSTATE (EE023 / MC026) instead of minting a code, and nothing
       truncates either ledger anywhere in the history, so the guard cannot break a shipped path.
+  T6  no non-owner role holds DELETE on either ledger. This is the rule that the post-deploy ACL read forced:
+      20270118131000 removed TRUNCATE from service_role and left `d` behind, which is one statement away from
+      the same outcome. It is checked for DELETE only — never for the cascade — because an RI cascade runs with
+      the referencing table owner's privileges, so a child-side grant revocation cannot stop it and claiming
+      otherwise would be the P03-096 mistake again.
 
 WHAT THIS IS AND IS NOT. A text ratchet over `supabase/migrations/*.sql`. It cannot see default privileges or
 anything done in the dashboard, so PASS ≠ proof about the deployed tables; the proof for those is
@@ -160,6 +165,32 @@ def triggers_on(history, table: str) -> list[tuple[str, str, str, bool]]:
             ):
                 out = [t for t in out if t[0] != m.group(1)]
     return out
+
+
+def replay_priv(history, table: str, priv: str) -> set[str]:
+    """Which non-owner roles hold `priv` on `table`, on the same two-layer model as replay_truncate."""
+    direct = {role: True for role in NON_OWNERS}
+    public_layer = False
+    for _name, sql in history:
+        for stmt in statements(sql):
+            m = re.search(
+                r"\s*(grant|revoke)\b(.*?)\bon\s+(?:table\s+)?public\." + re.escape(table)
+                + r"\b\s+(?:from|to)\s+(.*)",
+                stmt,
+                re.I | re.S,
+            )
+            if not m:
+                continue
+            if not re.search(rf"\b(all|{priv})\b", m.group(2), re.I):
+                continue
+            verb = m.group(1).lower()
+            tail = re.sub(r"grant\s+option\s+for.*", "", m.group(3), flags=re.I)
+            named = {r.strip() for r in tail.split(",") if r.strip()}
+            if "public" in named:
+                public_layer = verb == "grant"
+            for role in named & set(NON_OWNERS):
+                direct[role] = verb == "grant"
+    return {r for r in NON_OWNERS if direct[r] or public_layer}
 
 
 def replay_truncate(history) -> dict[str, set[str]]:
@@ -290,6 +321,17 @@ def run(root: Path, quiet: bool = False) -> int:
                 "the ledger able to notice."
             )
 
+    for table in LEDGERS:
+        held_delete = replay_priv(hist, table, "delete")
+        if held_delete:
+            fail(
+                f"T6 {sorted(held_delete)} still hold DELETE on public.{table}. Closing TRUNCATE is one statement "
+                "sideways from emptying the same table, and unlike TRUNCATE this one is enforceable for the "
+                "direct path — while the profiles cascade stays able to delete, on purpose: an RI cascade runs "
+                "with the referencing table owner's privileges, so no child-side grant can gate it and no "
+                "message here may claim that history can no longer be deleted at all."
+            )
+
     if any(
         re.search(r"\btruncate\b\s+public\." + re.escape(table), sql, re.I)
         for table in LEDGERS
@@ -305,7 +347,8 @@ def run(root: Path, quiet: bool = False) -> int:
         print(
             "PASS: both ledgers refuse TRUNCATE at the trigger (owner included) and at the ACL ("
             + ", ".join(f"{t}: {sorted(truncate[t]) or 'no non-owner truncate'}" for t in LEDGERS)
-            + "), the key history still has no DELETE guard, and profiles still admits no write policy"
+            + "), the key history still has no DELETE guard, no non-owner holds DELETE on either ledger, and "
+            "profiles still admits no write policy"
         )
     return 1 if failures else 0
 
@@ -323,6 +366,7 @@ def main() -> int:
             for t in triggers_on(hist, table):
                 print(f"   trigger {t[0]:<42} events=[{t[1]}] fn={t[2]} stmt={t[3]}")
             print(f"   truncate held by: {sorted(replay_truncate(hist)[table]) or 'nobody'}")
+            print(f"   delete   held by: {sorted(replay_priv(hist, table, 'delete')) or 'nobody'}")
         print(f"profiles write policies: {profile_write_policies(hist)}")
         return 0
     rc = run(args.root, quiet=args.quiet)

@@ -13650,3 +13650,58 @@ the work became: prove it from the live schema, and lock it.
   **222** functions, because this migration adds zero functions — it reuses the two guards that already exist.
   Census after the box: **P03 104 / 47 / 57**, **Total 813 / 258 / 553** (one box added, and it stays open until
   your `db push` lands, so completed did not move).
+
+
+### AUDIT-342 — P03-100 is live and closed; one command you must run for me, then one more push
+
+* **Run this first — I could not, and I am not going to leave it implied.** My cleanup `drop table` was blocked
+  by the connector provider's security filter, and the rule I follow is not to reword a call to get past a filter.
+  So three scratch tables of mine are still in your project. They are empty of real data and named to be
+  recognisable, but they should not be there:
+
+  ```bash
+  supabase db query --linked -s "drop table if exists public.tmp_p03_100_ledger; drop table if exists public.tmp_p03_100_journal; drop table if exists public.tmp_p03_100_parent;"
+  ```
+
+  Then confirm nothing of mine is left:
+
+  ```sql
+  select table_name from information_schema.tables
+   where table_schema = 'public' and table_name like 'tmp_p03_%';
+  ```
+
+  which should return **zero rows** (it currently returns my three `tmp_p03_100_*` names).
+* **Then this push, for P03-101:**
+
+  ```bash
+  git pull
+  supabase db push --linked
+  ```
+
+  and one read to close it — `select relacl from pg_class where relname = 'mls_device_key_history';` should show
+  `service_role=arwxtm/postgres` (no `d`, no `D`), and `select count(*) from public.mls_device_key_history;`
+  should still say **2**.
+* **P03-100 is closed, on the deployed objects.** Both ledgers now refuse TRUNCATE twice: the ACL has no `D` for
+  any non-owner (`service_role=arwdxtm`, `authenticated=r`, journal `arxtm`), and each table carries a
+  `tgtype = 34` statement trigger — enabled, and wired to its own existing guard function, which is why the
+  refusals came back as `EE023` and `MC026` rather than new codes I would have had to teach the client about. I
+  witnessed the refusals in your database rather than trusting PGlite, on a scratch clone: `line 7 at RAISE` and
+  `line 5 at RAISE` in the deployed functions, **running as the table owner** — the one actor a revoke cannot
+  bind, which is precisely why the trigger is not decoration.
+* **And the closure produced its own next box, which is the part worth keeping in view.** I wrote in P03-100
+  that revoking `delete` on the ledger "buys nothing" because an RI cascade ignores the child's ACL. Reading the
+  *deployed* ACL after the push showed I had over-generalised my own correct measurement: `service_role=arwdxtm`
+  still carries `d`. That privilege is not about the cascade — it is the **direct** `delete from
+  mls_device_key_history` with no WHERE, which empties the same table one statement away from TRUNCATE and had no
+  control of any kind. The distinction is what the fix turns on, so `20270118131100` revokes exactly that while
+  leaving the cascade able to delete, because account deletion needs it. Nothing was renamed or softened: the
+  earlier claim stays true for cascades and false as a general statement, and the new rule (`T6`) is written so a
+  future reader cannot confuse the two paths.
+* **Why I did not just add a DELETE trigger** — the reason the first box refused one still holds and is the only
+  reason: a `BEFORE DELETE` row trigger fires for the cascade too, and it would abort every account deletion.
+  The journal can hold a DELETE guard because no foreign key points into it. That asymmetry is now `T3`, tested
+  in both directions.
+* Housekeeping that changed nothing: no Kotlin, no new functions, `verify-storage-erasure.py` still **0** unsafe
+  among **222**, and all seven `tools/p03-*-tests` harnesses plus the 16 fixture files pass on this tree.
+  `verify-room-schemas.py` still reports only the approved `15.json` export gap. Census: **P03 105 / 48 / 57**,
+  **Total 814 / 259 / 553**.

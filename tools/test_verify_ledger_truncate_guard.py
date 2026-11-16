@@ -157,6 +157,18 @@ class LedgerTruncateCases(unittest.TestCase):
         )
         self.assert_rule(root, "T5")
 
+    def test_T6_missing_delete_revoke_on_the_ledger_is_refused(self):
+        # The rule this file has for the ACL that a post-deploy read contradicted: 20270118131000 closed TRUNCATE
+        # and left `d` for service_role, one statement sideways from the same outcome. Removing the follow-up
+        # revoke has to be visible, not just a smaller ACL than intended.
+        root = copy_root()
+        (root / "supabase" / "migrations" / "20270118131100_key_history_no_worker_delete.sql").unlink()
+        self.assert_rule(root, "T6")
+
+    def test_T6_delete_granted_back_after_the_revoke_is_refused(self):
+        root = append_migration("grant delete on public.mls_device_key_history to service_role;\n")
+        self.assert_rule(root, "T6")
+
     def test_T5_a_migration_that_truncates_a_ledger_is_refused(self):
         root = append_migration("truncate public.storage_deletion_journal;\n", suffix="purge")
         self.assert_rule(root, "truncates a ledger")
