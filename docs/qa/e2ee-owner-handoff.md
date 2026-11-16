@@ -13031,3 +13031,45 @@ the work became: prove it from the live schema, and lock it.
 * Census unchanged by this edit (no box flipped — both were already ticked): **P03 97 / 38 / 59** — open
   `[IMPL]` 36, open `[OWNER]` 23.
 
+### AUDIT-328 — P03-023's floor and P03-021b's ordering: two boxes closed by locating every claim in the tree
+
+* What was measured first, instead of read from the box titles. The claim-semantics ratchet already knows the
+  `set claimed_at = now()` sites, so the honest question was which *functions* contain them and what each checks
+  before claiming. Five occurrences over 134 migrations, in three functions: `accept_mls_group_commit` (both
+  definitions), `claim_mls_key_package` (both definitions). That single split decided both boxes: the commit path
+  already satisfies P03-021b, and the standalone claim path is the one with no bound at all — which is P03-023.
+* Why the drain is real rather than theoretical. `claim_mls_key_package` is `security definer`, callable by
+  `authenticated`, and its authorization is (a) `user_id <> me`, (b) a shared conversation, (c) the exact package
+  text — and `get_mls_key_packages` hands every member the unclaimed package text of the devices in that
+  conversation. So a member can enumerate a peer's stock and consume it one legal claim at a time; nothing capped
+  the total, and consumption is irrevocable. The floor is 10, i.e. the same number the owner's own replenishment
+  triggers on, so a refusal means "this device is already being asked to refill".
+* The two things this deliberately did not do. It did not touch `accept_mls_group_commit`: flooring the legitimate
+  Add path would let the size of a victim's mailbox decide whether the group grows, and that path is bounded
+  already (64-package batch limit, 150-leaf ceiling checked at `:117` before the loop at `:122`). It did not add
+  a lock: the floor counts the pre-update snapshot, so two concurrent claims can each see 11 and land the device
+  at 8 — a bound on drain, not an exact invariant, and the honest place to say so is the box.
+* Attribution as the client's half. A missed `claimed_at is null` guard, a closed lifetime window and the floor
+  all leave the function with nothing to return. The migration re-reads the stock to distinguish them and raises
+  `EE027 key_package_claim_quota_exceeded` when the device is genuinely at the floor; the client maps that to
+  `key_package_quota_exceeded` with `retryable = false`, because retrying against a floor is how one keeps
+  draining. `MlsFailureCode`'s doc for that value was widened to cover both directions, so the code no longer
+  reads as publish-only.
+* A bug the tests caught in my own new rule, worth keeping on record. R9 ("a refusal must be a code") first ran
+  over every file and produced 13 findings — all in the *superseded* registration migration, whose text is
+  immutable and correctly predates P03-093. That is the R8 lesson from AUDIT-323 a second time, so R9 is scoped to
+  the latest definition, and a test now pins both halves: history + fix = silent, history alone = loud. Adding
+  the floor then broke two *existing* R8 tests, because the claim now repeats the lifetime expression for a second
+  purpose; the rule was right (one-sided filtering really is drift) and the tests were assuming a single
+  occurrence, so they now construct drift with a different window and strip every occurrence for the "neither side
+  gates" case. `Ran 23 tests — OK`.
+* Validated against the live database without touching data: `EXPLAIN (costs off)` of the floored UPDATE resolves
+  every column and shows the count running as an `Index Scan using mls_key_packages_identity_unique` with
+  `Index Cond: (user_id = p.user_id AND device_id = p.device_id AND key_version = p.key_version)` — no sequential
+  scan per candidate — and the new `EE027` plpgsql block was created and dropped under `public.tmp_*` to prove
+  the syntax before asking anyone to push it.
+* Needs the owner: `supabase db push` for `20270118130500`, then a compile for the client entry
+  (`MlsRemoteRejection.ClaimQuotaExceeded`). Until the push lands, `EE027` cannot occur, so the client row is the
+  one part of this box that is staged rather than live.
+* Census after this edit, counted from the task lines in the same pass: **P03 97 / 40 / 57 — open `[IMPL]` 34, open `[OWNER]` 23**.
+

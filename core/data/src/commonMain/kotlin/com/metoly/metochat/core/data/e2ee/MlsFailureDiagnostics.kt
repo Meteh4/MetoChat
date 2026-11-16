@@ -47,7 +47,11 @@ internal enum class MlsFailureCode(
     MemberKeyUnavailable("member_key_unavailable"),
     /** The DS refused a claim or a commit because the KeyPackage is consumed, or past its lifetime. */
     KeyPackageUnavailable("key_package_unavailable"),
-    /** The DS refused a publication because the device's live mailbox is at its ceiling (ADR 0078 §1). */
+    /**
+     * The DS refused to move a device's live KeyPackage stock across a bound it owns: the mailbox ceiling on the
+     * publish side (P03-019) and the drain floor on the claim side (P03-023). One code for both because the reply
+     * is the same — the bound is the server's, and retrying cannot move it.
+     */
     KeyPackageQuotaExceeded("key_package_quota_exceeded"),
     /** The DS refused an Add because the group is at the 150-leaf ceiling (P03-021b). */
     GroupLeafLimitExceeded("group_leaf_limit_exceeded"),

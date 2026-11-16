@@ -38,6 +38,13 @@ R6  Every function that inserts into the mailbox derives `user_id` from `auth.ui
 R7  The same function must gate the device row on a lifecycle list that excludes every terminal state
     (`revoked`, `replaced`, `legacy_only`) — that is P03-015's "or a revoked credential", and it is the only shape of
     that check SQL can actually perform, since the KeyPackage bytes are opaque base64 to the DS.
+R9  Every MLS refusal must arrive as a code. A `raise exception 'EExxx name';` carries the SQLSTATE
+    inside the message and reaches PostgREST as `P0001`, which no client can classify; P03-034
+    forbids reading the message as the workaround, so the code has to be in `using errcode`.
+R10 The standalone claim RPC must bound itself. `get_mls_key_packages` shows any member of a shared
+    conversation the peer's unclaimed packages, so presenting the package text is not a limit and the
+    claim is irrevocable consumption: without a floor one member can empty a device's mailbox (P03-023).
+
 R8  The offer read and the claim must gate on the *same* lifetime expression. This session added `expires_at` to both
     and the pair is what makes "expired packages are not claimed" true; drift between them is silent and restores the
     original bug (a stale package offered, then destroyed by a claim that failed).
@@ -66,6 +73,9 @@ BAD_FUNCTION = re.compile(
     r"create\s+(?:or\s+replace\s+)?function\s+(?:public\.)?([a-z_0-9]+)", re.IGNORECASE
 )
 RESTORE_SHAPE = re.compile(r"^(?:release|restore|unclaim|reclaim|revert|return|free|reset)_mls_key_package", re.IGNORECASE)
+
+
+CODE_IN_MESSAGE = re.compile(r"raise\s+exception\s+'(E[EM]\d{3})\s", re.IGNORECASE)
 
 
 def strip_comments(text: str) -> str:
@@ -204,21 +214,58 @@ def evaluate(files: list[tuple[str, str]]) -> list[str]:
     offer = definitions.get("get_mls_key_packages")
     claim = definitions.get("claim_mls_key_package")
     if offer and claim and lifetime_introduced:
-        def lifetime(source: tuple[str, str]) -> str | None:
-            match = re.search(r"expires_at\s*\+\s*interval\s+'[^']*'\s*>\s*now\(\)", source[1], re.IGNORECASE)
-            return re.sub(r"\s+", " ", match.group(0)) if match else None
+        def lifetime(source: tuple[str, str]) -> set[str]:
+            # A set, not the first match: a function may repeat the lifetime expression for a second purpose
+            # (`claim_mls_key_package` counts the target's live stock for the P03-023 floor) and that must not
+            # read as drift. Drift is when the two sides share no lifetime expression at all.
+            return {re.sub(r"\s+", " ", m.group(0)) for m in re.finditer(
+                r"expires_at\s*\+\s*interval\s+'[^']*'\s*>\s*now\(\)", source[1], re.IGNORECASE)}
 
-        offer_gate, claim_gate = lifetime(offer), lifetime(claim)
-        if offer_gate is None and claim_gate is None:
+        offer_gates, claim_gates = lifetime(offer), lifetime(claim)
+        offer_gate = ", ".join(sorted(offer_gates)) or None
+        claim_gate = ", ".join(sorted(claim_gates)) or None
+        if not offer_gates and not claim_gates:
             findings.append(
                 f"{offer[0]}: neither the mailbox offer nor the claim gates on `expires_at`; the lifetime column "
                 "exists, so both sides must filter it (R8)"
             )
-        elif offer_gate != claim_gate:
+        elif not (offer_gates & claim_gates):
             findings.append(
                 f"R8 drift: the offer read and the claim do not share one lifetime predicate "
                 f"(offer={offer_gate!r} in {offer[0]}, claim={claim_gate!r} in {claim[0]}); one-sided filtering "
                 "recreates the bug where a stale package is offered and then destroyed by a failed claim"
+            )
+
+    # R9: a refusal must be a code, not prose. Four functions did this until P03-093 (`register_mls_device` and
+    # friends), which is why the client could not classify an unsupported ciphersuite at all: the SQLSTATE was
+    # only in the message, PostgREST reported P0001, and matching prose is forbidden by P03-034.
+    # Scoped to the definition that is actually deployed, exactly like R8: the superseded text still sits in an
+    # immutable migration file, and reporting on it would make the checker cry at history that was never wrong.
+    for name, (source, body) in sorted(definitions.items()):
+        for match in CODE_IN_MESSAGE.finditer(body):
+            semi = body.find(";", match.end())
+            statement = body[match.start(): semi + 1 if semi != -1 else len(body)]
+            if not re.search(r"using\s+errcode", statement, re.IGNORECASE):
+                findings.append(
+                    f"{source}: `{name}` raises '{match.group(1)} …' with no "
+                    "`using errcode` clause (R9), so PostgREST reports P0001 and no caller can distinguish this "
+                    "refusal from any other failed statement"
+                )
+
+    # R10: the claim RPC must be bounded. The floor lives inside the same conditional UPDATE as the
+    # `claimed_at is null` guard, and the refusal is attributed with its own code rather than folded into
+    # EE024, because "the device is at its floor" and "that package is gone" need different replies.
+    if claim:
+        body = claim[1]
+        floored = re.search(r"\)\s*>\s*10\b", body, re.IGNORECASE)
+        attributed = "EE027" in body
+        if not (floored and attributed):
+            findings.append(
+                f"{claim[0]}: `claim_mls_key_package` "
+                + ("has no stock floor over the target device's unclaimed packages" if not floored
+                   else "folds a floor refusal into EE024 instead of attributing it to EE027")
+                + " (R10); an unbounded claim lets any conversation member drain a peer's KeyPackage stock, "
+                  "one legal claim at a time, and consumption cannot be undone"
             )
 
     if claim_sites == 0:
@@ -247,7 +294,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"FAIL — {len(findings)} finding(s); a claim is irrevocable consumption, so these rules are not soft.")
         return 1
     print("PASS — every claim marks now(), guards on unclaimed, refuses EE024 when it matches nothing, and no "
-          "restore or lease path exists.")
+          "restore or lease path exists, every claim is floored, and every refusal carries a code.")
     return 0
 
 

@@ -91,6 +91,14 @@ internal enum class MlsRemoteRejection(
     ClaimUnauthenticated("claim_mls_key_package", "EE401", MlsFailureCode.SessionExpired, true),
 
     /**
+     * `claim_mls_key_package`: refused by the drain floor (P03-023) — the target device is at or below ADR
+     * 0078 §1's low-stock threshold, so this caller may not take another package from it. Permanent for the
+     * pass: the remedy is the peer's own replenishment, and a claimer that retried here would be doing the
+     * very draining the floor exists to stop.
+     */
+    ClaimQuotaExceeded("claim_mls_key_package", "EE027", MlsFailureCode.KeyPackageQuotaExceeded, false),
+
+    /**
      * `claim_mls_key_package`: already consumed, or outside its lifetime. Retryable because the answer differs
      * per package — the mailbox may hold another one — while the package in hand is gone for good.
      */

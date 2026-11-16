@@ -17,6 +17,8 @@ SPEC_LOADER.loader.exec_module(ratchet)
 
 ROOT = Path(__file__).resolve().parents[1]
 MAILBOX = ROOT / "supabase" / "migrations" / "20261114143539_mls_key_package_mailbox.sql"
+ERRCODES = ROOT / "supabase" / "migrations" / "20270118130400_mls_refusal_errcodes.sql"
+CLAIM_FLOOR = ROOT / "supabase" / "migrations" / "20270118130500_mls_key_package_claim_floor.sql"
 CLAIM_GUARD = "       and p.key_package = p_key_package\n       and p.claimed_at is null\n"
 
 
@@ -29,6 +31,63 @@ class KeyPackageClaimSemanticsTest(unittest.TestCase):
 
     def findings_for(self, doctored: str) -> list[str]:
         return ratchet.evaluate([(MAILBOX.name, doctored)])
+
+    # --- R9: a refusal has to arrive as a code ---------------------------------
+
+    def test_a_coded_raise_in_the_deployed_definition_is_clean(self):
+        sql = ERRCODES.read_text(encoding="utf-8")
+        self.assertEqual([f for f in ratchet.evaluate([(ERRCODES.name, sql)]) if "R9" in f], [])
+
+    def test_a_raise_that_hides_its_state_in_the_message_is_reported(self):
+        sql = ERRCODES.read_text(encoding="utf-8")
+        # A string unique to one function, so the finding can be attributed rather than merely counted.
+        doctored = sql.replace(
+            "raise exception 'EE020 ciphersuite_unsupported' using errcode = 'EE020';",
+            "raise exception 'EE020 ciphersuite_unsupported';",
+            1,
+        )
+        self.assertNotEqual(doctored, sql, "the sample raise no longer matches; R9's test would be vacuous")
+        found = [f for f in ratchet.evaluate([(ERRCODES.name, doctored)]) if "R9" in f]
+        self.assertTrue(found, "R9 stayed silent while a coded refusal lost its ERRCODE clause")
+        self.assertIn("register_mls_device", found[0])
+
+    def test_r9_ignores_superseded_migrations_that_were_never_wrong(self):
+        # The registration file raised 8 refusals as prose before P03-093. Its text is immutable and the
+        # migration still applies in history, so a rule that read every file would cry at all 13 forever —
+        # the R8 lesson. R9 must therefore pass over the older file on its own.
+        older = ROOT / "supabase" / "migrations" / "20270118123900_mls_device_registration.sql"
+        old_text, new_text = older.read_text(encoding="utf-8"), ERRCODES.read_text(encoding="utf-8")
+        self.assertEqual([f for f in ratchet.evaluate([(older.name, old_text), (ERRCODES.name, new_text)])
+                          if "R9" in f], [], "the superseded prose raised findings despite P03-093 fixing them")
+        # …and the scope is what silenced them: alone, the older file is the latest definition it knows about.
+        self.assertTrue([f for f in ratchet.evaluate([(older.name, old_text)]) if "R9" in f],
+                        "R9 is silent even on an un-fixed definition, so it would never fire")
+
+    # --- R10: the standalone claim has to bound itself -------------------------
+
+    def test_the_shipped_claim_floor_satisfies_r10(self):
+        sql = CLAIM_FLOOR.read_text(encoding="utf-8")
+        self.assertEqual([f for f in ratchet.evaluate([(CLAIM_FLOOR.name, sql)]) if "R10" in f], [])
+
+    def test_an_unbounded_claim_is_reported(self):
+        sql = CLAIM_FLOOR.read_text(encoding="utf-8")
+        doctored = sql.replace("       ) > 10\n", "", 1)
+        self.assertNotEqual(doctored, sql, "the floor block moved; R10's test would be vacuous")
+        found = [f for f in ratchet.evaluate([(CLAIM_FLOOR.name, doctored)]) if "R10" in f]
+        self.assertTrue(found, "R10 stayed silent while the claim RPC lost its drain floor")
+        self.assertIn("no stock floor", found[0])
+
+    def test_a_floor_folded_into_the_generic_refusal_is_reported(self):
+        sql = CLAIM_FLOOR.read_text(encoding="utf-8")
+        doctored = sql.replace(
+            "raise exception 'key_package_claim_quota_exceeded' using errcode = 'EE027';",
+            "-- attribution dropped in this variant",
+            1,
+        )
+        self.assertNotEqual(doctored, sql, "the EE027 raise moved; the test would be vacuous")
+        found = [f for f in ratchet.evaluate([(CLAIM_FLOOR.name, doctored)]) if "R10" in f]
+        self.assertTrue(found, "a floor nobody can tell apart from an exhausted mailbox is still unattributed")
+        self.assertIn("EE024", found[0])
 
     def test_the_real_repository_passes(self):
         self.assertEqual(ratchet.evaluate(ratchet.load_repository_files()), [])
@@ -78,12 +137,17 @@ class KeyPackageClaimSemanticsTest(unittest.TestCase):
     def test_a_commented_out_restore_is_not_reported(self):
         findings = self.findings_for(self.sql.replace("set claimed_at = now()",
                                                       "set claimed_at = now() -- set claimed_at = null in review"))
-        self.assertEqual(findings, [])
+        # Filtered to the rule under test. On a mailbox-only file set R10 reports an unbounded claim, which is
+        # true of that set: the floor arrives in a later migration. Swallowing it here would hide the fact that
+        # this test is about commented-out SQL not being read as a restore.
+        self.assertEqual([f for f in findings if "lease" in f or "restore" in f], [])
 
     def test_the_rule_count_matches_the_measured_sites(self):
         sites = sum(len(ratchet.CLAIM_ASSIGN.findall(ratchet.strip_comments(t))) for _, t in
                     ratchet.load_repository_files())
-        self.assertEqual(sites, 4, "claim sites changed; re-measure before trusting the ratchet's pass")
+        # 5 since P03-023: `20270118130500` redefines the standalone claim, so the same single conditional
+        # UPDATE appears in one more definition. The count is a measurement of the tree, not a constant to protect.
+        self.assertEqual(sites, 5, "claim sites changed; re-measure before trusting the ratchet's pass")
 
     MIGRATION_WITH_LIFETIME = (
         "alter table public.mls_key_packages\n"
@@ -130,19 +194,26 @@ class KeyPackageClaimSemanticsTest(unittest.TestCase):
         offer = self.definitions["get_mls_key_packages"][1]
         claim = self.definitions["claim_mls_key_package"][1]
         self.assertIn("expires_at + interval '1 hour' > now()", offer)
-        stripped = claim.replace("and p.expires_at + interval '1 hour' > now()\n", "")
+        # Constructed as a *different window* rather than by deleting a line: since P03-023 the claim repeats the
+        # lifetime expression for its stock floor, so removing one occurrence would leave a matching predicate and
+        # R8 would be right to stay silent. Drift means the two sides share no expression.
+        stripped = re.sub(r"expires_at \+ interval '1 hour' > now\(\)",
+                          "expires_at + interval '30 minutes' > now()", claim)
         self.assertNotEqual(stripped, claim)
+        self.assertIn("30 minutes", stripped)
         findings = ratchet.evaluate([("0_alter.sql", self.MIGRATION_WITH_LIFETIME), ("1_get.sql", offer),
                                      ("2_claim.sql", stripped)])
         self.assertTrue(any("R8 drift" in f for f in findings), findings)
 
     def test_lifetime_filter_removed_from_both_sides_is_still_a_finding(self):
         self.setUpLatest()
-        strip = "and p.expires_at + interval '1 hour' > now()\n"
+        # Every occurrence, not the first: the claim carries the lifetime predicate once for the claim itself and
+        # again inside the P03-023 floor count, and "neither side gates" has to mean literally neither.
+        strip = re.compile(r"\s*and\s+\w+\.expires_at \+ interval '1 hour' > now\(\)")
         findings = ratchet.evaluate([
             ("0_alter.sql", self.MIGRATION_WITH_LIFETIME),
-            ("1_get.sql", self.definitions["get_mls_key_packages"][1].replace(strip, "")),
-            ("2_claim.sql", self.definitions["claim_mls_key_package"][1].replace(strip, "")),
+            ("1_get.sql", strip.sub("", self.definitions["get_mls_key_packages"][1])),
+            ("2_claim.sql", strip.sub("", self.definitions["claim_mls_key_package"][1])),
         ])
         self.assertTrue(any("neither the mailbox offer nor the claim gates" in f for f in findings), findings)
 
