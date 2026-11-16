@@ -14143,3 +14143,27 @@ the work became: prove it from the live schema, and lock it.
   tekrarı olmasın. İkinci yarı (stall reddi) yazılmadı: `MlsDeviceLifecycleCoordinator`'ın harness'i native +
   kasa double'ları istiyor; onu körlemesine kurmak yarının kutusunu üretirdi. Kutu `[ ]` — kapanması sizin
   `:core:data:jvmTest` koşunuza bağlı.
+
+### AUDIT-349 — run 6: kırmızı benim satırımdı; ve dosyayı silen hata
+
+Yapıştırılan XML satırı teşhisi kapattı; beklenen ile gelen arasındaki tek fark bir karakterin harf
+büyüklüğüydü:
+`expected:<[(user@example.com, 123456), (user@example.com, 12345678)]>`
+`but was:<[(user@example.com, 123456), (User@Example.com, 12345678)]>`
+ve o satırdaki assertion run 5'te *benim yazdığım* onarım. `:140` dördüncü bir iddia değildi; `runTest`
+çerçevesiydi. Yanan taraf üretim değil, beklentimdi.
+
+Sözleşmeyi tahmin etmedim, ölçtüm: `EmailValidator.normalize` yalnızca `trim()` yapar (kendi testi
+`normalizeTrimsWhitespace` bunu sabitliyor), auth'daki yedi çağrı noktası kullanıcının yazdığı hâli ağa
+olduğu gibi gönderiyor, harf katlayan tek yer `DeleteAccountUseCase:32`'deki eşleşme muhafızı ve bunu
+`ignoreCase = true` ile bilinçli yapıyor. Testi sözleşmeye göre düzelttim, sözleşmeyi teste göre değil.
+
+Koşu aynı zamanda P03-103 hakkında bir şeyi netleştirdi: `:core:data:compileTestKotlinJvm` uyarılarla
+geçti (yeni vaka derleniyor) ama `:core:data:jvmTest` hiç başlamadı — profil modülü önce öldü ve
+`--continue` verilmemişti. O tanığı görmek için ya ayrı koşun ya da `--continue` verin.
+
+**Araç dersi (kendi kuyruğum):** roadmap'e python ile yama yaparken `open(p, "w")` ifadesi payload
+string'inden *önce* değerlendirildiği için dosya 0 bayta inip sonra exception fırlattı; HEAD'den geri
+yükledim, hiçbir satır kaybı yok (census PASS, 2135 satır). Kural: önce `out`'u kur, `assert len(out) > N`
+geç, *sonra* aç ve yaz. Ayrıca markdown'da code span satır sonundan geçmez — XML alıntısını iki satıra
+böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde yeniden yazdım.
