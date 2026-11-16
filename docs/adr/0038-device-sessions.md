@@ -274,6 +274,37 @@ device of the account for nothing. No polling, no dedicated channel.
   injectable (`mapError`) precisely because a Supabase exception cannot be built without an
   `HttpResponse`, so the `MC028` → local sign-out path is testable at all.
 
+## The three operations the Devices screen offers (P02-054)
+
+These are three different acts with three different effects, and the screen must never let them read as one
+button. Recorded here because the distinction is the acceptance condition of P02-054, and because a reader who
+only sees the word "device" will otherwise conclude all three revoke the same thing.
+
+| Operation | What it ends | What it does not end | Where it lives |
+| --- | --- | --- | --- |
+| **Sign out on this device** (logout) | This installation's local session: `auth.signOut(SignOutScope.LOCAL)` with the local clear happening whatever the server answers | Any other session, and the server's own record of this one — the app does not claim either | `SupabaseAuthRepository.signOut()`; scope is pinned by `tools/verify-signout-separation.py` |
+| **Sign out a listed session** | One `public.device_sessions` row, by its own id: `revoke_device_session`, or `revoke_other_device_sessions` for the rest | Key material. A signed-out device keeps its MLS leaf and can be re-added by signing in again | `SupabaseDeviceSessionRemoteDataSource.kt`, `DeviceSessionRepository` |
+| **Revoke a device's keys** | `mls_devices` eligibility: no new KeyPackages are issued for that leaf and new messages stop being encrypted to it, recorded in the account's key history | Membership in conversations it already joined, and the history it already received — the screen says so in `profile_devices_security_revoke_body`; the group leaf moves only at that group's next commit, which this app does not perform yet | `DefaultDeviceSecurityCenter.revoke`, `revoke_mls_device`, `MlsDeviceDirectorySource.kt` |
+| **Delete local data** | What this installation can wipe by itself | Anything the server or another device holds. Offered nowhere as a side effect of the three above, and no copy above may imply it | `LocalTransactions.eraseAll` (clears the local database; the push target in `metochat.push` is deliberately installation state, see AUDIT-363) |
+
+Two properties keep the table honest rather than aspirational:
+
+- **The verbs do not cross.** The cryptographic family never says "signed out", "session" or "password", and the
+  session family never says "key", "recipient", "revoked" or "fingerprint". `tools/verify-session-device-copy.py`
+  reads both families out of the shipped resource files and fails on a crossover, so the wording cannot rot into
+  one operation while the tables stay separate.
+- **The RPC families do not cross either.** `revoke_device_session` and `revoke_other_device_sessions` appear only
+  in the device-session data source; `revoke_mls_device` only in the security center and the MLS directory source.
+  No call site reaches across, which is what makes the two rows above real operations rather than two names for
+  one act.
+
+Schema state read from the deployed project on 2026-11-16, catalog-only and read-only through the owner's
+connected Supabase access: `device_sessions` — RLS on, 1 policy, 3 triggers; `mls_devices` — RLS on, 2 policies,
+1 trigger; `mls_device_key_history` — RLS on, 2 policies, 2 triggers (ADR 0075's table); the session family of
+functions (`list_device_sessions`, `register_device_session`, `revoke_device_session`,
+`revoke_other_device_sessions`, `reconcile_device_sessions`, `touch_device_session`) and `revoke_mls_device` all
+present. No row content was read, and this is not an audit of grants beyond that.
+
 ## References
 
 - `supabase/migrations/20261101120000_device_sessions.sql`

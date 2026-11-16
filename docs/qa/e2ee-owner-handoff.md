@@ -14627,3 +14627,50 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   kesitte `-055 [OWNER]` (M02'nin MC-004/MC-005 ve düzeltilmiş MC-021 için elle gözden geçirilmesi) de açık.
   Doğrusu: `-054` kesitteki tek açık **`[IMPL]`** kutu. Ölçmediğim bir genellemeyi yazmışım — yazdıktan sonra
   `awk` ile kesiti tarayıp saydım, sonuç bu satır.
+
+### AUDIT-364 — P02-054 kapandı: üç işlem üç ayrı sözcük ailesi; changelog tablosu da onarıldı (2026-11-16)
+
+- **Kabul ve yöntem:** Kutunun kabulü bir sunum yasağıydı: "revoking an Auth session, revoking a crypto device, and deleting local
+  data are not presented as the same operation". O yüzden ölçüm iki yönde yapıldı — hem yasaklanan cümlenin
+  üretilmesi, hem de doğru cümlenin dokunulmazlığı. **UI yarısı zaten doğruydu ve bunu ben yazmadım:**
+  `profile_devices_security_*` ile `profile_devices_*` aileleri ayrık; kapı bunu sayıya bağladı (C1: 35 crypto /
+  39 session anahtarı, kesişim boş).
+- **Sıfır çaprazlama (C2):** crypto ailesinde `signed out|session|password` yok; session ailesinde
+  `key|recipient|revoked|fingerprint` yok. Yani "oturumu kapat" anahtara, "anahtarı iptal et" oturuma
+  dokunmuyor.
+- **Silme fiilleri yalnız olumsuzlukta (C3):** iki tane geçiyor ve ikisi de sınır beyanı — "It is **not**
+  removed from encrypted conversations it has already joined" ve "Signing it out **cannot** erase a key copy
+  already transferred to that device". Kural kapsamı bir kez **fazla** kuruldu ve kapı doğru kopyaya ateş etti:
+  `profile_e2ee_backup_*`/`restore_*` P08'e ait ve "password"/"delete backup" demek zorunda; aileler daraltıldı,
+  bu karar testte gerekçesiyle yazılı. Kopyayı doğru kabul eden tek şey, o iki cümlenin *aynen* durduğunu
+  sınayan davalar; ikisi de bir daha yumuşatılamaz.
+- **İki RPC ailesi ayrı dosyalarda (C5):** `revoke_device_session` / `revoke_other_device_sessions` /
+  `list_device_sessions` yalnız `SupabaseDeviceSessionRemoteDataSource.kt` + mapper/DTO'da; `revoke_mls_device`
+  (5 dosya) ve `get_mls_conversation_devices` yalnız güvenlik kaynağında. Kesişim boş — yani kural yalnız
+  kopyaya değil, iki işlemin çağrı yoluna da bakıyor. Testin dosya yolları ve `touchDeviceSession()` iğnesi
+  dosyadan okunarak yazıldı, uydurulmadı.
+- **Belge:** ADR 0038'e "The three operations the Devices screen offers" kesiti girdi — logout / oturum iptali /
+  anahtar iptali / yerel veri silme; her satırda işlemin *bitirdiği* ve *bitirmediği* şey ile sahibi. Dördüncü
+  satır yerel silmeye ayrıldı, çünkü o bir sunucu işlemi değil ve üçünü birbirine bağlayan en yaygın yanılgı onu
+  hepsinin sonucu saymak.
+- **Canlı şema (sahibin bağlı Supabase erişimiyle, salt-okunur katalog):** `device_sessions` RLS + 1 politika +
+  3 tetikleyici; `mls_devices` RLS + 2 + 1; `mls_device_key_history` RLS + 2 + 2; altı oturum fonksiyonu ve
+  `revoke_mls_device` deployed. Satır içeriği okunmadı — kutu sunucu durumu istemiyordu, bu yalnız "iki aile
+  sunucuda da ayrı" cümlesinin tahmin olmaması için ölçüldü.
+- **Sayımlar:** yeni kapı `tools/verify-session-device-copy.py` (C1-C5) + 14 mutasyon davası; `tools` takımı 363
+  test OK; `tools/verify-*.py` = 24, giriş noktası = 30; census 818 / 276 / 541 (`P02` 63 / 33 / 30). Üretim
+  kodu ve kopya değişmedi; **bu kapanış için Gradle borcu yok** ve istenmiyor.
+- **Yolda bulunan gerçek kusur (benim önceki işlerim):** "Roadmap status update" tablosunda tek bir
+  fiziksel satır altı changelog satırını üst üste taşıyordu (satır 2378) ve `-029`'un satırı ikiye
+  bölünmüştü — sebep, `-031`/`-032` kapanışlarındaki betikli eklemlerin satır sonuna yeni satır koymaması.
+  Hiçbir mevcut kapı bunu göremedi, çünkü census görev satırlarını sayıyor, tablo satırlarını değil.
+  Onarıldı: satır 6 tek satıra bölündü, `-029`'un başı ve kuyruğu birleştirildi, blok sırası yukarıdaki
+  AUDIT-358 ile kesintisiz sürecek şekilde 364→359 azalan oldu. `scripts/verify-rich-push.sh`'e iki
+  kontrol eklendi (127 → 129 kontrol) ve kör olmadığı kanıtlandı: kusur yeniden üretilince
+  `FAIL: two Roadmap status update rows share one physical line` verildi, geri alınca yeşil.
+- **Bilerek dokunmadığım:** aynı tabloda 2026-11-09 tarihli iki satır (satır 2212 ve 2213; AUDIT-300 ve
+  AUDIT-299) kapanış borusu `|` olmadan bitiyor. Benden önceki satır yazarlarının kusuru; içeriklerini
+  değiştirmektense sahibin kararına bırakıyorum — yeni kapılar bunu kırmızıya çevirmiyor, çünkü satır sayısı
+  doğru, yalnız boru eksik.
+- `P02-E` kesitinde açık kalan tek kutu `-055 [OWNER]` (M02'nin MC-004/MC-005 ve düzeltilmiş MC-021 için elle
+  gözden geçirilmesi). O bir run/inceleme kutusu, cihazsız kapanacak bir şey değil.

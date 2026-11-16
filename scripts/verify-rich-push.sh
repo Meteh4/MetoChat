@@ -281,6 +281,17 @@ check("adb logcat" in qa and "previews off" in qa, "the QA checklist is incomple
 check("@Test" in text(TEST), "there are no unit tests for the resolver")
 check("@Test" in text(REPOSITORY_TEST), "there are no unit tests for the fresh preference answer")
 
+# The roadmap changelog is a markdown table, so one row must occupy one physical line. A scripted row
+# insert once welded six rows onto one line — and every existing gate stayed green, because the census
+# counts task lines (`- [x] **Pxx-nnn`), not table rows (found while closing P02-054 on 2026-11-16).
+roadmap_lines = text("MetoChat_E2EE_Remediation_Roadmap.md").splitlines()
+row_start = re.compile(r"\| 20\d\d-\d\d-\d\d \|")
+check(max((len(row_start.findall(line)) for line in roadmap_lines), default=0) <= 1,
+      "two Roadmap status update rows share one physical line, so the table renders as prose")
+check(not any(row_start.search(line) and line.startswith(" ") for line in roadmap_lines),
+      "a Roadmap status update row continues on an orphaned line")
+
+
 print(f"{checks} checks, {len(failures)} failure(s)")
 for failure in failures:
     print(f"  FAIL: {failure}")

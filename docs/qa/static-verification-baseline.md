@@ -10,12 +10,12 @@ remain open.
 
 ## 1. Why this document exists
 
-The repository has **29 separate verifier entry points** and no aggregate runner — 23 `tools/verify-*.py`,
+The repository has **30 separate verifier entry points** and no aggregate runner — 24 `tools/verify-*.py`,
 5 `scripts/verify-*`, and `tools/design-system-reuse-check.py`, counted on 2026-11-16 rather than copied
 forward (nine at the time of the original P00-105 sweep; `verify-migration-schemas.py` was added under
 P00-109; `verify-mls-revoke-claims.py` under P03-098; `verify-realtime-hints-only.py` and
 `verify-cursor-derived-not-stored.py` under P03-050/P03-051; `verify-send-receive-invariants.py` under P03-056;
-`verify-signout-separation.py` under P02-029; `verify-key-history-adr.py` under P02-052; `verify-push-cleanup-retry.py` under P02-032). Nothing recorded
+`verify-signout-separation.py` under P02-029; `verify-key-history-adr.py` under P02-052; `verify-push-cleanup-retry.py` under P02-032; `verify-session-device-copy.py` under P02-054). Nothing recorded
 which of them actually pass, so a red check could sit unnoticed — or worse, be assumed broken and
 ignored. Two problems were found by running all of them and reading the failures:
 
@@ -47,6 +47,7 @@ Exit codes measured directly, not through a pipe (see §5 on that measurement tr
 | `bash scripts/verify-rich-push.sh` | 0 | **Repaired under P07-047** (§3a): 127 checks, was 125 with one red; the two relocated clauses are now bound to the files that own them |
 | `python3 tools/verify-push-cleanup-retry.py` | 0 | **P02-032**: the owed push cleanup is persisted, the retry is derived and stays silent while signed out, and `unregister_device_token` scopes the delete to `auth.uid()` — so no retry can reach another account, and the guard's P2 slices a brace-matched function body rather than the rest of the file |
 | `bash scripts/verify-widgets.sh` | 0 | ADR 0049 structure |
+| `python3 tools/verify-session-device-copy.py` | 0 | **P02-054**: the key-revocation copy never says "session", the sign-out copy never says "key", deletion verbs survive only inside a negation, ADR 0038 keeps the four-row table, and the two RPC families stay in disjoint files |
 | `python3 -m unittest discover -s tools -p 'test_*.py'` | 0 | **331 tests** (76 at the P00-105 baseline) |
 | `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` | 0 | **15 tests** |
 | `python3 tools/verify-room-schemas.py --current-only` | 0 | **Owner export landed 2026-11-09** (§4) |
