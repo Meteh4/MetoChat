@@ -13475,3 +13475,58 @@ the work became: prove it from the live schema, and lock it.
 * Census recomputed from the task lines by `tools/count-roadmap-census.py`: **P03 100 / 45 / 55**, **Total 809 /
   256 / 551**. The box is `[x]` on the deployed object plus executed behavior, with the on-device send above
   recorded as outstanding confirmation.
+
+
+### AUDIT-339 — P03-094 closed with nothing for you to run; and a box I opened instead of fixing
+
+* **No command this time.** P03-094 was a lint, so the artifact is `tools/verify-message-access-gates.py` plus a
+  7-case fixture file, and there is no migration and no Kotlin in it. That is the first box in a while I could
+  close on my own evidence: static rules over the repo, plus a read-only reconciliation against your database.
+  One side effect worth knowing: `@electric-sql/pglite` is now installed in my sandbox, so the
+  `tools/p03-04*-tests` harnesses are mine to run from here on — you should not have needed `node` for anything I
+  ask for, and `node_modules` stays out of git.
+* **What the guard does, in one sentence:** any function a client can execute that touches `messages`,
+  `message_details` or `mls_messages` is protected by whatever its own execution context relies on — a
+  `security definer` must carry a gate (`conversation_participants`, `lock_message_of_participant(`, or
+  `is_conversation_participant(`, which is literally the expression the RLS policy on `messages` uses), and a
+  `security invoker` needs RLS on every base table it reaches, with views resolved to those bases. The 13
+  legitimately ungated names are listed by name, so both a new ungated toucher *and* a stale exemption fail.
+* **The adjudication that let it ship.** AUDIT-326 deferred this lint because a name-based rule cries at
+  `get_messages`' three same-signature definitions. I read all three: `20261008200000` and `20261009120000` have
+  no membership reference, and `20261011120000` adds one. Your redefinition history has *tightened* access, which
+  is a fact about direction, not about count — so that is what the rule now checks (G3).
+* **Two bugs in my own tool, recorded as rules.** (1) Slicing a body as "up to the next top-level keyword"
+  truncates at any column-zero keyword inside plpgsql, and that manufactured **three** phantom findings
+  (`get_encrypted_poll_ballots`, `send_encrypted_message`, `set_message_star`, all "dropped the membership check")
+  against text that was intact. G0 now refuses to run when a definition's `$$` is not before its own `;`.
+  (2) `message_details` is a **view** with `with (security_invoker = true)` between the name and the `as`; a
+  pattern wanting them adjacent found no views at all — the dangerous kind of wrong, because a missing subject
+  looks like a clean bill of health. That option is now itself a rule (G4): if it ever disappears, every invoker
+  read the guard certifies becomes a full-table read through the owner's rights.
+* **Why you can trust the privilege reasoning, since it is the soft part.** I modelled Supabase's default
+  EXECUTE-to-PUBLIC (so "no grant statement" means *reachable*, and the naive opposite would have quietly
+  reclassified `get_encrypted_messages`, the read your app actually calls, as owner-side), and modelled
+  `from public` as moving the inherited baseline while a role naming `authenticated` wins over it. Then I checked
+  that model against `has_function_privilege` on the live catalog for the names where the two could disagree —
+  `get_unread_message_count`, `lock_message_of_participant`, `reject_reply_to_system_event`, `get_messages`,
+  `get_message_changes`, `get_encrypted_messages` — all six agree. Finally the invariant was recomputed **in SQL,
+  with no python involved**, across the 42 deployed functions touching those tables: `ungated_definer_violations`
+  **0**, `invoker_rls_off` **0**. If you want it as a standing probe: the same aggregate is a single
+  `count(*) filter (where …)` query, so a drift between grants and gates is checkable in one line at any time.
+* **And a box I opened rather than fixed — P03-098.** `revoke_mls_device` is deployed, correct, self-scoped, and
+  has exactly one mention in 1715 Kotlin files: in `MlsRemoteRejection.kt`, mapping refusals for an RPC nothing
+  calls. The Devices screen has a `"Revoked"` state and `DevicesViewModel` wires `RevokeDeviceSessionUseCase` /
+  `RevokeOtherDeviceSessionsUseCase`, i.e. sessions, not MLS leaves. The tempting patch — call the RPC from that
+  button — would set `lifecycle = 'revoked'`, stop new KeyPackages being served for that device, and then read
+  like an eviction in every log the app keeps. It would not be one: MLS access follows the group tree, so the leaf
+  keeps decrypting future epochs until a Remove+Commit is produced and accepted (and `accept_mls_group_commit` is
+  the only other writer of that column, which is the protocol doing it properly). A fix that makes a false claim
+  visible in logs is worse than the gap it closes, so the box now names all three parts — the user action, the
+  commit, and copy that does not overstate. **This one needs a decision from you, not a command:** is "remove
+  device" in the product supposed to evict the device from encrypted groups immediately? If yes, P03-098 is the
+  feature; if it is only "stop trusting this device for new material", the honest fix is the wording, and I will
+  narrow the box to that.
+* Census regenerated from the task lines by `tools/count-roadmap-census.py`: **P03 102 / 46 / 56**, **Total 811 /
+  257 / 552**. `P03-091` (no test file for `MlsDeviceLifecycleCoordinator`) and `P03-092` (the concurrency claim
+  for the KeyPackage single-use guarantee) are still reservations in changelog rows, not boxes — I have not
+  quietly inherited either.
