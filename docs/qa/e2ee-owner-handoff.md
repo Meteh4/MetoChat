@@ -14098,3 +14098,11 @@ the work became: prove it from the live schema, and lock it.
 * **Census bu turda beni bir kez daha yakaladı:** kapanan + açılan kutu sonrası remaining kolonunu da
   artırmıştım; `count-roadmap-census.py` "faz satırları (818, 263, 554) veriyor" diye kırmızı verdi ve §1.3'ü
   ona göre düzelttim. §1.3 elle yazılmaz — kuralın bedeli ödenmeye devam ediyor.
+
+* **Bu turda neredeyse bir belge bozuyordum; tekrarlanmasın diye yazıyorum.** P03-051 metnini yazarken RST
+  alışkanlığıyla çift backtick kullandım; sızıntı taramam bunu yakaladı. Temizlerken **mevcut** iki satırı da
+  düzeltmeye kalktım — o çift backtick'ler orada taşyıcıydı: biri içinde backtick olan bir span'i (`` `` ``
+  ile sarılı `Cargo.toml` örneği), öbürü kenar boşlukları anlamlı bir span'i sarıyordu; CommonMark ikisini de
+  tek backtick'le bozar. İkisini de dizinden geri yükledim ve ölçtüm: her iki dosyada da çift backtick sayısı
+  HEAD ile birebir aynı (157/157 ve 8/8). Kural: bulduğun her çift backtick'i silme — önce orada *neden*
+  olduğunu oku; tarama artık yalnızca kendi eklediğim satırlara bakıyor.
