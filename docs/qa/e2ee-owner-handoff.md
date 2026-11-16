@@ -13254,3 +13254,30 @@ the work became: prove it from the live schema, and lock it.
   `coalesce` or a not-null proof, because the failure mode is "row disappears" and not "row appears".
 * Census after this pass, recounted from the task lines and asserted equal to the table: **P03 98 / 43 / 55 — open
   `[IMPL]` 32, open `[OWNER]` 23**; **Total 807 / 254 / 551**.
+
+### AUDIT-334 — P03-095 read back live, and the check that indicts three objects at once
+
+* Nothing needed from you for this box: your push and your compile are the other halves, and both landed. Applied
+  history **136** rows with `20270118130700` newest. The live object is one overload whose `prosrc` md5
+  (`8493eb2b28f18e4049bef89c9911bce6`, 1700 bytes) equals the md5 of the body in the migration file — so "what is
+  deployed" is a byte match rather than a set of regex hits, and that is the read to copy for future closures.
+  `prosecdef`, `proconfig @> array['search_path=""]`, `authenticated` executable, `anon` not, and the four clauses
+  that make the bound (`max_page 64`, `max_response_bytes 8388608`, `where o.page_row <= p_limit`,
+  `or o.page_row = 1`) are all in the deployed text.
+* **The behavioral half of the `drop function` claim, proven live.**
+  `select count(*) from public.get_mls_group_commit_events(p_conversation_id => …)` — a named-parameter call, the
+  shape PostgREST actually issues — resolved to `get_mls_group_commit_events(uuid,bigint,integer)` and raised
+  `EE401: not_authenticated` from line 8. If the old overload were still present this would fail at planning with
+  `42725: function … is not unique`, before any body ran; and `EE401` rather than `EE007` confirms the gate order
+  (authenticated → page size → membership). Table rows touched: **0**, `mls_group_commit_events` is still empty.
+* **A check that fails three objects at once is a broken check, not three broken objects.** My first live read
+  tested `proconfig::text = '{search_path=""}'` and got `false` — for this function *and* for
+  `consume_mls_write_budget` and `claim_mls_key_package`, which had already passed the same test in earlier passes.
+  `text[]` output quotes elements that contain quotes, so the real text is `{"search_path=\"\""}`. The array
+  containment form is the one that neither lies nor flatters. Write the predicate so that a correct object passes,
+  then confirm the same predicate passes its neighbours; three simultaneous failures is the tell.
+* Also on record: the `EE029` branch sits after the auth gate, so on the deployed object it is proven by body
+  equality plus the clone's `p_limit = 65 → EE029: group_commit_page_invalid`, not by a live call — `auth.uid()`
+  cannot be non-null through the query API. Stating the limit is cheaper than a reader assuming it was exercised.
+* Census re-asserted after this pass (no state change; box was already closed): **P03 98 / 43 / 55 — open `[IMPL]`
+  32, open `[OWNER]` 23**; **Total 807 / 254 / 551**.
