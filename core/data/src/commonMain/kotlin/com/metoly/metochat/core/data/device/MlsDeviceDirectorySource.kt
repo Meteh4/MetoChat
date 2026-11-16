@@ -170,9 +170,14 @@ internal interface MlsDeviceDirectorySource {
         AppResult.Failure("MLS KeyPackage stock unavailable")
 
     /**
-     * All directory identities participating in one MLS-enabled conversation. The result includes
+     * All directory identities participating in one MLS-enabled conversation, in one request. The result includes
      * non-active rows so a committed group leaf cannot be silently treated as active after revoke,
      * replacement, or a pending approval.
+     *
+     * The list is complete or the read fails: a row this build cannot interpret is reported as
+     * [MlsFailureCode.DirectoryRowUnrecognized] rather than filtered out, because the commit path derives the
+     * recipient set from exactly this list and a dropped row would read as a device that does not exist
+     * (P03-021a).
      */
     suspend fun loadConversationDevices(conversationId: String): AppResult<List<MlsConversationDeviceEntry>, String> =
         AppResult.Failure("MLS conversation directory unavailable")
@@ -358,9 +363,26 @@ internal class SupabaseMlsDeviceDirectorySource(
                     buildJsonObject { put("p_conversation_id", conversationId) },
                 )
                 .decodeList<MlsConversationDeviceRowDto>()
-                .mapNotNull(::toConversationDeviceEntry)
+                .let { rows ->
+                    // A row this build cannot interpret is a failed read, not a dropped device. The commit path
+                    // decides who joins an MLS group from exactly this list, and a filtered row is indistinguishable
+                    // from a device the directory never had — which is how a live device gets silently left out of an
+                    // Add (P03-021a). Refusing keeps the omission loud and retryable instead.
+                    val entries = ArrayList<MlsConversationDeviceEntry>(rows.size)
+                    for (index in rows.indices) {
+                        val entry = toConversationDeviceEntry(rows[index])
+                        if (entry == null) {
+                            return@let AppResult.Failure(
+                                "MLS conversation device directory row $index unrecognized code=" +
+                                    MlsFailureCode.DirectoryRowUnrecognized.value,
+                            )
+                        }
+                        entries += entry
+                    }
+                    AppResult.Success(entries)
+                }
         }.fold(
-            onSuccess = { AppResult.Success(it) },
+            onSuccess = { it },
             onFailure = { failure ->
                 log.w { "MLS conversation device directory read failed code=${failure.mlsFailureCode().value}" }
                 AppResult.Failure("MLS conversation device directory read failed")
@@ -663,7 +685,7 @@ internal fun toConversationDeviceEntry(row: MlsConversationDeviceRowDto): MlsCon
         row.ciphersuite !in DeviceBindingFormat.SUPPORTED_CIPHERSUITES ||
         lifecycle == null
     ) {
-        log.w { "invalid MLS conversation device row skipped code=${MlsFailureCode.InvalidInput.value}" }
+        log.w { "unrecognized MLS conversation device row code=${MlsFailureCode.DirectoryRowUnrecognized.value}" }
         return null
     }
     return MlsConversationDeviceEntry(

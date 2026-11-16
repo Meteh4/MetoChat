@@ -13073,3 +13073,48 @@ the work became: prove it from the live schema, and lock it.
   one part of this box that is staged rather than live.
 * Census after this edit, counted from the task lines in the same pass: **P03 97 / 40 / 57 — open `[IMPL]` 34, open `[OWNER]` 23**.
 
+### AUDIT-329 — P03-021a: the directory read was tolerant, and tolerance was the vulnerability
+
+* Why the box's own wording was the wrong place to look. "Partial directory results" suggests paging, and there
+  was nothing to page: `get_mls_conversation_devices(uuid)` is one `return query` with
+  `order by d.user_id, d.device_id, d.key_version desc` and no `limit`/`offset`, and the dev project runs with
+  `pgrst.db_max_rows` and `max_rows` both unset (read-only check via `current_setting(..., true)`, no data
+  touched), so PostgREST cannot clip the result either. What could make a partial set look complete was the
+  client: `loadConversationDevices` decoded with `mapNotNull(::toConversationDeviceEntry)`.
+* Why a filtered row is not a harmless skip. That list is the input to `directoryLeafSet` in
+  `resolveOutgoingConversationLocked` — it *is* the recipient set for the Add — and `validateCommittedLeafSet`
+  then compares the committed set against the same list. Six rejection conditions (unknown lifecycle,
+  ciphersuite outside `DeviceBindingFormat.SUPPORTED_CIPHERSUITES`, `key_version < 1`, blank device id, blank
+  user id, blank fingerprint) each logged "row skipped" and returned null, so a client that cannot read a row it
+  has no vocabulary for omits a live device from the group and validates clean afterwards. The failure mode is a
+  silent membership gap, which is the one MLS outcome no ratchet downstream notices.
+* The change. The first uninterpretable row now ends the read:
+  `AppResult.Failure("MLS conversation device directory row $index unrecognized code=directory_row_unrecognized")`,
+  with a new `MlsFailureCode.DirectoryRowUnrecognized` and the mapper's log line reworded from "skipped" to
+  "unrecognized" so the log matches what the caller does. Nothing else about the read moved: no server change, no
+  new column, no lifecycle filter added (non-active rows must stay visible so a revoked leaf cannot come back as
+  active), and `directoryLeafSet`'s ambiguity-to-null was left alone because it refuses rather than drops. A
+  missing or mis-typed JSON key still throws inside `decodeList`, which already fails the whole read.
+* Both call sites were checked by reading them, not by hoping. `resolveOutgoingConversationLocked` maps a failure
+  to `return null` and `validateCommittedLeafSet` to `return@withLifecycleLock false`; both are refusals, so the
+  sender does not commit against a directory it could not read. That propagation is what the new guard pins, since
+  it is the half a future refactor is most likely to "simplify" into `.getOrNull() ?: emptyList()`.
+* New ratchet: `tools/verify-mls-directory-completeness.py` (D1 no tolerant filtering in the reader, D2 the
+  refusal names its code and its log lines carry one, D3 the RPC stays unbounded and ordered, D4 every caller
+  handles the failure branch by refusing) with `tools/test_verify_mls_directory_completeness.py` — 12 tests, all
+  green, each rule demonstrated firing on a doctored copy of the real files. Its first draft is the reason for
+  the last test: `READ_SIGNATURE` matched the interface stub first, the stub legitimately has nothing to audit,
+  and the checker printed PASS while auditing nothing. Now `audited == 0` is itself a finding, and the reader
+  test asserts a *missing* implementation fails rather than passes.
+* Needs the owner. There is no Gradle in this sandbox, so the client half is unbuilt:
+  `./gradlew --console=plain :core:data:compileKotlinJvm :core:data:compileKotlinIosSimulatorArm64
+  :core:data:jvmTest --tests '*MlsDeviceDirectoryMappingTest*'`. The filter is a glob on purpose (AUDIT-310's
+  lesson): a `--tests` filter that matches nothing fails the build, so a green run proves the two new mapping
+  cases executed rather than were skipped. The same compile also covers P03-023's `MlsRemoteRejection.ClaimQuotaExceeded` row. `20270118130500` is still
+  not applied — the linked history has 133 rows and stops at `20270118130400` — so `EE027` remains staged, and
+  P03-021a's verification is a compile, not a `db push`.
+* One red that is not a red. `tools/verify-room-schemas.py` fails for the missing
+  `core/database/schemas/…MetoDatabase/15.json`. That file is absent in the merge base too, and P00-107 records
+  the owner's approved exclusion of exactly that recovery; do not "fix" it by fabricating an export.
+* Census after this edit, recounted from the task lines (N/A-approved lines subtracted from remaining, as the
+  table's own prose defines it): **P03 97 / 41 / 56 — open `[IMPL]` 33, open `[OWNER]` 23**; **Total 806 / 252 / 552**.

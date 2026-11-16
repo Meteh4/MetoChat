@@ -67,6 +67,13 @@ internal enum class MlsFailureCode(
      * `EE020` with an ERRCODE (P03-093).
      */
     CipherSuiteUnsupported("cipher_suite_unsupported"),
+    /**
+     * The directory returned a device row this build cannot interpret. Reported rather than dropped on the
+     * commit path: an unreadable row and an absent device look identical in the resulting list, and treating the
+     * first as the second omits a live device from an Add — the device is then left out of the group while the
+     * sender believes the group is complete (P03-021a).
+     */
+    DirectoryRowUnrecognized("directory_row_unrecognized"),
     SealFailed("seal_failed"),
     ConfirmationUnknown("confirmation_unknown"),
     DeliveryUnknown("delivery_unknown"),
