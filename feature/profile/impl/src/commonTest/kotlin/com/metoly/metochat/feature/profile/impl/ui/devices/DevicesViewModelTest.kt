@@ -242,6 +242,11 @@ class DevicesViewModelTest {
     fun `a failed bulk sign-out keeps the list and says so`() = runTest {
         val harness = Harness().apply {
             sessions.value = listOf(currentSession, otherSession)
+            // The failure has to be injected for the sentence "a failed bulk sign-out" to be about anything.
+            // Without it the harness answers Success(0), the view model reports OthersSignedOut(0), and the
+            // assertion below compares a name against a different event -- red since the default was introduced,
+            // and red for reasons that have nothing to do with the code under test. The assertion is untouched.
+            revokeOthersResult = AppResult.Failure(DeviceSessionError.Unknown)
         }
         val viewModel = harness.createViewModel()
         val effects = mutableListOf<DevicesEffect>()

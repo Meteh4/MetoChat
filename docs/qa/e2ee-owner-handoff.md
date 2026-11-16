@@ -13887,3 +13887,41 @@ the work became: prove it from the live schema, and lock it.
   ```bash
   ./gradlew --console=plain :feature:profile:impl:jvmTest :core:data:jvmTest
   ```
+
+
+### AUDIT-345-followup 2 — revoke vakaları yeşil; bir kırmızının sebebi Gradle beklemeden bulundu
+
+* **Koşmanız gereken tek komut.** `:core:data:jvmTest` **hâlâ koşmadı** — Gradle ilk başarısız modülde
+  durduğu için dört center testi derlenmekle kaldı, çalıştırılmadı):
+
+  ```bash
+  ./gradlew --console=plain --continue :feature:profile:impl:jvmTest :core:data:jvmTest
+  ```
+
+  `--continue` bu turda önemli: olmadan `:feature:profile:impl` kırıldığı anda ikinci modül hiç koşmuyor ve
+  "yeşil" sanıyoruz. Beklenen: `:core:data:jvmTest`'te `DefaultDeviceSecurityCenterTest`'in 4 yeni vakası koşar;
+  `:feature:profile:impl:jvmTest`'te benim 3 vaka **zaten yeşil**, P00-119'un 3 vakası kırmızı kalabilir.
+
+* **Durum:** -098'in 1. ve 3. maddeleri artık **çalıştırılmış testle** doğrulanmış hâlde (soru yazmadan önce,
+  tek yazım, söylemeden önce yeniden okuma, bu kurulumun hiç teklif edilmemesi). Kutu yine açık — 2. madde
+  `P03-102`'de ve P04'ü bekliyor.
+
+* **Bir kırmızıyı size bırakmadan çözdüm:** `a failed bulk sign-out keeps the list and says so` modülü
+  hiç çalıştırmayı gerektirmiyordu — `Harness().apply { }` bloğu yalnızca `sessions.value` set ediyordu, yani
+  `revokeOthersResult` default'ta (`Success(0)`) kalıyor, VM `OthersSignedOut(0)` gönderiyor, assertion ise
+  `OthersSignOutFailed` bekliyordu. **Eksik olan başarısızlık enjeksiyonuydu, assertion değil** — assertion'a
+  dokunmadım, kuran satırı ekledim. Bu sınıf hata tehlikelidir çünkü test adının iddia ettiği şeyi hiç
+  kurmaz; kırmızı kalması tek iyi yanıydı.
+
+* **Üç tanesini size "muhtemelen benden önce de kırmızıydı" diye bırakmadım: P00-119 olarak açtım**, ve
+  eleme işlemini de yazıya geçtim — diff'im bu modülün `strings.xml`'ine **0 silinen satır** ekliyor, Harness
+  değişikliğim `deviceSecurityCenter = securityCenter` (mevcut testlerde `null`, isimli argümanlar); saat
+  dilimi hypothesesını test `TimeZone.UTC` sabitlediği için, locale hypothesesını da
+  `MediaFormatter.fileSize` `(value * 10).roundToLong()` ile elle noktadan kurulduğu için **çürüttüm**. Kalan
+  soru şu: storage ikilisi `ToggleFile`/özet davranışına, silme vakası hesap-silme kod doğrulamasına bakıyor —
+  hangisinin bayat, hangisinin gerçek bulgu olduğuna **kod okunarak** karar verilecek, test gevşetilerek değil.
+
+* **Benim tarafımda düzeltilen:** `FakeSecurityCenter.load()` ifade gövdeliydi ve çağıyı hiç kaydetmiyordu;
+  iki `loadCalls.size - loadsBefore` iddiası `0 - 0`'dı. Sahte saymayı öğrendi, iddialar olduğu gibi duruyor.
+  Bir de sıktırdım: yazım artık gösterilen `keyVersion`'ı da taşıyor (`"other" to 2`) — sürümü yok sayan bir
+  çağrı önceden geçebilirdi. Census **P00 126/97/28, Total 817/261/555** PASS.
