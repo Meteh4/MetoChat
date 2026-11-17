@@ -16612,3 +16612,66 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   cihazdan doğrudan `commit_mls_message` denemeleri) üretici kod kutularına (`P03-102`, `P04-068`) bırakıldı.
 - **Kalan:** P04-004, P04-007 ve P04-010 ölçülerek bilerek açık tutuldu; sıradaki açık kutu **P04-011**
   (`MetoChat_E2EE_Remediation_Roadmap.md:1439`).
+
+### AUDIT-405 — P04-011 ölçümle kapandı: 3 ek grup/commit/Welcome tablosu izole, eski üyelik okunur (2026-11-17)
+
+- **Kutu:** **P04-011** (`MetoChat_E2EE_Remediation_Roadmap.md:1439`) kabul metni için **`[x]` işaretlendi**; §1.3 sayımı
+  `P04: 67/12/55 → 67/13/54` , `Total: 819/299/519 → 819/300/518` (satır kayması nedeniyle
+  `docs/security/mls-rotation-on-removal-revocation-and-compromise.md:18` 'deki `P04-068` referansı `:1507 → :1508`
+  güncellendi). Kanıt sayfası `docs/security/mls-group-commit-log-and-welcome-tables.md` (298 satır), 53. kapı
+  `tools/verify-mls-group-commit-log-and-welcome-tables.py` (1693 satır), mutasyon paketi
+  `tools/test_verify_mls_group_commit_log_and_welcome_tables.py` (**64** vaka).
+- **Ağaçtan her koşuda yeniden hesaplanan 10 `MEASURED:` sayı:** **3** ek (additive) MLS grup yaşam döngüsü tablosu
+  (`mls_conversation_groups` ve `mls_group_commit_events` `20261114143610_mls_group_lifecycle.sql:7-50` +
+  `20261114173908_mls_account_deletion_handoff.sql:24-86` ; `mls_group_commit_acknowledgements`
+  `20261114143626_mls_group_welcome_acknowledgements.sql:8-30` ), toplam **24** sütun (`5 + 12 + 7`), **11** doğrulanmış
+  `CHECK` kısıtı (`2 + 5 + 4`; ayrıca **6** tekil dahil **7** indeks ve **6** yürürlükteki dış anahtar), **0** RLS
+  politikası veya `anon` /`authenticated` tablo yetkisi, **0** sunucu tarafı proposal tablo/sütun/fonksiyonu, üç tabloya
+  dokunan tam **6** kazanan `SECURITY DEFINER` yordam (`get_or_create_mls_group`, `accept_mls_group_commit` ,
+  `get_mls_group_commit_events` , `acknowledge_mls_group_commit` , salt okunur `commit_mls_message` ve tetikleyici
+  `handoff_mls_group_creator_before_profile_delete` ), tüm `*mls*.sql` migrasyonlarında ve **6** yordam gövdesinde eski
+  üyelik (`conversation_participants`/`conversations`) üzerinde **0** mutasyon, `public.conversation_participants`
+  tablosunu doğrudan sorgulayan **48** kazanan MLS-dışı `public` fonksiyon (artı `signal_conversation_participants`
+  yardımcısını çağıran **8** `handle_*` tetikleyicisi, toplam **56** yordam), bu **48** MLS-dışı fonksiyon ve **4** Edge
+  Function içinde üç yeni tabloya **0** referans, ve `20270118120000_restore_qr_e2ee.sql` sonrasında üç tabloyu yeniden
+  kuran **0** `CREATE TABLE` ifadesi.
+- **Kabul kanıtı ve başlığın gizleyemeyeceği 3 sınır:** Eski üyelik okunurluğu koşulsuzdur — hem `conversations` hem
+  `conversation_participants` orijinal `SELECT` politikalarını (`20261008120000:336-362`), `authenticated` `SELECT`
+  hakkını, `ON DELETE CASCADE` yönünü ve MLS'e **0** referanslı **9** katılımcı tetikleyicisini korur; üç `core/network`
+  veri kaynağı ve katılımcı okuyan **3** Edge Function (`export-user-data`, `send-push` , `unfurl-link` ) yeni tablolardan
+  tamamen bağımsızdır. Buna karşılık: (1) sunucuda proposal kuyruğu yoktur (**0**; ADR 0068 §2, P04-009 §4); (2) Welcome
+  ayrı tek-kullanımlık kutu yerine `mls_group_commit_events.welcome` sütununda satır içi ve `not null` tutulur
+  (`Remove`/`SelfUpdate` gibi Welcome'sız commit'leri `P04-010` /`P04-068` çözülene dek reddeder),
+  `get_mls_group_commit_events` (`20270118130800:100-108`) cihaz bazlı maskelemenin yanında eski satırlar için
+  `cardinality(recipient_device_ids) = 0` dalını açık bırakır, `acknowledge_mls_group_commit` Welcome metnini silmez ve
+  sıralama ayrı bir DS sıra sütunu yerine doğrudan `epoch` üzerindendir (`P04-014` ve `P04-015` açık kalır); (3)
+  `20261114*` migrasyonları dosya adıyla `20270118120000_restore_qr_e2ee.sql:553-593` 'teki dinamik `drop table`
+  döngüsünden önce sıralanır — canlı veritabanında üç tablo eksiksizdir çünkü `db push` onları `20270118120000` 'den sonra
+  uygulamıştır, ancak sıfırdan `db reset` tekrarında ileri tarihli bir uzlaştırma migrasyonu yazılmadıkça düşerler.
+- **Canlı katalog doğrulaması (`2026-11-17`, `select` -only, `wflcfgmqwymgqnuuxwqc` ):** Üç tablonun 24 sütunu, 11
+  doğrulanmış `CHECK` 'i, 7 indeksi, 6 dış anahtarı, `relrowsecurity = true` + 0 politika + 0 istemci tablo yetkisi,
+  `proposal_relations = 0 / proposal_columns = 0 / proposal_functions = 0` , tam 6 definer yordam,
+  `direct_table_refs = 48` + `signal_helper_only = 8` = `ilike_total = 56` ve `legacy_funcs_touching_mls_group_tables = 0`
+  , eski üyelik politikaları ve `schema_migrations` başı `20270118131600` migrasyonlarla bire bir örtüştü.
+- **Kapı tekniği:** Kapının ilk koşusu kendi taslağımızdaki dört hatayı yakaladı:
+  `prosrc ilike '%conversation_participants%'` sorgusunun `signal_conversation_participants` çağıran 8 `handle_*`
+  tetikleyicisini de sayıp 48 yerine 56 vermesi (canlı katalogda `\mpublic\.conversation_participants\M` ile `48 + 8 = 56`
+  olarak doğrulandı), üç adet 1 satır kaymış alıntı (`20261114143610:90`, `20261114144144:130-150` ,
+  `SupabaseConversationRemoteDataSource.kt:49` ) ve `AUDIT-398` özetindeki virgül farkı. F3 çift yönlüdür (kabul
+  korkulukları bozulursa, üç sıfırdan biri değişirse veya açık kardeşler `P04-010` /`P04-014`/`P04-015`/`P04-068`
+  kapanırsa kırmızı verir).
+- **Yeşiller:** `python3 tools/verify-mls-group-commit-log-and-welcome-tables.py --report` → `0` (10 ölçüm, 92 kaynak
+  pini, 8 geçit adımı, 6 abartı kuralı); bu kutunun **64** mutasyon vakası OK; tam
+  `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 1189 tests` , OK (baseline `59` toplam giriş noktası /
+  `53` `tools/verify-*.py` olarak güncellendi, `1125, 1061, 1000, …` zinciri korundu);
+  `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` → OK; tüm **53** `tools/verify-*.py` kapısı `0` ; tüm
+  **5** `scripts/verify-*` betiği (`verify-rich-push.sh` → `132 checks, 0 failure(s)` dahil) `0` ;
+  `python3 tools/design-system-reuse-check.py` → `0` ; `python3 tools/count-roadmap-census.py` → PASS; `git diff --check`
+  → temiz.
+- **Koşulmayanlar:** `gradle` bu oturumda koşulmadı (sayfa `AUDIT-398` 'in
+  `TOTAL 584 tests 0 failed 0 errors 0 skipped (76 classes)` kaydını tarihli alıntılar), `cargo` koşulmadı (ortamda kurulu
+  değil; 36 `#[test]` dosyalardan sayıldı), `device` bağlı donanım olmadığı için park halinde, `probe` (canlı
+  commit/Welcome yazma ve sıfırdan `db reset` denemesi) koşulmadı.
+- **Kalan:** P04-012 zaten `[x]` (`:1441`); sıradaki açık kutu **P04-013** (`MetoChat_E2EE_Remediation_Roadmap.md:1442` —
+  sahnelenen grup commit'ini birleştirmeden önce commit gönderenin yaprak kimlik bilgisini ve oluşan üye kümesini istemci
+  tarafında doğrulama). P04-004, P04-007 ve P04-010 ölçülerek bilerek açık kalmaya devam ediyor.

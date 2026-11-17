@@ -688,12 +688,12 @@ class F7DeploymentLayersAndRegistration(Case):
 
     def test_unrecorded_gradle_quote_fails_f7(self) -> None:
         root = stage()
-        edit(
-            root,
-            guard.HANDOFF,
-            "TOTAL 584 tests 0 failed 0 errors 0 skipped (76 classes)",
-            "TOTAL 580 tests 0 failed 0 errors 0 skipped (76 classes)",
-        )
+        p = root / guard.HANDOFF
+        old = "TOTAL 584 tests 0 failed 0 errors 0 skipped (76 classes)"
+        new = "TOTAL 580 tests 0 failed 0 errors 0 skipped (76 classes)"
+        txt = p.read_text(encoding="utf-8")
+        assert old in txt
+        p.write_text(txt.replace(old, new), encoding="utf-8")
         self.assertFails(root, "F7: `gradle` layer quotes")
 
     def test_invented_unit_test_count_fails_f7(self) -> None:
