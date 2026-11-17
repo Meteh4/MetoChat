@@ -131,10 +131,15 @@ class Case(unittest.TestCase):
         self.assertTrue(any("does not name P04-048/P04-049" in f for f in guard.findings(root)), guard.findings(root))
 
     def test_no_gradle_admission_is_required(self):
-        root = edit(stage(), guard.DOC, "**No Gradle result, no build and no device run underlies anything here**",
-                     "All of this was verified on a device.")
-        self.assertTrue(any("no Gradle or device result underlies" in f for f in guard.findings(root)),
-                        guard.findings(root))
+        # R5 is a structure now, not a sentence: every layer gets a verdict, and "executed" has to carry a date and a
+        # count — which is exactly what separates the artefact-vs-result distinction this box drew from a claim.
+        root = edit(stage(), guard.DOC, guard.STATUS_MARKER, "**Status:**")
+        self.assertTrue(any("no `**Layer status.**` bullet" in f for f in guard.findings(root)), guard.findings(root))
+        boast = edit(stage(), guard.DOC, "`build`: none; no build was made for this box.",
+                     "`build`: verified end to end, the whole suite.")
+        self.assertTrue(any("the `build` verdict reads as a run but cites no date" in f for f in guard.findings(boast)),
+                        guard.findings(boast))
+        self.assertEqual([], guard.findings(edit(stage(), guard.DOC, "`device`: none —", "`device`: none — still")))
 
     def test_a_missing_unit_test_must_be_reported(self):
         root = stage()

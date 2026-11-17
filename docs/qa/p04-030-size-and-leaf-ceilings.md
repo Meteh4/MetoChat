@@ -89,10 +89,17 @@ change, not a documentation fix, and this page does not pretend otherwise.
 
 ## What is deliberately not claimed
 
-* No Gradle run, no `cargo test`, no build, no device: the Rust arms above are read from
-  `native/mls-core/src/lifecycle.rs`, and their `#[test]` assertions exist in that file without having been executed
-  here. The Kotlin attribution (`MlsRemoteRejection.kt` pairing `accept_mls_group_commit` with `EM024`) is likewise a
-  source fact — what the user sees when the ceiling fires is unobserved.
+* **Layer status.** `gradle`: not run for this box — nothing in the ceiling path's Kotlin changed, and the
+  retargeted `SendGroupEncryptedMessageRequestDtoTest` belongs to AUDIT-383, whose own compile-proof is still the
+  owner's next `./gradlew :core:network:jvmTest`. `cargo`: executed 2026-11-17, `36 passed; 0 failed` in
+  `native/mls-core` — that runs `operational_policy::tests` (5, four of them asserting `max_past_epochs()` against
+  `MAX_PAST_EPOCHS` at `:183`, `:221`, `:234`, `:253`) and `lifecycle::tests` (3, including
+  `group_result_rejects_more_than_the_bounded_package_batch`), so the Rust arms quoted above are now executed rather
+  than merely present; this bullet used to admit the opposite, and the gate that pinned the old wording would have
+  stayed green over the stale claim, which is why it reads a verdict instead of a phrase. `device`: none.
+  `probe`: no group with 151 members was built and no commit was sent — that is the acceptance a unit test cannot
+  lend. `EM024` is attributable on the client only as a source fact (`MlsRemoteRejection.kt` pairs
+  `accept_mls_group_commit` with it); what the screen shows when the ceiling fires is unobserved.
 * No live group was built with 151 members and no probe was sent. The DS predicate and its ordering are read from the
   definition the migrations install.
 * No SQL was executed against the project and no migration was created; no code was changed.

@@ -15555,3 +15555,43 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   çalıştırılmadı), 151 üyeli grupla probe yapılmadı, projeye SQL yazılmadı, kod değişmedi.
 - **Yeşiller:** 39 `tools/verify-*.py` rc=0; `Ran 672 tests … OK` (655 + 17); rich-push **132 / 0**; census
   `818 / 290 / 527` PASS. Bu gecenin yedinci kutusu: `-013`, `-012`, `-024`, `-030`, `-032`, `-012`, `-030`.
+### AUDIT-383 — Owner'ın koşusu iki iddiayı "koşuldu ve yeşil"e çevirdi; kırmızı testi düzeltirken kendi yanlış hipotezimi kapıladım (2026-11-17)
+
+- **Koşulan (sahip, 2026-11-17):** `native/mls-core` → `cargo test` = **`36 passed; 0 failed`** (26,30 s derleme; `openmls v0.9.2`,
+  `uniffi 0.32.2`); `./gradlew :core:data:jvmTest` = **BUILD SUCCESSFUL in 1m 9s** (30 task, yalnızca uyarı); `:core:crypto:allTests`
+  = SUCCESSFUL in 20 s (`linkDebugTestIosSimulatorArm64` ve `iosSimulatorArm64Test UP-TO-DATE` dâhil);
+  `:core:data:compileKotlinIosSimulatorArm64` = SUCCESSFUL in 618 ms. **AUDIT-382'nin "`Gradle` **ve** `cargo test` koşulmadı" satırı
+  bu kayıtla geri alınıyor:** P04-030'un Rust kolları (`operational_policy::tests` 5, `lifecycle::tests` 3 —
+  `group_result_rejects_more_than_the_bounded_package_batch` dâhil) ve P04-032'nin `MlsLeafProcessingStoreTest`'i (10 `@Test`;
+  `commonTest` kaynağı olduğu için `jvmTest` koşturdu) artık yürütülmüş durumda. İki belgeye de tarihli düzeltme işlendi; 151 üyeli
+  grup probu, build ve cihaz kolları **hâlâ yok**, o iddialar yerinde duruyor.
+- **Koşunun çıkardığı tek kırmızı:** `:core:network:jvmTest` → `SendGroupEncryptedMessageRequestDtoTest`,
+  `encodeToJsonElement … kind defaults to TEXT and is omitted by the serializer` vakası `expected:<"text"> but was:<null>`. İki
+  dosyanın `git log`'u yalnızca `50269b2`'yi (bu branch'in temeli) veriyor: kırmızı, bu oturumun hiçbir kutusundan önce de vardı —
+  hiç koşulmamıştı.
+- **İlk düzeltme girişim yanlıştı ve kayıtta duruyor.** `SupabaseJson`'da `encodeDefaults` olmadığı için varsayılanlı `kind`
+  alanının kodlanmadığını gördüm; üç gönderim DTO'sundaki `= MessageKindDto.TEXT` varsayılanlarını sildim ve "DTO `@SerialName`i ↔
+  `p_<key>` parametresi" kuralını yazan bir kapı ekledim. Kapının **kendi `--report`u** `send_mls_message`'da kırmızıya döndü
+  (`transport`, `group_id`, `epoch`, `message_digest` için `p_*` karşılığı yok) → hipotezi kendim çürüttüm: bu request DTO'ları
+  **taşıyıcı**; tel, veri kaynağının elle kurduğu `buildJsonObject { put("p_mls_transport", request.transport) }`. Varsayılanlar geri
+  alındı, kapı silindi. `encodeDefaults = true` hiç seçenek değildi: yanıt-toleranslı varsayılanları istek gövdesine taşır ve
+  PostgREST tanımadığı parametreyi reddeder.
+- **Doğru düzeltme:** testin `encodeToJsonElement` bloğu ve üç importu kaldırıldı; yerine üretimin gerçekten gönderdiğini iddia
+  eden taşıyıcı assert'leri kondu (`signature`, `epoch`, `kind == "text"`, `replyToId == null`). İki `MessageDto` çözümleme vakası
+  (yalnızca şifreli alanlar dolu, düz metin null'ları) dokunulmadan duruyor.
+- **40. kapı:** `tools/verify-rpc-parameter-contract.py`. R1 her `.rpc("ad")` çağrısı `supabase/migrations/`deki **kazanan**
+  `create or replace function public.ad(…)` imzasına çözülüyor (son tanım; bir `drop` + yeniden kurma eski imzayla geçemez); R2 elle
+  konan her `put("p_…")` anahtarı bildirilmiş bir parametre olmalı (`p_x` ya da `x`); R3 SQL varsayılanı **olmayan** her parametre
+  konmalı — eksik olan derleme hatası değil çalışma anı hatasıdır; R4 literal olmayan gövde (`putAll(`, hesaplanan anahtar)
+  `DYNAMIC`te gerekçesiyle listelenmeli ve bayat girdi de bulgudur; R5 düzeltilen test taşıyıcı assertlerini korumalı ve
+  `encodeToJsonElement`e geri dönememeli; R6 taşıyıcının `@SerialName`i ile SQL varsayılanının çakışması bulgudur — **yalnızca**
+  `SupabaseJson` varsayılanları kodlamıyorken, kapı bunu `SupabaseJson.kt`den okuyor ve bayrak değişince kural kendisini bırakıyor.
+  Ölçülen `--report`: 12 dosyada 83 çağrı yeri, 81/81 imza, 215 literal anahtar, 0 dinamik gövde, 0 çözülemeyen ad.
+- **İki mutasyon vakası kırmızı kaldı; suçlu olan kapı değil, iğnelerdi.** Önce "kural çalışmıyor" diye suçladığım `carrier_classes()`i ölçtüm: staged kopyada presence çağrısı `carrier: 'SetPresenceVisibilityParams'`, `keys: ['p_visibility']` dönüyordu — kural doğru dosyayı ve doğru sınıfı başından beri okuyordu. Asıl kusur şuydu: `@SerialName("visibility")` dosyada **bir kez**, `    val visibility: String,` ise **iki kez** geçiyordu, ama ikisi de bir *yanıt* DTO'sundaydı; RPC'nin geçtiği `SetPresenceVisibilityParams` değil. Yani mutasyon dosyada gerçekten bir şey değiştirdi, yalnızca alakasız bir sınıfı değiştirdi ve `findings` boş kaldı. `mutate()` yardımcısının "iğne en az bir kez geçmeli" koruması bunu **göremez**. Çözüm kurala yapıldı: `mutate_carrier(rel, cls, old, new)` iğneyi taşıyıcının kurucu parantezlerinin **içinde** arıyor (`guard.balanced` ile span çıkarılıyor) ve orada tam bir kez olduğunu iddia ediyor. Vaka sayısı 13’e çıktı: aynı iğnenin yanıt DTO’ sundaki hali ayrı bir vaka olarak eklendi: `@SerialName("visibility")` → `"visibilty"` yapılınca kapı **hiçbir şey söylemiyor**, çünkü oradan hiçbir RPC parametresi geçmiyor; bu, vakanın kırmızı değil **boş** bulguyla bittiği durum. Ders: bir mutasyon kırmızıysa önce onun doğru sınıfı vurduğunu doğrula; iğnenin dosyada var olması hedefte var olması demek değil.
+- **Yan hasar, aslında daha büyük bulgu: iki eski kapının kapsam itirafı kelime aramasıydı ve onu düzeltmek kapıyı kırdı.** P04-030 kapısı L7'yi `"gradle" in flat` / `"cargo" in flat` şeklinde, P04-032 kapısı R5'i tek kelimeyle kuruyordu. Sahip `cargo test`i koştuğu gün belgelerdeki "üçü de koşulmadı" cümlesi **yanlış** oldu ama içindeki kelimeler duruyordu: kapı ya yanlış iddiayı yeşil tutacaktı ya da doğru düzeltmeyi bulgu sayacaktı — nitekim belgeleri düzelttiğimde o iki kapının kendi mutasyon vakaları kırmızıya döndü. İtiraf **yapıya** çevrildi: belge artık `**Layer status.**` maddesi taşıyor, her katmanın (`gradle`, `cargo`, `device`, `probe` / `gradle`, `build`, `device`, `unit-test`) kendi hükmü var ve bir "koşuldu" hükmü **tarih + sayı** göstermek zorunda (`2026-11-17`, `36 passed; 0 failed`, `BUILD SUCCESSFUL in 1m 9s`, 30 tasks). Koşulmamış katmanı itiraf etmek serbest, isimsiz bırakmak değil; marker'sız belge, tarihsiz "all green" övüncü ve adı silinmiş katman bulgu. Vaka sayıları değişmedi (17 ve 15), iki vaka da artık üç hali sınıyor. İki belgenin eski "hiçbiri koşulmadı" cümleleri de silindi — P04-032'ninki `MlsLeafProcessingStoreTest` için "artefakt, geçerli test değil" diyordu ve sahibin koşusundan sonra kendiyle çelişiyordu.
+- **Aynı testin beni yakaladığı bir yer daha:** P04-032'nin vakası `"the P04-048 and P04-049 catch-up"` iğnesini siliyor ve kapının iki kutuyu da anmayı aramasını bekliyor; ben yeni paragrafa `P04-048`i tekrar yazınca mutasyon hiçbir adı tekil bırakmadı ve vaka söndü. İkinci anış silindi. Kural `P04-048` adının belgede tek kez geçmesine dayanıyor; buraya yazıyorum, çünkü bir sonraki düzenleme "daha açık olsun" diye aynı kutuyu iki kez anarsa o vaka sessizce hiçbir şeyi kırmaz hale gelir.
+- **R5'in kendi düzeltmesi:** kural dosyayı ham okuyordu; test artık *yorumda* `encodeToJsonElement`'i anlatıyor ve ham metin araması o açıklamayı "eski hataya dönüş" sayacaktı — yani belgelemeyi cezalandıran bir kapı. R5 artık `strip_comments` üzerinden okuyor ve vaka üç hali sınıyor: assert silinirse bulgu, gerçek kod geri gelirse bulgu, yorumda geçerse **sessiz**. Sonuncusunun dişi var: düzeltmeyi geri aldığımda vaka kırmızıya döndü.
+- **Koşulmayan:** `:core:network` testlerini bu sandboxta derleyemiyorum; düzenlenmiş testin derleme kanıtı bir sonraki sahip
+  koşusuna (`./gradlew :core:network:jvmTest`) bağlı. Bu kayıt, o koşu yapılmadan "yeşil" demiyor.
+- **Yeşiller:** 40 `tools/verify-*.py` rc=0; `Ran 685 tests … OK` (672 + 13; 17 P04-030 ve 15 P04-032 kapısının vakaları bu geceden sonra da aynı sayıda, ama içerikleri değişti); rich-push **132 / 0**; census `818 / 290 / 527` PASS —
+  kutu kapanmadı, sayaç değişmedi; taban çizgisi 46 giriş noktasına ve 40 kapıya çıkarıldı.

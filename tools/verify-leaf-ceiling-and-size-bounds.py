@@ -22,8 +22,11 @@ the files that enforce it — none of it is quoted from this document's own pros
   The document has to say that, and may not describe `accept_mls_group_commit` as rate-limited.
 * L6 — the refusal must still be attributable on the client: `MlsRemoteRejection.kt` pairs `accept_mls_group_commit`
   with `EM024`.
-* L7 — the scope admission: no Gradle, no `cargo test`, no device. The Rust assertions cited here are `#[test]`
-  bodies that exist, not tests that were run.
+* L7 — the scope admission, as one verdict per layer (`gradle`, `cargo`, `device`, `probe`) under a
+  `**Layer status.**` marker. A layer may be admitted as unrun; it may not be left unnamed, and a verdict that reads
+  as a run must cite a date and a count. This rule exists because the original admission (“no Gradle, no `cargo
+  test”) became false on 2026-11-17 while its wording stayed — a word-grep would then have been green over a stale
+  claim, and would have punished the correction.
 
 Run from the repository root.
 """
@@ -254,13 +257,69 @@ def check(root: Path) -> tuple[list[str], list[str]]:
         findings.append(f"L6: {DOC} never states the SQLSTATE the client is expected to attribute")
 
     # L7 — scope admissions.
-    if "gradle" not in flat.lower():
-        findings.append(f"{DOC}: no statement that no Gradle result underlies it")
-    if "cargo" not in flat.lower():
-        findings.append(f"{DOC}: no statement that the Rust `#[test]` assertions were not run either — both halves "
-                        f"of the client ceiling live in `native/mls-core`, so a Cargo-only admission would understate "
-                        f"the gap")
+    findings.extend(status_findings(flat, DOC, LAYERS))
     return findings, notes
+
+
+# --- L7/ADMISSION: the scope statement, read as a structure rather than as a phrase.
+#
+# Why this is not a word-grep: the box was written on a tree where nothing had been executed, so the honest admission
+# was "no Gradle run, no `cargo test`, no build, no device". On 2026-11-17 the owner ran `cargo test` and that
+# sentence became false while its *words* stayed put — a gate that only looks for the word "gradle" cannot tell a gap
+# that was admitted from a gap that was quietly dropped, and it cannot accept an honest correction. So the document
+# owes one verdict per layer, and a verdict of "executed" has to be citable: a date and a reported count.
+
+STATUS_MARKER = "**Layer status.**"
+_UNRUN = re.compile(r"\bno\b|\bnot\b|\bnone\b|\bnever\b|unobserved|unrun", re.I)
+_RAN = re.compile(r"\b(?:run|ran|executed|passed|verified)\b", re.I)
+_DATED = re.compile(r"\d{4}-\d{2}-\d{2}")
+_COUNT = re.compile(r"\d+ (?:passed|tests|tasks|failed)")
+
+
+def layer_verdicts(flat: str, layers: tuple[str, ...]) -> dict[str, str]:
+    """`layer -> the verdict text written after its backticked token`, from the `**Layer status.**` bullet.
+
+    Read on flattened text because the document wraps at ~110 columns and a verdict spans several lines.
+    """
+    i = flat.find(STATUS_MARKER)
+    if i < 0:
+        return {}
+    tail = flat[i + len(STATUS_MARKER):]
+    found = sorted((tail.find(f"`{lay}`:"), lay) for lay in layers if f"`{lay}`:" in tail)
+    out: dict[str, str] = {}
+    for n, (pos, lay) in enumerate(found):
+        stop = found[n + 1][0] if n + 1 < len(found) else min(len(tail), pos + 340)
+        out[lay] = tail[pos + len(f"`{lay}`:"):stop].strip(" -,.;")
+    return out
+
+
+def status_findings(flat: str, doc_name: str, layers: tuple[str, ...]) -> list[str]:
+    """Findings for a document that does not give every listed layer a classifiable verdict."""
+    if STATUS_MARKER not in flat:
+        return [f"{doc_name}: no `{STATUS_MARKER}` bullet. The box has to state, per layer ({', '.join(layers)}), "
+                f"whether a result underlies it; an unstructured admission went stale the day the owner's run made "
+                f"the old sentence false without removing any of its words"]
+    verdicts = layer_verdicts(flat, layers)
+    out: list[str] = []
+    for lay in layers:
+        text = verdicts.get(lay, "")
+        if not text:
+            out.append(f"{doc_name}: `{STATUS_MARKER}` carries no verdict for `{lay}` — a layer the document stopped "
+                       f"naming is a layer it stopped admitting")
+            continue
+        ran_at, unrun_at = _RAN.search(text), _UNRUN.search(text)
+        if unrun_at and (not ran_at or unrun_at.start() <= ran_at.start()):
+            continue  # an admitted gap is the honest state, not a finding
+        if ran_at:
+            if not (_DATED.search(text) and _COUNT.search(text)):
+                out.append(f"{doc_name}: the `{lay}` verdict reads as a run but cites no date and no reported count; "
+                           f"an executed check is citable or it is not a result (text: \"{text[:90]}\")")
+            continue
+        out.append(f"{doc_name}: the `{lay}` verdict (\"{text[:90]}\") is neither an admission of no result nor a "
+                   f"dated run, so the document is not answering the question the layer asks")
+    return out
+
+LAYERS = ("gradle", "cargo", "device", "probe")  # the four layers this box could have evidence from
 
 
 def main(argv: list[str]) -> int:

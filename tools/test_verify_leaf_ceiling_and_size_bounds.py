@@ -181,10 +181,24 @@ class Case(unittest.TestCase):
                         guard.findings(other))
 
     def test_admissions_are_required(self):
-        root = mutate(guard.DOC, "No Gradle run, no `cargo test`, no build, no device:", "Verified end to end:")
+        # L7 reads verdicts, not prose, so a document can dodge it in three ways and each is a case here: drop the
+        # marker, keep the marker but turn a dated run into an unsourced boast, or leave a layer unnamed. The old
+        # version of this rule grepped for the words "gradle" and "cargo", which meant the box could only ever admit
+        # the state it was written in — when the owner's `cargo test` landed on 2026-11-17 the sentence became false
+        # while every word of it stayed, and a green gate would have been lying in both directions.
+        root = mutate(guard.DOC, guard.STATUS_MARKER, "**Status:**")
         found = guard.findings(root)
-        self.assertTrue(any("no statement that no Gradle result underlies" in f for f in found), found)
-        self.assertTrue(any("no statement that the Rust `#[test]` assertions were not run" in f for f in found), found)
+        self.assertTrue(any("no `**Layer status.**` bullet" in f for f in found), found)
+
+        undated = mutate(guard.DOC, "executed 2026-11-17, `36 passed; 0 failed` in", "executed, all green, in")
+        found = guard.findings(undated)
+        self.assertTrue(any("the `cargo` verdict reads as a run but cites no date" in f for f in found), found)
+
+        unnamed = mutate(guard.DOC, "`probe`:", "`probes`:")
+        found = guard.findings(unnamed)
+        self.assertTrue(any("carries no verdict for `probe`" in f for f in found), found)
+        # And the honest admission of a gap is *not* a finding: unrun is an acceptable answer.
+        self.assertEqual([], guard.findings(mutate(guard.DOC, "`device`: none.", "`device`: none, no run.")))
 
     def test_missing_document_is_the_only_finding(self):
         root = stage()

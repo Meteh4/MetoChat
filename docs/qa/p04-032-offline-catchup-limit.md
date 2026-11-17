@@ -67,5 +67,11 @@ has appeared, and that the two routing arms and `GroupEpochAccess`'s disclaimer 
 also fails this document if it ever promises a resync that recovers history from the server. What no local check can
 establish is the screen itself — that an exceeded window shows the unavailable-history state rather than a spinner
 or a broken bubble is a device observation, owned by `P04-049` (and the expired-history fixture of `P06-038`).
-**No Gradle result, no build and no device run underlies anything here**; `MlsLeafProcessingStoreTest.kt` exists in
-the tree and covers the reach computation, and its existence is recorded as an artefact, not as a passing test.
+**Layer status.** `gradle`: executed for the Kotlin half on 2026-11-17 — the owner's `./gradlew :core:data:jvmTest`
+came back **BUILD SUCCESSFUL in 1m 9s** (30 tasks, warnings only), and because `jvmTest` compiles and runs
+`commonTest`, `MlsLeafProcessingStoreTest.kt`'s 10 `@Test`s are a passing suite rather than the artefact this page
+first recorded. `build`: none; no build was made for this box. `device`: none — that an exceeded window shows the
+unavailable-history state rather than a spinner is the observation the two boxes above own.
+`unit-test`: the Rust side ran on 2026-11-17 as well — `cargo test` in `native/mls-core`, `36 passed; 0 failed` — which covers
+the four `operational_policy::tests` assertions on `MAX_PAST_EPOCHS`; no test anywhere observes a real offline
+catch-up, and none of this is a claim about what the ceiling should be — the measurement box above decides that.
