@@ -15522,3 +15522,36 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   ekranda ne yaptığı gözlemlenmedi, **Gradle/cihaz sonucu yok**, migration yazılmadı.
 - **Yeşiller:** 38 `tools/verify-*.py` rc=0; `Ran 655 tests … OK` (639 + 16); rich-push **132 / 0**; census
   `818 / 289 / 528` PASS. Bu gecenin altıncı kutusu: `-013`, `-012`, `-024`, `-030`, `-032`, `-012`.
+
+### AUDIT-382 — P04-030 kapandı: tavan zaten dört katmanda duruyor; asıl bulgu **sıra** (2026-11-16)
+
+- **Ölçülen:** `leaf_ceiling = 150` dört yerde aynı — `operational_policy.rs:24` (`const MAX_GROUP_LEAVES: usize =
+  150`), DS predicate `20261114144144:121` (`current_leaf_count + array_length(p_key_packages,1) > 150 →
+  'mls_group_leaf_limit' / EM024`), ADR 0078 §4 ("at most 150 leaves", **hesap cihaz bazlı, hesap bazlı değil**) ve
+  belgenin veri satırı. Kod tarafında `max_group_leaves()` **dört** çağrı yeri var: `lifecycle.rs:309` (Add
+  flush'ından önce, `members + new_packages`), `:539` (Welcome işlenirken → tabanı aşan gruba **katılmayı**
+  reddediyor), `:716` (crash-recovery), `:888` — bu sonuncusu `merge_staged_commit`'ten **sonra** sayıyor ve
+  reddederken `sender_binding`/`accepted_tag` sıfırlıyor; §4'ün "bozuk komitçi grubu tavanın itemez" cümlesini
+  anlamlı kılan koldur, birleşmeden önceki sayım yalnızca eski grubu tanımlar.
+- **Kutunun gerçek cevabı sıradaydı:** ADR §4 "tavan kontrolü KeyPackage claim'inden **önce**" diyor, çünkü §1
+  claim'i geri alınamaz kılıyor. Ölçülen: ret, claim döngüsünden 5 satır önce (`foreach package in array
+  p_key_packages` :126) — yani reddedilen bir Add **hiçbir** key package yakmıyor. Bu, kapıda ofset kıyaslaması
+  olarak duruyor; tersine çevrilen bir düzenleme 64 pakete kadar yakım üretirdi.
+- **Boyut:** iki commit fonksiyonunun gövdesinden türetilen 6 sınır (`p_commit`/`p_welcome` `> 6000000` ayrı ayrı,
+  paket başına `> 400000`, `p_key_packages` **sayısı** `> 64`, `p_group_id` `> 512`, `commit_mls_message`
+  `p_mls_transport > 1400000`). "Sınırsız iş üretemez" cümlesinin dürüst okuması: **çağrı başına** sınırlı;
+  sayı × öğe başına tavan gerçek bir maksimum verir, bedava demek değil.
+- **Rate kotası kopyalanmadı, sahiplendirildi:** bütçe `mls_messages_conversation_write_budget` =
+  `after insert on public.mls_messages` → **grup yaşam döngüsü commitleri bütçeden ücretlenmiyor**; sadece boyut +
+  `max(epoch)+1` sırasıla sınırlı. Kapı, belgenin `accept_mls_group_commit`'a kotaya sahipmiş gibi atıf yapmasını
+  bulgu sayıyor; tavanı `mls_group_commit_events`'e genişletmek şema değişikliği ve **açık** kaldı.
+- **Kendimden yakaladığım üç kural hatası:** (1) `> n then` ile arayan L1, gövdedeki ilk eşleşme olan `> 64`'ü
+  (key package sayısı) tavan sanıyordu → `current_leaf_count` çapası; (2) L3'ün "900 karakter penceresi" mutasyonu
+  sessiz geçiyordu (isim kalıp `+ array_length` terimi silinse de bulunuyordu) → gövde `end if;` ile bölünüp
+  raise'ın **kendi** koşulu okunuyor; (3) `.+?` + DOTALL, koşulu bedenin *ilk* `if`'inden başlatıp tüm
+  ifadeleri yutuyor ve alakasız `array_length` ile geçiyordu. Testlerin üçü de artık bu üç durumu kırmızıya
+  çeviriyor.
+- **İddia edilmeyen:** Gradle **ve** `cargo test` koşullmadı (Rust kollarının `#[test]`'leri dosyada duruyor,
+  çalıştırılmadı), 151 üyeli grupla probe yapılmadı, projeye SQL yazılmadı, kod değişmedi.
+- **Yeşiller:** 39 `tools/verify-*.py` rc=0; `Ran 672 tests … OK` (655 + 17); rich-push **132 / 0**; census
+  `818 / 290 / 527` PASS. Bu gecenin yedinci kutusu: `-013`, `-012`, `-024`, `-030`, `-032`, `-012`, `-030`.
