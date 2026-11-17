@@ -15777,3 +15777,41 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   canlı şema ondan önde olabilir, dosyalar olamaz.
 - **Yeşiller:** 43 `tools/verify-*.py` rc=0; `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 743
   tests`, OK; `bash scripts/verify-rich-push.sh` → **132 / 0**; census → `819 / 293 / 525` PASS (kutular değişmedi).
+
+### AUDIT-389 — P04-002 kapandı: iki şifre biçimi **satırda** ayrılıyor; kapı önce kendi tarayıcısını buldu (2026-11-17)
+
+- **Teslim:** `docs/security/mls-group-identity-and-suite-mapping.md` + `tools/verify-mls-group-identity-mapping.py`
+  (B1–B7, **23** vaka). Kutunun kabulü iki yarımdan oluşuyor — "istemciler iki biçimi karıştıramaz" ve "legacy
+  conversation MLS grubu olarak yeniden etiketlenemez" — ve ikisi de birer **dosya gerçeği**: kapı sayıları
+  `supabase/migrations/`, `native/mls-core/src/` ve zarfın Kotlin kaynağından yeniden türetiyor.
+- **Ölçülenler:** `messages_mls_attempt_binding` tam **3** satır biçimi izin veriyor (bound-değil / tarihsel-opak /
+  bağlanmış-girişim); `MLS_*` **1** distinct değer; zarfın `encode()` listesi ile AAD projeksiyonunun listesi **6**'ya
+  **6** eşit; `group_e2ee_enabled`'ı çevirebilen istemci çağrılabilir fonksiyon **0**; bağlanmış `mls_transport`'u
+  tombstone'suz temizleyen ifade **0**. Sayfanın kendisi yerine bu ölçümleri okuyan bir cümle ("bayrak mevcut
+  satırları dönüştürür") B4'ta takılıyor; inkâr içeren dürüst cümle ("asla dönüştürmez") yeşil kalıyor — ikisi de
+  vaka.
+- **Kapının ilk bulgusu yine kendineydi:** `FN_DEF` tanımlayıcı sınıfı `[a-z_]+` idi, bu da
+  `set_group_e2ee_enabled` adını **ilk rakamda** kesiyor; ayrıca tarayıcı `create or replace function` arıyordu ve
+  rollout geçişi çıplak `create function` yazmış. İkisi birlikte "bayrağı değiştiren fonksiyon yok" yeşilini
+  üretiyordu — yani **güvenli yönde yanlış** bir yeşil. Düzeltme sonra `353 → 356` fonksiyon tanımı gördü. Üçüncü
+  tuzak aynı aileden: `fields = listOf(` aramadan önce AAD projeksiyonunun argümanına (satır 62) çarpılıyor, duman
+  listesi `val fields = listOf(`; vaka sayıyı oynatmayınca fark edildi.
+- **Canlı okuma (`select`-only, `wflcfgmqwymgqnuuxwqc`):** `pg_constraint` — `messages_mls_attempt_binding` canlıda
+  **3** dallı ve `convalidated = false`; ağaçta **0** migration `validate constraint` yazmıyor, yani NOT VALID
+  tasarlanmış bir durum ve şema ile dosya aynı şeyi söylüyor. `pg_trigger` — `enforce_mls_attempt_binding_update`
+  `tgenabled = O`. `pg_proc` — `set_group_e2ee_enabled(uuid, boolean)` `prosecdef = true`, `authenticated` ve `anon`
+  execute **edemez**; `commit_mls_message`/`confirm_mls_message` altı argümanlık imzayla `authenticated`'a açık; iki
+  `*_ciphersuite_selected` kısıtı `validated`. `conversations.group_e2ee_enabled` default `true`,
+  `group_sender_key_version` default **1**. Sayfa bu okumayı tarih + rota + proje + sayı biçiminde taşıyor; kapının
+  **B7**'si ADR 0068'in A8'inin aynı biçimini istiyor (tarihsiz okuma, sayısız okuma, ve okuma ile "okuma yok"
+  itirafının bir arada durması bulgu).
+- **Yeni nüans, yeni dürüstlük:** CHECK `not valid` eklendiği için geçmiş satırlar hiç yeniden taranmadı. Sayfa bu
+  yüzden "her satır bu biçime uyuyor" demiyor, "biçimler arasında kenar yok" diyor — kabul zaten dönüşüm yasağı,
+  grandfathering dönüşümün zıddı. Kısaca: `convalidated = false` olduğu sürece "kaç satır uyumsuz" sorusu kısıttan
+  cevaplanamaz; bu sayfa da sormadı.
+- **İddia edilmeyen:** `gradle`/`cargo`/device/probe **çalıştırılmadı** (bu ortamda toolchain yok; başka kutunun
+  sayısı ödünç alınmadı); katalog okuması **şema** doğrular, davranış değil; `EE008` reddi tetikleyicinin gövdesinden
+  ve canlı yetki satırlarından okundu, transaction log'dan değil.
+- **Yeşiller:** `for f in tools/verify-*.py` → **44** kapı, `red=0`; `python3 -m unittest discover -s tools -p
+  'test_*.py'` → `Ran 766 tests`, OK; `bash scripts/verify-rich-push.sh` → **132 / 0**;
+  `python3 tools/count-roadmap-census.py` → `819 / 294 / 524` PASS (P04 `67 / 7 / 60`).

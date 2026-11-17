@@ -103,11 +103,14 @@ def policy_state(root: Path, table: str, command: str) -> dict[str, str]:
 def function_body(root: Path, name: str) -> str:
     """The body of the *winning* definition of `public.name`, found by dollar-quote scanning."""
     text_all = ""
+    # `create function` as well as `create or replace function`: a successor written with the bare form must still
+    # win the ordering, or this gate would keep quoting the definition it replaced.
+    DEF = r"create(?:\s+or\s+replace)?\s+function\s+public\." + re.escape(name) + r"\s*\("
     for path in migrations(root):
         text = path.read_text(encoding="utf-8", errors="ignore")
-        if re.search(r"create\s+or\s+replace\s+function\s+public\." + re.escape(name) + r"\s*\(", text, re.I):
+        if re.search(DEF, text, re.I):
             text_all = text
-    m = list(re.finditer(r"create\s+or\s+replace\s+function\s+public\." + re.escape(name) + r"\s*\(", text_all, re.I))
+    m = list(re.finditer(DEF, text_all, re.I))
     if not m:
         return ""
     tail = text_all[m[-1].start():]
