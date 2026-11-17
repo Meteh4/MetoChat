@@ -45,6 +45,9 @@ class ProhibitedClaimTest(unittest.TestCase):
         # Deliberate, documented behaviour rather than a bug: a policy label that states the level without a
         # negation in its own sentence trips the rule, and the fix is to write copy that negates in-sentence.
         ("key-transparency", "Key transparency level: client-checkpoint tamper-evident history only."),
+        # P04-039: post-compromise recovery is a property of an update round trip the client cannot yet perform.
+        ("group-pcs", "Group chats recover post-compromise security when a member rotates their keys."),
+        ("group-pcs", "Your group is PCS-ready: a stolen device stops working right away."),
     )
 
     def test_each_prohibited_phrasing_is_detected(self):
@@ -64,6 +67,9 @@ class RequiredDisclosureTest(unittest.TestCase):
         "This is not metadata-free.",
         "MetoChat is not as secure as Signal.",
         "Uploaded files may remain in server storage after deletion.",
+        "Group chats do not yet recover post-compromise security on their own; that needs an update the group "
+        "cannot require today.",
+        "MLS gives groups forward secrecy; post-compromise recovery is not claimed.",
     )
 
     def test_required_disclosures_are_not_flagged(self):

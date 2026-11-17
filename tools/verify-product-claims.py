@@ -232,6 +232,18 @@ RULES += (
         "form is the required one.",
         negation_scope="sentence",
     ),
+    # P04-039: the group's post-compromise recovery is a property of an update/commit round trip, and the tree
+    # stages no update — `native/mls-core` has no `propose`/`self_update`/`remove_member`, and an `add_members`
+    # commit advances the key schedule without evicting a compromised leaf (P04-068 owns the path). A copy line
+    # saying groups "recover" from a compromised device is therefore a claim with no implementation behind it, and
+    # the negated form is the required one: it is what `docs/security/group-fs-pcs-limits.md` states.
+    Rule(
+        "group-pcs",
+        r"\b(?:groups?|group chats?|chats?)\b[^.]{0,60}\b(?:post[- ]compromise\b|PCS\b)",
+        "ADR 0078 §3 + P04-039: no self-update round trip exists yet, so no copy may promise post-compromise "
+        "recovery for groups (P04-068, docs/security/group-fs-pcs-limits.md). The negated form is the required one.",
+        negation_scope="sentence",
+    ),
     # P06-018: avatars are public profile metadata and group photos are server-readable objects in a private
     # bucket. Neither is end-to-end encrypted, so user-facing copy may not pair either with an encryption word.
     # The negated form is legitimate and expected ("your profile photo is not end-to-end encrypted"), which is why

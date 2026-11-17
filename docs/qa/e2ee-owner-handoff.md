@@ -15613,3 +15613,37 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   — tel sözleşmesini `tools/verify-rpc-parameter-contract.py` statik olarak kuruyor, canlı RPC'yi probe'lar kurar.
 - **Yeşiller:** 40 `tools/verify-*.py` rc=0; `Ran 685 tests … OK`; rich-push **132 / 0**; census `818 / 290 / 527`
   PASS. Kutu durumu değişmedi (bu turda hiçbir `P04-0NN` açılıp kapanmadı); kayıt ve iki belge güncellendi.
+### AUDIT-385 — P04-039 kapandı: FS/PCS belgesi yazıldı, kapı **ağacı yeniden ölçüyor**; altındaki boşluk P04-068 olarak açıldı (2026-11-17)
+
+- **Ölçülen (kodu yazan ben değilim; ağaç söylüyor):** `native/mls-core/src/` içinde `propose`, `self_update`,
+  `remove_member` **yok** (dört sayının üçü sıfır); key schedule'ı değiştiren tek native çağrı `add_members`
+  (`lifecycle.rs:337`, `send.rs:1145`) ve ardından `merge_pending_commit` (`lifecycle.rs:391`). Kotlin tarafında
+  `MlsProposalIntent.RemoveDevice`/`SelfUpdate` yalnızca bildiriminin kendisinde geçiyor
+  (`MlsConversationAdapter.kt:139`/`:141`; `SelfUpdate` ağaçta **1** kez), ve ağaçtaki tek `.propose(`
+  `SerializedMlsConversationAdapter`'ın delegeye devri — yani **0** üretici. ADR 0078 §3 ise "en az **7 günde bir**
+  self-update" kadansını yazıyor: **hiçbir şey uygulamıyor.**
+- **Kutunun cevabı belmeydi, kod değil** (kabul: "past recipient copies, compromised-leaf windows, update-round-trip
+  requirements are explicit"): `docs/security/group-fs-pcs-limits.md` üç maddeyi de yazdı; üçüncüsü "yarın PCS
+  geri gelir" demiyor, **şu an demenin kendisinin yasak olduğunu** söylüyor. Add, epoch'u ilerletir ama anahtarı
+  çalan yaprağı **tahliye etmez** — bu cümlenin kendisi kutunun bulgusudur.
+- **Kapı 41: `tools/verify-group-fs-pcs-limits.py`.** Belgedeki `MEASURED:` satırı anahtar = sayı biçiminde
+  okunuyor ve her değer **yeniden türetiliyor**: üç sabit `operational_policy.rs`'den (`MAX_PAST_EPOCHS=5`,
+  `SENDER_RATCHET_OUT_OF_ORDER_TOLERANCE=32`, `PAST_EPOCH_CLEANUP_AGE` → 7 gün), dört sayı ağaç taramasından. Yani
+  kapı metin eşlemiyor: staged kopyaya gerçek bir `adapter.propose(request)` çağırıcısı eklediğimde belge
+  **bayat** sayılıyor (`the tree gives 1`). Aynı anda iki yöne de çalışması gereken kural budur — "yol yok" iddiası
+  kodla birlikte ölmeli.
+- **Üç kural hatasını kapı yazılırken kendim yakaladım:** (1) `SelfUpdate` anahtarındaki backtick, belge ile kapı
+  arasında tipografi cezasına dönüşüyordu (karşılaştırma önce normalize ediliyor); (2) G4 kendi kapı adını
+  okudu — `verify-group-fs-pcs-limits.py` içindeki "pcs" `PCS`'ye uymuş ve girişi "niteliksiz PCS iddiası"
+  saymıştı; kural artık kod span'larını silip **nesir**den okuyor; (3) G3'ün "7 gün" kontrolü sayıyı belgenin
+  **neresinde** olduğuna bakmıyordu — ADR alıntısındaki "**7 days**" yüzünden kadans cümlesi 3 güne çevrilse de
+  yeşil kalıyordu, yani kural dekoratifti; çapa artık cümlenin kendisi (`wall-clock pass of **7 days**`) ve vaka
+  bunu kanıtlıyor. 15 mutasyon vakası; ilki `test_a_number_that_applies_to_another_sentence_does_not_excuse_this_one`.
+- **Kopya tarafı da bağlı:** aynı kutu `tools/verify-product-claims.py`'ye 23. kuralı ekledi — `group-pcs`. Yayınlanmış hiçbir dizge artık "gruplar uzlaşma sonrası güvenliği geri kazanır" cümlesini kuramıyor; olumsuz biçim zorunlu (media-fs kuralının usulü). Kuralı ilk yazdığımda desen `\bPCS\b` ile belge adlarını da vuruyordu; kuralın tarama alanı zaten yalnız `values*/strings.xml` + README olduğu için canlı ağaç yeşil kaldı ve bu karışıklık vaka ile kapatıldı: iki pozitif örnek (`Group chats recover post-compromise security…`, `Your group is PCS-ready…`) ve iki zorunlu-ifade örneği eklendi; test metodu sayısı 24'te kaldı çünkü vakalar `subTest` tablolarında duruyor. Ölçülen: `Product claims lint: OK (12 string files + README, 23 rules)`.
+- **Yol haritası usulü:** ADR 0078 koda uydurulmadı — kapı, ADR'deki kadans satırı silinirse **bulgu** veriyor
+  ("once the code moves, re-decide in the ADR"). Eksik yol yeni kutu **P04-068** olarak açıldı; kapı, P04-068
+  işaretlenmiş ama ağaçta hâlâ 0 çağrı yeri varsa bunu da bulgu sayıyor, yani kutu "tiklenip geçilemez".
+- **İddia edilmeyen:** kod değişmedi, migration/proje SQL'i yok; `gradle`/cihaz/prob yok (belge kutusu); iki
+  cihazla "rotasyon sonrası eski yaprak türetemiyor" deneyi **yapılmadı** — P04-068'in kabulü tam olarak bu deney.
+- **Yeşiller:** 41 `tools/verify-*.py` rc=0; `Ran 700 tests … OK` (685 + 15); rich-push **132 / 0**; census
+  `819 / 291 / 527` PASS (§1.3'te P04 satırı `67 / 4 / 63`).
