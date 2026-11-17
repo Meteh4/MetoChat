@@ -16466,7 +16466,7 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 
 - **Kutu:** roadmap `:1432` `- [ ]` → `- [x]`, MEASURED notu `:1433`; §1.3 birlikte taşındı (P04 satırı
   `67 | 12 | 55`, Total `819 | 299 | 519`) ve `python3 tools/count-roadmap-census.py` → `PASS: 819 task
-  lines, §1.3 reproduced exactly (819 total / 299 completed / 519 applicable remaining)`. Sayfa (274 satır)
+  lines, §1.3 reproduced exactly (819 total / 299 completed / 519 applicable remaining)`. Sayfa (265 satır, `wc -l`)
   `docs/security/mls-duplicate-delivery-before-second-mutation.md`, kapı
   `tools/verify-mls-duplicate-delivery-idempotency.py`, vaka seti
   `tools/test_verify_mls_duplicate_delivery_idempotency.py` (**61** vaka).
