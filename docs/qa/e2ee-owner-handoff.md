@@ -16354,3 +16354,56 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 - **Yeşiller:** 48 kapının tamamı rc=0 ve `FAIL`/`FINDING` satırı basmadı; bu kutunun vakaları 46 / 46 OK;
   P04-005'in 41 vakası ve carriers'ın 27 vakası OK; census PASS. Kalan: P04-007 (pending-proposal kalıcılığı —
   `storage.rs`'nin 7 `QueuedProposal` yeri bu kutunun değil onun konusu), P04-008/-009 ve P04-004 (taşıyıcı 0).
+
+### AUDIT-401 — P04-007 ölçüldü, kutu sıfırlar yüzünden AÇIK bırakıldı (2026-11-17)
+
+- **Kutu:** roadmap `:1428` `- [ ]` olarak kaldı, altına `:1429`'a ölçüm notu eklendi. Kabul maddesinin iki
+  yarısı bu sefer zıt yönde: başlıktaki üç isim (group state, pending proposals, staged commits) şifreli
+  provider'dan geçiyor — **6** trait operasyonu, **38** kayıt-başına backend çağrısı, **18** label, **5**
+  proposal-queue fonksiyonu, **6** üretim `flush()` yeri ölçüldü — ama *"commit atomically"* yarısı durable
+  tarafta tutmuyor: `receive.rs:724-755`'in flush'ı dirty-key başına `delete` + (`write` | `append`×N)
+  yapıyor ve her çağrı kendi Room transaction'ında tek başına commit oluyor; sayfanın son iki rakamı **0**
+  ve kutuyu açık tutan tam olarak bunlar. P04-004'ün shape'i, ikinci kez: kapı tick'i yokluklar ayakta
+  dururken reddediyor, yokluk bulunca sayfayı ve tick'i birlikte hareket etmeye zorluyor.
+- **Atomik olan ne, ölçüldü:** istemci tarafında `MlsAtomicCommitCoordinator` tek `transactions.write { }`
+  içinde **4** parça yazıyor (`commitInsideAdmission`: state satırı + canonical + dedupe + journal silme;
+  ret `AtomicCommitAbort` atar, tüm scope rollback olur; WAL checkpoint'i yalnız commit'ten sonra), gidiş
+  yolunda **2** parça (`commitOutgoing`: state + mühürlü retry yükü). Provider-backed varyantın **3**
+  parçalı oluşunun gerekçesi kaynakta yazılı: "The native provider has already persisted the complete
+  mutation." Nested-transaction yasağı üç yerde beyanli ve biri testli
+  (`RoomMlsAtomicCommitStoreTest.kt:130`, `writes == 1`).
+- **Yokluk ≠ rollback, sayfa bunu ayrı §5'te yazdı:** flush'ın yerini alan şey fence protokolü —
+  `fence_marker(1, post_digest)` → flush → post-marker; `MlsCrashRecoveryCoordinator`'ın kontratı
+  "pre-state rolled back, expected post-state repaired, anything else remains blocked". Yarıda kesilen flush
+  "anything else": `MlsRecoveryBlockReason.ProviderStateDiverged` ile grup bloke oluyor, `MlsCommitJournalTest`
+  (7 vaka) bunu sabitliyor. Journal ikinci snapshot yazmıyor; `RoomMlsCommitJournalStore`'da kendi
+  transaction'ı **0**. Kutuyu kapatan tek gerçek tanımlandı: altı primitifin köprüsünün
+  `writeWithinTransaction` gidişini whole-loop'a açmak — sayfa bunu "What closes the box" olarak yazdı,
+  `device`/`probe` hükümleri ise mevcut ama koşılmamış process-death probe'unun itirafı olarak duruyor.
+- **Ölçüm tuzağı, kendi sayfamda:** `send.rs:1012` ve `:1108`'i üretimdeki "direct provider" inşasına saymıştım
+  (dokuz); `mod tests` `send.rs:897`'de başlıyor, ikisi de test aynası. Kapının `production()` dilimi **7**
+  dedi, F4 eşiğiyle birlikte sayfa düzeltildi: `#[cfg(test)]` düşürülmemiş grep ölçüm değildir — P04-006'nın
+  `add_proposal` dersi tekrar etti, bu sefer kurban bendim.
+- **Kapının iki hatası vakalarla yakalandı:** (1) gövde çıkarıcısı `fn\s+` arıyordu — Rust yazımı; Kotlin
+  `fun` yazıyor, `commitInsideAdmission` hiç bulunamadı, parça sayıları **0** okundu ve F6 suçlu olarak sayfayı
+  gösterdi. Desen `(?:fn|fun)` oldu. (2) Kaynak dokunumları ` * ` ile sarıyor; boşluk ezmesi tek başına
+  yetmiyor, cümlenin ortasına `*` taşıyor — `flatten_src` yorum çubuklarını önce siliyor. Üçüncüsü F5'in
+  kendisinde: `## 5.` başlığında nokta yok, bölücü başlığı ilk cümleye yapıştırıp "not a rollback" negatorunu
+  ödünç veriyor; kırmızı vakalardan biri bu yüzden yanlıyordu — F5 bölücüsü artık `\n\n`'de de kesiyor.
+- **Vakalar:** `tools/test_verify_mls_group_state_persistence_and_staged_flush.py` **39 vaka**, OK. Yeşil
+  tanıklar kırmızılar kadar önemli: dürüst yeniden ifade ("is measured as"), `// transactions.write { }`
+  yorum biçiminin JSTORE sayacını tetiklememesi, ve parantez-derinliği yerine fonksiyon gövdesinden sayılan
+  parça adetleri (`writeOrAbort`×3 + `deleteJournalOrAbort`×1 = 4; `commitOutgoing`×2 = 2). Bir vaka kasıtlı
+  olarak F5'in *yanmadığını* doğruluyor: alıntılanmış rollback cümlesi "no retry reprocesses" negatorunu
+  aynı cümlede taşıyor ve lint buna dokunmuyor — muafiyet gerçek, delik değil.
+- **Baseline:** `48 → 49` `tools/verify-*.py`, `54 → 55` giriş noktası (`scripts/verify-rich-push.sh` ağaçla
+  kıyaslıyor: **132 / 0**), discover satırı `907 → **946 tests**` — kendisi iddia değil:
+  `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 946 tests in 199.062s`, `OK`. Sayfanın
+  `unit-test` hükmü ve kapının F7'si bu satıra çivilendi; `cargo` hükmü de `#[test]` sayımına (36) çivilendi —
+  ikisi de tek başına bayatlayamıyor.
+- **Census:** tick inmedi, sayılar kıpırdamadı: `PASS: 819 task lines, §1.3 reproduced exactly (819 total /
+  297 completed / 521 applicable remaining)`. Not satırı `*` maddesi olduğu için 819'a girmiyor (P04-004/006
+  ile aynı muamele).
+- **Yeşiller:** 49 kapının tamamı rc=0, hiçbiri `FAIL`/`FINDING` basmadı (16s sweep); bu kutunun vakaları
+  39 / 39 OK; P04-006'nın 46, P04-005'in 41 ve carriers'ın 27 vakası OK; census ve rich-push yukarıda.
+  Kalan: P04-007'nin kendisi (iki sıfır flip olacak), P04-008, P04-009 ve P04-004 (taşıyıcı 0).
