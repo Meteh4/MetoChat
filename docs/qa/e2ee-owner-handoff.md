@@ -16207,3 +16207,30 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   bakmıyor.
 - **Yeşiller:** 46 kapı `red=0`; `Ran 820 tests` OK; carriers vaka seti **27 / 27**; `scripts/verify-rich-push.sh`
   132 / 0; census `819 / 295 / 523`; P04-004 hâlâ `- [ ]` — provens düzeldi, taşıyıcı hâlâ yok.
+
+### AUDIT-398 — `scripts/selftest` host hedefini de yeşil kapattı: 584 test, 0 başarısız, 76 sınıf (2026-11-17)
+
+- **Sahibin koşusu:** `bash scripts/selftest` → her adımı `BUILD SUCCESSFUL` (27s / 7s / 7s / 27s / 1m 14s) ve
+  betiğin kendi bastığı özet: **`TOTAL 584 tests 0 failed 0 errors 0 skipped (76 classes)`**. Bu sayı Gradle
+  logundan değil JUnit XML'inden okunuyor; betiğin `cleanTest…` + `--no-build-cache` kullanmasının gerekçesi tam
+  olarak bu ("BUILD SUCCESSFUL with everything up-to-date cannot be mistaken for a green run", `scripts/selftest:1-10`).
+- **AUDIT-396/-397'nin açık bıraktığı tek hedef kapandı:** aynı çıktının `:core:data` host bölümünde
+  `MlsPastEpochSecretCleanupTest 2 tests 0 failed 0 errors 0 skipped`. "Neden 2?" sorusunu ölçtüm: sınıfta **tam
+  olarak 2** `@Test` var (`:23`, `:34`) — yani host satırı sınıfın tamamını anlatıyor, bir alt kümeyi değil. Kırmızı
+  veren `foregroundRegistryIsBoundedAndDoesNotGrowWithStaleInput` artık hem `jvmTest`'te (11-17 13:52) hem host
+  hedefinde, değişim sonrası ölçümlü; 11-14 19:25 banyosunun tek aykırı sonucu böylece aşıldı.
+- **Bu kutuların dayandığı MLS satırları, aynı koşuda:** `MlsAtomicCommitTest 30`, `MlsCommittedLeafSetTest 6`,
+  `MlsGroupStateDeletionTest 11`, `MlsLeafProcessingStoreTest 10`, `MlsDeviceLifecycleCoordinatorCatchUpTest 3`,
+  `RoomMlsAtomicCommitStoreTest 5`, `RoomMlsCommitJournalStoreTest 4`, `MlsRemoteRejectionTest 5`,
+  `MlsStoragePrimitivesTest 12`, `MlsWelcomeAcknowledgementStoreTest 5` — hepsi `0 failed`. P04-004 sayfasının
+  `gradle` hükmü bu sayıları tarihli taşıyor.
+- **Uyarılar:** `MlsOutgoingMessageSender.kt:466:17 Condition is always 'true'` bu koşuda da var (JVM ve
+  `compileKotlinIosSimulatorArm64` adımlarında) — AUDIT-395'te ölçüldüğü gibi kozmetik: `:348` bloğu her kolda
+  dönüyor, yani altında yatan epoch denetimi ölü değil. Bu turda ağaca yeni uyarı da girmedi.
+- **Kalan tek maddi kir (zararlı değil, opsiyonel):** `core/data/build/test-results/iosSimulatorArm64Test/`
+  11-01 15:58 damgasıyla duruyor; silinmedi. Ağaçta 0 dosyada karşılığı olan sınıf adlarını taşıdığı için bir
+  toplama karışırsa yine yanlış okutur; temizlik komutu AUDIT-396'da.
+- **Kutu yine `- [ ]`:** "sorun yok" cümlesi **koşu hakkında**, kutunun kabul maddesi **taşıyıcı hakkında**.
+  584/0 hiçbir sayfaya "P04-004 kapandı" yazdırmıyor; kapının E3'ü taşıyıcı 0 iken `- [x]` göürse bulunuyor
+  (vaka: `test_ticking_the_box_while_no_carrier_exists_is_a_finding`). Sıradaki kutu P04-005 — *"a commit cannot be
+  replayed into another group or epoch context"* (roadmap:1424).

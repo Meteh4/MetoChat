@@ -173,8 +173,14 @@ fresh `jvmTest` XML at 13:52). The provenance is named, not guessed — the red 
 `advanceUntilIdle()` for `runCurrent()` in the test. So the red is stale in the precise sense: it describes a tree
 one fix commit behind. The whole host batch carries that same 11-14 19:25 stamp, so every `testAndroidHostTest`
 figure from it predates both `48442e6f` and `0627f9d` (2026-11-15 23:08:32 +0000), which touched this same area.
-What is *not* covered: the Android host task — the one `scripts/selftest` sanctions for `:core:data` — has no run
-after either. The aggregate was never a run — it was four task kinds spanning 16 days (AUDIT-396). It is recorded on
+It has since: `bash scripts/selftest` on 2026-11-17 → **TOTAL 584 tests, 0 failed, 0 errors, 0 skipped (76
+classes)**, every step `BUILD SUCCESSFUL`, and inside that run the host target reports
+`MlsPastEpochSecretCleanupTest 2 tests 0 failed` — the class holds exactly 2 `@Test` methods, so that line is the
+whole class and not a subset. The MLS rows this box leans on came back in the same batch: `MlsAtomicCommitTest 30`,
+`MlsCommittedLeafSetTest 6`, `MlsGroupStateDeletionTest 11`, `MlsDeviceLifecycleCoordinatorCatchUpTest 3`,
+`RoomMlsAtomicCommitStoreTest 5`, `MlsRemoteRejectionTest 5` — each `0 failed`. What the box still lacks is not a
+run result: it is a carrier. The aggregate was never a run — it was four task kinds spanning 16 days (AUDIT-396). It
+is recorded on
 this page because it is the same shape of gap this box is about, not because P04-004 owns the fix. `cargo`: ran on
 2026-11-17 in `native/mls-core` — `./validate.sh` → `test result: ok. 36 passed;
 0 failed`, `PASS: forbidden-feature scan and clonable detection probe`, `PASS: Rust validation and Kotlin binding
