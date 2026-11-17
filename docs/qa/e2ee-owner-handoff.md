@@ -15699,3 +15699,50 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 - **Yeşiller:** 42 `tools/verify-*.py` rc=0 (`for f in tools/verify-*.py; do python3 "$f"; done`); `Ran 715 tests …
   OK` (`python3 -m unittest discover -s tools -p 'test_*.py'`, 700 + 15); rich-push **132 / 0**; census
   `819 / 292 / 526` PASS (§1.3'te P04 satırı `67 / 5 / 62`).
+
+### AUDIT-387 — P04-001 kapandı: ADR 0068 ağaçtan yazıldı; tabloyu artık kapı **üretiyor** (2026-11-17)
+
+- **Kutu ADR istiyordu, cevap kod değil** (kabul: "the ADR does not claim MLS hides membership or timing from the
+  Delivery Service"): `docs/adr/0068-mls-group-lifecycle-and-admin-authority.md` beş başlığı ağacın kendisinden okudu —
+  lifecycle, proposal/commit semantiği, epoch yönetimi, admin yetkisi, üyelik-autenticity ile metadata-gizliliği sınırı.
+  Sayımlar comment-soyulmuş migration replay'inden: MLS-track **4** fonksiyonun gövdesinde `role`/`admin` **0**;
+  membership-track **3** gövdede `role = 'admin'` testi var (`add_group_members` ve `remove_group_member` çağıranı
+  gate'ler, `leave_group_conversation` admin *sayar* — MEASURED anahtarı bu yüzden "gated" değil "tests" diyor);
+  `proposal` alt dizesini içeren migration **0**; `leaf_count` azaltması **0** (iki artırım var); istemciye açık
+  group-ownership-transfer RPC **0**; `accept_mls_group_commit` içinde yazılan tablo **3**.
+- **Kayıt bir tablo taşıyor ve tabloyu kapı üretiyor:** `tools/verify-group-lifecycle-adr.py --emit-table` satırları
+  `supabase/migrations/`'dan yeniden kuruyor (kazanan tanımın dosyası, gövdenin yazdığı `public` tabloları,
+  yükselttiği `errcode`'lar); ADR'deki blok marker'lar arasında ve **bayt bayt** karşılaştırılıyor. Kuralın ilk
+  bulgusu belgeyi düzelttirdi: yazar sayımı sekizinci bir tanım adlandırdı — `handoff_mls_group_creator_before_profile_delete`
+  `mls_conversation_groups`'u yazan bir `before delete` tetikleyicisi, istemciye hiç grant'ı yok — ve cevap
+  "tamam, sayımı gevşetelim" değil, **tabloya satır eklemek** oldu.
+- **Kapı kendi hatasını iki vakada gösterdi:** (1) `\bproposal\b` deseni `p_proposal`'ı **göremiyor** (alt çizgi sözcük
+  karakteri), yani kural yasakladığı şeyin gerçek biçimine karşı kördü; artık alt dize okunuyor ve vaka tam bunu
+  kanıtlıyor. (2) `MEASURED:` satırında tamsayı olmayan bir değer, altı "anahtar düşmüş" bulgusu üretiyordu; satır
+  bozuksa cevap **tek** bulgu — parse edilemeyen veri satırı için anahtar başına gürültü, okuyucuyu yanlış yere
+  gönderir. Ayrıca tek salt-okur MLS kademesi ak listeye yazılmadı: liste **kontrol de ediliyor**, çünkü yeniden
+  doğrulanmayan istisna kuralın deliğidir.
+- **Yazılan kararın özü:** MLS epoch **0** yereldir (native `prepare_group` bootstrap'ı kalıcılaştırır, kabul
+  edilmemiş Add içeren grubu flush etmez), DS imleci **1**'den başlar ve yalnız `coalesce(max+1, 1)`'i kabul eder —
+  ADR 0077'nin "sequence number ≠ epoch" kuralının shipped hali budur; `leaf_count` yalnız arttığı için tavan
+  **kabul sayısının** zirvesidir, ağacın güncel boyutu değil, ve P04-068 Remove'u getirirken aynı commit'te
+  azaltmayı da getirmek **zorundadır**, yoksa bir kez 150'a değen grup hiçbir zaman yeni Add alamaz. Admin yetkisi
+  yalnız membership-track'te yaşıyor; MLS-track'te yok, çünkü yetkiyi ağacın imzaları veriyor (P04-012'nin altı
+  kontrolü bu yüzden rol içermiyor). `created_by` provenance: tek mutasyon kaynağı account-deletion tetikleyicisi,
+  `sender_user_id` ise yeniden yazılamaz — yazım onu kurtaran ayrım.
+- **Kabul edilen sınır, kelimesi kelimesine sayfada:** *MLS hides nothing about group membership or delivery timing
+  from the Delivery Service.* §5 DS'in **neleri plaintext tuttuğunu** tabloladı: `sender_user_id`, `sender_device_id`,
+  `epoch`, `accepted_at`, `key_packages[]`, `recipient_device_ids[]` ve `mls_group_commit_acknowledgements` — yani
+  anahtar malzemesinin cihaz-bazlı okunduğu fişi. Welcome redaksiyonu bir MLS özelliği değil, SQL'de yazılmış bir
+  DS görünürlük kuralı; ADR o cümleyi `e.recipient_device_ids && my_devices` dizisine bağladı, predicate silinirse
+  A5 bulgu veriyor (iddia kodla birlikte ölüyor).
+- **İddia edilmeyen:** kod değişmedi (migration/Kotlin/Rust yazılmadı); `gradle` yok; `cargo` yok — bu ortamda
+  toolchain olmadığı için P04-039'un rakamı da **ödünç verilmedi**, hük itiraf; cihaz yok; `probe` yok (§2'nin
+  istediği deney iki cihazın aynı gruba aynı epoch'u gönderip birinin `EM020` almasıdır — P04-044'ün usulü);
+  canlı katalog okuması yok, sayımlar migration ağacının okuması. `unit-test` hükmü (`Ran 740 tests`) kapıları
+  kapsar, lifecycle'ı değil — ADR bunu açıkça yazıyor.
+- **Yeşiller:** 43 `tools/verify-*.py` rc=0 (`for f in tools/verify-*.py; do python3 "$f"; done`);
+  `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 740 tests`, OK (715 + 25);
+  `bash scripts/verify-rich-push.sh` → **132 / 0**; `python3 tools/count-roadmap-census.py` → `819 / 293 / 525`
+  PASS (§1.3'te P04 satırı `67 / 6 / 61`). Baseline: giriş noktası **49** (`43 tools/verify-*.py` + 5 script +
+  tasarım kontrolü), unittest satırı yeniden sayıldı, 43. kapı için tablo satırı ve "added under" cümlesi açıldı.
