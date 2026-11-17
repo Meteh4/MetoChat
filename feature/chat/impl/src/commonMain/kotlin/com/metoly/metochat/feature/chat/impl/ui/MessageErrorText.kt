@@ -13,8 +13,10 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_confirmation_u
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_delivery_unknown
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_decryption_failed
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_encryption_failed
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_history_before_device
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_verification_required
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_file_too_large
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_group_unresolved
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_file_unreadable
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_invalid_location
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_invalid_poll
@@ -60,11 +62,13 @@ internal fun MessageError.textResource(): StringResource = when (this) {
     MessageError.MessageNotFound -> Res.string.chat_error_message_not_found
     MessageError.Blocked, MessageError.Unknown -> Res.string.chat_error_unknown
     MessageError.EncryptionFailed -> Res.string.chat_error_encryption_failed
+    MessageError.GroupUnresolved -> Res.string.chat_error_group_unresolved
     MessageError.VerificationRequired -> Res.string.chat_error_verification_required
     MessageError.ConfirmationUnknown -> Res.string.chat_error_confirmation_unknown
     MessageError.DeliveryUnknown -> Res.string.chat_error_delivery_unknown
     MessageError.KeyChangedDuringSend -> Res.string.chat_error_key_changed_during_send
     MessageError.DecryptionFailed -> Res.string.chat_error_decryption_failed
+    MessageError.HistoryBeforeThisDevice -> Res.string.chat_error_history_before_device
     MessageError.KeyUnavailable -> Res.string.chat_error_key_unavailable
     MessageError.KeyUntrusted -> Res.string.chat_error_key_untrusted
 }
@@ -94,11 +98,13 @@ internal suspend fun messageErrorText(error: MessageError): String = when (error
     MessageError.Blocked,
     MessageError.Unknown,
     MessageError.EncryptionFailed,
+    MessageError.GroupUnresolved,
     MessageError.VerificationRequired,
     MessageError.ConfirmationUnknown,
     MessageError.DeliveryUnknown,
     MessageError.KeyChangedDuringSend,
     MessageError.DecryptionFailed,
+    MessageError.HistoryBeforeThisDevice,
     MessageError.KeyUnavailable,
     MessageError.KeyUntrusted,
     -> getString(error.textResource())

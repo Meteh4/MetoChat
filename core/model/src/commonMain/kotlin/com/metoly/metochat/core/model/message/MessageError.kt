@@ -117,6 +117,17 @@ public sealed interface MessageError {
     @Serializable
     public data object EncryptionFailed : MessageError
 
+    /**
+     * MLS: the conversation's group could not be resolved safely, so no ciphertext was made and
+     * nothing was sent (P03-048). The message stays pending in the protected outbox with this reason.
+     *
+     * The refusal is deliberately not a downgrade invitation: an MLS-bound row is never re-sent through
+     * the legacy group cipher, because the canonical client id already belongs to one group epoch, and
+     * never as plaintext. Resolving the group (directory, leaf set, epoch) is what unblocks a retry.
+     */
+    @Serializable
+    public data object GroupUnresolved : MessageError
+
     /** E2EE: participant details, a usable peer pin, or the local identity are unavailable. */
     @Serializable
     public data object KeyUnavailable : MessageError
@@ -124,6 +135,15 @@ public sealed interface MessageError {
     /** E2EE: the ciphertext could not be decrypted (corrupt or sealed for another device). */
     @Serializable
     public data object DecryptionFailed : MessageError
+
+    /**
+     * MLS: this row belongs to a group epoch that predates this device's join (P03-047). The ciphertext
+     * stays sealed and stays in the timeline — it is not a version problem, and no retry, re-send, or
+     * re-encryption makes it this device's to read. Reaching history is the separate recovery decision
+     * of P08 (ADR 0079), never a side effect of adding a leaf.
+     */
+    @Serializable
+    public data object HistoryBeforeThisDevice : MessageError
 
     /** E2EE: the sender's key or claimed role conflicts with locally trusted chat state. */
     @Serializable

@@ -106,6 +106,24 @@ recorded as an open question in `docs/reviews/2026-10-23-group-read-receipts-ana
 - The "Seen by" line adds one line under some group messages. It is shown only under the last message
   of a run and only when someone has read it, to keep the list quiet.
 
+## The MLS boundary: what the cursor is not (P03-046)
+
+Under MLS (ADR 0067, ADR 0077) two facts must not collapse into one:
+
+- **What the Delivery Service recorded:** one group ciphertext accepted at one epoch, ordered and
+  deduplicated. That is an insertion fact. It says nothing about which leaf received the row, and a leaf
+  that was offline, added after the send, or refused that epoch leaves no trace in it.
+- **What this ADR's cursor says:** `conversation_participants.last_read_at` advanced for an *account*,
+  because some device of that account opened the chat. One device reading is enough to move it, while a
+  second device of the same account may never have received the message.
+
+The sheet may therefore state a member-account fact and nothing stronger, and it carries that limit in
+the same surface as its counts (`chat_seen_by_leaf_note`). Per-leaf, the only statement the product can
+honestly make is about **its own** installation: the epoch this leaf durably joined at, the newest epoch
+it opened, and the rows it refused (`MlsLeafProcessingStore` in `core:data`). No per-leaf read receipt
+exists in this design — so no message-status value, server column, or log line may claim that every
+device read a message, and adding such a claim would require a protocol receipt nobody issues.
+
 ## Verification
 
 - `ChatItemsMapperTest`: readers split by cursor; most recent reader first; members who joined after

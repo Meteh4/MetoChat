@@ -182,7 +182,21 @@ class ProfileAccountDeletionViewModelTest {
             advanceUntilIdle()
 
             assertNull(harness.viewModel.state.value.sheet)
-            assertEquals(listOf("user@example.com" to "12345678"), harness.deleteCalls)
+            // Two entries, not one: the rejected round trip is not erased from the history. The
+            // use case invokes the repository before it learns the code was refused
+            // (DeleteAccountUseCase:40), and this fake records every call it receives -- so a
+            // single-entry expectation contradicted the "sheet still open with the error"
+            // assertion above it, and the code under test was the side telling the truth.
+            // Asserting the whole history also pins three real promises: no silent retry (2, not
+            // 3), whitespace trimmed from both fields, and the typed case preserved on the wire.
+            // That last one is the contract, not an oversight: normalise() trims and does not
+            // fold case (EmailValidatorTest.normalizeTrimsWhitespace pins it; the six other call
+            // sites forward the typed case), and the mismatch guard is the single place that folds
+            // it, deliberately, with ignoreCase = true at DeleteAccountUseCase:32.
+            assertEquals(
+                listOf("user@example.com" to "123456", "User@Example.com" to "12345678"),
+                harness.deleteCalls,
+            )
             assertEquals(1, harness.signOutCount)
         }
 

@@ -232,6 +232,18 @@ RULES += (
         "form is the required one.",
         negation_scope="sentence",
     ),
+    # P04-039: the group's post-compromise recovery is a property of an update/commit round trip, and the tree
+    # stages no update — `native/mls-core` has no `propose`/`self_update`/`remove_member`, and an `add_members`
+    # commit advances the key schedule without evicting a compromised leaf (P04-068 owns the path). A copy line
+    # saying groups "recover" from a compromised device is therefore a claim with no implementation behind it, and
+    # the negated form is the required one: it is what `docs/security/group-fs-pcs-limits.md` states.
+    Rule(
+        "group-pcs",
+        r"\b(?:groups?|group chats?|chats?)\b[^.]{0,60}\b(?:post[- ]compromise\b|PCS\b)",
+        "ADR 0078 §3 + P04-039: no self-update round trip exists yet, so no copy may promise post-compromise "
+        "recovery for groups (P04-068, docs/security/group-fs-pcs-limits.md). The negated form is the required one.",
+        negation_scope="sentence",
+    ),
     # P06-018: avatars are public profile metadata and group photos are server-readable objects in a private
     # bucket. Neither is end-to-end encrypted, so user-facing copy may not pair either with an encryption word.
     # The negated form is legitimate and expected ("your profile photo is not end-to-end encrypted"), which is why
@@ -277,6 +289,25 @@ RULES += (
         "ADR 0078 §3: deleting epoch secrets does not remove media access (P06-065). State the conjunction: "
         "local record deletion plus the remote object lifecycle.",
         negatable=False,
+    ),
+    Rule(
+        # P02-053 (owner decision, 2026-11-16) chose option A: this app keeps a client-checkpoint tamper-evident
+        # key history and nothing more. The rule is on the noun phrase, not on the word "transparent" -- the sticker
+        # editor's "becomes transparent" is shipped copy and must stay untouched. Negation is left enabled because
+        # the *required* sentence is a disclaimer: "this is not independent key transparency".
+        "key-transparency",
+        r"\b(?:key|keys|device[- ]key|identity[- ]key|membership)\s+(?:transparency|transparence)\b"
+        r"|\btransparency\s+(?:log|ledger|tree|monitor|authority|service)\w*\b"
+        r"|\bindependent\s+(?:key\s+)?transparency\b",
+        "P02-053 approved option A: operator-controlled append-only tables are a client-checkpoint tamper-evident "
+        "history, not independent key transparency (ADR 0075). A published tree, transparency log, or third-party "
+        "attestation is P11-004 work and must not be implied by product copy.",
+        # Sentence scope, accepted knowingly: the honest statement of the level usually negates *after* the phrase
+        # ("Key transparency level: client-checkpoint history only. Operator tables are not independent
+        # transparency"), which a 60-char lookbehind would miss, and flagging honest copy is how gates get
+        # disabled. The cost is that "We do not store messages, and we provide key transparency" self-exempts; the
+        # same trade the media-fs rule makes. Kept visible by a case in test_verify_product_claims.py.
+        negation_scope="sentence",
     ),
 )
 

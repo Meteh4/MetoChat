@@ -24,8 +24,14 @@ public sealed interface BlockedReason {
     /** The file exists but cannot be read. Recovering is the person's decision, never a fallback in code. */
     public data class StorageUnreadable(val detail: String) : BlockedReason
 
-    /** An erase that had to finish before anything else could: `target` is the account the device was being handed to, `null` for a sign-out. */
-    public data class EraseUnfinished(val target: String?) : BlockedReason
+    /**
+     * An erase that had to finish before anything else could. *Which* account the device was being handed
+     * to is deliberately not carried here: this is the type a screen renders, and after a handover that
+     * failed mid-way the person at the screen may already be the account that arrives next -- naming the
+     * departing one would tell them who it was (P02-034). The identity stays in
+     * [LocalOwnerState.EraseFailed], where the retry needs it, and does not cross into the block.
+     */
+    public data object EraseUnfinished : BlockedReason
 }
 
 /**
@@ -53,7 +59,7 @@ public class LocalBlockedState internal constructor(
         database is LocalDatabaseState.Incompatible ->
             BlockedReason.SchemaIncompatible(storedVersion = database.storedVersion, supportedVersion = database.supportedVersion)
         database is LocalDatabaseState.Corrupt -> BlockedReason.StorageUnreadable(detail = database.detail)
-        ownerState is LocalOwnerState.EraseFailed -> BlockedReason.EraseUnfinished(target = ownerState.to)
+        ownerState is LocalOwnerState.EraseFailed -> BlockedReason.EraseUnfinished
         // `null` (not measured yet) and `Ready` alike: no block. The screen is a block, not a progress indicator.
         else -> null
     }

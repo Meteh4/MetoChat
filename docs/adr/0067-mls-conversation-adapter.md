@@ -79,6 +79,8 @@ The existing direct/group ciphertext paths remain a **legacy read path** during 
 - absent/unknown discriminator → typed refusal; do not guess from payload shape;
 - MLS parse/authentication/credential failure → typed refusal; never retry the bytes through the legacy decoder or show them as plaintext.
 
+A durable MLS envelope in the outbox makes a send **MLS-bound**: the same rule applies to it on the way out, in one decision (`outgoingMlsRoute` in `core:data`) consulted both before file work and before the RPC, so an unavailable MLS route blocks the message with `MessageError.GroupUnresolved` instead of falling back to the legacy group cipher or to plaintext (P03-048). The canonical client id of an MLS-bound row belongs to one group epoch; re-encrypting it under another route would make that id name two different messages.
+
 New MLS commits/messages use the MLS ciphersuite and wire format above. This ADR does not rewrite historical ciphertext, define all database columns, or change the rollout/cutover policy; those remain P03-007…010 and P09 migration decisions. A primitive-only or sender-key message is never labeled MLS.
 
 ## 6. Non-decisions and implementation gates

@@ -26,6 +26,22 @@ class MlsDeviceDirectoryMappingTest {
         userId = "0b9c1a2d-3e4f-4a5b-8c6d-7e8f90a1b2c3",
     )
 
+    private fun conversationRow(
+        accountId: String = "0b9c1a2d-3e4f-4a5b-8c6d-7e8f90a1b2c3",
+        deviceId: String = "3f2b9c1e-4d5a-4f6b-8c7d-90e1f2a3b4c5",
+        version: Int = 1,
+        fingerprint: String = "SHA256:ABC",
+        ciphersuite: String = DeviceBindingFormat.SUPPORTED_CIPHERSUITES.single(),
+        lifecycle: String = "active",
+    ) = MlsConversationDeviceRowDto(
+        userId = accountId,
+        deviceId = deviceId,
+        keyVersion = version,
+        ciphersuite = ciphersuite,
+        signingKeyFingerprint = fingerprint,
+        lifecycle = lifecycle,
+    )
+
     private fun historyRow(
         changeKind: String = "approved",
         lifecycle: String = "active",
@@ -119,5 +135,27 @@ class MlsDeviceDirectoryMappingTest {
         assertNull(toHistoryEntry(historyRow(changeKind = "rekeyed")))
         assertNull(toHistoryEntry(historyRow(lifecycle = "quarantined")))
         assertNull(toHistoryEntry(historyRow(fingerprint = "")))
+    }
+
+    @Test
+    fun aConversationRowKeepsTheIdentityTheCommitPathNeeds() {
+        val entry = toConversationDeviceEntry(conversationRow(version = 4, lifecycle = "replaced"))
+
+        assertEquals(4, entry?.keyVersion, "the leaf set picks a generation per device, so it must survive the seam")
+        assertEquals(DeviceLifecycle.Replaced, entry?.lifecycle, "non-active rows are projected on purpose")
+        assertEquals("SHA256:ABC", entry?.signingKeyFingerprint)
+    }
+
+    @Test
+    fun anUnreadableConversationRowIsNullSoTheReaderCanRefuse() {
+        // Null here is not "skip this device". loadConversationDevices turns the first null into a failed read,
+        // because the commit path derives the recipient set from this list and a dropped row would read as a
+        // device the directory never had (P03-021a).
+        assertNull(toConversationDeviceEntry(conversationRow(lifecycle = "quarantined")))
+        assertNull(toConversationDeviceEntry(conversationRow(ciphersuite = "MLS_UNKNOWN_SUITE")))
+        assertNull(toConversationDeviceEntry(conversationRow(version = 0)))
+        assertNull(toConversationDeviceEntry(conversationRow(accountId = " ")))
+        assertNull(toConversationDeviceEntry(conversationRow(deviceId = "")))
+        assertNull(toConversationDeviceEntry(conversationRow(fingerprint = "")))
     }
 }

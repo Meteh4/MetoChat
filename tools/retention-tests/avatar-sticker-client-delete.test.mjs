@@ -79,5 +79,8 @@ ok("an unregistered sticker upload stays deletable", await deletable("sticker-li
 section("C. the same helper answer chat media already relies on");
 ok("an unknown bucket is not registered", await deletable("chat-media", "whatever"), true);
 
+// Closing the handle is not cosmetic: a Node process that exits with a live PGlite instance returns a
+// non-zero status with no message, so this file printed `PASS — n/n checks` while `npm test` was red.
+await db.close();
 console.log(`\n${failures === 0 ? "PASS" : "FAIL"} — ${checks - failures}/${checks} checks`);
 if (failures > 0) process.exitCode = 1;

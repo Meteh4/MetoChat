@@ -66,6 +66,11 @@ internal data class MessageItemUi(
 /**
  * The members of a group who have read one message, and those who have not (ADR 0046).
  *
+ * Both lists are **member accounts**, split by the account-level read cursor — never devices. A name
+ * in [seen] says that the person's account reached this message; it says nothing about each of their
+ * phones, and a DS acceptance of the group ciphertext says nothing about any leaf at all (ADR 0077).
+ * The sheet keeps that limit in its own footer (P03-046), so the counts and the caveat travel together.
+ *
  * @property seen members whose read cursor reaches the message, most recent reader first.
  * @property notSeen the other members, by name, whose cursor does not reach it yet.
  */

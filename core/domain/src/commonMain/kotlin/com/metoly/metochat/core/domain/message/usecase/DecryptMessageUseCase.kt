@@ -11,6 +11,7 @@ import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.crypto.EncryptedMessage
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.message.GroupEpochAccess
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
@@ -68,6 +69,18 @@ public class DecryptMessageUseCase(
         // markers is not a group message, and a group message is never opened by the direct path.
         val groupEpoch = content.groupEpoch
         if (groupEpoch != null) {
+            // P03-047: a leaf added after this message was sent holds no key for the earlier epochs and
+            // never acquires one from a retry. Asking local group state first means such a row is
+            // reported as the history it is, before any open is attempted — no native or legacy work on
+            // bytes that cannot be this device's, no rewrite of the stored row, and no misleading
+            // "update the app" or "damaged ciphertext" wording. An `OutsideRetainedEpochs` answer means
+            // the keys are gone: the ordinary failure stays correct there, and the leaf ledger keeps the
+            // precise reason for the surface P03-054 builds.
+            val access = suspendRunCatching { repository.groupEpochAccess(stored.conversationId, groupEpoch) }
+                .getOrDefault(GroupEpochAccess.Unknown)
+            if (access == GroupEpochAccess.BeforeThisDevice) {
+                return AppResult.Failure(MessageError.HistoryBeforeThisDevice)
+            }
             val opened = runCatching { repository.openGroupMessage(stored) }.getOrNull()
                 ?: return AppResult.Failure(MessageError.DecryptionFailed)
             return received(stored.conversationId, opened)

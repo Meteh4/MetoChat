@@ -2,11 +2,14 @@
 
 package com.metoly.metochat.core.data.device
 
+import com.metoly.metochat.core.data.e2ee.MlsRpcAttempt
+import com.metoly.metochat.core.data.e2ee.MlsRemoteRejection
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.data.e2ee.MlsFailureCode
 import com.metoly.metochat.core.data.e2ee.mlsFailureCode
+import com.metoly.metochat.core.data.e2ee.accepted
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Columns
@@ -106,7 +109,8 @@ internal data class MlsGroupCommitEventDto(
     @SerialName("epoch") val epoch: Long,
     @SerialName("commit") val commit: String,
     @SerialName("commit_hash") val commitHash: String,
-    @SerialName("welcome") val welcome: String,
+    /** Null when the server redacted it: the event is not addressed to this caller (P03-096). */
+    @SerialName("welcome") val welcome: String? = null,
     @SerialName("sender_user_id") val senderUserId: String,
     @SerialName("sender_device_id") val senderDeviceId: String,
     @SerialName("recipient_device_ids") val recipientDeviceIds: List<String> = emptyList(),
@@ -144,6 +148,13 @@ internal data class DeviceKeyHistoryEntry(
 )
 
 /**
+ * Events per call for [MlsDeviceDirectorySource.loadGroupCommitEventPage]. Deliberately the server's own default
+ * (P03-049) rather than a client-chosen number: the RPC caps a response at `max_page` rows and ~8 MiB of base64,
+ * so a smaller client request only adds round-trips and a larger one is refused with `EE029`.
+ */
+internal const val MlsGroupCommitEventPageSize: Int = 32
+
+/**
  * Reads the MLS directory and its history from the server.
  *
  * Both reads are **best-effort and non-fatal**: an installation that cannot reach the directory still has a ledger and a session, and crashing a settings screen over a
@@ -159,9 +170,22 @@ internal interface MlsDeviceDirectorySource {
         AppResult.Success(emptyList())
 
     /**
-     * All directory identities participating in one MLS-enabled conversation. The result includes
+     * How many of this device's own packages the mailbox would currently offer: unclaimed, inside their
+     * lifetime, on an active device row (ADR 0078 §1's refill input). Conversation-free by design, because
+     * the ADR's foreground trigger has no conversation to ask about.
+     */
+    suspend fun loadKeyPackageStock(deviceId: String): AppResult<Int, String> =
+        AppResult.Failure("MLS KeyPackage stock unavailable")
+
+    /**
+     * All directory identities participating in one MLS-enabled conversation, in one request. The result includes
      * non-active rows so a committed group leaf cannot be silently treated as active after revoke,
      * replacement, or a pending approval.
+     *
+     * The list is complete or the read fails: a row this build cannot interpret is reported as
+     * [MlsFailureCode.DirectoryRowUnrecognized] rather than filtered out, because the commit path derives the
+     * recipient set from exactly this list and a dropped row would read as a device that does not exist
+     * (P03-021a).
      */
     suspend fun loadConversationDevices(conversationId: String): AppResult<List<MlsConversationDeviceEntry>, String> =
         AppResult.Failure("MLS conversation directory unavailable")
@@ -180,10 +204,22 @@ internal interface MlsDeviceDirectorySource {
         keyPackages: List<String>,
     ): AppResult<MlsGroupCommitReceipt, String> = AppResult.Failure("MLS commit acceptance unavailable")
 
-    suspend fun loadGroupCommitEvents(
+    /**
+     * One bounded page of the conversation's group Commit events above [afterEpoch], oldest epoch first.
+     *
+     * Empty means caught up; non-empty means ask again from the newest epoch you processed. Those are the only
+     * two readings. A page must never be read as a complete history, because the server caps a response by rows
+     * *and* by bytes and returns a lone oversized row to keep a reader's cursor moving — so a short page can mean
+     * "the cap was reached", not "there is nothing more" (P03-049).
+     *
+     * A row this build cannot interpret fails the read as [MlsFailureCode.GroupCommitRowUnrecognized] rather than
+     * being skipped: skipping is how a member ends up trusting a group state that never saw an intermediate
+     * Commit, which is the P03-021a rule applied to epochs.
+     */
+    suspend fun loadGroupCommitEventPage(
         conversationId: String,
         afterEpoch: Long,
-    ): AppResult<List<MlsGroupCommitEvent>, String> = AppResult.Success(emptyList())
+    ): AppResult<List<MlsGroupCommitEvent>, String> = AppResult.Failure("MLS group commit events unavailable")
 
     /** Records recipient acknowledgement only after native OpenMLS has joined the exact event. */
     suspend fun acknowledgeGroupCommit(
@@ -209,6 +245,18 @@ internal interface MlsDeviceDirectorySource {
         challenge: String,
     ): AppResult<Unit, String> = AppResult.Failure("MLS device registration unavailable")
 
+    /** [registerDevice] with the refusal typed; see [publishKeyPackageAttempt] for why the two exist side by side. */
+    suspend fun registerDeviceAttempt(
+        deviceId: String,
+        keyVersion: Int,
+        ciphersuite: String,
+        signingKeyFingerprint: String,
+        leafPublicKey: String,
+        bindingSignature: String,
+        proofSignature: String,
+        challenge: String,
+    ): MlsRpcAttempt = MlsRpcAttempt.Rejection(MlsRemoteRejection.Unclassified)
+
     suspend fun publishKeyPackage(
         deviceId: String,
         keyVersion: Int,
@@ -216,11 +264,43 @@ internal interface MlsDeviceDirectorySource {
         keyPackage: String,
     ): AppResult<Unit, String> = AppResult.Failure("MLS KeyPackage publication unavailable")
 
+    /**
+     * The same publication as [publishKeyPackage], typed (P03-011). Prefer it wherever the caller has to
+     * decide *what to do next*, because the `String` error of [publishKeyPackage] says only that it failed.
+     * The default refuses as unclassified — a fake or absent source never reports a permanent reason, which
+     * is the safe direction: uncertainty stays retryable.
+     */
+    suspend fun publishKeyPackageAttempt(
+        deviceId: String,
+        keyVersion: Int,
+        ciphersuite: String,
+        keyPackage: String,
+    ): MlsRpcAttempt = MlsRpcAttempt.Rejection(MlsRemoteRejection.Unclassified)
+
     suspend fun claimKeyPackage(
         deviceId: String,
         keyVersion: Int,
         keyPackage: String,
     ): AppResult<String, String> = AppResult.Failure("MLS KeyPackage claim unavailable")
+
+    /**
+     * Retires one of the caller's own device rows, for the exact key version that was on screen (P02-012,
+     * P03-098). Typed like [registerDeviceAttempt], for the same reason: the flat [AppResult] cannot tell a
+     * refusal that repeats to a caller who needs to know that the answer is already final.
+     *
+     * WHAT IT CHANGES, AND WHAT IT CANNOT. The server's `revoke_mls_device` sets `lifecycle = 'revoked'` and
+     * `retired_at = now()`, and the `mls_devices_key_history` trigger records the transition — so after this
+     * the device is no longer a recipient and no KeyPackage will be claimed for it. It does not touch any MLS
+     * group: a leaf stays in a group until a commit removes it, which no function on this project performs
+     * today (P03-102). Any wording that promises more than this would be describing an action that did not
+     * happen, which is the failure mode P03-098 exists to prevent.
+     *
+     * The default refuses as unclassified, exactly as [publishKeyPackageAttempt] does: a fake or absent source
+     * must not report a permanent reason, because retrying a permanent refusal is how a device list starts
+     * lying about itself in the other direction.
+     */
+    suspend fun revokeDeviceAttempt(deviceId: String, keyVersion: Int): MlsRpcAttempt =
+        MlsRpcAttempt.Rejection(MlsRemoteRejection.Unclassified)
 }
 
 internal class SupabaseMlsDeviceDirectorySource(
@@ -322,9 +402,26 @@ internal class SupabaseMlsDeviceDirectorySource(
                     buildJsonObject { put("p_conversation_id", conversationId) },
                 )
                 .decodeList<MlsConversationDeviceRowDto>()
-                .mapNotNull(::toConversationDeviceEntry)
+                .let { rows ->
+                    // A row this build cannot interpret is a failed read, not a dropped device. The commit path
+                    // decides who joins an MLS group from exactly this list, and a filtered row is indistinguishable
+                    // from a device the directory never had — which is how a live device gets silently left out of an
+                    // Add (P03-021a). Refusing keeps the omission loud and retryable instead.
+                    val entries = ArrayList<MlsConversationDeviceEntry>(rows.size)
+                    for (index in rows.indices) {
+                        val entry = toConversationDeviceEntry(rows[index])
+                        if (entry == null) {
+                            return@let AppResult.Failure(
+                                "MLS conversation device directory row $index unrecognized code=" +
+                                    MlsFailureCode.DirectoryRowUnrecognized.value,
+                            )
+                        }
+                        entries += entry
+                    }
+                    AppResult.Success(entries)
+                }
         }.fold(
-            onSuccess = { AppResult.Success(it) },
+            onSuccess = { it },
             onFailure = { failure ->
                 log.w { "MLS conversation device directory read failed code=${failure.mlsFailureCode().value}" }
                 AppResult.Failure("MLS conversation device directory read failed")
@@ -378,49 +475,72 @@ internal class SupabaseMlsDeviceDirectorySource(
             },
         )
 
-    override suspend fun loadGroupCommitEvents(
+    override suspend fun loadGroupCommitEventPage(
         conversationId: String,
         afterEpoch: Long,
     ): AppResult<List<MlsGroupCommitEvent>, String> =
         suspendRunCatching {
-            supabase.postgrest.rpc(
-                "get_mls_group_commit_events",
-                buildJsonObject {
-                    put("p_conversation_id", conversationId)
-                    put("p_after_epoch", afterEpoch)
-                },
-            ).decodeList<MlsGroupCommitEventDto>().mapNotNull { row ->
-                if (
-                    row.groupId.isBlank() || row.commit.isBlank() || row.commitHash.length != 64 ||
-                    row.welcome.isBlank() || row.senderDeviceId.isBlank() || row.senderUserId.isBlank() ||
-                    row.receiptId.isBlank()
-                ) {
-                    log.w { "invalid MLS group commit event skipped code=${MlsFailureCode.InvalidInput.value}" }
-                    null
-                } else {
-                    MlsGroupCommitEvent(
-                        receiptId = row.receiptId,
-                        groupId = row.groupId,
-                        epoch = row.epoch,
-                        commit = row.commit,
-                        commitHash = row.commitHash,
-                        welcome = row.welcome,
-                        senderAccountId = row.senderUserId,
-                        senderDeviceId = row.senderDeviceId,
-                        recipientDeviceIds = row.recipientDeviceIds
-                            .filter { it.isNotBlank() }
-                            .distinct(),
-                        acceptedAt = row.acceptedAt,
-                    )
+            supabase.postgrest
+                .rpc(
+                    "get_mls_group_commit_events",
+                    buildJsonObject {
+                        put("p_conversation_id", conversationId)
+                        put("p_after_epoch", afterEpoch)
+                        put("p_limit", MlsGroupCommitEventPageSize)
+                    },
+                ).decodeList<MlsGroupCommitEventDto>()
+                .let { rows ->
+                    // An unreadable event used to be `mapNotNull`-ed away and the shortened list returned as
+                    // Success, so a sync round could report a group as caught up while an epoch in the middle of
+                    // it was never joined. Refusing puts the hole where it can be acted on (P03-049).
+                    val events = ArrayList<MlsGroupCommitEvent>(rows.size)
+                    for (index in rows.indices) {
+                        val event = toGroupCommitEvent(rows[index])
+                        if (event == null) {
+                            return@let AppResult.Failure(
+                                "MLS group commit event row $index unrecognized code=" +
+                                    MlsFailureCode.GroupCommitRowUnrecognized.value,
+                            )
+                        }
+                        events += event
+                    }
+                    AppResult.Success(events)
                 }
-            }
         }.fold(
-            onSuccess = { AppResult.Success(it) },
+            onSuccess = { it },
             onFailure = { failure ->
-                log.w { "MLS group commit event read failed code=${failure.mlsFailureCode().value}" }
-                AppResult.Failure("MLS group commit event read failed")
+                log.w { "MLS group commit event page read failed code=${failure.mlsFailureCode().value}" }
+                AppResult.Failure("MLS group commit event page read failed")
             },
         )
+
+    private fun toGroupCommitEvent(row: MlsGroupCommitEventDto): MlsGroupCommitEvent? {
+        // `welcome` is deliberately NOT part of the validity test. The server sends NULL when the event is not
+        // addressed to this caller (P03-096), and existing members never read the field at all — treating a
+        // redaction as an unreadable row would fail every catch-up page for the majority of the group. The empty
+        // string is the marker the coordinator turns into a refusal if it *does* need the bytes.
+        if (
+            row.groupId.isBlank() || row.commit.isBlank() || row.commitHash.length != 64 ||
+            row.senderDeviceId.isBlank() || row.senderUserId.isBlank() || row.receiptId.isBlank() ||
+            (row.welcome != null && row.welcome.isBlank())
+        ) {
+            return null
+        }
+        return MlsGroupCommitEvent(
+            receiptId = row.receiptId,
+            groupId = row.groupId,
+            epoch = row.epoch,
+            commit = row.commit,
+            commitHash = row.commitHash,
+            welcome = row.welcome.orEmpty(),
+            senderAccountId = row.senderUserId,
+            senderDeviceId = row.senderDeviceId,
+            recipientDeviceIds = row.recipientDeviceIds
+                .filter { it.isNotBlank() }
+                .distinct(),
+            acceptedAt = row.acceptedAt,
+        )
+    }
 
     override suspend fun acknowledgeGroupCommit(
         receiptId: String,
@@ -460,7 +580,34 @@ internal class SupabaseMlsDeviceDirectorySource(
         bindingSignature: String,
         proofSignature: String,
         challenge: String,
-    ): AppResult<Unit, String> =
+    ): AppResult<Unit, String> {
+        val attempt = registerDeviceAttempt(
+            deviceId = deviceId,
+            keyVersion = keyVersion,
+            ciphersuite = ciphersuite,
+            signingKeyFingerprint = signingKeyFingerprint,
+            leafPublicKey = leafPublicKey,
+            bindingSignature = bindingSignature,
+            proofSignature = proofSignature,
+            challenge = challenge,
+        )
+        return if (attempt.accepted) {
+            AppResult.Success(Unit)
+        } else {
+            AppResult.Failure("MLS device registration failed")
+        }
+    }
+
+    override suspend fun registerDeviceAttempt(
+        deviceId: String,
+        keyVersion: Int,
+        ciphersuite: String,
+        signingKeyFingerprint: String,
+        leafPublicKey: String,
+        bindingSignature: String,
+        proofSignature: String,
+        challenge: String,
+    ): MlsRpcAttempt =
         suspendRunCatching {
             supabase.postgrest.rpc(
                 "register_mls_device",
@@ -476,8 +623,35 @@ internal class SupabaseMlsDeviceDirectorySource(
                 },
             )
         }.fold(
-            onSuccess = { AppResult.Success(Unit) },
-            onFailure = { AppResult.Failure("MLS device registration failed") },
+            onSuccess = { MlsRpcAttempt.Accepted },
+            onFailure = {
+                MlsRpcAttempt.Rejection(
+                    MlsRemoteRejection.fromThrowable(rpc = "register_mls_device", throwable = it),
+                )
+            },
+        )
+
+    override suspend fun loadKeyPackageStock(deviceId: String): AppResult<Int, String> =
+        suspendRunCatching {
+            supabase.postgrest
+                .rpc(
+                    "get_mls_key_package_stock",
+                    buildJsonObject { put("p_device_id", deviceId) },
+                )
+                .decodeAs<JsonElement>()
+        }.fold(
+            // A missing count stays a failure. Guessing 0 would fire a publish burst on every resume and
+            // guessing "stocked" would let a device run dry, so neither default is allowed; 0 itself is a
+            // legitimate answer and is returned unchanged.
+            onSuccess = { value ->
+                val count = (value as? JsonPrimitive)?.contentOrNull?.trim()?.toIntOrNull()
+                if (count == null || count < 0) {
+                    AppResult.Failure("get_mls_key_package_stock returned no count")
+                } else {
+                    AppResult.Success(count)
+                }
+            },
+            onFailure = { AppResult.Failure("MLS KeyPackage stock unavailable") },
         )
 
     override suspend fun publishKeyPackage(
@@ -485,7 +659,32 @@ internal class SupabaseMlsDeviceDirectorySource(
         keyVersion: Int,
         ciphersuite: String,
         keyPackage: String,
-    ): AppResult<Unit, String> =
+    ): AppResult<Unit, String> {
+        val attempt = publishKeyPackageAttempt(
+            deviceId = deviceId,
+            keyVersion = keyVersion,
+            ciphersuite = ciphersuite,
+            keyPackage = keyPackage,
+        )
+        // The prose is unchanged on purpose: some caller compares it. Only the typed path gained detail.
+        return if (attempt.accepted) {
+            AppResult.Success(Unit)
+        } else {
+            AppResult.Failure("MLS KeyPackage publication failed")
+        }
+    }
+
+    /**
+     * The single place this RPC's exception is seen, and therefore the only place its SQLSTATE can be read —
+     * the reason the typed path lives here rather than being reconstructed downstream. Classification adds no
+     * server text to a log; it turns the code into one of this module's own [MlsFailureCode]s.
+     */
+    override suspend fun publishKeyPackageAttempt(
+        deviceId: String,
+        keyVersion: Int,
+        ciphersuite: String,
+        keyPackage: String,
+    ): MlsRpcAttempt =
         suspendRunCatching {
             supabase.postgrest.rpc(
                 "publish_mls_key_package",
@@ -497,8 +696,12 @@ internal class SupabaseMlsDeviceDirectorySource(
                 },
             )
         }.fold(
-            onSuccess = { AppResult.Success(Unit) },
-            onFailure = { AppResult.Failure("MLS KeyPackage publication failed") },
+            onSuccess = { MlsRpcAttempt.Accepted },
+            onFailure = {
+                MlsRpcAttempt.Rejection(
+                    MlsRemoteRejection.fromThrowable(rpc = "publish_mls_key_package", throwable = it),
+                )
+            },
         )
 
     override suspend fun claimKeyPackage(
@@ -512,6 +715,28 @@ internal class SupabaseMlsDeviceDirectorySource(
                 put("p_device_id", deviceId)
                 put("p_key_version", keyVersion)
                 put("p_key_package", keyPackage)
+            },
+        )
+
+    // `revoke_mls_device` returns void, so there is nothing to decode and no `decodeAs` to reach for: `rpc` is
+    // a suspend call that has already executed by the time it hands back a PostgrestResult. A raised exception
+    // (EE401, EE022) arrives as a refusal and is classified, which is the whole reason this call site exists
+    // rather than a bare `rpcText`.
+    override suspend fun revokeDeviceAttempt(deviceId: String, keyVersion: Int): MlsRpcAttempt =
+        suspendRunCatching {
+            supabase.postgrest.rpc(
+                "revoke_mls_device",
+                buildJsonObject {
+                    put("p_device_id", deviceId)
+                    put("p_key_version", keyVersion)
+                },
+            )
+        }.fold(
+            onSuccess = { MlsRpcAttempt.Accepted },
+            onFailure = {
+                MlsRpcAttempt.Rejection(
+                    MlsRemoteRejection.fromThrowable(rpc = "revoke_mls_device", throwable = it),
+                )
             },
         )
 
@@ -544,7 +769,7 @@ internal fun toConversationDeviceEntry(row: MlsConversationDeviceRowDto): MlsCon
         row.ciphersuite !in DeviceBindingFormat.SUPPORTED_CIPHERSUITES ||
         lifecycle == null
     ) {
-        log.w { "invalid MLS conversation device row skipped code=${MlsFailureCode.InvalidInput.value}" }
+        log.w { "unrecognized MLS conversation device row code=${MlsFailureCode.DirectoryRowUnrecognized.value}" }
         return null
     }
     return MlsConversationDeviceEntry(

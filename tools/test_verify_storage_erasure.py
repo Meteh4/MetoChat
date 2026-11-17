@@ -189,6 +189,14 @@ class LiveRepositoryTest(unittest.TestCase):
         "20270118120300_retention_storage_safety_guard.sql",
         "20270118121500_retention_mark_deletion_candidates.sql",
         "20270118121600_retention_run_log_lifecycle_counts.sql",
+        # P03-020 redefined `retention_run` to retire expired KeyPackages. Reviewed before being
+        # admitted: the new body differs from `20270118121600` by 9 added lines and 0 removed, so the
+        # storage-safety guard from `20270118120300` is intact; the only DELETE it adds is on
+        # `public.mls_key_packages` rows via `prune_mls_key_packages()`, and its two mentions of
+        # `storage.objects` are comments asserting that no Storage sweep happens here.
+        "20270118130200_mls_key_package_pruning.sql",
+        # P03-023 did not redefine `retention_run`, but the same provenance rule now covers a
+        # second retention-adjacent function; see AUDIT-328 for why that file is in the history.
     )
 
     def test_repository_matches_the_recorded_inc002_inventory(self):

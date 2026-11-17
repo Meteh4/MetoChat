@@ -201,6 +201,16 @@ class ChatItemsMapperTest {
         }
     }
 
+    /**
+     * The upload fast path and the "Seen by" sheet read these indices, so a stale one must never point at
+     * a neighbouring row (P03-046 audit).
+     *
+     * Two facts are pinned, both documented on [buildChatItems]: unconfirmed rows lead the timeline, so
+     * prepending *stored* history leaves an outgoing row where it was, while a newer unconfirmed attempt
+     * pushed above it does move it. A previous version of this test expected the stored prepend itself to
+     * shift the row to index 1, which is not the ordering the mapper implements — the assertion failed,
+     * not the cache.
+     */
     @Test
     fun outgoingIndexCacheFollowsRowsWhenTheTimelineIsPrepended() {
         val cache = ChatItemIdentityCache()
@@ -219,11 +229,26 @@ class ChatItemsMapperTest {
             outgoing = listOf(outgoing),
             rowIdentityCache = cache,
         )
-        val outgoingIndex = assertNotNull(cache.outgoingItemIndices()["client-progress"])
+        val afterPrepend = assertNotNull(cache.outgoingItemIndices()["client-progress"])
 
-        assertEquals(1, outgoingIndex)
-        assertEquals("client-progress", (prepended[outgoingIndex] as MessageItemUi).clientId)
+        assertEquals(0, afterPrepend)
+        assertEquals("client-progress", (prepended[afterPrepend] as MessageItemUi).clientId)
         assertEquals("client-progress", (first[0] as MessageItemUi).clientId)
+
+        val queued = outgoing.copy(
+            clientId = ClientMessageId("client-queued"),
+            createdAt = Instant.parse("2026-10-08T10:11:00Z"),
+        )
+        val shifted = build(
+            messages = listOf(message(2, "me", "2026-10-08T10:10:00Z")),
+            outgoing = listOf(queued, outgoing),
+            rowIdentityCache = cache,
+        )
+        val afterShift = assertNotNull(cache.outgoingItemIndices()["client-progress"])
+
+        assertEquals(1, afterShift)
+        assertEquals("client-progress", (shifted[afterShift] as MessageItemUi).clientId)
+        assertEquals("client-queued", (shifted[0] as MessageItemUi).clientId)
     }
 
     @Test

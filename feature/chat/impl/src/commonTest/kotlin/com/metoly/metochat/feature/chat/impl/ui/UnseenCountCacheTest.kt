@@ -96,13 +96,16 @@ class UnreadSummaryCacheTest {
         val cache = UnreadSummaryCache()
         val index = indices.of(original)
         val first = cache.of(index, true, "b")
-        val firstReads = original.reads
 
         val rebuiltIndex = indices.of(rebuilt)
         assertSame(index, rebuiltIndex, "row content is not part of the unread index facts")
         assertTrue(rebuilt.reads > 0, "the index cache verifies only key/type/id facts")
+        // The one-per-list verification read is the documented cost of the unversioned fallback; what
+        // must never happen is the cached summary re-walking a timeline. So the count is taken after
+        // the swap, and the reuse is judged against it.
+        val readsAfterSwap = original.reads
         assertSame(first, cache.of(rebuiltIndex, true, "b"))
-        assertEquals(firstReads, original.reads)
+        assertEquals(readsAfterSwap, original.reads)
     }
 
     @Test

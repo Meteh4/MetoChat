@@ -54,7 +54,14 @@ public sealed interface OutgoingMessageStatus {
     @Serializable
     public data class Uploading(val progress: Float) : OutgoingMessageStatus
 
-    /** Not delivered; the user can retry or discard it. */
+    /**
+     * Not delivered; the user can retry or discard it.
+     *
+     * [error] is the whole public explanation. Some of them are security refusals rather than
+     * transport failures — [MessageError.GroupUnresolved] keeps an MLS-bound row blocked and pending
+     * instead of letting it fall back to a weaker cipher (P03-048) — and none of them may be softened
+     * into a silent retry with different bytes.
+     */
     @Serializable
     public data class Failed(val error: MessageError) : OutgoingMessageStatus
 }

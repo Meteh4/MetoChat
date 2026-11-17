@@ -7,8 +7,16 @@ import com.metoly.metochat.core.crypto.MlsTransportContext
 import com.metoly.metochat.core.crypto.MlsTransportEnvelope
 import com.metoly.metochat.core.data.e2ee.MlsIncomingLifecycle
 import com.metoly.metochat.core.data.e2ee.MlsIncomingReceiveResult
+import com.metoly.metochat.core.data.e2ee.MlsAtomicCommitPart
+import com.metoly.metochat.core.data.e2ee.MlsAtomicCommitRefusal
+import com.metoly.metochat.core.data.e2ee.MlsAtomicCommitWriteRefusal
+import com.metoly.metochat.core.data.e2ee.MlsLeafEpochReach
+import com.metoly.metochat.core.data.e2ee.MlsLeafProcessingEvent
+import com.metoly.metochat.core.data.e2ee.MlsLeafProcessingStatus
 import com.metoly.metochat.core.data.e2ee.MlsNativeApplicationReceiver
+import com.metoly.metochat.core.data.e2ee.RoomMlsLeafProcessingStore
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
+import com.metoly.metochat.core.data.fake.FakeMetadataDao
 import com.metoly.metochat.core.data.user.DeviceIdentity
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.MessageContent
@@ -19,6 +27,7 @@ import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.message.dto.MessageDto
 import kotlin.io.encoding.Base64
 import kotlin.test.Test
+import kotlin.test.assertIs
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Instant
@@ -87,7 +96,9 @@ class MlsIncomingMessageProcessorTest {
             existing = null,
         )
 
-        assertEquals(MessageContent.Unsupported, message.content)
+        // P03-047: the row stays sealed. Rewriting it to "needs a newer version" would both say the
+        // wrong thing and persist it, so a leaf that could open the message later never gets the chance.
+        assertIs<MessageContent.Encrypted>(message.content)
     }
 
     @Test
@@ -100,7 +111,131 @@ class MlsIncomingMessageProcessorTest {
 
         val message = processor.process(dto("not-a-transport"), existing = null)
 
+        assertIs<MessageContent.Encrypted>(message.content)
+    }
+
+    @Test
+    fun aTransportThisBuildCannotParseIsTheOnlyUpgradeRefusal() = runTest {
+        val envelope = MlsTransportEnvelope(
+            context = MlsTransportContext(
+                accountId = UserId(OWNER),
+                conversationId = ConversationId(CONVERSATION),
+                groupId = byteArrayOf(0, 4, 9),
+                senderDeviceId = "sender-device",
+                clientMessageId = CLIENT,
+                epoch = 0L,
+            ),
+            message = MlsProtocolBytes(byteArrayOf(7, 8, 9)),
+        )
+        // The envelope's own version byte, raised past what this build parses.
+        val bytes = envelope.encode()
+        bytes[ENVELOPE_VERSION_OFFSET] = (bytes[ENVELOPE_VERSION_OFFSET].toInt() + 1).toByte()
+        val transport = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(bytes)
+        val processor = DefaultMlsIncomingMessageProcessor(
+            receiver = RecordingReceiver(byteArrayOf()),
+            owner = FakeLocalDataOwner(OWNER),
+            identity = TestIdentity,
+            lifecycle = AcceptingMlsIncomingLifecycle,
+        )
+
+        val message = processor.process(dto(transport), existing = null)
+
+        // A format this build genuinely cannot read is the one case that may say "newer version".
         assertEquals(MessageContent.Unsupported, message.content)
+    }
+
+    @Test
+    fun aMessageFromBeforeThisLeafJoinedStaysSealedAndSaysSoToTheLedger() = runTest {
+        val context = MlsTransportContext(
+            accountId = UserId(OWNER),
+            conversationId = ConversationId(CONVERSATION),
+            groupId = byteArrayOf(0, 4, 9),
+            senderDeviceId = "sender-device",
+            clientMessageId = CLIENT,
+            epoch = PRE_JOIN_EPOCH,
+        )
+        val envelope = MlsTransportEnvelope(
+            context = context,
+            message = MlsProtocolBytes(byteArrayOf(7, 8, 9)),
+        )
+        val transport = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(envelope.encode())
+        val digest = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(envelope.copySerializedMessageDigest())
+        val metadata = FakeMetadataDao()
+        val leafProcessing = RoomMlsLeafProcessingStore(metadata) { OWNER }
+        // This installation joined at a later epoch than the row it is now being handed.
+        leafProcessing.record(
+            MlsLeafProcessingEvent.Joined(
+                deviceId = "device-a",
+                conversationId = CONVERSATION,
+                epoch = JOINED_EPOCH,
+            ),
+        )
+        val processor = DefaultMlsIncomingMessageProcessor(
+            receiver = RefusingReceiver(),
+            owner = FakeLocalDataOwner(OWNER),
+            identity = TestIdentity,
+            lifecycle = AcceptingMlsIncomingLifecycle,
+            leafProcessing = leafProcessing,
+        )
+
+        val message = processor.process(
+            dto(transport).copy(mlsEpoch = PRE_JOIN_EPOCH, mlsMessageDigest = digest),
+            existing = null,
+        )
+
+        assertIs<MessageContent.Encrypted>(message.content)
+        assertEquals(MlsLeafEpochReach.BeforeThisLeafJoined, leafProcessing.reachFor(CONVERSATION, PRE_JOIN_EPOCH))
+        val recorded = leafProcessing.status("device-a")
+        assertIs<MlsLeafProcessingStatus.Available>(recorded)
+        val entry = requireNotNull(recorded.record?.conversationFor(CONVERSATION)) {
+            "The refusal must reach the leaf ledger"
+        }
+        assertEquals(1, entry.refusedMessages)
+        assertEquals(0, entry.processedMessages)
+    }
+
+    @Test
+    fun aReleasedMessageAdvancesTheLedgerOfTheLeafThatOpenedIt() = runTest {
+        val plaintext = SealedContent.encode(
+            MessageContent.Text("from MLS"),
+            SealedContent.Context(conversationId = CONVERSATION, clientId = CLIENT),
+        )
+        val context = MlsTransportContext(
+            accountId = UserId(OWNER),
+            conversationId = ConversationId(CONVERSATION),
+            groupId = byteArrayOf(0, 4, 9),
+            senderDeviceId = "sender-device",
+            clientMessageId = CLIENT,
+            epoch = PROCESSED_EPOCH,
+        )
+        val envelope = MlsTransportEnvelope(context = context, message = MlsProtocolBytes(byteArrayOf(7, 8, 9)))
+        val transport = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(envelope.encode())
+        val digest = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(envelope.copySerializedMessageDigest())
+        val leafProcessing = RoomMlsLeafProcessingStore(FakeMetadataDao()) { OWNER }
+        val processor = DefaultMlsIncomingMessageProcessor(
+            receiver = RecordingReceiver(plaintext),
+            owner = FakeLocalDataOwner(OWNER),
+            identity = TestIdentity,
+            lifecycle = AcceptingMlsIncomingLifecycle,
+            leafProcessing = leafProcessing,
+        )
+
+        val message = processor.process(
+            dto(transport).copy(mlsEpoch = PROCESSED_EPOCH, mlsMessageDigest = digest),
+            existing = null,
+        )
+
+        assertEquals(MessageContent.Text("from MLS"), message.content)
+        assertEquals(
+            MlsLeafEpochReach.Reachable,
+            leafProcessing.reachFor(CONVERSATION, PROCESSED_EPOCH),
+        )
+        val entry = requireNotNull(
+            (leafProcessing.status("device-a") as MlsLeafProcessingStatus.Available).record?.conversationFor(CONVERSATION),
+        ) { "The opened epoch must reach the leaf ledger" }
+        assertEquals(PROCESSED_EPOCH, entry.lastProcessedEpoch)
+        assertEquals(1, entry.processedMessages)
+        assertEquals(0, entry.refusedMessages)
     }
 
     private fun dto(transport: String) = MessageDto(
@@ -124,6 +259,12 @@ class MlsIncomingMessageProcessorTest {
         const val CONVERSATION = "conversation"
         const val CLIENT = "client"
         const val MESSAGE_ID = "message-id"
+
+        /** The version byte sits right after the `MTCM` magic in the serialized envelope. */
+        const val ENVELOPE_VERSION_OFFSET = 4
+        const val PRE_JOIN_EPOCH = 4L
+        const val JOINED_EPOCH = 9L
+        const val PROCESSED_EPOCH = 6L
     }
 }
 
@@ -164,4 +305,24 @@ private class RecordingReceiver(
         this.eventKind = eventKind
         return MlsIncomingReceiveResult.Released(release(plaintext.copyOf()))
     }
+}
+
+/** A staged receive that refuses: no plaintext release, no state advancement. */
+private class RefusingReceiver : MlsNativeApplicationReceiver {
+    override suspend fun <T> processNativeApplication(
+        localDeviceId: String,
+        groupId: ByteArray,
+        conversationId: String,
+        canonicalId: String,
+        eventKind: String,
+        serializedMessage: ByteArray,
+        expectedEpoch: Long?,
+        expectedAuthenticatedData: ByteArray?,
+        release: suspend (ByteArray) -> T,
+    ): MlsIncomingReceiveResult<T> = MlsIncomingReceiveResult.Refused(
+        MlsAtomicCommitRefusal.Write(
+            MlsAtomicCommitPart.GroupState,
+            MlsAtomicCommitWriteRefusal.Unavailable,
+        ),
+    )
 }

@@ -64,10 +64,16 @@ class LocalBlockedStateTest {
     }
 
     @Test
-    fun aFailedEraseBlocksWithTheAccountItWasHandingTheDeviceTo() = runTest {
+    fun aFailedEraseBlocksWithoutNamingEitherAccount() = runTest {
+        // P02-034. The block must exist and stay retryable, but the reason object is what a screen renders,
+        // and the person at that screen may already be the account that arrives next. Which handover failed
+        // stays in LocalOwnerState.EraseFailed, where the retry reads it. The second assertion is the one
+        // with teeth: re-adding a field that carries the id fails here even if the equality above is updated
+        // to match it.
         val gate = gate(database = LocalDatabaseState.Ready, ownerState = LocalOwnerState.EraseFailed(to = OTHER))
 
-        assertEquals(BlockedReason.EraseUnfinished(target = OTHER), gate.reason.value)
+        assertEquals(BlockedReason.EraseUnfinished, gate.reason.value)
+        assertTrue(OTHER !in gate.reason.value.toString(), "the block reason leaked the account it was handed to")
     }
 
     @Test

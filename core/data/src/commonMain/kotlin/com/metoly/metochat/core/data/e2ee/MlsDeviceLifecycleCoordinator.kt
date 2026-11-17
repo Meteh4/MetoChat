@@ -4,6 +4,7 @@ package com.metoly.metochat.core.data.e2ee
 
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.data.device.DeviceBindingFormat
 import com.metoly.metochat.core.data.device.DeviceKeyRecord
 import com.metoly.metochat.core.data.device.DeviceLifecycle
@@ -11,6 +12,7 @@ import com.metoly.metochat.core.data.device.KeyHistoryRepository
 import com.metoly.metochat.core.data.device.MlsConversationDeviceEntry
 import com.metoly.metochat.core.data.device.MlsDeviceDirectorySource
 import com.metoly.metochat.core.data.device.MlsGroupCommitEvent
+import com.metoly.metochat.core.data.device.MlsKeyPackageEntry
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.user.DeviceIdentity
 import kotlin.io.encoding.Base64
@@ -18,6 +20,25 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+
+/**
+ * ADR 0078 §1's stock policy, read from the mailbox the coordinator already loads (P03-019).
+ *
+ * `get_mls_key_packages` intentionally lists a device's own unclaimed packages as well, so "am I low on
+ * stock?" is answered from data this send already holds — no extra round-trip on the outgoing path. The
+ * ceiling that keeps a client from flooding the mailbox is the server's, not ours
+ * (`20270118130100_mls_key_package_publish_quota.sql`, `EE026`).
+ */
+internal const val MlsKeyPackageLowStockThreshold = 10
+
+/** ADR 0078 §1: a low mailbox is topped up toward this many unclaimed packages. */
+internal const val MlsKeyPackageStockTarget = 25
+
+/**
+ * Rounds per send. Each round is a native provisioning call plus a publication RPC, so the burst stays
+ * small on the outgoing path and repeated sends converge on the target instead of one slow first send.
+ */
+internal const val MlsKeyPackageReplenishRoundsPerPass = 3
 
 /**
  * Owner/device lifecycle gate used by the production outgoing route.
@@ -34,6 +55,11 @@ internal class MlsDeviceLifecycleCoordinator(
     private val keyHistory: KeyHistoryRepository,
     private val acknowledgements: MlsWelcomeAcknowledgementStore,
     private val ioDispatcher: CoroutineDispatcher,
+    /**
+     * Local per-leaf report of the epoch this installation joined at (P03-046). Recording is
+     * best-effort: a store that cannot write leaves the join itself unchanged.
+     */
+    private val leafProcessing: MlsLeafProcessingStore = UnavailableMlsLeafProcessingStore,
 ) : MlsOutgoingLifecycle, MlsIncomingLifecycle {
 
     private val log = Logger.withTag("MlsLifecycle")
@@ -137,7 +163,7 @@ internal class MlsDeviceLifecycleCoordinator(
                 return@withLifecycleLock null
             }
             if (own == null) {
-                val registered = source.registerDevice(
+                val registered = source.registerDeviceAttempt(
                     deviceId = deviceId,
                     keyVersion = keyVersion,
                     ciphersuite = DeviceBindingFormat.SUPPORTED_CIPHERSUITES.single(),
@@ -147,19 +173,30 @@ internal class MlsDeviceLifecycleCoordinator(
                     proofSignature = transportBase64.encode(material.proofSignature),
                     challenge = challenge,
                 )
-                if (registered is AppResult.Failure) {
-                    log.w { "[MLS-DIAG] native credential registration refused code=${MlsFailureCode.RemoteRefused.value}" }
+                if (!registered.accepted) {
+                    // Three different owner actions used to print identically: an unsupported suite (a build
+                    // problem), an identity conflict (a device already paired) and an expired challenge (nothing
+                    // to fix). `retryable` says whether the next attempt can help at all.
+                    log.w {
+                        "[MLS-DIAG] native credential registration refused code=${registered.refusalCode.value} " +
+                            "retryable=${!registered.permanent}"
+                    }
                     return@withLifecycleLock null
                 }
             }
-            val published = source.publishKeyPackage(
+            val published = source.publishKeyPackageAttempt(
                 deviceId = deviceId,
                 keyVersion = keyVersion,
                 ciphersuite = DeviceBindingFormat.SUPPORTED_CIPHERSUITES.single(),
                 keyPackage = transportBase64.encode(material.keyPackage),
             )
-            if (published is AppResult.Failure) {
-                log.w { "[MLS-DIAG] KeyPackage publication refused code=${MlsFailureCode.RemoteRefused.value}" }
+            if (!published.accepted) {
+                // `retryable=false` here is an instruction, not a detail: the credential, the suite or the
+                // quota is wrong, and no resume will change that, so the owner has to read which.
+                log.w {
+                    "[MLS-DIAG] KeyPackage publication refused code=${published.refusalCode.value} " +
+                        "retryable=${!published.permanent}"
+                }
                 return@withLifecycleLock null
             }
             // Authentication/registration never activates a device. An owner-approved pairing or
@@ -197,6 +234,9 @@ internal class MlsDeviceLifecycleCoordinator(
                 groupId.fill(0)
                 throw error
             }
+            // P03-019: low stock is checked here because this read already carries the device's own
+            // packages. Best-effort by design — a top-up that cannot finish must not fail the send.
+            replenishOwnKeyPackagesLocked(accountId, deviceId, conversationId, packageRows)
             // Native validates the packages and returns the exact encodings represented by the
             // commit. The DS claim RPC must receive only that returned subset; sending every mailbox
             // row would consume packages that were already present in the local tree.
@@ -554,7 +594,7 @@ internal class MlsDeviceLifecycleCoordinator(
         // only when this event targets the installation; existing members must instead process the
         // authenticated Commit against their current group state, and a non-target device must not
         // manufacture a package merely to probe an unrelated Welcome.
-        if (targetedToThisDevice && localEpoch == null && !ensureLocalKeyPackage(accountId, deviceId)) {
+        if (targetedToThisDevice && localEpoch == null && !ensureLocalKeyPackage(accountId, deviceId).accepted) {
             return@withContext false
         }
 
@@ -573,6 +613,20 @@ internal class MlsDeviceLifecycleCoordinator(
         // consume the Welcome only when this device was selected; an initialized group must never
         // receive a Welcome-shaped call, because its transition is the authenticated Commit path.
         val welcome = if (localEpoch == null) {
+            // This is the one path that consumes Welcome bytes, and it is the invitee's. A blank here means the
+            // server redacted an event that *is* addressed to this device — a redaction predicate that has gone
+            // wrong, not a page to skip. Refuse loudly: `transportBase64.decode("")` would otherwise hand native
+            // a zero-length Welcome and turn a server bug into an opaque protocol failure (P03-096).
+            if (event.welcome.isBlank()) {
+                log.w {
+                    "[MLS-DIAG] MLS group commit welcome redacted while needed epoch=${event.epoch} " +
+                        "code=${MlsFailureCode.GroupCommitWelcomeRedacted.value}"
+                }
+                groupId.fill(0)
+                commit.fill(0)
+                commitHash.fill(0)
+                return@withContext false
+            }
             runCatching { transportBase64.decode(event.welcome) }.getOrNull() ?: run {
                 groupId.fill(0)
                 commit.fill(0)
@@ -639,13 +693,44 @@ internal class MlsDeviceLifecycleCoordinator(
         val joinedReceipt = expectedAcknowledgement.copy(joined = true)
         when (acknowledgements.markJoined(expectedAcknowledgement)) {
             MlsWelcomeAcknowledgementMutation.Applied,
-            MlsWelcomeAcknowledgementMutation.AlreadyExists -> acknowledgeWelcome(joinedReceipt)
+            MlsWelcomeAcknowledgementMutation.AlreadyExists -> {
+                // Report the join before the network acknowledgement: the durable local fact is what a
+                // later "was this mine to read?" question needs, and a lost RPC must not lose it.
+                recordLeafJoin(expectedAcknowledgement)
+                // The branch must keep evaluating to the acknowledgement's Boolean: this `when` is the
+                // function's return value, and appending a Unit call after it silently widens the branch
+                // to Any. Naming the result and ending with it keeps the type, and keeps the top-up
+                // strictly after the network acknowledgement so a slow mailbox write never delays the ack.
+                val acknowledged = acknowledgeWelcome(joinedReceipt)
+                // ADR 0078 §1's second replenishment trigger: the Welcome consumed one of this device's
+                // packages, so the mailbox is topped up now rather than on the next send.
+                replenishAfterWelcome(accountId, deviceId)
+                acknowledged
+            }
             MlsWelcomeAcknowledgementMutation.Conflict,
             MlsWelcomeAcknowledgementMutation.InvalidInput,
             MlsWelcomeAcknowledgementMutation.Unavailable -> {
                 log.w { "[MLS-DIAG] joined Welcome could not be promoted for DS acknowledgement code=${MlsFailureCode.StorageUnavailable.value}" }
                 false
             }
+        }
+    }
+
+    /**
+     * Folds this leaf's joined epoch into the local report (P03-046). Best-effort by design: a store
+     * that cannot write leaves the join, the DS acknowledgement, and every later receive decision
+     * exactly as they were, and no log line repeats the conversation id.
+     */
+    private suspend fun recordLeafJoin(entry: MlsWelcomeAcknowledgement) {
+        if (entry.conversationId.isBlank() || entry.deviceId.isBlank()) return
+        suspendRunCatching {
+            leafProcessing.record(
+                MlsLeafProcessingEvent.Joined(
+                    deviceId = entry.deviceId,
+                    conversationId = entry.conversationId,
+                    epoch = entry.epoch,
+                ),
+            )
         }
     }
 
@@ -681,12 +766,17 @@ internal class MlsDeviceLifecycleCoordinator(
                 !it.joined && it.conversationId == conversationId
             }
             if (stagedForConversation.isNotEmpty()) {
-                val allEvents = when (val result = source.loadGroupCommitEvents(conversationId, 0L)) {
-                    is AppResult.Success -> result.data
-                    is AppResult.Failure -> return false
-                }
                 for (staged in stagedForConversation) {
-                    val event = allEvents.firstOrNull { it.receiptId == staged.receiptId }
+                    // One bounded page, not the whole history. This used to read `loadGroupCommitEvents(
+                    // conversationId, 0L)` — every Commit event the conversation ever had, for the only purpose
+                    // of finding this device's own receipt — so a new member's first sync grew with the group's
+                    // age (P03-049). Epochs are contiguous, because `accept_mls_group_commit` records only
+                    // `current + 1`, so the wanted event is the first row above `staged.epoch - 1`.
+                    val page = when (val result = source.loadGroupCommitEventPage(conversationId, staged.epoch - 1)) {
+                        is AppResult.Success -> result.data
+                        is AppResult.Failure -> return false
+                    }
+                    val event = page.firstOrNull { it.receiptId == staged.receiptId }
                         ?: return false
                     if (!joinAcceptedEventInternal(conversationId, event, ByteArray(0))) return false
                 }
@@ -702,29 +792,176 @@ internal class MlsDeviceLifecycleCoordinator(
                 }
             }
             groupId.fill(0)
-            val events = when (val result = source.loadGroupCommitEvents(conversationId, afterEpoch)) {
-                is AppResult.Success -> result.data.sortedBy { it.epoch }
-                is AppResult.Failure -> return false
+            // Read one bounded page at a time and stop only on an empty one. The server caps a response by rows
+            // and by bytes, so a short page means "cap reached" just as easily as "nothing more" — and only
+            // "no rows above my epoch" may be read as caught up (P03-049). Processing inside the loop is what
+            // makes this memory-bounded: the group state advances by each page and the page itself is dropped,
+            // so a device six months behind costs the same as one epoch behind.
+            var cursor = afterEpoch
+            while (true) {
+                val page = when (val result = source.loadGroupCommitEventPage(conversationId, cursor)) {
+                    is AppResult.Success -> result.data.sortedBy { it.epoch }
+                    is AppResult.Failure -> return false
+                }
+                if (page.isEmpty()) return true
+                var newest = cursor
+                for (event in page) {
+                    if (!joinAcceptedEventInternal(conversationId, event, ByteArray(0))) return false
+                    if (event.epoch > newest) newest = event.epoch
+                }
+                if (newest <= cursor) {
+                    // Rows came back at or below the epoch this device already holds, so the cursor cannot move
+                    // and the next round would re-read the same page forever. The refusal is the point: a silent
+                    // `return true` here is how an unsyncable member looks healthy.
+                    log.w {
+                        "[MLS-DIAG] group commit catch-up stalled newest=$newest cursor=$cursor " +
+                            "code=${MlsFailureCode.GroupCommitCatchUpStalled.value}"
+                    }
+                    return false
+                }
+                cursor = newest
             }
-            for (event in events) {
-                if (!joinAcceptedEventInternal(conversationId, event, ByteArray(0))) return false
-            }
-            return true
         }
 
-    private suspend fun ensureLocalKeyPackage(accountId: String, deviceId: String): Boolean {
+    /**
+     * Tops up this installation's own mailbox while it is below ADR 0078 §1's low-stock threshold.
+     *
+     * Two asymmetries are deliberate. Replacing the package a Welcome just consumed is load-bearing and
+     * still blocks that Welcome (see the `localEpoch == null` guard); a routine top-up never blocks,
+     * because the peer that would consume the missing package is not part of this send. And the count is
+     * optimistic only to bound the loop: publication is deduped server-side by the
+     * `(user_id, device_id, key_version, key_package)` unique index, so a native layer that handed back
+     * the same package twice would appear to succeed while stock never grew — which is why the mailbox,
+     * not the local counter, is logged as the result.
+     */
+    private suspend fun replenishOwnKeyPackagesLocked(
+        accountId: String,
+        deviceId: String,
+        conversationId: String,
+        packageRows: List<MlsKeyPackageEntry>,
+    ) {
+        val known = packageRows.count { it.deviceId == deviceId }
+        if (known >= MlsKeyPackageLowStockThreshold) return
+        val topUp = topUpOwnKeyPackagesLocked(accountId, deviceId, known)
+        if (topUp.published == 0) {
+            // Before this split both causes logged `provider_unavailable`: a device awaiting approval and a
+            // network that had not come back yet were indistinguishable from the log alone.
+            log.w {
+                "[MLS-DIAG] KeyPackage mailbox low and replenishment unavailable stock=$known " +
+                    "code=${topUp.refusalCode.value} retryable=${!topUp.permanent}"
+            }
+            return
+        }
+        val published = topUp.published
+        val verified = when (val result = source.loadKeyPackages(conversationId)) {
+            is AppResult.Success -> result.data.count { it.deviceId == deviceId }.toString()
+            is AppResult.Failure -> "unavailable"
+        }
+        log.i {
+            "[MLS-DIAG] KeyPackage replenishment stock=$known published=$published verified=$verified " +
+                "target=$MlsKeyPackageStockTarget"
+        }
+    }
+
+    /**
+     * The publish loop, shared by both of ADR 0078 §1's replenishment triggers. Returns the number of
+     * publications that were accepted; a refusal ends the pass rather than retrying inside it, because the
+     * only refusals worth having (lifetime, quota) are the server's and repeating them adds load.
+     */
+    private suspend fun topUpOwnKeyPackagesLocked(accountId: String, deviceId: String, known: Int): MlsKeyPackageTopUp {
+        var published = 0
+        var refusal: MlsRpcAttempt? = null
+        while (published < MlsKeyPackageReplenishRoundsPerPass && known + published < MlsKeyPackageStockTarget) {
+            val attempt = ensureLocalKeyPackage(accountId, deviceId)
+            if (attempt !is MlsRpcAttempt.Accepted) {
+                refusal = attempt
+                break
+            }
+            published++
+        }
+        return MlsKeyPackageTopUp(published = published, refusal = refusal)
+    }
+
+    /**
+     * ADR 0078 §1's foreground trigger, driven by the existing foreground collector in
+     * `MlsPastEpochSecretCleanupCoordinator`. Unlike the send path there is no conversation whose mailbox
+     * can be counted for free here, so this is the consumer of the device-scoped count RPC — one
+     * round-trip per resume is exactly why that RPC exists instead of reusing `get_mls_key_packages`.
+     * Runs under the lifecycle lock: a resume racing an outgoing send must not interleave two
+     * provisioning passes for the same device.
+     */
+    suspend fun replenishKeyPackagesOnForeground(): Unit = withContext(ioDispatcher) {
+        val accountId = owner.userId.value?.takeIf { it.isNotBlank() } ?: return@withContext
+        val deviceId = runCatching { identity.deviceInfo().deviceId }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: return@withContext
+        withLifecycleLock {
+            val known = when (val result = source.loadKeyPackageStock(deviceId)) {
+                is AppResult.Success -> result.data
+                is AppResult.Failure -> {
+                    log.w {
+                        "[MLS-DIAG] KeyPackage stock unreadable, foreground top-up skipped " +
+                            "code=${MlsFailureCode.RemoteRefused.value}"
+                    }
+                    return@withLifecycleLock
+                }
+            }
+            if (known >= MlsKeyPackageLowStockThreshold) return@withLifecycleLock
+            val topUp = topUpOwnKeyPackagesLocked(accountId, deviceId, known)
+            // A permanent refusal repeats on every resume, so it is the one case worth naming: 25 publishes
+            // per foreground over a mailbox that will never accept one is wasted traffic and a false sense of
+            // recovery. Retryable stays at info — the next resume is a genuine second chance.
+            if (topUp.permanent) {
+                log.w {
+                    "[MLS-DIAG] KeyPackage foreground top-up refused stock=$known published=${topUp.published} " +
+                        "code=${topUp.refusalCode.value} retryable=false"
+                }
+            } else {
+                log.i {
+                    "[MLS-DIAG] KeyPackage foreground top-up stock=$known published=${topUp.published} " +
+                        "target=$MlsKeyPackageStockTarget"
+                }
+            }
+        }
+    }
+
+    /**
+     * ADR 0078 §1's second trigger: a processed Welcome consumed one of this device's packages, and the
+     * single replacement above only keeps the device joinable, not stocked. Best-effort on purpose — the
+     * join and its acknowledgement are already durable, so a refused or unreachable top-up must never turn
+     * a completed Welcome into a failure; the next resume, send, or Welcome retries it.
+     */
+    private suspend fun replenishAfterWelcome(accountId: String, deviceId: String) {
+        val known = when (val result = source.loadKeyPackageStock(deviceId)) {
+            is AppResult.Success -> result.data
+            is AppResult.Failure -> return
+        }
+        if (known >= MlsKeyPackageLowStockThreshold) return
+        topUpOwnKeyPackagesLocked(accountId, deviceId, known)
+    }
+
+    /**
+     * Provision and publish exactly one package for this installation.
+     *
+     * Every early return used to be the same `false`, which is why a mailbox that could not be filled was
+     * indistinguishable from one that must not be filled. A refusal that reads the directory or asks for a
+     * challenge is transport uncertainty and stays retryable; a refusal about this device's own credential —
+     * no active row, a fingerprint that disagrees with the directory — is permanent and says so.
+     */
+    private suspend fun ensureLocalKeyPackage(accountId: String, deviceId: String): MlsRpcAttempt {
         val entries = when (val result = source.loadDirectory(accountId)) {
             is AppResult.Success -> result.data
-            is AppResult.Failure -> return false
+            is AppResult.Failure ->
+                return MlsRpcAttempt.BlockedLocally(MlsFailureCode.RemoteRefused, retryable = true)
         }
         val own = entries
             .filter { it.binding.deviceId == deviceId }
             .maxByOrNull { it.version }
             ?.takeIf { it.lifecycle == DeviceLifecycle.Active }
-            ?: return false
+            ?: return MlsRpcAttempt.BlockedLocally(MlsFailureCode.CredentialUnavailable, retryable = false)
         val challenge = when (val result = source.requestChallenge(deviceId)) {
             is AppResult.Success -> result.data
-            is AppResult.Failure -> return false
+            is AppResult.Failure ->
+                return MlsRpcAttempt.BlockedLocally(MlsFailureCode.RemoteRefused, retryable = true)
         }
         val material = try {
             native.provisionDevice(accountId, deviceId, own.version.toLong(), challenge)
@@ -732,22 +969,19 @@ internal class MlsDeviceLifecycleCoordinator(
             throw cancelled
         } catch (_: Throwable) {
             null
-        } ?: return false
+        } ?: return MlsRpcAttempt.BlockedLocally(MlsFailureCode.ProviderUnavailable, retryable = false)
         return try {
             val fingerprint = material.fingerprint.decodeToString().takeIf { it.isNotBlank() }
-                ?: return false
-            if (own.binding.signingKeyFingerprint != fingerprint) return false
-            when (
-                source.publishKeyPackage(
-                    deviceId = deviceId,
-                    keyVersion = own.version,
-                    ciphersuite = DeviceBindingFormat.SUPPORTED_CIPHERSUITES.single(),
-                    keyPackage = transportBase64.encode(material.keyPackage),
-                )
-            ) {
-                is AppResult.Success -> true
-                is AppResult.Failure -> false
+                ?: return MlsRpcAttempt.BlockedLocally(MlsFailureCode.InvalidInput, retryable = false)
+            if (own.binding.signingKeyFingerprint != fingerprint) {
+                return MlsRpcAttempt.BlockedLocally(MlsFailureCode.BindingContractMismatch, retryable = false)
             }
+            source.publishKeyPackageAttempt(
+                deviceId = deviceId,
+                keyVersion = own.version,
+                ciphersuite = DeviceBindingFormat.SUPPORTED_CIPHERSUITES.single(),
+                keyPackage = transportBase64.encode(material.keyPackage),
+            )
         } finally {
             material.clear()
         }

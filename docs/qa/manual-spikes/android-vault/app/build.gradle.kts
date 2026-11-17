@@ -7,8 +7,8 @@ android {
         applicationId = "com.metoly.manualvault"
         minSdk = 24
         targetSdk = 37
-        versionCode = 3
-        versionName = "1.2-spike"
+        versionCode = 4
+        versionName = "1.3-spike"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11

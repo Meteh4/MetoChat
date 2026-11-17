@@ -5,6 +5,7 @@ package com.metoly.metochat.core.data.e2ee
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.user.DeviceIdentity
 import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesRepository
+import co.touchlab.kermit.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -58,8 +59,16 @@ internal class MlsPastEpochSecretCleanupCoordinator(
     applicationScope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher,
     private val groupStateDeletion: MlsGroupStateDeletionCoordinator? = null,
+    /**
+     * ADR 0078 §1's foreground replenishment trigger. A provider rather than an injected coordinator:
+     * the KeyPackage owner is the lifecycle coordinator, which is reachable from this class's own
+     * dependencies, so a direct reference would close a Koin cycle while the graph is being built. The
+     * lambda defers that lookup to the moment a foreground event actually happens.
+     */
+    private val keyPackageTopUp: suspend () -> Unit = {},
 ) : MlsPastEpochSecretMaintenance {
 
+    private val log = Logger.withTag("MlsLifecycle")
     private val groupsMutex = Mutex()
     private val groups = LinkedHashSet<RegisteredMlsGroup>()
 
@@ -74,6 +83,21 @@ internal class MlsPastEpochSecretCleanupCoordinator(
                         // Re-check and hold the same mutex used by receives. A foreground event can
                         // race an owner transition after the combined flow emitted Ready.
                         startup.withReadyReceive { sweepRegisteredGroups() }
+                        // Deliberately outside withReadyReceive: a top-up publishes public mailbox rows,
+                        // mutates no group state, and holds network calls, which the receive mutex must
+                        // never wait for. It also must not be able to kill this collector — the same
+                        // coroutine drives past-epoch maintenance — so a failure is logged and dropped,
+                        // and the next resume, send, or Welcome retries it.
+                        try {
+                            keyPackageTopUp()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Throwable) {
+                            log.w {
+                                "KeyPackage foreground top-up failed; deferred " +
+                                    "code=${MlsFailureCode.ProviderUnavailable.value}"
+                            }
+                        }
                     }
                 }
         }

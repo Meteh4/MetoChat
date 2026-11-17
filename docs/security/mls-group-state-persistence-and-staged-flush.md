@@ -1,0 +1,183 @@
+# What one MLS state advance durably commits — and the window where a torn flush only blocks
+
+**Box:** P04-007 — **left open on purpose on 2026-11-17; this page does not tick it.** The title's demand
+is fully in the tree: group state, pending proposals, and staged commits all persist through the
+encrypted MLS storage provider (§1, §2, §4). The acceptance clause is not. *"state and consumed-proposal
+markers commit atomically"* holds of the app rows (one Room transaction, §3) and of the in-memory staged
+view (§2), but not of durable storage — the flush that writes them is a loop of individually committed
+host calls (§5), and what closes that window is recovery refusing, not a transaction rolling back.
+**Owned by:** `native/mls-core` (the provider, the staged view, the fence) and `core/data`'s `e2ee`
+package (the atomic-commit coordinator and the crash journal). **Guarded by:**
+`tools/verify-mls-group-state-persistence-and-staged-flush.py`, which re-derives every number on this
+page from the files it cites — including the two that say something is absent — and keeps the checkbox
+open while a flush still commits per key.
+
+MEASURED: operations the storage trait answers between OpenMLS and durable storage=6; individual backend
+mutation calls issued by the provider implementation=38; labels the provider serializes under=18;
+proposal-queue functions on the provider=5; production flush sites pushing a staged view into the
+host=6; parts of the receive commit that share one Room transaction=4; parts of the outgoing commit that
+share one transaction=2; durable transactions wrapped around one staged flush=0; savepoint or
+begin-transaction tokens in the four files a flush crosses=0
+
+## 1. The provider surface: six operations, one record per call
+
+| # | Fact | Site |
+|---|------|------|
+| 1 | `MlsStorageBackend` is exactly `read`, `read_list`, `write`, `append`, `delete`, `delete_list` | `native/mls-core/src/storage.rs:31-52` |
+| 2 | the `StorageProvider` impl issues **38** separate `self.write`/`append`/`delete`/`delete_list` calls | `storage.rs:349-966` |
+| 3 | **18** labels: `Tree`, `GroupContext`, `EpochSecrets`, `MessageSecrets`, `QueuedProposal`, `ProposalQueueRefs`, … | `storage.rs:315-332` |
+| 4 | the adapter "owns no database, file, memory, or plaintext fallback" | `storage.rs:6` |
+| 5 | the Kotlin side is six thin overrides over the primitives | `AndroidMlsProviderStateReaderFactory.kt:237-361` |
+
+Six is the whole crossing from OpenMLS into the phone's store, and the file itself explains why it is
+synchronous: "because OpenMLS's `StorageProvider` trait is synchronous" (`storage.rs:31`) — with
+"the host remains responsible for entering the same authenticated Room transaction domain used by
+messages and the outbox" (`:7`). That responsibility is this page's subject: the provider's 38 mutation
+calls are one backend round trip per record (`write_tree`, `write_context`, `write_confirmation_tag`,
+message secrets, epoch key pairs), with no batching layer anywhere between; the 18 labels mean "the
+group state" is not one row to commit but that many keys; and because there is no alternate store (row
+4), there is nowhere else for atomicity to come from but the bridge. The bridge on the Android side is
+exactly what its doc says — the "owner/device-bound implementation of all six OpenMLS storage
+primitives" (`:237`) — and each override is a `runBlocking` (`:205`, `:389`) into one primitives call,
+with no ambient transaction around the caller's sequence.
+
+## 2. The staged view: one OpenMLS operation's worth of atomicity, in memory
+
+`StagedMlsStorageBackend` (`native/mls-core/src/receive.rs:598-604`) is the tree's answer to
+"one operation, many records": *reads are loaded lazily from the authenticated host; all writes are
+retained until `flush()`*. Its cache is one `BTreeMap` of `(kind, label, key)` rows (`:611`) plus a
+`dirty` set of touched logical keys (`:614`), and its `Drop` (`:617-640`) zeroizes every owned buffer
+because the map holds decrypted OpenMLS state and private keys while it lives. Reads inside the
+operation see the buffer, so a multi-record advance — tree, context, confirmation tag, proposal queue —
+behaves like a transaction *while it is in memory*. `state_digest()` (`:702`) hashes the whole projected
+view; that hash is what the fence marker (§5) carries and what the journal stores as
+`post_state_digest`.
+
+Six production sites flush a buffer into the host: the epoch-0 bootstrap of a fresh group
+(`lifecycle.rs:318-320`, guarded by "never flush a group that contains an unaccepted Add commit" at
+`:315`), the merge of a pending commit (`:390-397`), and the two outgoing-commit paths after their
+confirmation tags and leaf-set bindings are checked (`:610-612`, `:925-927`) — plus the two
+`commit_staged` steps that sit inside the fence protocol, one per direction (`receive.rs:342`,
+`send.rs:797`). The provider is *constructed* over a staged backend in six production places
+(`lifecycle.rs:259`, `:388`, `:524`, `:803`; `receive.rs:456`; `send.rs:628`) — and in **seven** more it
+is constructed over the bare `ForeignMlsStorageBackend` (`lifecycle.rs:129`, `:243`, `:445`, `:658`;
+`receive.rs:376`, `:415`; `send.rs:361`), where every mutation is a durable row write
+with no buffer in front of it.
+
+## 3. What does commit atomically: the app-side parts, one Room transaction
+
+The coordinator is `MlsAtomicCommitCoordinator`
+(`core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsAtomicCommit.kt:279`), and its
+unit of work is an `MlsAtomicCommitPart` (`:12-19`):
+`GroupState`, `CanonicalMessage`, `DedupeMarker`, `Outbox`, `Journal`. The receive path
+(`commitInsideAdmission`, `:551-590`) opens **one** `transactions.write { }` (`:558`) and does four
+things inside it: replaces the serialized group state through `store.writeGroupState`, which reaches
+`MlsStoragePrimitives.writeWithinTransaction` via `MlsGroupStateStorage.kt:106-110` and
+`RoomMlsAtomicCommitStore.kt:32`; inserts the canonical event row; inserts the dedupe marker; and
+removes the journal entry (`:568-576`). A part that returns a refusal raises `AtomicCommitAbort`
+(`:591-599`) and the whole scope rolls back; the WAL-hygiene checkpoint runs only after the commit lands
+(`:581-585`). The outgoing path (`commitOutgoing`, `:330`) holds **two** parts in one transaction
+(`:393-398`) — the group state and the sealed retry payload — because "a refusal or a Room exception
+therefore rolls back both effects" (`:327-328`). The provider-backed receive variant
+(`commitProviderBackedInsideAdmission`, `:492-506`) carries three (canonical, dedupe, journal removal),
+and its own comment says where the state went instead: *"The native provider has already persisted the
+complete mutation."*
+
+The nested-transaction refusal is stated, coded, and tested. `MlsStoragePrimitives.kt:160-164` says
+calling the plain `write` from inside a larger commit "would open a nested Room transaction and could
+allow group state to commit independently of the canonical event and dedupe rows";
+`RoomMlsAtomicCommitStore.kt:15` — the class this box's title could stop at — says it "never opens
+another transaction"; and `RoomMlsAtomicCommitStoreTest.kt:130` asserts `writes == 1` with the message
+"the group-state writer must not open a nested transaction". Outside that scope, each of the four
+mutating primitives — `write` (`:149`), `append` (`:204`), `delete` (`:216`), `deleteList` (`:233`) —
+opens its own `transactions.write { }`. The interface contract underneath is one line wide: DAO calls
+made inside a `write` "join the transaction"
+(`core/database/src/commonMain/kotlin/com/metoly/metochat/core/database/LocalTransactions.kt:13-36`,
+whose Room implementation is `database.withWriteTransaction`).
+
+## 4. Pending proposals: queued, listed, removed — two calls each way
+
+The proposal queue is not a table; it is two labels on the provider. `queue_proposal` (`storage.rs:352`)
+writes the serialized proposal under `QueuedProposal` (`:365`) and appends its ref under
+`ProposalQueueRefs` (`:370`) — two backend calls. `remove_proposal` — the *consumed-proposal marker* of
+the acceptance clause — deletes the ref from the list with an authenticated item deletion (`:963`), then
+hard-deletes the proposal row (`:965`): two more. `clear_proposal_queue` (`:845`) reads the ref list and
+deletes one proposal at a time before dropping the list itself (`:856-860`). Five queue functions
+(`:352`, `:450`, `:460`, `:845`, `:953`), each compiled onto §1's six operations.
+
+Through a staged provider (§2) the two removals land in the same dirty-key set as the tree and context
+writes, so state and proposal markers flush in one ordered pass — the strongest true statement this tree
+supports about the acceptance clause. Through a direct provider (§2, seven sites) each removal is its own
+durable transaction, twice over: a crash between `:963` and `:965` leaves a ref with no proposal row,
+and `queued_proposals` refuses on exactly that (`:479` — `MissingRequiredValue`), so the group stalls
+rather than proceeding on a half-removed queue. Stalled and correct is the tree's standard answer; it is
+not the same thing as atomic.
+
+## 5. The fence: what a torn flush becomes — and it is not a rollback
+
+`commit_staged` is the flush's transactional substitute. Before touching the durable rows it writes an
+in-progress fence — `fence_marker(1, post_digest)`, the digest of the projected staged view —
+(`receive.rs:333-341`), then calls `flush()` (`:342`), then rewrites the fence with the post-marker
+(`:344-346`); the outgoing direction repeats the sequence around its own flush (`send.rs:784-797`).
+Neither the fence writes nor the flush's per-key calls share a transaction: the durable step is two
+fence writes plus two host calls per dirty key (delete, then a write or one append per list row —
+`receive.rs:740-752`), every one committed on its own, and across `storage.rs`, `receive.rs`,
+`MlsStoragePrimitives.kt`, and the Android factory there are **0** occurrences of `savepoint`,
+`BEGIN IMMEDIATE`, or `beginTransaction`. What stands in place of a rollback is the crash journal
+(`MlsCommitJournal.kt:159-173`), whose documented contract turns a torn flush into a *refusal*: startup
+recovery compares the provider's authenticated state with both recorded digests — "a pre-state is safely
+rolled back, an expected post-state is repaired into the app transaction, and anything else remains
+blocked." A flush that died halfway is "anything else": the journal row stays, `providerApplied`
+refuses (`:274`, wired at `MlsReceiveRecoveryStartup.kt:410`), and no retry reprocesses the ciphertext.
+`MlsCommitJournalTest` pins that outcome — 7 cases, the divergent one asserting
+`MlsRecoveryBlockReason.ProviderStateDiverged` (`:129-130`) — and
+`restart_fence_rejects_in_progress_and_unknown_markers` (`receive.rs:1012`) pins the native half of the
+same boundary. The journal, for its part, never stores state: its payload is "enough to repair
+application rows, but not enough to decrypt a message", and it "never creates or writes a second MLS
+state snapshot" (`MlsCommitJournal.kt:23-28`); `RoomMlsCommitJournalStore.kt` opens 0 transactions of
+its own, because its row deletion belongs to the commit in §3.
+
+**What closes the box.** One fact, not a campaign: make the durable side of a staged flush what the
+app-side commit already is — one transaction the bridge enters for the whole dirty-key loop and the two
+fence writes. The shape already exists for exactly one caller (`MlsStoragePrimitives.kt:165`,
+`writeWithinTransaction`) and the six-primitive bridge has never used it. Re-measure; the last two zeroes
+above flip; the tick can then ride on them. Until then, leaving this box open is the measurement, like
+P04-004's — not a verdict on the code's recovery design, which §5 shows is deliberately block-instead-
+of-guess.
+
+## 6. Layer verdicts and measured absences
+
+**Read from the tree.** Every figure here is a checkout fact. No live database read was made for this
+box, and none could stand in for it: the box is about the client's Room store and the native buffer in
+front of it, and a `select`-only catalog sees neither. The deployed Supabase schema is relevant to this
+box at exactly zero points.
+
+**Layer status.** `gradle`: ran on 2026-11-17 on the owner's machine; `bash scripts/selftest` →
+**BUILD SUCCESSFUL** at every step and `TOTAL 584 tests, 0 failed, 0 errors, 0 skipped (76 classes)`,
+recorded in `docs/qa/e2ee-owner-handoff.md` (AUDIT-398) and read from JUnit XML. The classes closest to
+this box, same batch, all `0 failed`: `MlsAtomicCommitTest 30`, `RoomMlsAtomicCommitStoreTest 5`,
+`RoomMlsCommitJournalStoreTest 4`, `MlsStoragePrimitivesTest 12`, `MlsGroupStateDeletionTest 11`;
+`MlsCommitJournalTest` adds the 7 recovery cases §5 quotes. **None of them executes a real partial flush
+under process death** — the divergent-state case is a faked digest, and the probe that could make it
+real is unrun. `cargo`: the last recorded run (2026-11-17) of `native/mls-core/validate.sh` is
+`test result: ok. 36 passed; 0 failed`, also recorded in the handoff; 36 is what this gate re-counts as
+the `#[test]` census across the crate. Of `storage.rs`'s 4 unit tests exactly **1** names the queue
+(`proposal_queue_uses_authenticated_item_deletion_and_hard_deletes_proposal`) and pins the call sequence,
+not durable atomicity; of `receive.rs`'s 5 exactly **1** (`restart_fence_rejects_in_progress_and_unknown_markers`)
+touches §5's fence. So `36 passed` does not certify the flush boundary. `unit-test`: ran on 2026-11-17 —
+`python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 946 tests`, OK, which counts this
+gate's own cases inside the run that shows them passing rather than asserting them beside it. `device`:
+none — the experiment this box would want is a kill between the first and last host call of
+`receive.rs:342`'s flush on real hardware, timed so the provider is provably mid-loop; nothing in this
+checkout observes it. `probe`: present, not run — `MlsReceiveProcessDeathProbe.kt` writes a real
+owner/device journal row and a real protected fence record and lets a debug Activity kill the process
+"because a random `am force-stop` cannot prove which commit boundary was interrupted" (`:22-25`); no
+recorded run of it exists in this repository, and §5 says what one would settle.
+
+**What is deliberately not claimed.** No claim that a staged flush commits atomically — §2 and §5 count
+the transactions it actually is. No claim that the fence rolls a torn flush back — it blocks, and the
+blocked state is itself measured (`ProviderStateDiverged`). No claim that anything in the box's title is
+missing: persistence through the encrypted provider is implemented for all three nouns it names; what
+this page withholds the tick for is the acceptance clause's adverb. No claim that a build passed as of
+this writing: the `gradle` and `cargo` verdicts above are dated quotes of recorded runs, and no gate here
+asserts them.

@@ -122,7 +122,16 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_devices_securi
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_notice_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_notice_alarm
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_review_hint
+import com.metoly.metochat.core.domain.device.DeviceRevokeOutcome
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_approve
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_revoke
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_revoke_body
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_revoke_confirm
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_revoke_not_eligible_toast
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_revoke_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_revoke_unauthenticated_toast
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_revoke_unavailable_toast
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_revoked_toast
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_retry
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_load_error
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_empty
@@ -173,6 +182,10 @@ internal fun DevicesDestination(
     val signOutFailed = stringResource(Res.string.profile_devices_sign_out_failed_toast)
     val othersSignOutFailed = stringResource(Res.string.profile_devices_sign_out_others_failed_toast)
     val sessionEnded = stringResource(Res.string.profile_devices_session_ended_toast)
+    val keyRevoked = stringResource(Res.string.profile_devices_security_revoked_toast)
+    val revokeNotEligible = stringResource(Res.string.profile_devices_security_revoke_not_eligible_toast)
+    val revokeUnavailable = stringResource(Res.string.profile_devices_security_revoke_unavailable_toast)
+    val revokeUnauthenticated = stringResource(Res.string.profile_devices_security_revoke_unauthenticated_toast)
     val unnamedDevice = stringResource(Res.string.profile_devices_name_unknown)
 
     ObserveAsEvents(viewModel.effects) { effect ->
@@ -200,6 +213,22 @@ internal fun DevicesDestination(
             DevicesEffect.OthersSignOutFailed ->
                 scope.launch { toastState.show(othersSignOutFailed, MetoToastKind.Error) }
             DevicesEffect.SessionEnded -> scope.launch { toastState.show(sessionEnded, MetoToastKind.Error) }
+            is DevicesEffect.KeyDistributionStopped -> scope.launch {
+                toastState.show(keyRevoked, MetoToastKind.Success)
+            }
+            // Each reason gets its own sentence, because they are different facts: "nothing matched", "no
+            // session", and "no answer" must not collapse into one generic failure, and none of them may say
+            // the device was removed from anything.
+            is DevicesEffect.RevokeUnchanged -> scope.launch {
+                val message = when (effect.reason) {
+                    DeviceRevokeOutcome.NotEligible -> revokeNotEligible
+                    DeviceRevokeOutcome.NotAuthenticated -> revokeUnauthenticated
+                    DeviceRevokeOutcome.Unavailable, DeviceRevokeOutcome.Retired -> revokeUnavailable
+                }
+                // Every one of these is an Error rather than a neutral note: nothing was achieved. The
+                // difference between them lives in the sentence, not in the colour.
+                toastState.show(message, MetoToastKind.Error)
+            }
         }
     }
 
@@ -430,7 +459,13 @@ private fun DeviceSecuritySection(state: DevicesUiState, onAction: (DevicesActio
         } else if (state.isSecurityLoading && state.securityRows.isEmpty()) {
             MetoLoadingIndicator(label = stringResource(Res.string.profile_devices_loading))
         }
-        state.securityRows.forEach { row -> DeviceSecurityTile(row) }
+        state.securityRows.forEach { row ->
+            DeviceSecurityTile(
+                row,
+                busyDeviceId = state.securityActionDeviceId,
+                onRevoke = { device -> onAction(DevicesAction.RevokeDeviceClicked(device)) },
+            )
+        }
         if (!state.isSecurityLoading && state.securityLoadError == null && state.securityRows.isEmpty()) {
             Text(
                 text = stringResource(Res.string.profile_devices_security_empty),
@@ -490,7 +525,11 @@ private fun DeviceSecuritySection(state: DevicesUiState, onAction: (DevicesActio
 }
 
 @Composable
-private fun DeviceSecurityTile(row: DeviceSecurityRow) {
+private fun DeviceSecurityTile(
+    row: DeviceSecurityRow,
+    busyDeviceId: String?,
+    onRevoke: (DeviceSecurityRow) -> Unit,
+) {
     MetoGlassSurface(modifier = Modifier.fillMaxWidth(), tint = ProfileSectionColors.Security.copy(alpha = 0.06f)) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(MetoSpacing.md),
@@ -524,6 +563,18 @@ private fun DeviceSecurityTile(row: DeviceSecurityRow) {
                 style = MaterialTheme.typography.bodySmall,
                 color = if (row.maySendSensitive) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
             )
+            // Only rows the server would accept a revoke for, and never the row this app is running on.
+            // The row itself carries the decision (DeviceSecurityRow.canBeRevoked) so that a second list —
+            // a preview, an accessibility surface — cannot invent a button the write path would refuse.
+            if (row.canBeRevoked) {
+                MetoSecondaryButton(
+                    text = stringResource(Res.string.profile_devices_security_revoke),
+                    onClick = { onRevoke(row) },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = busyDeviceId == null,
+                    loading = busyDeviceId == row.deviceId,
+                )
+            }
         }
     }
 }
@@ -816,6 +867,25 @@ private fun DevicesConfirmation(state: DevicesUiState, onAction: (DevicesAction)
                 ),
             )
         }
+        is DeviceRevocationConfirmation.KeyPackage -> MetoAlertDialog(
+            onDismissRequest = { onAction(DevicesAction.ConfirmationDismissed) },
+            title = stringResource(Res.string.profile_devices_security_revoke_title, confirmation.row.shortId),
+            // This body is the whole point of P03-098's third clause: it says what the write does, and it
+            // says in the same breath what it does not do. tools/verify-mls-revoke-claims.py fails the build if
+            // either half is edited away, because an optimistic copy here is the bug the box was opened for.
+            body = stringResource(Res.string.profile_devices_security_revoke_body),
+            icon = MetoIcons.Block,
+            tint = MaterialTheme.colorScheme.error,
+            confirm = MetoDialogAction(
+                text = stringResource(Res.string.profile_devices_security_revoke_confirm),
+                onClick = { onAction(DevicesAction.ConfirmationAccepted) },
+                isDestructive = true,
+            ),
+            dismiss = MetoDialogAction(
+                text = stringResource(Res.string.profile_action_cancel),
+                onClick = { onAction(DevicesAction.ConfirmationDismissed) },
+            ),
+        )
         is DeviceRevocationConfirmation.Others -> MetoAlertDialog(
             onDismissRequest = { onAction(DevicesAction.ConfirmationDismissed) },
             title = pluralStringResource(

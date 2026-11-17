@@ -82,8 +82,10 @@ class MlsAtomicCommitTest {
         )
         val plaintext = byteArrayOf(33, 34)
 
+        // P03-048: an unresolved group is its own outcome, so the caller can keep the message blocked
+        // instead of reading a security refusal as an ordinary encryption error.
         assertEquals(
-            MlsOutgoingCommitResult.Refused,
+            MlsOutgoingCommitResult.GroupUnresolved,
             sender.prepareAndCommit(outgoingRecord(), plaintext, "text"),
         )
         assertTrue(plaintext.all { it == 0.toByte() })

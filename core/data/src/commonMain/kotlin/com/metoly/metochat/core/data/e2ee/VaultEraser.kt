@@ -100,5 +100,16 @@ internal suspend fun recordVaultName(metadata: MetadataDao, ownerId: String, nam
     val key = ManifestVaultEraser.manifestKey(ownerId)
     val current = metadata.get(key).orEmpty()
     val names = current.split('\n').map(String::trim).filter(String::isNotEmpty).toMutableSet()
-    if (names.add(name)) metadata.put(MetadataEntity(key, names.joinToString("\n")))
+    names.add(name)
+    // Re-written even when nothing was added, deliberately. The manifest row is the only thing outside this
+    // module can observe (`MetadataDao.observe`), and a sealed write under an **already listed** name is
+    // precisely the event such a reader needs: a peer re-key updates `group-member-key:$groupId:$memberId`
+    // in place, because that name carries no identity-key segment
+    // (`PersistentGroupMemberKeyPins.kt:89`), so a membership-only write would leave the iOS notification
+    // extension verifying against the previous pin while the vault already holds the new one (AUDIT-310).
+    // `put` is an `@Upsert`, so the row is written with byte-identical content: a reader that compares
+    // values sees no change, a reader that watches the table sees the touch. `readManifest` and this
+    // function both parse through a `LinkedHashSet`, so the order the erase path depends on is preserved
+    // and P01-030's exhaustive delete is untouched.
+    metadata.put(MetadataEntity(key, names.joinToString("\n")))
 }

@@ -45,6 +45,68 @@ internal enum class MlsFailureCode(
     StaleEpoch("stale_epoch"),
     NotAMember("not_a_member"),
     MemberKeyUnavailable("member_key_unavailable"),
+    /** The DS refused a claim or a commit because the KeyPackage is consumed, or past its lifetime. */
+    KeyPackageUnavailable("key_package_unavailable"),
+    /**
+     * The DS refused to move a device's live KeyPackage stock across a bound it owns: the mailbox ceiling on the
+     * publish side (P03-019) and the drain floor on the claim side (P03-023). One code for both because the reply
+     * is the same — the bound is the server's, and retrying cannot move it.
+     */
+    KeyPackageQuotaExceeded("key_package_quota_exceeded"),
+    /** `register_mls_device`: the account opened its share of new devices in the current window (P02-036). */
+    DeviceRegistrationQuotaExceeded("device_registration_quota_exceeded"),
+    /** `register_mls_device`: this device rotated more times than its window allows (P02-037). */
+    KeyUpdateQuotaExceeded("key_update_quota_exceeded"),
+    /** The DS refused an Add because the group is at the 150-leaf ceiling (P03-021b). */
+    GroupLeafLimitExceeded("group_leaf_limit_exceeded"),
+    /**
+     * Two commits were accepted for one epoch, so this device's view of the group may have diverged. Named
+     * apart from `already_exists` because the recovery differs: this one means catch up from the ledger.
+     */
+    ForkSuspected("fork_suspected"),
+    /**
+     * The device tried to register a ciphersuite other than ADR 0064's selection. Named separately from
+     * `invalid_input` because it means the two ends disagree about the protocol, not that a field was malformed:
+     * the fix is a build or a server change, never a retry. Only visible now that `register_mls_device` raises
+     * `EE020` with an ERRCODE (P03-093).
+     */
+    CipherSuiteUnsupported("cipher_suite_unsupported"),
+    /**
+     * The directory returned a device row this build cannot interpret. Reported rather than dropped on the
+     * commit path: an unreadable row and an absent device look identical in the resulting list, and treating the
+     * first as the second omits a live device from an Add — the device is then left out of the group while the
+     * sender believes the group is complete (P03-021a).
+     */
+    DirectoryRowUnrecognized("directory_row_unrecognized"),
+    /**
+     * A conversation's own write budget is spent (P03-055). Distinct from a KeyPackage quota: the ceiling here
+     * is a window that reopens by itself, so the reply to the user is "wait", not "your group is too big" and
+     * not "your stock is gone".
+     */
+    ConversationWriteQuotaExceeded("conversation_write_quota_exceeded"),
+    /**
+     * A group Commit event row this build cannot interpret (P03-049). Mirrors [DirectoryRowUnrecognized] for the
+     * epoch stream: skipping an unreadable Commit event would advance the sync round as if the device had joined
+     * that epoch, so the read fails instead and the group state stays exactly where it was.
+     */
+    GroupCommitRowUnrecognized("group_commit_row_unrecognized"),
+    /**
+     * The bounded commit-event page came back without moving this device's epoch forward (P03-049). The cursor is
+     * the local group epoch, so a page that cannot advance it would be re-read forever; refusing makes the
+     * livelock visible rather than silent.
+     */
+    GroupCommitCatchUpStalled("group_commit_catch_up_stalled"),
+    /**
+     * The server redacted a Welcome this device actually needs (P03-096). Distinct from a redaction working as
+     * designed: existing members receive a blank `welcome` and never read it, so only an invitee's blank is a
+     * defect — and it is the caller's own device list that says so.
+     */
+    GroupCommitWelcomeRedacted("group_commit_welcome_redacted"),
+    /**
+     * The server refused a commit-event page request because its size was out of range (P03-049). A client bug,
+     * not a state to wait out: the page size this build sends is a constant, so retrying sends the same refusal.
+     */
+    GroupCommitPageInvalid("group_commit_page_invalid"),
     SealFailed("seal_failed"),
     ConfirmationUnknown("confirmation_unknown"),
     DeliveryUnknown("delivery_unknown"),

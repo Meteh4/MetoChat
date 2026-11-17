@@ -819,6 +819,11 @@ internal class ChatViewModel(
             MessageError.KeyUntrusted in opening.failures.values -> MessageError.KeyUntrusted
             MessageError.DecryptionFailed in opening.failures.values -> MessageError.DecryptionFailed
             MessageError.KeyUnavailable in opening.failures.values -> MessageError.KeyUnavailable
+            // P03-047: pre-join history is its own state, not a damaged or transient one. It is reported
+            // after the urgent categories so a real key problem still leads, and it never enters
+            // `hasPendingDecryption` above: there is nothing to wait for, and a new leaf must not be sold
+            // a retry loop for a message that was never addressed to it.
+            MessageError.HistoryBeforeThisDevice in opening.failures.values -> MessageError.HistoryBeforeThisDevice
             opening.failures.isNotEmpty() -> MessageError.DecryptionFailed
             else -> null
         }

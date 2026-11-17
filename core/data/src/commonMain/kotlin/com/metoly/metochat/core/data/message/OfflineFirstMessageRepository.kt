@@ -15,6 +15,9 @@ import com.metoly.metochat.core.data.e2ee.MlsFailureCode
 import com.metoly.metochat.core.data.e2ee.MlsOutgoingCommitResult
 import com.metoly.metochat.core.data.e2ee.MlsOutgoingMessageSender
 import com.metoly.metochat.core.data.e2ee.mlsFailureCode
+import com.metoly.metochat.core.data.e2ee.MlsLeafEpochReach
+import com.metoly.metochat.core.data.e2ee.MlsLeafProcessingStore
+import com.metoly.metochat.core.data.e2ee.UnavailableMlsLeafProcessingStore
 import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmission
 import com.metoly.metochat.core.data.e2ee.MlsReceiveAdmissionUnavailable
 import com.metoly.metochat.core.data.e2ee.MessageMetadataProtector
@@ -57,6 +60,7 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.Message
+import com.metoly.metochat.core.model.message.GroupEpochAccess
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageDraft
@@ -195,6 +199,11 @@ internal class OfflineFirstMessageRepository(
     private val mlsOutgoing: MlsOutgoingMessageSender? = null,
     private val newClientId: () -> String = { Uuid.random().toString() },
     private val cryptoDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /**
+     * The local per-leaf ledger behind [groupEpochAccess] (P03-046, P03-047). Read to decide whether an
+     * open attempt is this device's to make; never written from the timeline path.
+     */
+    private val mlsLeafProcessing: MlsLeafProcessingStore = UnavailableMlsLeafProcessingStore,
 ) : MessageRepository {
 
     private inner class ConversationStore(val userId: String, val conversationId: ConversationId) {
@@ -691,6 +700,20 @@ internal class OfflineFirstMessageRepository(
      * signature must verify, and the sealed content must name this conversation and client id.
      */
     override suspend fun openGroupContent(message: Message): MessageContent? = openGroupMessage(message)?.content
+
+    /**
+     * Whether this installation's leaf could open one group epoch at all (P03-047), answered from its own
+     * durable ledger and nothing else. `Unknown` when there is no ledger to ask: the row then stays
+     * sealed exactly as it does today, because a missing report is never evidence that history is
+     * readable — and it is never evidence that a message should be re-encrypted for a device either.
+     */
+    override suspend fun groupEpochAccess(conversationId: ConversationId, epoch: Long): GroupEpochAccess =
+        when (mlsLeafProcessing.reachFor(conversationId.value, epoch)) {
+            MlsLeafEpochReach.Reachable -> GroupEpochAccess.Openable
+            MlsLeafEpochReach.BeforeThisLeafJoined -> GroupEpochAccess.BeforeThisDevice
+            MlsLeafEpochReach.OutsideRetainedEpochs -> GroupEpochAccess.OutsideRetainedEpochs
+            MlsLeafEpochReach.Unknown -> GroupEpochAccess.Unknown
+        }
 
     override suspend fun openGroupMessage(message: Message): SealedContent.Opened.Content? {
         // This is the deployed incoming ciphertext release path. A native provider reader may be
@@ -1519,6 +1542,19 @@ internal class OfflineFirstMessageRepository(
         }
         val groupSealed = groupMode == GroupSendMode.SealedGroup
         val mlsEnabled = mlsOutgoing?.enabled == true
+        // P03-048: a row that already carries a durable MLS envelope is MLS-bound. Without the MLS
+        // route it is blocked with its own reason — never handed to the legacy group cipher, which
+        // would put different bytes under a canonical client id the MLS ledger already used, and never
+        // sent as plaintext. The exact protected envelope stays in the outbox until the group resolves.
+        if (outgoingMlsRoute(
+                mlsBound = initial.mlsEnvelope != null,
+                mlsAvailable = mlsEnabled,
+                groupSealed = groupSealed,
+            ) == OutgoingMlsRoute.Blocked
+        ) {
+            fail(store, clientId, MessageError.GroupUnresolved)
+            return
+        }
         if ((!directSealed && !groupSealed) ||
             (groupSealed && groupSession == null && !mlsEnabled)
         ) {
@@ -1818,12 +1854,24 @@ internal class OfflineFirstMessageRepository(
                     else -> groupGate.sendMode(store.conversationId.value)
                 }
                 val groupSealed = groupMode == GroupSendMode.SealedGroup
-                val useMls = recorded.mlsEnvelope != null || (groupSealed && mlsOutgoing?.enabled == true)
+                // One route decision for both gates (P03-048): `runDelivery` refused an MLS-bound row
+                // whose route is unavailable, and `commit` consults the same rule after uploads, a
+                // rollout change, or a process restart may have moved the ground under it.
+                val mlsRoute = outgoingMlsRoute(
+                    mlsBound = recorded.mlsEnvelope != null,
+                    mlsAvailable = mlsOutgoing?.enabled == true,
+                    groupSealed = groupSealed,
+                )
+                if (mlsRoute == OutgoingMlsRoute.Blocked) {
+                    fail(store, clientId, MessageError.GroupUnresolved)
+                    return
+                }
+                val useMls = mlsRoute == OutgoingMlsRoute.Mls
                 log.i {
                     "[MLS-DIAG] outgoing route conversation=${store.conversationId.value.take(12)} " +
                         "client=${clientId.value.take(12)} groupMode=$groupMode groupSealed=$groupSealed " +
                         "mlsEnabled=${mlsOutgoing?.enabled == true} hasMlsEnvelope=${recorded.mlsEnvelope != null} " +
-                        "useMls=$useMls"
+                        "route=$mlsRoute useMls=$useMls"
                 }
                 if ((!e2eeState.isE2ee && !groupSealed) ||
                     (groupSealed && groupSession == null && !useMls) ||
@@ -1847,7 +1895,9 @@ internal class OfflineFirstMessageRepository(
                 }
                 if (useMls) {
                     val sender = mlsOutgoing ?: run {
-                        fail(store, clientId, MessageError.EncryptionFailed)
+                        // The route vanished between the gate and here. Blocking is the honest answer;
+                        // the legacy cipher below is not (P03-048).
+                        fail(store, clientId, MessageError.GroupUnresolved)
                         return
                     }
                     val prior = store.deliveries.value[clientId] ?: return
@@ -1926,6 +1976,13 @@ internal class OfflineFirstMessageRepository(
                             // the provider fence is unresolved.
                             return
                         }
+                        MlsOutgoingCommitResult.GroupUnresolved -> {
+                            // The group could not be resolved: block visibly and keep the prepared plan
+                            // and scratch, so resolving the group is enough for a retry to go (P03-048).
+                            fail(store, clientId, MessageError.GroupUnresolved)
+                            return
+                        }
+
                         MlsOutgoingCommitResult.Refused -> {
                             fail(store, clientId, MessageError.EncryptionFailed)
                             return
@@ -2304,6 +2361,9 @@ internal class OfflineFirstMessageRepository(
         MessageError.SessionExpired,
         MessageError.Unknown,
         MessageError.DeliveryUnknown,
+        // An unresolved group is somebody else's not-yet-ready state, not a decision about this
+        // message: its prepared plan and scratch are what make the retry after the fix cheap.
+        MessageError.GroupUnresolved,
         -> true
         else -> false
     }

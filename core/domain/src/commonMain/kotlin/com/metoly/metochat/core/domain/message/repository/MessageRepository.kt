@@ -5,6 +5,7 @@ package com.metoly.metochat.core.domain.message.repository
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.message.GroupEpochAccess
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.Message
@@ -120,6 +121,18 @@ public interface MessageRepository {
     /** The authenticated group content and its optional sealed reply snapshot, when available. */
     public suspend fun openGroupMessage(message: Message): SealedContent.Opened.Content? =
         openGroupContent(message)?.let { SealedContent.Opened.Content(it) }
+
+    /**
+     * Whether this device's MLS leaf could open one group epoch of [conversationId] at all (P03-047).
+     *
+     * A read of **local** group state, never of the server: the Delivery Service knows which ciphertext
+     * it stored, not which leaf received it. The default is [GroupEpochAccess.Unknown], so an
+     * implementation without a leaf ledger classifies nothing instead of assuming the oldest epoch is
+     * readable. A [GroupEpochAccess.BeforeThisDevice] answer never deletes, rewrites, or re-encrypts a
+     * message — it only says the open attempt is not this device's to make, and the row stays sealed.
+     */
+    public suspend fun groupEpochAccess(conversationId: ConversationId, epoch: Long): GroupEpochAccess =
+        GroupEpochAccess.Unknown
 
     /**
      * Whether anything sent to [conversationId] has to travel sealed (ADR 0048, ADR 0057).

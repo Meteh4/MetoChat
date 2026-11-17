@@ -54,7 +54,7 @@
 
 | Surface | Caller role | Grant/RLS boundary | Secret exposure | Residual metadata | Current gap / roadmap closure |
 | --- | --- | --- | --- | --- | --- |
-| Private conversation channels | `authenticated` participants | Realtime authorization checks membership; policy/token lifetime may cache | Hints only; no plaintext content | Topic, membership, event timing | P03-050 hints are not protocol authority; P04-020/P04-054 removal/cache limits. |
+| Private conversation channels | `authenticated` participants | Realtime authorization checks membership at subscribe time; the token's own life is `jwt_exp` (read live 2026-11-16, `docs/security/revocation-latency.md` §1) and nothing here revokes it early | Hints only; no plaintext content | Topic, membership, event timing | P03-050 hints are not protocol authority; P04-020/P04-054 removal/cache limits. |
 | Typing/presence broadcasts | `authenticated` participants | Current payload sender is client-supplied; membership check only | No message content | Claimed sender, topic, typing/presence timing | MC-025/P05-020…P05-022 server-stamped or signed ephemeral identity. |
 | Message/read/social change hints | `authenticated` participants | RLS-backed fetch after hint | No private keys | Event type, conversation/user IDs, timing | P03/P05 authenticated fetch/dedupe; hint is not delivery proof. |
 

@@ -101,5 +101,8 @@ await db.exec("delete from public.message_attachments");
 ok("reference check returns to zero", await count(refCheck), 0);
 ok("message check returns to zero", await count(msgCheck), 0);
 
+// Closing the handle is not cosmetic: a Node process that exits with a live PGlite instance returns a
+// non-zero status with no message, so this file printed `PASS — n/n checks` while `npm test` was red.
+await db.close();
 console.log(`\n${failures === 0 ? "PASS" : "FAIL"} — ${checks - failures}/${checks} checks`);
 if (failures > 0) process.exitCode = 1;

@@ -77,7 +77,11 @@ public class SealedTimelineOpener(
 
     /** Failures already reported, keyed like [opened], so an emission is not a new alarm. */
     private val reported = mutableSetOf<Pair<String, MessageContent.Encrypted>>()
-    /** One frame-level fast path avoids walking every message on an outbox-only emission. */
+    /**
+     * One frame-level fast path avoids walking every message on an outbox-only emission. A frame that holds
+     * sealed rows still pays one read of the local trust state, because that state is what authorises the
+     * reuse — one call, where walking the page is one visit per row.
+     */
     private var cachedFrame: CachedFrame? = null
 
     /** One opening at a time: the cache is shared, and two passes over it would duplicate work. */
@@ -98,29 +102,30 @@ public class SealedTimelineOpener(
 
     /** Returns current failure reasons on every pass, even after the one-time [onFailure] report. */
     public suspend fun openWithFailures(timeline: MessageTimeline): OpenedTimeline = mutex.withLock {
-        val previousFrame = cachedFrame
-        if (previousFrame?.sourceMessages === timeline.messages && previousFrame.keyState == null) {
-            return@withLock OpenedTimeline(timeline, emptyMap())
+        val previousFrame = cachedFrame?.takeIf { it.sourceMessages === timeline.messages }
+        var rereadKeyState: OpeningKeyState? = null
+        if (previousFrame != null) {
+            val trusted = previousFrame.keyState
+            if (trusted == null) {
+                return@withLock OpenedTimeline(timeline, emptyMap())
+            }
+            // Same source rows, same trust state: this is the whole-frame reuse a progress-only emission needs, and
+            // it has to be decided above the scan below. That scan is the walk this path exists to skip — one visit
+            // per row, on every upload tick — and a frame holding sealed rows is exactly what `trusted == null`
+            // never describes, because only the all-plaintext branch stores a null trust state.
+            val current = readKeyStateOrNull() ?: return@withLock refuseAfterFailedTrustRead(timeline)
+            if (current == trusted) {
+                return@withLock OpenedTimeline(timeline.copy(messages = previousFrame.openedMessages), emptyMap())
+            }
+            // The trust state moved, so rows are judged one by one below — against the state just read, never
+            // against a second read of a store that may answer differently.
+            rereadKeyState = current
         }
         if (timeline.messages.none { it.content is MessageContent.Encrypted }) {
             cachedFrame = CachedFrame(timeline.messages, keyState = null, openedMessages = timeline.messages)
             return@withLock OpenedTimeline(timeline, emptyMap())
         }
-        val keyState = try {
-            currentKeyState()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            // A failed local trust read must not authorize an earlier cached plaintext result.
-            cachedFrame = null
-            val failures = timeline.messages
-                .filter { it.content is MessageContent.Encrypted }
-                .associate { it.id to MessageError.KeyUnavailable }
-            return@withLock OpenedTimeline(timeline, failures)
-        }
-        if (previousFrame?.sourceMessages === timeline.messages && previousFrame.keyState == keyState) {
-            return@withLock OpenedTimeline(timeline.copy(messages = previousFrame.openedMessages), emptyMap())
-        }
+        val keyState = rereadKeyState ?: readKeyStateOrNull() ?: return@withLock refuseAfterFailedTrustRead(timeline)
         // A different source frame or trust state invalidates the whole-frame result. Per-message
         // entries below still provide safe reuse after this point.
         cachedFrame = null
@@ -182,6 +187,27 @@ public class SealedTimelineOpener(
         }
         rememberSuccessfulFrame(timeline.messages, keyState, withQuotes, failures)
         OpenedTimeline(timeline.copy(messages = withQuotes), failures)
+    }
+
+    /**
+     * Reads the local trust state, or answers `null` when the read failed. Cancellation is rethrown: a coroutine
+     * being torn down is not a reason to tell the user their keys are unavailable.
+     */
+    private suspend fun readKeyStateOrNull(): OpeningKeyState? = try {
+        currentKeyState()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
+    /** A failed trust read destroys the frame and reports every sealed row on this page instead of displaying it. */
+    private fun refuseAfterFailedTrustRead(timeline: MessageTimeline): OpenedTimeline {
+        cachedFrame = null
+        val failures = timeline.messages
+            .filter { it.content is MessageContent.Encrypted }
+            .associate { it.id to MessageError.KeyUnavailable }
+        return OpenedTimeline(timeline, failures)
     }
 
     private fun rememberSuccessfulFrame(

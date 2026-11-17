@@ -91,6 +91,8 @@ ADR 0077 orders **commits**, not application messages, and mobile devices go off
 
 - Retaining up to 5 past epochs and 32 skipped generations **weakens forward secrecy inside that window**. This is a deliberate availability trade, not an oversight, and it must appear in the security claims (SR-40, P09).
 - A device offline across **more than 5 epochs** permanently loses the ability to decrypt those messages even when the ciphertext is still on the server. That must surface as the explicit unavailable-history state (P04-038), never as a silent gap or a fabricated placeholder.
+- A leaf **added after a message was sent** is the same fact from the other side and gets the same answer (P03-047): the new device receives future epochs only. The stored row stays sealed, `DecryptMessageUseCase` reports `MessageError.HistoryBeforeThisDevice` before any open is attempted, and this installation's own leaf ledger (`MlsLeafProcessingStore`) is what separates "before my join" from "past the retained window". Nothing may re-send or re-encrypt an old message to close that gap — it would quietly undo forward secrecy for an epoch the group already left — so reaching history stays the explicit recovery/history decision of P08 (ADR 0079).
+
 - These numbers are **starting values, not measured optima**. They are configuration, and the owner should tune them **downward** after P04-048/P04-049 catch-up measurements. Nothing here has been measured.
 
 ### Fork recovery policy

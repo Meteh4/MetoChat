@@ -108,6 +108,13 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
                 override fun now(): Instant = Instant.fromEpochSeconds(0)
             },
             newClientId = { "client-link-1" },
+            // The timeline re-opens a sealed row inside `withContext(cryptoDispatcher)` (see
+            // OfflineFirstMessageRepository.observeMessages: the mapLatest that runs
+            // openEncryptedPolls whenever a frame holds an Encrypted row). Left at its default
+            // Dispatchers.Default, that hop leaves the test scheduler, so runCurrent() cannot await
+            // it and the confirmed row never reaches the timeline the assertions read. The message
+            // repository tests pass the test dispatcher for exactly this reason (their line 227).
+            cryptoDispatcher = StandardTestDispatcher(testScheduler),
         )
 
     /** Link-preview sends use the same pinned direct-chat boundary as the message repository tests. */

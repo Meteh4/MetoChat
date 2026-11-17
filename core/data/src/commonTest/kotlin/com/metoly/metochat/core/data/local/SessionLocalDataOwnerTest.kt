@@ -418,6 +418,90 @@ class SessionLocalDataOwnerTest {
         check(!owner.retryErase()) { "an owner with no failed erase reported a successful retry" }
     }
 
+    @Test
+    fun aFailedHandoverCannotBeReplayedOnceADifferentAccountOwnsTheDevice() = runTest {
+        // P02-033. The hazard is a pending cleanup record outliving the session that wrote it: A signs out,
+        // the erase fails, and B signs in on the same device. If a retry could still see A's record, one
+        // later tap would wipe B's data in A's name -- one account's authority mutating another's cleanup
+        // record. What prevents it is structural: the single `failedHandover` slot is written only by the
+        // *current* failure (`LocalDataOwner.kt:179-182`) and cleared only by the *current* success (`:242`),
+        // and B's sign-in runs its own handover through the same `erase(newOwner)` path (`:145-151`). That is
+        // an argument until a case runs it, which is what this is.
+        val session = FakeSessionRepository(userId = OWNER)
+        val erased = mutableListOf<String>()
+        val metadata = FakeMetadataDao()
+        metadata.rows.value = mapOf(MetadataEntity.OWNER_USER_ID to STORED_OWNER)
+        // Driven the way this file's multi-transition cases are (`:188-208`, `:377-407`), not with the harness:
+        // an `UnconfinedTestDispatcher` scope runs the collector through its `map` -> `distinctUntilChanged` ->
+        // `collectLatest` hops as each `AuthState` is assigned, so each step below is asserted after the
+        // transition that caused it. `advanceUntilIdle()` stays as the settle between steps. Runs 9 and 10 both
+        // failed against `backgroundScope` + a single `runCurrent()`, so the theory that one drain was all this
+        // case needed is dead; this shape is the one the neighbours prove.
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        try {
+            val owner = SessionLocalDataOwner(
+                sessionRepository = session,
+                metadata = metadata,
+                eraser = FirstCallFailingEraser(erased),
+                vault = VaultEraser { VaultEraseOutcome.Complete },
+                files = FakeLocalFileStore(),
+                applicationScope = scope,
+            )
+            advanceUntilIdle()
+
+            assertTrue(
+                owner.state.value == LocalOwnerState.Active(OWNER),
+                "the device did not start with its owner: ${owner.state.value}",
+            )
+            assertTrue(erased.isEmpty(), "an unchanged owner triggered an erase: $erased")
+
+            // A signs out and the store refuses the erase: A's handover is now the pending one, blocked.
+            session.authState.value = AuthState.SignedOut
+            advanceUntilIdle()
+            assertTrue(
+                owner.state.value == LocalOwnerState.EraseFailed(to = null),
+                "A's sign-out did not end blocked as expected: ${owner.state.value}",
+            )
+
+            // B signs in. Its own handover succeeds, and that success is what empties the pending slot.
+            session.authState.value = AuthState.SignedIn(AuthUser(id = OTHER))
+            advanceUntilIdle()
+            assertTrue(owner.userId.value == OTHER, "B never became the owner: ${owner.userId.value}")
+            assertTrue(
+                owner.state.value == LocalOwnerState.Active(OTHER),
+                "B's handover did not complete: ${owner.state.value}",
+            )
+
+            // The box's acceptance, stated as an observation: nothing of A's is left to replay. The retry has to
+            // answer `false` *and* leave the store alone; the size check is what keeps this about the acceptance
+            // rather than about which number my eraser's counter happened to reach.
+            val beforeRetry = erased.size
+            assertTrue(
+                !owner.retryErase(),
+                "A's failed handover was still replayable after B owned the device: ${owner.state.value}",
+            )
+            assertTrue(
+                erased.size == beforeRetry,
+                "the retry touched the store again with nothing pending: $erased",
+            )
+            assertTrue(erased == listOf("database-2"), "unexpected erase activity: $erased")
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    /** A store that fails the first erase it is asked for and completes every later one. */
+    private class FirstCallFailingEraser(private val erased: MutableList<String>) : LocalDataEraser {
+        private var calls = 0
+
+        override suspend fun eraseAll() {
+            calls += 1
+            if (calls == 1) throw IllegalStateException("the database is offline")
+            erased += "database-$calls"
+        }
+    }
+
+
     private fun TestScope.localDataOwner(
         session: FakeSessionRepository,
         files: FakeLocalFileStore,

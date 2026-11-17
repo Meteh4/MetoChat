@@ -7,6 +7,7 @@ import com.metoly.metochat.core.domain.message.repository.DirectMessageParticipa
 import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.message.GroupEpochAccess
 import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.Message
@@ -244,6 +245,62 @@ class DecryptMessageUseCaseSecurityTest {
             DecryptMessageUseCase(receiver, repository).openWithReply(row.id),
         )
     }
+
+    @Test
+    fun aGroupEpochBeforeThisLeafIsHistoryAndIsNeverRetriedIntoAnOpen() = runTest {
+        val receiver = CryptoPlatform().also { it.ensureIdentity() }
+        val row = groupSealedRow(epoch = 4)
+        val repository = FakeMessageRepository().apply {
+            stored = row
+            epochAccess = GroupEpochAccess.BeforeThisDevice
+        }
+
+        // P03-047: a device added after a send gets future epochs only. The row is answered as the
+        // history it is, before any open is attempted — no native or legacy work, and no re-encryption
+        // of somebody else's past message to make the timeline look complete.
+        assertEquals(
+            AppResult.Failure(MessageError.HistoryBeforeThisDevice),
+            DecryptMessageUseCase(receiver, repository).openWithReply(row.id),
+        )
+        assertEquals(0, repository.groupOpenAttempts)
+    }
+
+    @Test
+    fun aReachableGroupEpochStillGoesThroughTheOrdinaryAuthenticatedOpen() = runTest {
+        val receiver = CryptoPlatform().also { it.ensureIdentity() }
+        val row = groupSealedRow(epoch = 9)
+        val opened = SealedContent.Opened.Content(MessageContent.Text("in the group already"))
+        val repository = FakeMessageRepository().apply {
+            stored = row
+            epochAccess = GroupEpochAccess.Openable
+            groupOpenedContent = opened
+        }
+
+        assertEquals(AppResult.Success(opened), DecryptMessageUseCase(receiver, repository).openWithReply(row.id))
+        assertEquals(1, repository.groupOpenAttempts)
+
+        // No leaf ledger to ask means no classification: the ordinary path decides, as before.
+        repository.epochAccess = GroupEpochAccess.Unknown
+        assertEquals(AppResult.Success(opened), DecryptMessageUseCase(receiver, repository).openWithReply(row.id))
+        assertEquals(2, repository.groupOpenAttempts)
+    }
+
+    /** An MLS group row: ciphertext with the epoch and signature markers that make it a group message. */
+    private fun groupSealedRow(epoch: Long): Message = Message(
+        id = MESSAGE_ID,
+        clientId = CLIENT_ID,
+        conversationId = CHAT,
+        senderId = UserId("peer"),
+        content = MessageContent.Encrypted(
+            ciphertext = "sealed-bytes",
+            nonce = "nonce",
+            senderKeyId = "sender-key",
+            kindHint = MessageKind.Text,
+            signature = "signature",
+            groupEpoch = epoch,
+        ),
+        sentAt = Instant.parse("2026-10-31T12:00:00Z"),
+    )
 
     /** A photo whose manifest was built for [conversation], sealed under a fresh key like any uploaded file. */
     private fun photoSealedFor(conversation: String): MessageContent {
