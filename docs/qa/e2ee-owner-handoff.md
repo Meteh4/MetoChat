@@ -15491,3 +15491,34 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 - **Yeşiller:** 37 `tools/verify-*.py` rc=0; `Ran 639 tests … OK` (624 + 15); rich-push **132 / 0**; census
   `818 / 288 / 529` PASS. Bu gecenin kapanışı: `-013`, `-012`, `-024`, `-030`, `-032` — beş kutu, dört commit,
   canlı projeye **hiçbir şey yazılmadı**.
+
+### AUDIT-381 — P04-012 kapandı: "admin yetkisi" sunucuda **yok**, ve bu cevap doğru (2026-11-16)
+
+- **Ölçülen zincir** (`accept_mls_group_commit`, `20261114144144`, gövdenin kendisinden okundu): `auth.uid()` →
+  şekil denetimleri → `char_length > 6000000` reddi → `conversation_participants` × `c.kind='group' and
+  c.group_e2ee_enabled` → **çağıranın kendi** `lifecycle='active'` cihazı → `for update` ile `group_id` bağlı →
+  `sha256(decoded_commit) = p_commit_hash` → aynı epoch satırı birebir eşleşmezse `EM019` → `p_epoch = max(e.epoch)+1`
+  → `> 150` leaf → her key package **tam olarak bir** satır güncellemeli. `sender_user_id` argümandan değil
+  oturumdan yazılıyor. Kural **gövde içinde** aranıyor: altı iğneden üçü aynı dosyalardaki *başka* fonksiyonlarda
+  duruyor, dosya-bazlı tarama `commit_mls_message`'ı korunuyor diye gösterirdi.
+- **Kutunun yarattığı okuma tuzağı:** "RLS/RPC sıradan üyenin admin mutasyonunu sahtelemesini engeller" cümlesi
+  "sunucuda admin denetimi var" diye okunabilir; **yok** — gövdede `users.role`/`is_admin`/`owner` sözcükleri
+  geçmiyor. Doğru ifade: DS içerik-bağımsız, dolayısıyla kimseye rol yüzünden ayrıcalık vermiyor, verilmediği için
+  sahtelenecek admin ayrıcalığı da yok; üyeliği değiştirme kararının anlamı MLS tarafında, uygulayan üyelerde.
+  Kapı bu cümleyi zorunlu kılıyor ve rol/yetki cümlesini **cümle bazında** negasyonla affediyor (ilk hali belge
+  geneli "no" arıyordu ve rol iddiasını geçirdi).
+- **İkinci yarı ölçüldü:** `native/mls-core/src/lifecycle.rs:786` sunucudan gelen commit'i uygulamadan önce
+  yeniden hash'liyor, `group.epoch()+1` **ve** `protocol.epoch()+1` istiyor, `ContentType::Commit` ve
+  `Sender::Member(expected_sender_index)` şart koşuyor, hepsi `StagedMlsStorageBackend` içinde (yarım uygulama yok);
+  `MlsRemoteRejection.kt` 14 `(fonksiyon, kod)` çiftini adlandırıyor.
+- **Canlı okuma (yalnızca SELECT) ve türetilmiş hali:** `%mls%` 10 tablo, 10'unda RLS var, iki commit tablosunda
+  **0 politika** → definer RPC tek yazım yolu (kapı bir politika görürse bunu bulgu sayıyor). Dört fonksiyon
+  `authenticated` yürütebilir, `anon` yürütemez — bu **katalogdan kopyalanmadı**: kapı zincirdeki tüm
+  revoke/grant cümlelerini sırayla yeniden oynatıyor ve aynı sonuca varıyor. İki kapı hatası böyle bulundu:
+  (1) `set search_path = ''` dosyada, `TO ''` ise `pg_get_functiondef` çıktısında — ilki kabul edilmiyordu;
+  (2) "revoke son tanımlayıcı dosyada olmalı" kuralı `get_mls_group_commit_events`'i açık ilan etti, oysa ACL
+  `create or replace` ile korunuyor ve revoke bir göç önce (`20270118130700`) duruyor.
+- **İddia edilmeyen:** sahte-commit probu koşulmadı (iki hesap + gerçek grup + defter yazımı gerekir), reddin
+  ekranda ne yaptığı gözlemlenmedi, **Gradle/cihaz sonucu yok**, migration yazılmadı.
+- **Yeşiller:** 38 `tools/verify-*.py` rc=0; `Ran 655 tests … OK` (639 + 16); rich-push **132 / 0**; census
+  `818 / 289 / 528` PASS. Bu gecenin altıncı kutusu: `-013`, `-012`, `-024`, `-030`, `-032`, `-012`.
