@@ -303,13 +303,13 @@ class Case(unittest.TestCase):
 
     def test_an_undated_run_is_not_a_verdict(self) -> None:
         root = stage()
-        edit_span(root, guard.DOC, r"`unit-test`: the tools\nsuite ran on 2026-11-17 \(`Ran \d+ tests`, OK\)",
+        edit_span(root, guard.DOC, r"`unit-test`: the\s+tools\s+suite ran on 2026-11-17 \(`Ran \d+ tests`, OK\)",
                   "`unit-test`: the tools suite ran and the gates are green")
         self.assertTrue(any("unit-test" in f and "reads as a run" in f for f in guard.findings(root)))
 
     def test_a_missing_layer_verdict_is_named(self) -> None:
         root = stage()
-        edit_span(root, guard.DOC, r"`device`: none; nothing here was observed on a phone\.",
+        edit_span(root, guard.DOC, r"`device`: none; nothing here was observed on a\s+phone\.",
                   "device observations are out of scope here.")
         self.assertTrue(any("carries no verdict for `device`" in f for f in guard.findings(root)))
 

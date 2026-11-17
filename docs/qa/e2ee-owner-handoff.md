@@ -16140,7 +16140,8 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 - **Damgalar (sahibin `getmtime` dökümünden, tek tek):** kırmızıyken okunan dosya
   `core/data/build/test-results/testAndroidHostTest/TEST-com.metoly.metochat.core.data.e2ee.MlsPastEpochSecretCleanupTest.xml`,
   **11-14 19:25**. Bugünkü yeşil: `core/data/build/test-results/jvmTest/TEST-…MlsPastEpochSecretCleanupTest.xml`
-  **11-17 13:52**. Aynı sınıf, iki task, üç gün. Sınıfa ait iki kaynak dosyanın son değişimi de 11-14'ün **üstünde**:
+  **11-17 13:52**. Aynı sınıf, iki task, üç gün. **(AUDIT-397 ile düzeltildi — yön yanlışmış:** kırmızı XML kodundan *eski* değil, **tek bir düzeltme commit'i kadar** eski; sınıfı `d5bdae5c` 11-14 16:15 UTC getirmiş, kırmızı 10 dakika sonra yazılmış, `48442e6f` 11-15 10:16 UTC düzeltmiş. Aşağıdaki iki satır bu yüzden geçersizdir.)
+  O anki ölçümüm: sınıfa ait iki kaynak dosyanın son değişimi de 11-14'ün **üstünde**:
   `MlsPastEpochSecretCleanup.kt` → `0627f9d`, 2026-11-15 23:08:32 +0000; `MlsPastEpochSecretCleanupTest.kt` →
   `50269b2`, 2026-11-15 21:32:48 +0300. Kırmızı sonuç, hakkında hüküm verdiği koddan **önce** yazılmış.
 - **11'in tam dökümü (hepsi damgali):** 1 → `SealedTimelineOpenerTest`, yamadan sonra `core/domain/.../jvmTest`
@@ -16160,7 +16161,7 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   "^[+-].*(isAppInForeground|MAX_REGISTERED_GROUPS|registerGroup)"` → **boş**; o commit o satırları bu dosyaya eklememiş (grep boş döndü). (b) düzeltmeyi tek bir commit'e bağlama girişimi de tutmadı: `git log --no-merges -S
   "foregroundRegistryIsBoundedAndDoesNotGrowWithStaleInput"` ve `-S "MAX_REGISTERED_GROUPS"` sorguları yalnız
   `50269b2`'yi verdi — bu checkout'un geçmişi dallanma tabanında kesik, dolayısıyla **hangi commit'in düzelttiği
-  söylenemez**. Sayfadaki cümle bu yüzden "kırmızı, kodundan eski" kadarını söylüyor; "şu commit düzeltti" demiyor.
+  söylenemez** — *bu sınırlama bana aitti, ağaca değil: `git rev-parse --is-shallow-repository` = `true`, 137 commit. `git fetch --unshallow` sonrası 1936 commit ve cevap var; bkz. AUDIT-397.* Sayfadaki cümle bu yüzden "kırmızı, kodundan eski" kadarını söylüyor; "şu commit düzeltti" demiyor.
 - **Kalıcı kural olarak bırakılan:** `:core:data`'ın kendi şahidi host task üzerinden geliyor; kapanış komutu
   `./gradlew :core:data:cleanTestAndroidHostTest :core:data:testAndroidHostTest --tests
   "*MlsPastEpochSecretCleanupTest" --no-build-cache` (her iki görev adı `scripts/selftest`'te geçiyor). Yeşil
@@ -16168,3 +16169,41 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   arası davranış farkıdır ve P04-005 sayfasına ayrı bir satır olarak girer.
 - **Yeşiller:** 46 kapı `red=0`; `Ran 820 tests` OK; `scripts/verify-rich-push.sh` 132 / 0; census
   `819 / 295 / 523` — P04-004 hâlâ `- [ ]`, bu turun hiçbir koşusu kutunun kabul maddesine dokunmuyor.
+
+### AUDIT-397 — "Ölçemem" dediğim şey depo gerçeği değil, benim sığ klonumdu: `--unshallow` sonrası kırmızının zinciri commit commit adı kondu (2026-11-17)
+
+- **Neden bu kayıt:** sahibi "tekrar dene" dedi. Yeniden denediğim şey, AUDIT-396'da *geri aldığım* provens
+  idiydi — "bu checkout'un geçmişi dallanma tabanında kesik, hangi commit'in düzelttiği söylenemez" cümlesi.
+  Ölçüm: `git rev-parse --is-shallow-repository` → **`true`**, `git rev-list --count HEAD` → **137**. Yani
+  sınırlama ağaca değil, benim klonuma aitti. `git fetch --unshallow origin` → rc=0, `false`, **1936 commit**.
+  İzlenen hiçbir dosya değişmedi (bu yalnızca `.git`'i büyüttü); `git status`te yalnız dört belge duruyor.
+- **Düzeltilen zincir (hepsi `-S` ile tek tek üretildi):**
+  `d5bdae5c` — 2026-11-14 16:15:14 +0000 — *"Implement MLS lifecycle and E2EE hardening"*: kırmızı testin adı,
+  `MAX_REGISTERED_GROUPS` tavanı ve `liveUpdates.isAppInForeground` tetiği **aynı** commit'te gelmiş (üç sorgunun
+  üçü de yalnız bu commit'i verdi; `git log -S "liveUpdates.isAppInForeground"` tek satır döndü).
+  Sahibin kırmızı host XML'i **11-14 19:25 yerel = 16:25 UTC**, yani commit'ten **on dakika sonra**. Düzeltme
+  ise bir gün sonra: `48442e6f` — 2026-11-15 10:16:06 +0000 — *"test(data): run background cleanup observer in
+  current scheduler"*, 2 dosya, `6 insertion(+) / 11 deletion(-)`: üretim tarafında
+  `applicationScope.launch(start = CoroutineStart.UNDISPATCHED)` ve `val ownerAtConstruction = owner.userId.value`
+  kaldırılıp düz `launch` + `var observedOwner = owner.userId.value`'ya geçilmiş; test tarafında
+  `advanceUntilIdle()` → `runCurrent()` (import dahil).
+- **Yön hatam, düzeltildi:** AUDIT-396'da "kırmızı sonuç, hakkında hüküm verdiği koddan **önce** yazılmış"
+  yazıyordu. Ölçüm bunu reddediyor: kırmızı XML kodun **kendisini** ölçüyor — eksik olan tek bir düzeltme
+  commit'i. Doğru cümle: *bir fix commit'i kadar eski*. Sayfadaki paragraf bu haliyle değiştirildi; AUDIT-396'nın
+  ilgili iki maddesine tarihli düzeltme işareti kondu, kayıt silinmedi (günlük eski haliyle durur, sayfa canlı
+  belge olduğu için düzeltildi).
+- **Ayrıca:** aynı host banyosunun tamamı (`core/data/build/test-results/testAndroidHostTest/*`) 11-14 19:25
+  damgasını taşıyor — `scripts/selftest`'in `:core:data` için **yetkili** saydığı task bu, filtresi
+  `com.metoly.metochat.core.data.e2ee.*`i içeriyor. Yani o banyodaki hiçbir sayı ne `48442e6f`'ü ne de aynı
+  bölgeye dokunan `0627f9d`'i (2026-11-15 23:08:32 +0000) içeriyor. Kapanış komutu değişmedi:
+  `./gradlew :core:data:cleanTestAndroidHostTest :core:data:testAndroidHostTest --tests
+  "*MlsPastEpochSecretCleanupTest" --no-build-cache`.
+- **Kalıcı kural:** bir şeyi "burada ölçülemez" diye kapatmadan önce **ölçme aracının kendi durumunu** ölç.
+  Somut hali: `git rev-parse --is-shallow-repository`; `true` ise `git fetch --unshallow origin` (ağaçta
+  `github.com` erişimiyle rc=0 döndü) ve sonra tekrar dene. Benzer şeklide bu turda çıkan ikinci küçük tuzak:
+  sayfanın Layer status bloğu bir düzenlemede tek 2648 karakterlik satıra düşmüştü; 116 sütunda yeniden sarıldı
+  ve iki katman-vakasının iğnesi satır sonuna bağımlı olduğu için (`unit-test`, `device`) `\s+` ile
+  toleranslandırıldı — kapı zaten `flat` (boşluk-normalize) metin üzerinden okuyor, vaka da artık sarmaya
+  bakmıyor.
+- **Yeşiller:** 46 kapı `red=0`; `Ran 820 tests` OK; carriers vaka seti **27 / 27**; `scripts/verify-rich-push.sh`
+  132 / 0; census `819 / 295 / 523`; P04-004 hâlâ `- [ ]` — provens düzeldi, taşıyıcı hâlâ yok.
