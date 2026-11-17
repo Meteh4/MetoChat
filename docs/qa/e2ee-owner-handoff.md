@@ -15966,3 +15966,68 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   — çıktı gelmezse XML'ler bayat demektir; o zaman `--rerun-tasks` ile tam modül koşusu gerekir. Hiçbiri bu
   kutunun kabullerini kapatmıyor; P04-005 (commit'in tam GroupId + önceki epoch + resulting roster'a bağlanması)
   sıradaki kutu olarak açık duruyor.
+
+### AUDIT-393 — Kırmızı test yalnızkoşuda üredi; sebebi satır satır izlendi, hangi assert olduğu ise henüz **gözlenmedi** (2026-11-17)
+
+- **Sahibin koşusu, geldiği gibi:** `./gradlew :core:domain:cleanJvmTest :core:domain:jvmTest --tests
+  "*SealedTimelineOpenerTest" --no-build-cache` → `SealedTimelineOpenerTest[jvm] >
+  aProgressOnlyEmissionReusesTheOpenedFrameWithoutWalkingMessagesAgain[jvm] FAILED`, `java.lang.AssertionError at
+  SealedTimelineOpenerTest.kt:57`, **`18 tests completed, 1 failed`**, `BUILD FAILED in 29s`,
+  `19 actionable tasks: 6 executed, 13 up-to-date`. Yani: sınıf tek başına koşunca da düşüyor — ne 6 modüllük
+  koşunun sıralama etkisi, ne bayat XML. Sınıfın 18 testinden 1'i kırmızı; `1491 / 11` toplamıyla 180 / 1 arasındaki
+  10'luk fark hâlâ **sahiplendirilmedi** (aşağıdaki döküm komutu onu da veriyor).
+- **Konsol satırının söylemediği şey:** `:57` satırı `fun aProgressOnlyEmission…= runTest {` — yani testin giriş
+  satırı; inline `assertEquals` kareleri `runTest` içinde bu satıra attribution ediliyor. Assertler `:81-:85`'te.
+  Kısacası **hangisinin** düştüğü yapıştırılan çıktidan okunmuyor; okunan tek şey sınıfın içinde kalıcı olduğuydu.
+  Bunu iddiaya çevirmedim: hangi assert'in düştüğü kaynak izinden **öngörülüyor**, XML'den doğrulanacak.
+- **Kaynak izi (kanıt, yorum değil — satırlar `SealedTimelineOpener.kt` ve testin kendisinden):**
+  `CountingMessages.reads` yalnız `get(index)`'te artıyor (`test:384-394`), `AbstractList` yinelemesi de `get`'ten
+  geçtiği için `none {}` ve `map {}` liste başına birer `get` maliyeti. Birinci çağrı: `:105` `none {}` (1) +
+  `:129` `map` (1) → `readsAfterFirst = 2`, `decryptions = 1`; `rememberSuccessfulFrame` (`:187-195`) çerçeveyi
+  `keyState = <gerçek>` ile saklıyor (`keyState = null` yalnız `:106`'daki "sealed satır yok" kolundan gelir).
+  İkinci çağrı (`source.copy(outgoing = …)`, `timeline.messages` aynı instance): `:102`'deki hızlı yol
+  `keyState == null` istediği için **girmiyor** → `:105` yine `none {}` yürütüyor → `reads = 3` → sonra `:122`
+  `previousFrame.keyState == keyState` ile yeniden kullanıyor. Beklenen kırlangıç:
+  `assertEquals(readsAfterFirst, rows.reads)` (`:82`), mesajı `expected:<2> but was:<3>`; diğer dört assert
+  (`:81`, `:83`, `:84`, `:85`) izde doğru kalıyor.
+- **Neden bu sayfalarda duruyor:** `SealedTimelineOpener.kt:80-81` kendi alanını *"One frame-level fast path avoids
+  walking every message on an outbox-only emission"* diye tanımlıyor; yani vaat kodun kendisinde yazılı ve hızlı yol
+  tam da sealed içeriği olan çerçevede erişilemez durumda — düz bir sohbet listesi her yazım/yükleme emisyonunda
+  yeniden yürünüyor. Bu, P04-004 sayfasının bütün teziyle aynı şekil: yorumda duran garantiyle altında ölçülen
+  davranışın ayrışması. Testin adı ("…WithoutWalkingMessagesAgain") vaadi kodluyor; kod tutmuyor.
+- **Doğrulama komutu (hangi assert + 10'luk farkın sahipleri):**
+  ```bash
+  python3 - <<'EOF'
+  import glob, os, time, xml.etree.ElementTree as E
+  pats = ["core/*/build/test-results/**/TEST-*.xml", "feature/*/*/build/test-results/**/TEST-*.xml"]
+  files = sorted({f for p in pats for f in glob.glob(p, recursive=True)})
+  tot = bad = 0
+  for f in files:
+      root = E.parse(f).getroot()
+      tot += int(root.get("tests", 0))
+      stamp = time.strftime("%m-%d %H:%M", time.localtime(os.path.getmtime(f)))
+      for tc in root.iter("testcase"):
+          for tag in ("failure", "error"):
+              el = tc.find(tag)
+              if el is None:
+                  continue
+              bad += 1
+              print(f"[{stamp}] {root.get('name')} :: {tc.get('name')}")
+              print("   ", (el.get("message") or "").strip().splitlines()[0][:200])
+      if int(root.get("failures", 0)) + int(root.get("errors", 0)) == 0:
+          print(f"[{stamp}] {root.get('name')}: {root.get('tests')} tests, clean")
+  print(f"TOTAL {tot} tests, {bad} failed, {len(files)} files")
+  EOF
+  ```
+  Beklentim ilk satırda `expected:<2> but was:<3>` görmek; görmezsem öngörüm yanlıştır ve sayfaya "hangi assert"
+  cümlesi **yazılmayacak**, yalnız "`:105` yürüyüşü" kaynak gözlemi kalacak.
+- **Dokunmadığım şey ve nedeni:** düzeltme `:core:domain` üretim kodunda `currentKeyState()` okumasını `:105`
+  taramasının önüne taşımayı gerektiriyor (`:113-115`'in "başarısız trust okuması önbellekteki düzmetni meşrulaştıramaz"
+  kolunu olduğu gibi koruyarak; aksi halde `:111` ikinci kez okunur). Bu, `:102`'nin bugünkü `keyState == null`
+  kısayolunun amaçladığı "düz sohbette trust okuması yapma" maliyetini de dokunuyor — yani hot-path'te iki maliyet
+  arasında bir tercih ve **bu sandbox'ta derlenemez**: burada JDK/Gradle yok (`docs/adr/0048-e2ee-messaging.md:629`
+  kendi cümlesiyle "This workspace lacks a JDK/Gradle toolchain"). Onaysız Kotlin üretim değişikliği yapmadım;
+  yol ayrımı owner'da: (a) bu yamayı ben yazayım, sen `:core:domain:jvmTest` ile doğrula, (b) P04-005'e geç, bu
+  test açık bir `:core:domain` kusuru olarak listede dursun.
+- **Yeşiller:** 46 kapı `red=0`; `Ran 820 tests` OK; `scripts/verify-rich-push.sh` **132 / 0**; census
+  `819 / 295 / 523` (kutu hâlâ `- [ ]`, sayaçlar kıpırdamadı).

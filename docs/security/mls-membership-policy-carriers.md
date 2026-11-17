@@ -144,7 +144,16 @@ filters that name this box's Kotlin arms both came back green: `:core:crypto:jvm
 11 failed** over 6 modules. The red test caches opened plaintext across timeline emissions
 (`core/domain/.../usecase/SealedTimelineOpener.kt:102` reuses a frame when `previousFrame.sourceMessages ===
 timeline.messages`); that module had never been run on this work, so it is a first-run finding and not something
-P04-004 caused. `cargo`: ran on 2026-11-17 in `native/mls-core` — `./validate.sh` → `test result: ok. 36 passed;
+P04-004 caused. Re-run alone the next day — `:core:domain:cleanJvmTest :core:domain:jvmTest --tests
+"*SealedTimelineOpenerTest" --no-build-cache` — it reproduced inside the class: `18 tests completed, 1 failed`,
+`BUILD FAILED in 29s`, so it is neither a stale-XML artifact nor an ordering effect of the 6-module run; the
+`1491 / 11` figure above therefore still cannot be attributed, and only this class's `18 / 1` is measured. Its
+cause is read from source and named on this page because it is the same shape of gap this box is about — a promise
+in a comment that the code below it does not keep: `SealedTimelineOpener.kt:80` documents `cachedFrame` as "one
+frame-level fast path avoids walking every message on an outbox-only emission", but the reuse at `:122` sits
+*below* the `timeline.messages.none { it.content is MessageContent.Encrypted }` scan at `:105`, and the only path
+above it (`:102`) demands `keyState == null`, which `rememberSuccessfulFrame` (`:187-195`) never stores for a frame
+that contained sealed rows. Fixing it is `:core:domain`'s work, not a P04-004 claim. `cargo`: ran on 2026-11-17 in `native/mls-core` — `./validate.sh` → `test result: ok. 36 passed;
 0 failed`, `PASS: forbidden-feature scan and clonable detection probe`, `PASS: Rust validation and Kotlin binding
 generation completed.` — and the same build warned that `require_expected_aad`, `release_application_plaintext` and
 `ContextMismatch` are never used, which §2.1 reads as an absent caller rather than an absent check. Every
