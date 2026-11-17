@@ -16130,3 +16130,41 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 - **Yeşiller:** 46 kapı `red=0`; `Ran 820 tests` OK; `scripts/verify-rich-push.sh` 132 / 0; census
   `819 / 295 / 523` (P04-004 hâlâ `- [ ]` — yamanın yeşil olması kutunun kabul maddesiyle ilgili değil, taşıyıcı
   hâlâ yok); baseline §7 bloğunun tamamı exit 0.
+
+### AUDIT-396 — `1491 / 11` tamamen sahiplendirildi; sebebi metodolojik: XML kümesi bir **koşu** değil, dört task'ın 16 güne yayılmış arşivi (2026-11-17)
+
+- **Sahibin üçüncü koşusu:** `./gradlew :core:data:jvmTest --tests "*MlsPastEpochSecretCleanupTest" --rerun-tasks`
+  → **BUILD SUCCESSFUL in 1m 7s**, `30 actionable tasks: 30 executed`. Yani AUDIT-395'in "açık" bıraktığı test
+  JVM hedefinde **yeşil**; `--rerun-tasks` ile hiçbir şey up-to-date'e sığınmadan koştu. Kalan tek uyarı: aynı sınıfı
+  `:core:data` için **yetkili** sayan task `testAndroidHostTest` (bkz. aşağıdaki komut) — onun değişim sonrası verisi yok.
+- **Damgalar (sahibin `getmtime` dökümünden, tek tek):** kırmızıyken okunan dosya
+  `core/data/build/test-results/testAndroidHostTest/TEST-com.metoly.metochat.core.data.e2ee.MlsPastEpochSecretCleanupTest.xml`,
+  **11-14 19:25**. Bugünkü yeşil: `core/data/build/test-results/jvmTest/TEST-…MlsPastEpochSecretCleanupTest.xml`
+  **11-17 13:52**. Aynı sınıf, iki task, üç gün. Sınıfa ait iki kaynak dosyanın son değişimi de 11-14'ün **üstünde**:
+  `MlsPastEpochSecretCleanup.kt` → `0627f9d`, 2026-11-15 23:08:32 +0000; `MlsPastEpochSecretCleanupTest.kt` →
+  `50269b2`, 2026-11-15 21:32:48 +0300. Kırmızı sonuç, hakkında hüküm verdiği koddan **önce** yazılmış.
+- **11'in tam dökümü (hepsi damgali):** 1 → `SealedTimelineOpenerTest`, yamadan sonra `core/domain/.../jvmTest`
+  11-17 13:39, yeşil. 4 → `core/data/build/test-results/iosSimulatorArm64Test/` tamamı **11-01 15:58**; o dizinde
+  80+ dosya var ve içinde `NativeMlsSessionAdapterTest.xml`, `IosMlsNativeSmokeTest.xml`, `NativeMlsWireTest.xml`
+  gibi adlar geçiyor — bu adlar ağaçta **0** dosyada; `core/data/src/` kümesinde `iosTest` **yok**. 5 →
+  `core/database/build/test-results/testAndroidHostTest/TEST-…MetoDatabaseMigrationTest.xml` **11-11 19:38**
+  (mesajın basdığı `core/database/src/androidHostTest/jniLibs` yolu, `scripts/selftest`'in "deliberately the **jvm**
+  target" notunun tarif ettiği durum). 1 → yukarıdaki `MlsPastEpochSecretCleanupTest`. Toplam: **11 / 11**.
+- **Metodoloji kuralı (ilk kez bu kadar net):** `--tests` filtresiyle bir task'ı koşturmak **yalnız o task'ın**
+  XML'ini yeniden yazar; `**/build/test-results/**` küresini toplamak, 11-01 15:58 → 11-17 13:52 arasına yayılan
+  dört farklı task'ın (`jvmTest`, `testAndroidHostTest`, `iosSimulatorArm64Test`, ve modül modül karışımı) arşivini
+  toplamak demek. Yani "1491 test, 11 başarısız" cümlesinin doğruluk değeri yok; sayfa bundan sonra böyle bir
+  toplamı **koşunun kendisiyle** birlikte anmadan yazmıyor.
+- **İki yanlış hipotezim, ölçülüp geri alındığı için burada duruyor:** (a) "testin beklediği foreground tetiği
+  `0627f9d`'le geldi, o yüzden 11-14'te kırmızıydı" — `git show 0627f9d -- <koordinatör dosyas> | grep
+  "^[+-].*(isAppInForeground|MAX_REGISTERED_GROUPS|registerGroup)"` → **boş**; o commit o satırları bu dosyaya eklememiş (grep boş döndü). (b) düzeltmeyi tek bir commit'e bağlama girişimi de tutmadı: `git log --no-merges -S
+  "foregroundRegistryIsBoundedAndDoesNotGrowWithStaleInput"` ve `-S "MAX_REGISTERED_GROUPS"` sorguları yalnız
+  `50269b2`'yi verdi — bu checkout'un geçmişi dallanma tabanında kesik, dolayısıyla **hangi commit'in düzelttiği
+  söylenemez**. Sayfadaki cümle bu yüzden "kırmızı, kodundan eski" kadarını söylüyor; "şu commit düzeltti" demiyor.
+- **Kalıcı kural olarak bırakılan:** `:core:data`'ın kendi şahidi host task üzerinden geliyor; kapanış komutu
+  `./gradlew :core:data:cleanTestAndroidHostTest :core:data:testAndroidHostTest --tests
+  "*MlsPastEpochSecretCleanupTest" --no-build-cache` (her iki görev adı `scripts/selftest`'te geçiyor). Yeşil
+  dönerse MLS lifecycle sınıfının her iki hedefi de değişim sonrası ölçülmüş olur; kırmızı dönerse bu bir hedefler
+  arası davranış farkıdır ve P04-005 sayfasına ayrı bir satır olarak girer.
+- **Yeşiller:** 46 kapı `red=0`; `Ran 820 tests` OK; `scripts/verify-rich-push.sh` 132 / 0; census
+  `819 / 295 / 523` — P04-004 hâlâ `- [ ]`, bu turun hiçbir koşusu kutunun kabul maddesine dokunmuyor.
