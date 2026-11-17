@@ -16539,3 +16539,76 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 - **Kalan:** P04-007'nin iki sıfırı (flush hâlâ bir durable sınırın içinde değil), P04-004 (taşıyıcı 0), P04-010 ve
   sonrası; mükerrer teslim tarafında ise kapının açıkça bıraktığı tek keskin kenar, proposal sınıfı yönlendirildiği
   gün değişecek olan §4 cümlesi — o gün geldiğinde bu sayfanın sıfırı bir varlığa dönecek ve F3 bunu bulgu sayacak.
+
+### AUDIT-404 — P04-010 ölçüldü: ikinci kabul yarısı tutuyor, üç rotasyon tetikleyicisi sıfır olduğu için kutu bilerek AÇIK bırakıldı (2026-11-17)
+
+- **Kapsam ve durum:** Yol haritasındaki **P04-010** (`MetoChat_E2EE_Remediation_Roadmap.md:1434`) — üyelikten
+  çıkarma, cihaz iptali ve şüpheli ele geçirilme durumlarında update/commit rotasyonu — kaynak ağaç ve
+  `wflcfgmqwymgqnuuxwqc` projesi üzerinde iki tarihli `select`-only katalog okuması ile ölçüldü. Kutu **işaretlenmedi**
+  (`- [ ]` olarak kaldı); §1.3 sayımı değişmedi (`P04: 67 / 12 / 55`, `Total: 819 / 299 / 519`,
+  `python3 tools/count-roadmap-census.py` → PASS). Sayfa:
+  `docs/security/mls-rotation-on-removal-revocation-and-compromise.md`; 52. kapı:
+  `tools/verify-mls-rotation-on-removal-revocation-and-compromise.py` (`--report` tüm 10 sayıyı ve Rust `#[test]`
+  sayımını doğrudan dosyalardan yeniden üretir); mutasyon takımı:
+  `tools/test_verify_mls_rotation_on_removal_revocation_and_compromise.py` (**64** vaka).
+- **Dosyalardan ölçülen 10 sayı (`MEASURED:`):**
+  1. `production native Remove or Update commit sites = 0` (`native/mls-core/src/*.rs`, `#[cfg(test)]` ve yorum/dizge
+     maskeli — `.remove_members(`, `.propose_remove_member(`, `.self_update(`, `.propose_self_update(`,
+     `.commit_to_pending_proposals(`, `.leave_group(`, `.self_remove(` hiçbiri yok; `lifecycle.rs:866-888` içinde
+     `self_removed` dalı da **0**);
+  2. `production native Add commit sites advancing the key schedule = 1` (`lifecycle.rs:337` `.add_members(`,
+     gönderende `:392` `merge_pending_commit`, mevcut üyelerde `:843` `process_message` + `:882`
+     `merge_staged_commit` — epoch ilerler ama hiçbir mevcut yaprak ağaçtan silinmez);
+  3. `production client callers constructing a RemoveDevice or SelfUpdate proposal = 0` (`MlsConversationAdapter.kt`
+     ve `SerializedMlsConversationAdapter.kt:29-36` dışında sıfır `.propose(` / `RemoveDevice` / `SelfUpdate`
+     çağrısı);
+  4. `MLS group writes inside remove_group_member, leave_group_conversation, and revoke_mls_device = 0` (ilk ikisi
+     yalnız `conversation_participants` satırını siler, `20261015120800_group_photos_and_membership_events.sql:501-505`
+     ve `:545-563`; üçüncüsü yalnız `mls_devices.lifecycle = 'revoked'` + `mls_device_revocation_audit` yazar,
+     `20270118131400_mls_revocation_audit.sql:259-278`);
+  5. `server-side Add-only assumptions blocking a welcomeless Remove or Update commit = 3` (`welcome text not null` +
+     `mls_group_commit_events_welcome_nonempty` `20261114143610_mls_group_lifecycle.sql:27, 37`;
+     `accept_mls_group_commit` içinde `p_welcome is null or p_welcome = ''` → `EM016`
+     `20261114144144_mls_group_lifecycle_runtime_hardening.sql:44-50`; ve yalnız toplama yapan
+     `leaf_count = leaf_count + coalesce(array_length(p_key_packages, 1), 0)` `:165-167`, istemcide
+     `MlsDeviceLifecycleCoordinator.kt:293` `group.welcomes.size != 1` ile eşlenik);
+  6. `winning SQL predicates requiring an active device row on MLS RPCs = 5` (`accept_mls_group_commit` `:69` ve
+     `:144`, `acknowledge_mls_group_commit` `:68`, `get_mls_key_packages` `:63`, `get_mls_key_package_stock` `:49`;
+     ek olarak `publish_mls_key_package` `:48` `in ('pending_approval', 'active')` `EE022`);
+  7. `active-device predicates in commit_mls_message and send_mls_message = 0` (her ikisi `envelope_sender_device`
+     alanını çözer — `20270118125200_mls_message_conflict.sql:190` ve
+     `20270118124800_mls_message_attempt_binding.sql:222` — fakat `mls_devices` tablosuna bakmaz;
+     `get_mls_group_commit_events` `:75-91` de aktif cihaz yerine hesap üyeliğine bakar);
+  8. `production native outgoing message-creation sites enforcing a post-ratchet digest change = 1` (`send.rs:709`
+     `group.create_message`, önünde `:647-652` `past_epoch_deletion_policy()` kontrolü ve arkasında `:724-729`
+     `if pre_digest == post_digest` reddi; istemci retry yolu `MlsOutgoingMessageSender.kt:845` `submit()` içinde
+     **0** `native.prepare` çağrısı; sunucuda `commit_mls_message` `:322-329` eski epoch için `EM020`);
+  9. `maximum past MLS epochs retained for delayed decryption = 5` (`operational_policy.rs:16-22` + `KeepAll` ve
+     `usize::MAX` yasağı `:78-86`, `MlsLeafProcessingStore.kt:72` `5L`, foreground/`afterCatchUp` 7 gün temizliği);
+  10. `native group-deletion tombstone checks keyed on the opaque GroupId = 11` (`lifecycle.rs` 3, `receive.rs` 3,
+      `send.rs` 5 — buna karşılık `deleteConversationGroup` `MlsGroupStateDeletion.kt:150-151, 278-281` hâlâ 16
+      baytlık opak `GroupId` yerine 36 baytlık UTF-8 `conversationId` kodluyor).
+- **Kritik mimari bulgu (dürüst istemci davranışı):** Üyelikten çıkarma veya cihaz iptali sonrasında değiştirilmemiş
+  bir istemci, çıkarılan/iptal edilen yaprağa sessizce yeni mesaj şifrelemez; `resolveCommittedLeafSet`
+  (`MlsCommittedLeafSet.kt:108-116`) yereldeki yaprak kümesi `get_mls_conversation_devices`'ın `Active` satırlarından
+  geniş kaldığı anda `null` döner ve gönderimi `MlsOutgoingCommitResult.GroupUnresolved`
+  (`MlsOutgoingMessageSender.kt:329`) ile fail-closed kilitler (ancak aynı anda yeni bir aktif KeyPackage varsa
+  `MlsDeviceLifecycleCoordinator.kt:304-340` önce `add_members` commit'ini birleştirip eski yaprağı yeni epoch'a taşır,
+  ardından `:345`'te gönderimi yine reddeder). Bu bir gizlilik freni, anahtar çizelgesi rotasyonu değil — grupta
+  dürüst istemciler bir `Remove` yolu yazılana dek tekrar gönderim yapamaz.
+- **Canlı katalog doğrulaması (`2026-11-17`, `select`-only, `wflcfgmqwymgqnuuxwqc`):** 15 `public` fonksiyon gövdesi,
+  5 `mls_*` tablosunda 39 doğrulanmış kısıt ve 3 tabloda 26 sütun okundu; `mls_group_commit_events_welcome_nonempty`,
+  `mls_conversation_groups_leaf_count_bounded`, `commit_mls_message`'ın `EM020` kilidi ve sıfır `mls_devices` koşulu,
+  `accept_mls_group_commit`'in iki `d.lifecycle = 'active'` koşulu ve **0** `last_resort` sütunu migrasyonlarla bire
+  bir örtüştü.
+- **Yeşiller:** `python3 tools/verify-mls-rotation-on-removal-revocation-and-compromise.py` → `0` (10 ölçüm, 70 kaynak
+  pini, 10 zincir adımı); bu kutunun **64** mutasyon vakası OK; tam `python3 -m unittest discover -s tools -p
+  'test_*.py'` → `Ran 1125 tests`, OK (baseline `58` toplam giriş noktası / `52` `tools/verify-*.py` olarak
+  güncellendi, `1061` ve `1000` zincirde korundu); tüm **52** `tools/verify-*.py` kapısı `0`; `bash
+  scripts/verify-rich-push.sh` → `132 checks, 0 failure(s)`; `python3 tools/count-roadmap-census.py` → PASS.
+- **Koşulmayanlar:** `gradle` bu oturumda koşulmadı (sayfa AUDIT-398'in `TOTAL 584 tests 0 failed 0 errors 0 skipped
+  (76 classes)` kaydını tarihli alıntılar), `cargo` koşulmadı (ortamda kurulu değil; 36 `#[test]` dosyalardan sayıldı),
+  `device` bağlı donanım olmadığı için park halinde, `probe` (iki cihazlı `Remove`/`SelfUpdate` ve iptal edilmiş
+  cihazdan doğrudan `commit_mls_message` denemeleri) üretici kod kutularına (`P03-102`, `P04-068`) bırakıldı.
+- **Kalan:** P04-004, P04-007 ve P04-010 ölçülerek bilerek açık tutuldu; sıradaki açık kutu **P04-011**
+  (`MetoChat_E2EE_Remediation_Roadmap.md:1439`).
