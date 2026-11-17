@@ -15815,3 +15815,40 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 - **Yeşiller:** `for f in tools/verify-*.py` → **44** kapı, `red=0`; `python3 -m unittest discover -s tools -p
   'test_*.py'` → `Ran 766 tests`, OK; `bash scripts/verify-rich-push.sh` → **132 / 0**;
   `python3 tools/count-roadmap-census.py` → `819 / 294 / 524` PASS (P04 `67 / 7 / 60`).
+
+### AUDIT-390 — P04-003 kapandı: grup kurulumu tek kapıdan, kimlik `identity.binding`'den; kapının kendi hatası **yorum satırını bölmesi**ydi (2026-11-17)
+
+- **Teslim:** `docs/security/mls-group-creation-config-and-binding.md` +
+  `tools/verify-mls-group-creation-config.py` (C1–C7, **27** vaka). Kabulün iki yarısı da ölçüldü:
+  **1** üretim `MlsGroup::new*` çağrı noktası (`prepare_group`) ve config'i **tek** yerden geliyor
+  (`MlsOperationalConfig::approved().create_group_config()`; `operational_policy.rs` dışında **0** config builder),
+  **2** `use_ratchet_tree_extension(true)` (create + join) ve başka extension yok; state koruması dört ayrık şey
+  — **0** staged flush `if new_packages.is_empty()` dalının dışında, `PendingGroupCommit` düşünce mutation'ı
+  **discard** ediyor, tombstone okunuyor, `ensure_group` GroupId'yi claim ediyor.
+- **Kimlik bağının ölçeği:** üretimde **6** `bound_device_id != …` eşitlik kontrolü (`ensure_group`, `group_epoch`,
+  `validate_prepare_input`, `validate_identity_input`, `validate_group_input`, `validate_group_maintenance_input`) —
+  yani gönderme, alma ve bakım yollarının hepsi aynı cihaza bağlı. Sunucu tarafı ise daha **dar**: kabul gövdesinde
+  cihaza bağlı **1** predicate var (`mls_devices … lifecycle='active'` → `EE025`) ve `signing_key_fingerprint` /
+  `leaf_public_key`'i **hiç** anmıyor. Sayfa bu farkı "DS kimliği doğrular" diye yumuşatamaz — C6 tam bunu bulgu
+  yapıyor; dürüst inkâr ("No claim that the DS verifies…") ise yasal, çünkü negasyon *öznenin önünde*, eşleşmenin
+  dışında duruyor.
+- **"Capabilities" kutu başlığında var, ağaçta yok:** native'te **0** `LeafNodeCapabilities`/`.capabilities(...)`.
+  Kapı bu sıfırı iki yönlü bağlıyor: sayı 0 iken §3 itirafı taşımak zorunda, sayı 0'dan farklıysa itiraf silinmek
+  zorunda. P03-053 (cihaz-capability geçiş kapısı) hâlâ açık; sayfa onu kendi iddiası yapmıyor.
+- **Kapının ilk hatası:** kaynak alıntılarını satır satır eşleştirmeye çalışıyordu — oysa crate'teki **her** sözleşme
+  cümlesi `//!`/`///` yorumunda ve neredeyse hepsi satır bölüyor. Yorumları tamamen silmek ise aranan cümleleri
+  yok ederdi; ikisi de ya sürekli patlıyor ya da hiçbir şeyi kontrol etmiyor. Düzeltme, yorum satırlarını önce tek
+  düz yazıya birleştirmek; vaka hem silinen yorumu hem de **satırı bölünen ama silinmeyen** alıntıyı kapsıyor
+  (ikincisi yeşil kalmalı). Bir de bildiğimiz ders: `mls_devices_device_id_is_v4` rakamla bittiği için
+  `[a-z_]+`-tabanlı grep onu saymıyor — kimlik sınıfları rakam içermeli.
+- **Canlı okuma (`select`-only, `wflcfgmqwymgqnuuxwqc`):** `accept_mls_group_commit` deploy edilmiş, `prosecdef`,
+  `device_not_active` **1**, `lifecycle` **2**, iki anahtar kolonu **0**; `get_or_create_mls_group` ve
+  `register_mls_device` `prosecdef` + `authenticated`'a açık, kayıt fonksiyonu fingerprint/leaf anahtarını **3**er
+  kez anıyor — yani o malzeme **kayıtta** kullanılıyor, kabulde değil. `mls_devices`: **11** kolon, **7** check
+  kısıtı (hepsi `convalidated`), `mls_devices_key_history` trigger'ı `tgenabled = O`. Yedi kısıt ağaçla **birebir**
+  aynı — grep de yedi veriyor, ama rakamlı tanımlayıcı sınıfıyla.
+- **İddia edilmeyen:** `cargo`/`gradle`/device/probe **çalıştırılmadı**; `operational_policy.rs`'in kendi
+  `#[cfg(test)]` testleri var ve koşturulmadı. Katalog okuması **şema** doğrular: staged-yazım iddiası
+  `PendingGroupCommit`'in drop semantiğinden okundu, cihaz günlüğünden değil.
+- **Yeşiller:** 45 `tools/verify-*.py` rc=0; `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 793
+  tests`, OK; `bash scripts/verify-rich-push.sh` → **132 / 0**; census → `819 / 295 / 523` PASS (P04 `67 / 8 / 59`).
