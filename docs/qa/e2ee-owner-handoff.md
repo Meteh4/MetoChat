@@ -16294,3 +16294,63 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   son-satırı-`PASS` kuralı onlarda yanlış pozitif veriyor, kırmızıda değil. Bu gate'in vakaları **41 / 41 OK**;
   carriers kapısı PASS ve vakaları **27 / 27 OK**; census PASS (yukarıda); `docs/qa` tarafında P04-004 hâlâ
   `- [ ]` — taşıyıcı 0, kapı izin vermiyor.
+
+### AUDIT-400 — P04-006 ölçümle kapandı; sayfadaki sekiz rakamın üçü **yokluk** sayıyor (2026-11-17)
+
+- **Kutu:** roadmap `:1426` `- [ ]` → `- [x]`, alt notu `:1427`. Kabul maddesinin iki yarısı var:
+  *"revoked/pending devices are never added"* ve *"every added leaf's credential is validated"*. İkisi de ağaçta
+  ölçülebilir yerde duruyor. Native tarafta **1** üretim `add_members` çağrısı (`lifecycle.rs:337`, `prepare_group`
+  içinde; tek giriş `send.rs:199` → `lifecycle::prepare_group`, send.rs'nin kendi `add_members`'ı `#[cfg(test)]`
+  bloğunun içinde, o yüzden kapı onu saymıyor). İstemci tarafında set iki adımda şekilleniyor: kendi cihazını
+  çıkaran `filter` (`MlsDeviceLifecycleCoordinator.kt:246`) ve `(accountId, deviceId)` başına bir satır bırakan
+  `distinctBy` (`:247`).
+- **Credential zinciri, beş adım:** `decode_key_packages` (`lifecycle.rs:1116`) içinde `tls_deserialize_exact`,
+  OpenMLS'in kendi `validate`'ı (`ProtocolVersion::Mls10`), `ciphersuite() != CIPHERSUITE`,
+  `credential_type() != CredentialType::Basic`, `parse_device_binding(basic.identity())`; arkada **9** tipli ret
+  dalı var ve hiçbiri log satırı değil. Sayfanın §2'si hangi adımın depoya, hangi ikisinin OpenMLS'e ait olduğunu
+  ayırıyor — "repository validates the signature" demek F5 lintinin ta kendisi.
+- **Revoked/pending için üç katman:** listeleme `get_mls_key_packages` (`:63-68` → `d.lifecycle = 'active'` +
+  `claimed_at is null` + ömür), tüketim `accept_mls_group_commit` (`:132-150`) ve istemcinin leaf-set çözümü
+  (`MlsDeviceDirectorySource.kt:180-182`, `MlsDeviceLifecycleCoordinator.kt:392-399`). Tüketim yanındaki **5**
+  üst düzey predicate'ten biri bile tutmazsa UPDATE 0 satır vuruyor, `updated <> 1` **EE024** atıyor ve commit
+  tamamıyla abort oluyor — yarısı uygulansın yok. Durum uzayı `mls_devices_lifecycle_known` beş değere sabitliyor
+  (`pending_approval`, `active`, `revoked`, `replaced`, `legacy_only`); yani "pending" ve "revoked", `active`
+  olmanın tek iki başarısızlık yolu.
+- **Kayda geçen üç yokluk (kapının rakamları bunlar):** (1) kazanan `claim_mls_key_package` gövdesinde `lifecycle`
+  kelimesi **0** geçiyor — revoked bir cihazın paketi hâlâ *claim edilebilir*, *consume edilemez*; bağlama işi
+  erkene değil commit'e konmuş. (2) `mls_key_packages` üzerinde conversation/group kolonu **0** — claim ADR 0078
+  §1 gereği grup-bağımsız. (3) üretimde `create_add_proposals` / `process_proposals` / `create_commit` **0** —
+  kutunun başlığındaki "Add proposals" bu ağaçta Add **commit** + Welcome; bağımsız proposal biçimi yok ve sayfa
+  bunu §5'te yazıyor.
+- **Önkoşul taraması bir tur boyunca YANLIŞTI ve düzeltme ölçümle geldi:** `add_proposal|AddProposal|create_add`
+  üçlüsü tüm repoda 0 dosya verdi; bu, "kutunun önkoşulu hiç yok, P04-004 gibi ölçülü itiraf yazılacak" dedirtti.
+  OpenMLS'in API adı `Group::add_members` olduğu için tarama kelimeyi değil hayali adı buluyordu. Doğru cümle
+  ancak *kaynak dosyadan çıkan desenle* ölçülür: sayfa ve kapı `add_members` sayıyor, `add_proposal` değil.
+- **İkinci tuzak, kendi aracımdaydı:** uzun satırları 116'ya sararken Markdown tablo satırlarını da sardım; bir
+  tablo satırı iki fiziksel satıra bölünce satır bozuluyor, üstüne döngüm mutate edilen listeye eski indekslerle
+  yazınca §1'in satırları **kopyalandı**. Kurtarma yolu satırları tamir etmek değil sayfanın tamamını yeniden
+  yazmak oldu (dosya henüz untracked, git kopyası yok). Kalıcı kural: sarım `|` ile başlayan satırlara
+  dokunmayacak, ve indeksler snapshot'lanıp tek geçişte uygulanacak.
+- **Vakalar, ölçme aracını da doğruluyor:** `tools/test_verify_mls_add_proposal_keypackage_consumption.py` **46
+  vaka**, `Ran 907 tests` OK (199.434s). `replace_line`'ın "marker tam bir satıra değmeli" koruması gerçek bir
+  tuzağı yakaladı: `parse_device_binding(basic.identity())` `lifecycle.rs`'de **iki** satırda aynı — biri
+  `decode_key_packages`'ta, biri leaf-set projeksiyonunda; iğneyi ayırt etmeden yazsaydım vaka hiç dokunulmamış
+  bir fonksiyonu puanlayıp yeşil dönecekti. F6 da aynı dersin SQL hali: tüketim `WHERE`'sinde **8** `and`
+  anahtar kelimesi ama **5** predicate var (ikisi `exists ( … and … )` içinde), sayaç parantez derinliği
+  yürütüyor; `cp.role = 'member'` ekleyen vaka bu yüzden yeşil kalmak zorunda.
+- **Dosya ↔ deploy (`select`-only, proje `wflcfgmqwymgqnuuxwqc`, 2026-11-17):** `accept_mls_group_commit` 6289
+  karakter / 137 satır / 13 raise / 13 errcode, `lifecycle = 'active'` + `claimed_at is null` + `updated <> 1` +
+  `key_package = package` + `> 64` + `400000` + `returning p.device_id` hepsi VAR, ömür/floor YOK;
+  `claim_mls_key_package` 3558 / 73 / 3 / 3, ömür + `> 10` floor VAR, `lifecycle` YOK; `get_mls_key_packages`
+  1616 / 40 / 2, üçü de VAR. `mls_key_packages` **9** kolon (create-table 8 + `20270118130000`'in ALTER'ı
+  `expires_at`) ve `consumed_at` **0**; `mls_key_packages_identity_unique` `(user_id, device_id, key_version,
+  key_package)` üzerinde — yani paket *metnini* ayırt ediyor, cihazı değil; §4'teki iki cihaz-bazlı denetimin
+  taşıyıcı olması bundan.
+- **Baseline:** `47 → 48` `tools/verify-*.py`, `53 → 54` giriş noktası (`scripts/verify-rich-push.sh` bu iki sayıyı
+  ağaçla kıyaslıyor; düzeltme öncesi `132 / 2`, sonrası **132 / 0**), discover satırı `861 → 907`.
+- **Census:** tick sonrası `P04 | 67 | 10 | 57`, `Total 819 | 297 | 521` → PASS. Not: tabloyu elle
+  güncellemek yerine `count-roadmap-census.py`'nin FAIL satırını okumak gerekiyor; Total satırı tek başına ✓
+  basabiliyor (AUDIT-399'daki aynı tuzak, bu turda baştan bilindi).
+- **Yeşiller:** 48 kapının tamamı rc=0 ve `FAIL`/`FINDING` satırı basmadı; bu kutunun vakaları 46 / 46 OK;
+  P04-005'in 41 vakası ve carriers'ın 27 vakası OK; census PASS. Kalan: P04-007 (pending-proposal kalıcılığı —
+  `storage.rs`'nin 7 `QueuedProposal` yeri bu kutunun değil onun konusu), P04-008/-009 ve P04-004 (taşıyıcı 0).
