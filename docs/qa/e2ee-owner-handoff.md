@@ -16461,3 +16461,81 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   turda yeniden koşulmadı.
 - **Kalan:** P04-007'nin iki sıfırı (flush hâlâ bir durable sınırın içinden geçmiyor), P04-009 (mükerrer teslim),
   P04-004 (taşıyıcı 0).
+
+### AUDIT-403 — P04-009 ölçümlü kapandı: mükerrer teslim üç sınıftan ikisinde durduruluyor, üçüncüsünde yol yok (2026-11-17)
+
+- **Kutu:** roadmap `:1432` `- [ ]` → `- [x]`, MEASURED notu `:1433`; §1.3 birlikte taşındı (P04 satırı
+  `67 | 12 | 55`, Total `819 | 299 | 519`) ve `python3 tools/count-roadmap-census.py` → `PASS: 819 task
+  lines, §1.3 reproduced exactly (819 total / 299 completed / 519 applicable remaining)`. Sayfa (274 satır)
+  `docs/security/mls-duplicate-delivery-before-second-mutation.md`, kapı
+  `tools/verify-mls-duplicate-delivery-idempotency.py`, vaka seti
+  `tools/test_verify_mls_duplicate_delivery_idempotency.py` (**61** vaka).
+- **Kabul maddesinin ölçtüğü yer, başlığın ölçtüğü yerden farklı — sayfanın merkezi bu ayrım.** "duplicate delivery
+  does not double-merge a commit or skip an epoch" cümlesi tutuyor; "deduplicate … before a second state mutation"
+  cümlesi ise **üç farklı mekanizmaya** dağılıyor: commit ve uygulama mesajı kalıcı işaretle (dedupe marker)
+  durduruluyor, native taraf ikinci bir kez kendi başına reply veriyor, proposal sınıfı ise hiçbir yere
+  girmiyor. Kapının `--report` çıktısındaki on rakam: state transaction'ından **önce** çalışan üretim dedupe
+  araması **2** (`MlsAtomicCommit.kt:301` eski doğrudan yol, `:457` provider-backed yol — ikisi de
+  `withExclusiveOperation` içinde), ilk uygulama alışının commit ettiği kalıcı yazım **3**, replay kolunun yaptığı
+  uygulama yazımı **0**, o kolun yine de sildiği journal satırı **1**, istemci taraflı her iki işaret tablosunun PK
+  sütunu **3**, zaten-merge edilmiş commit için native replay kolu **2**, o kolların provider flush'ı **0**, sunucu
+  tarafında deploy edilmiş commit defterinin karşılaştırdığı sütun **6**, mesaj defterininki **5**, üretimde gelen bir
+  MLS proposal'ı içeri alan adres **0**.
+- **Proposal kelimesi bu kutuda bir savunma değil, bir yokluk ölçümü.** `receive.rs`'in üretim kaynağında
+  `Proposal` geçmiyor (`:516-519`'daki yakalama kolu uygulama-dışı her içeriği `UnsupportedContent` ile redediyor),
+  Kotlin tarafında da öyle; bu yüzden kabul maddesinin üçüncü ismi *yönlendirme yokluğu* ile karşılanıyor. Sayfa bunu
+  "proposal'lar tekilleştirildi" diye yazmıyor — kapının F6 lintı tam bu cümleyi yasaklıyor — ve `storage.rs`'teki
+  kuyruk şeklini (öneri `(group_id, proposal_ref)` anahtarıyla yazılıyor, ref listesi üyelik denetimi olmadan
+  ekleniyor, tek temizlik `clear_proposal_queue`) bugünkü koruma olarak değil, P04-006/P04-007 sonrası için açık bir
+  sorun olarak not ediyor. F3, sıfır sıfır olmaktan çıktığı anda tick'i reddetmeyi bunun için de çalıştırıyor.
+- **İki pencere ayrı şeyler; §2'nin 15 zıplaması bunu satır satır adresliyor.** Hop 8'de kalıcı işaret okunuyor, hop
+  9'da `nativeAdapter.commit` kapıdan *önce* provider'ı flush ediyor — yani işaret, native state'i ikinci kez
+  ilerlemekten korumuyor; epoch-sekmesi tehlikesini kapatan şey `lifecycle.rs`'in kendi replay kolu
+  (`already_applied_group_commit`, def `:709`; kabukta `.flush()` **0`) ve `MlsReceiveRecoveryStartup.kt:321-333`'ün
+  "mevcut kayıt → reddedilmiş olarak davran" kuralı. Marka kapısının koruduğu şey durum geçişinin kendisi, native
+  flush değil; sayfa bu ayrımı "iki farklı mekanizma" cümlesiyle taşıyor ve kapı onu bir madde olarak sabitliyor.
+- **Kapı tekniği:** on rakamın tamamı dosyalardan türetiliyor, sayfadan okunmuyor; §2'nin 15 satırı satır satır koda
+  karşı yürütülüyor ve **14** alıntılanmış yorum cümlesinin dosyada hâlâ durması isteniyor (yorum silinirse ilgili
+  satır kırmızıya dönüyor); sayfadaki **61** satır alıntısı çözülüyor, **54**'ü bir iğneye sabitlenmiş durumda, ve
+  `X.kt:12-15` biçimi kadar aynı satırda/daha önce dosyası anılmış çıplak `:106-139` alıntıları da miras alıyor.
+  Overreach lintı cümlelere bölüp olumsuzluk sözlüğüyle çalışıyor: "proposals are not deduplicated" yeşil kalıyor,
+  "the proposal queue deduplicates each ref" kırmızı. Deployed tarafta §6'nın beş replay anahtarı onu kuran
+  migration'larda geri okunuyor; `cargo` rakamı crate'in `#[test]` sayımına, `unit-test` rakamı baseline'ın
+  discover satırına çıpalı.
+- **İlk koşu 19 bulgu verdi ve bulguların çoğu kapının hatasıydı** — sayfanın değil: `fun already_applied_group_commit`
+  iğnesi Rust dosyasında `fn` arıyordu; `:106-139` çıplak alıntısı dosya adı mirasını çözemiyordu; üç yorum alıntısı
+  kopyalanmamış, paraphrase edilmişti (kapı haklı olarak kırmızıya döndü); sayfadaki üç satır numarası
+  (`MlsIncomingMessageProcessor.kt` 220→**225**, 281-287→**287-288**, `lifecycle.rs` 887→**888**) reflow sırasında
+  kaymıştı ve `MlsOutgoingMessageSender` alıntısı dosya-sız kalmıştı. Sayfada kalan tek gerçek düzeltme kapının
+  kendi kuralıyla çarpıştı: §2'deki "opaque placeholder" ifadesi TODO/TBD/placeholder yasağını tetikliyordu — kuralı
+  gevşetmek yerine cümle "the server's sealed copy" oldu. Vaka listesi bu dersleri taşımak için yazıldı:
+  `test_renumbering_the_page_alone_does_not_move_the_pins` dosya kayıp sadece sayfayı yeniden numaralandırmanın
+  *hâlâ* bulgu olduğunu, iğnelerle birlikte taşınmanın bilinçli bir kapı düzenlemesi olduğunu söylüyor;
+  `test_a_negated_claim_of_the_same_words_stays_green` ise bir iddianın olumsuzuyla ateşleyen lintin yazarı
+  dolambaçlı yazmaya alıştıracağını hatırlatıyor.
+- **Canlı okuma (yalnız `select`, `wflcfgmqwymgqnuuxwqc`, 2026-11-17):** `public` şemasında `mls%` veya
+  `%proposal%` desenine **11** relation giriyor (**10** tablo + `mls_active_devices` view'ı) ve proposal sayfası **0**;
+  `mls%` tablolarında **20** benzersiz indeks var. İki defterin karşılaştırma blokları migration'larda da canlı
+  şemada da aynı: `accept_mls_group_commit` altı sütunu (`commit_hash`, `commit`, `welcome`, gönderici hesap/cihaz,
+  `key_packages`) `is distinct from`-la, `commit_mls_message` beş sütunu (`sender_id`, `group_id`, `epoch`,
+  `mls_transport`, `mls_message_digest`) kıyaslıyor; mesaj tarafındaki `EM027` tipli reddiye tablosunda **0** kol —
+  eşleme `MlsOutgoingMessageSender.mapMlsRemoteFailure`'da (`:1089-1093`) ve `ConfirmationUnknown` ile retries'ı
+  kesiyor. Üç istemci tablosu da `(owner_id, local_device_id?, group_id, canonical_id)` üzerinden birincil anahtarlı;
+  `mls_message_digest` hiçbir anahtarın parçası değil — bağlanmış, değiştirilemez, tekilleştirilmemiş.
+- **Yeşiller:** bu kutunun **61** vakası OK; tam `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 1061
+  tests`, OK (baseline satırı 1061'i en yeni, 1000'i zincirde tutuyor; P04-008 sayfasının tarihli alıntısı bu yüzden
+  yeniden yazılmadı); `tools/verify-*.py` süpürmesi **51 kapı, 0 başarısız**; `bash scripts/verify-rich-push.sh` →
+  `132 checks, 0 failure(s)`; census yukarıdaki gibi PASS. Komşu kapıların hiçbiri değiştirilmedi; tek komşu
+  düzenleme `tools/test_verify_mls_group_epoch_sender_authentication.py`'nin iki vakasına dokundu ve nedeni bu kutuydu:
+  o vakalar P04-008 sayfasının `Ran N tests` alıntısını baseline satırının *en yeni* sayısına bağlamıştı, satırın başına
+  1061 girince biri `assertNotEqual(current, older)` ile eşit sayıları karşılaştırdı, diğeri numara zincirde dururken
+  bulgu umdu. İkisi de artık sayfanın alıntıladığı sayıya bağlanıyor — zincir büyüdüğünde eski bir sayfanın tarihli
+  alıntısı kendi vakasını kırmamalı; P04-007/006/005'in vakaları bu turda olduğu gibi yeşil geçti.
+- **Koşulmayanlar:** `gradle`/`scripts/selftest` yeniden koşulmadı (§7 AUDIT-398'in tarihli `TOTAL 584 tests … (76
+  classes)` alıntısını ve onun compile-yarısını taşıyor), `cargo` yeniden koşulmadı (`36 passed` alıntısı duruyor),
+  `device` sahibinin aynı gün kaydettiği `adb: no devices/emulators found` / `DeviceException: No connected devices!`
+  nedeni ile park halinde, `probe` (`MlsReceiveProcessDeathTest`, 2 vaka) staged journal recovery'yi ölçüyor,
+  mükerrer teslimi değil — sayfa onu kendi kanıtı gibi göstermiyor.
+- **Kalan:** P04-007'nin iki sıfırı (flush hâlâ bir durable sınırın içinde değil), P04-004 (taşıyıcı 0), P04-010 ve
+  sonrası; mükerrer teslim tarafında ise kapının açıkça bıraktığı tek keskin kenar, proposal sınıfı yönlendirildiği
+  gün değişecek olan §4 cümlesi — o gün geldiğinde bu sayfanın sıfırı bir varlığa dönecek ve F3 bunu bulgu sayacak.

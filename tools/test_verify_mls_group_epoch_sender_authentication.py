@@ -450,10 +450,15 @@ class Case(unittest.TestCase):
         self.assertTrue(any("F7" in f and "device" in f for f in fnd(root)), fnd(root))
 
     def test_the_unit_test_figure_has_to_be_a_run_the_baseline_records(self) -> None:
+        # Keyed on the number the *page* quotes, not on the row's newest entry: a later box closure prepends a
+        # fresh count to that chain, and dropping the older figure out of the chain is the mutation this case
+        # is actually about.
         root = stage()
         base = (root / guard.BASELINE).read_text(encoding="utf-8")
-        n = int(re.search(r"discover -s tools[^\n]*?\*\*(\d+) tests\*\*", base).group(1))
-        _write(root, guard.BASELINE, base.replace(f"**{n} tests**", f"**{n + 1} tests**", 1))
+        quoted = re.search(r"Ran (\d+) tests", (root / guard.DOC).read_text(encoding="utf-8")).group(1)
+        row = re.search(r"discover -s tools[^\n]*", base).group(0)
+        self.assertIn(quoted, row)
+        _write(root, guard.BASELINE, base.replace(row, row.replace(f"{quoted}, ", "", 1), 1))
         self.assertTrue(any("F7" in f and "does not record as a run" in f for f in fnd(root)), fnd(root))
 
     def test_a_page_quoting_an_older_recorded_run_stays_green(self) -> None:
@@ -462,10 +467,9 @@ class Case(unittest.TestCase):
         root = stage()
         page = (root / guard.DOC).read_text(encoding="utf-8")
         current = re.search(r"Ran (\d+) tests", page).group(1)
-        row = re.search(r"discover -s tools[^\n]*?\*\*\d+ tests\*\* \(measured [^;]+; (\d+),",
-                        (root / guard.BASELINE).read_text(encoding="utf-8"))
-        older = row.group(1)
-        self.assertNotEqual(current, older)
+        row = re.search(r"discover -s tools[^\n]*", (root / guard.BASELINE).read_text(encoding="utf-8")).group(0)
+        chain = re.findall(r"\b\d{2,4}\b", re.sub(r"\d{4}-\d{2}-\d{2}", "", row))
+        older = next(n for n in chain if n != current)
         doc_edit(root, f"`Ran {current} tests`, OK", f"`Ran {older} tests`, OK")
         self.assertEqual([], fnd(root))
 
