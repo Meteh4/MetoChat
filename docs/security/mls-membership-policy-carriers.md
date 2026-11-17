@@ -153,7 +153,7 @@ in a comment that the code below it does not keep: `SealedTimelineOpener.kt:80` 
 frame-level fast path avoids walking every message on an outbox-only emission", but the reuse at `:122` sits
 *below* the `timeline.messages.none { it.content is MessageContent.Encrypted }` scan at `:105`, and the only path
 above it (`:102`) demands `keyState == null`, which `rememberSuccessfulFrame` (`:187-195`) never stores for a frame
-that contained sealed rows. Fixing it is `:core:domain`'s work, not a P04-004 claim. `cargo`: ran on 2026-11-17 in `native/mls-core` — `./validate.sh` → `test result: ok. 36 passed;
+that contained sealed rows. A `:core:domain` patch for it is committed the same day (AUDIT-394) and is *not* verified here: this sandbox has no JDK or Gradle, so nothing on this page claims the fix works — the run above is reported as it came back, and the re-run that decides it belongs to the owner. It is recorded on this page because it is the same shape of gap this box is about, not because P04-004 owns the fix. `cargo`: ran on 2026-11-17 in `native/mls-core` — `./validate.sh` → `test result: ok. 36 passed;
 0 failed`, `PASS: forbidden-feature scan and clonable detection probe`, `PASS: Rust validation and Kotlin binding
 generation completed.` — and the same build warned that `require_expected_aad`, `release_application_plaintext` and
 `ContextMismatch` are never used, which §2.1 reads as an absent caller rather than an absent check. Every

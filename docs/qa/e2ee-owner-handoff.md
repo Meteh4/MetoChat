@@ -16031,3 +16031,51 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   test açık bir `:core:domain` kusuru olarak listede dursun.
 - **Yeşiller:** 46 kapı `red=0`; `Ran 820 tests` OK; `scripts/verify-rich-push.sh` **132 / 0**; census
   `819 / 295 / 523` (kutu hâlâ `- [ ]`, sayaçlar kıpırdamadı).
+
+### AUDIT-394 — `SealedTimelineOpener` yaması: hızlı yol, yürüyüşün **önüne** taşındı; burada derlenemez, kararı koşu verir (2026-11-17)
+
+- **Ne değişti (tek dosya, üretim kodu):** `core/domain/src/commonMain/kotlin/com/metoly/metochat/core/domain/message/usecase/SealedTimelineOpener.kt`.
+  Eskiden çerçeve-yeniden-kullanımı iki parçaydı: `:102` (`keyState == null` isteyen tek hızlı yol) ve `:122`
+  (`keyState` eşitse yeniden kullanım) — ikincisi `:105`'deki `timeline.messages.none { it.content is
+  MessageContent.Encrypted }` taramasının **altında** duruyordu. Şimdi `cachedFrame?.takeIf { it.sourceMessages ===
+  timeline.messages }` ile tek bir blok var: `keyState == null` → eski hızlı yol; değilse **tek** bir trust okuması →
+  eşitse `OpenedTimeline(timeline.copy(messages = previousFrame.openedMessages), emptyMap())`; eşit değilse okunan
+  state aşağıya `rereadKeyState` ile taşınıyor. Okuma ve red kolları iki yeni özel üyede:
+  `readKeyStateOrNull()` (iptal **yeniden fırlatılır**) ve `refuseAfterFailedTrustRead(timeline)` (`cachedFrame =
+  null` + her sealed satıra `KeyUnavailable`).
+- **Neden `runCatching` yok:** `runCatching` `CancellationException`'ı da yutar; mevcut kod iptali açıkça
+  `throw cancelled` ile geçiriyor. Bir kapanışı "anahtar okunamadı"na çevirmek, kullanıcıya iptal sırasında
+  "anahtarların erişilemez" dedirtirdi — yani daha hızlı olmak uğruna semantik bozardı. `readKeyStateOrNull()` bu
+  yüzden try/catch'i olduğu gibi taşıyor.
+- **Korunması gereken dört davranış ve her birinin ölçtüğü yer:** (1) Düz (sealed içermeyen) sohbetler trust
+  okuması **yapmaz** — `rememberSuccessfulFrame` (`:207-216`) `keyState = null`u yalnız `:121`'deki
+  all-plaintext kolundan saklıyor, dolayısıyla `trusted == null` kolu eski `:102` ile birebir aynı ve `none {}`
+  taraması yine onun arkasında. (2) Başarısız trust okuması önbellekteki düzmetni meşrulaştıramaz —
+  `refuseAfterFailedTrustRead` eski kolun birebir kopyası; `aFailedTrustReadDoesNotReturnCachedPlaintext`
+  (`test:253`) bu yolu **zaten** identity-eşleşmiş çerçeve üzerinden kuruyor (önce başarılı `open`, sonra
+  `readable = false`), yani yamanın yeni kolu testle kapalı. (3) Okuma sayısı artmaz: `rereadKeyState` sayesinde
+  "identity eşleşti, state değişti" halinde ikinci okuma yok; diğer yollarda eskisi gibi tek okuma. (4) Şifre
+  çözme/`attempts` sayıları değişmez — yeniden kullanım koşulu (`sourceMessages ===` **ve** `keyState ==`) aynı,
+  `aChangedLocalIdentityOrPeerPinCannotReusePreviouslyOpenedPlaintext` (`attempts == 3`) ve
+  `aChangedParticipantOrRejectedPinCannotReuseOpenedPlaintext` (`attempts == 4`) bu yüzden aynı kalmalı.
+- **Öngörü (testin beklediği tek şey):** çağrı başına `get(index)` sayacı `CountingMessages.reads`
+  (`test:384-394`); birinci emisyon 2 okuma (`none {}` + `map`), ikinci emisyon eskiden 3'e çıkıyordu →
+  `assertEquals(readsAfterFirst, rows.reads)` (`test:82`) düşüyordu. Yamada ikinci emisyon taramaya hiç
+  girmiyor: **2 → 2**. Konsol satırı assert'i değil `runTest` girişini (`test:57`) gösterdiği için "hangi assert"
+  bilgisi hâlâ XML `<failure>` öğesinden doğrulanmalı; `expected:<2> but was:<3>` görürsem AUDIT-393'ün
+  öngörüsü de doğrulanmış olur.
+- **Burada yapılamayan kontroller (açıkça):** `command -v kotlinc kotlin java javac` → hiçbiri yok (`rc=1`),
+  dolayısıyla ne derleme ne ktlint ne de test koştu. Yaptığım statik okuma: süslü parantez/parantez dengesi
+  30/30 ve 76/76, 120 sütun üstü satır 0 (uzman 117), dosyada `keyState`'in 12 kullanımının tümü çözülüyor,
+  silinen `previousFrame` yerel adının altında kalan üç kullanım (`:135`, `:143`, `:168`, `:184`) yeni
+  `val keyState`'e bağlı. **Bu bir onay değil** — yamanın doğru olduğu iddiası `:core:domain:jvmTest` yeşil
+  görülene kadar ortada değil.
+- **Koşulacak komutlar:** `./gradlew :core:domain:cleanJvmTest :core:domain:jvmTest --no-build-cache` (tüm
+  sınıf listesiyle birlikte 18 test), ve aynı anda `./gradlew :core:data:jvmTest --tests "*MlsAtomicCommitTest"
+  --tests "*MlsCommittedLeafSetTest" --rerun-tasks` — ikinci satır bu kutuların etki alanını doğruluyor,
+  birincisi yamayı. Kırmızı kalırsa tam `<failure>` metnini yapıştır; yamayı geri alırım, sayfalara "düzeltildi"
+  yazılmaz.
+- **Sayfalara işlenen söz:** P04-004 sayfasının `gradle` hükmü artık "yamalı ve doğrulanmış" demiyor; tek
+  cümlelik hali: *"a `:core:domain` patch is committed the same day (AUDIT-394) and is not verified here"*.
+  Sayaçlar değişmedi: 46 kapı `red=0`, `Ran 820 tests` OK, `scripts/verify-rich-push.sh` 132 / 0, census
+  `819 / 295 / 523`, P04-004 `- [ ]`.

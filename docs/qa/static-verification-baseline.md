@@ -287,3 +287,17 @@ command aborts (see AUDIT-080).
 
 `--ios`/`--bundle` variants of the resource check additionally need an Xcode build and are **not**
 covered by this baseline.
+
+**What this section cannot run, and what that means for the newest source change.** Kotlin has no toolchain in
+this workspace — `docs/adr/0048-e2ee-messaging.md:629` says so of its own verification gate — so a change under
+`core/**/src/**/*.kt` is checked by reading and by the owner's run, never by a local build. The 2026-11-17 patch
+to `SealedTimelineOpener.openWithFailures` is exactly such a change, and no line of this baseline claims it is
+green. The command that decides it:
+
+```bash
+./gradlew :core:domain:cleanJvmTest :core:domain:jvmTest --no-build-cache
+```
+
+`cleanJvmTest` with `--no-build-cache` is the pattern `scripts/selftest` uses for the same reason: a run whose
+tasks are all `UP-TO-DATE` must not be readable as a test run at all. AUDIT-394 records the patch, the four
+behaviour it had to preserve, and what remains unverified.
