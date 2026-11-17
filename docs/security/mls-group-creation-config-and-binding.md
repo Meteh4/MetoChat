@@ -154,11 +154,19 @@ records for `set_group_e2ee_enabled`.
 
 ## Layer status
 
-**Layer status.** `gradle`: none for this box — the create path is Rust and SQL, and no Kotlin file changed.
-`cargo`: no run; there is no `cargo` on `PATH` in this environment, so every sentence about `prepare_group`, the
-staged provider and the identity record is read from `native/mls-core/src/lifecycle.rs`, `send.rs`, `lib.rs` and
-`storage.rs` source — `operational_policy.rs`'s own `#[cfg(test)]` tests exist and were not executed, and no other
-box's figure is borrowed as support for this one. `unit-test`: the tools suite ran on 2026-11-17 (`Ran 793 tests`,
+**Layer status.** `gradle`: ran on 2026-11-17 on the owner's machine and the run was red — `./gradlew
+:core:crypto:jvmTest :core:domain:jvmTest :core:data:jvmTest :feature:chat:impl:jvmTest` → **BUILD FAILED in 1m 25s**
+at `:core:domain:jvmTest`, `180 tests completed, 1 failed` (`SealedTimelineOpenerTest >
+aProgressOnlyEmissionReusesTheOpenedFrameWithoutWalkingMessagesAgain`, `java.lang.AssertionError` at
+`SealedTimelineOpenerTest.kt:57`). Nothing in that failure belongs to this box — the create path is Rust and SQL and
+no Kotlin file of it exists — and the two filters that do touch its Kotlin neighbours came back green on the same
+day: `:core:crypto:jvmTest --tests "*MlsTransportEnvelopeTest"` → `BUILD SUCCESSFUL in 12s`, `:core:data:jvmTest
+--tests "*MlsIncomingMessageProcessorTest" --tests "*MessageSendConfirmationTest" --tests "*MlsAtomicCommitTest"` →
+`BUILD SUCCESSFUL in 8s`. `cargo`: ran on 2026-11-17 in `native/mls-core` — `./validate.sh` → `test result: ok. 36
+passed; 0 failed`, which includes `operational_policy.rs`'s own `#[cfg(test)]` tests; the sentences about
+`prepare_group`, the staged provider and the identity record are still read from
+`native/mls-core/src/lifecycle.rs`, `send.rs`, `lib.rs` and `storage.rs` source, and no other box's figure is
+borrowed as support for this one. `unit-test`: the tools suite ran on 2026-11-17 (`Ran 793 tests`,
 OK), the same run that carries this gate's 27 mutation cases and P04-002's 23; it covers the gates staying honest,
 not the protocol, and nothing here is a `cargo` result. `device`: none — provisioning a real device, and the `provision_device` → `register_mls_device` challenge
 round-trip, is unobserved here. `probe`: not run; the experiment that would bear on §4 is to kill the app after

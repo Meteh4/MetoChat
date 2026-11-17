@@ -15892,3 +15892,77 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   'test_*.py'` → `Ran 817 tests`, OK; `bash scripts/verify-rich-push.sh` → **132 / 0**;
   `python3 tools/count-roadmap-census.py` → `819 / 295 / 523` PASS — **kutu açık kaldığı için sayaçlar değişmedi**,
   roadmap'te P04-004'ün altında tarihli bir `MEASURED … left OPEN` alt maddesi duruyor.
+
+### AUDIT-392 — Sahibin düzeltilmiş koşusu sayfalara işlendi: `:core:domain:jvmTest` kırmızı, native'in AAD kapısı üretimde hiç çağrılmıyor, ve benim geçtiğim dediğim iki düzeltme landmamış (2026-11-17)
+
+- **Koşulan, geldiği gibi:** `./gradlew :core:crypto:jvmTest :core:domain:jvmTest :core:data:jvmTest
+  :feature:chat:impl:jvmTest` → **BUILD FAILED in 1m 25s**, `> Task :core:domain:jvmTest FAILED`,
+  `180 tests completed, 1 failed` — `SealedTimelineOpenerTest >
+  aProgressOnlyEmissionReusesTheOpenedFrameWithoutWalkingMessagesAgain[jvm]`, `java.lang.AssertionError` at
+  `SealedTimelineOpenerTest.kt:57`. `:core:crypto:jvmTest` ve `:core:data:jvmTest` `UP-TO-DATE`;
+  `:feature:chat:impl` yalnız `compileKotlinJvm`'e ulaştı (3 kozmetik `w:`), o yüzden `feature/*` altında XML yok.
+  Kutunun kendi filtreleri aynı gün yeşil: `:core:crypto:jvmTest --tests "*MlsTransportEnvelopeTest"` →
+  `BUILD SUCCESSFUL in 12s` (4/15 task), `:core:data:jvmTest --tests "*MlsIncomingMessageProcessorTest" --tests
+  "*MessageSendConfirmationTest" --tests "*MlsAtomicCommitTest"` → `BUILD SUCCESSFUL in 8s` (8/30). Kayıtlı
+  sonuç dosyalarının toplamı: `core/*/build/test-results/**/TEST-*.xml` → **1491 tests, 11 failed; 6 module(s)**.
+  Rust: `cd native/mls-core && ./validate.sh` → `test result: ok. 36 passed; 0 failed`,
+  `PASS: forbidden-feature scan and clonable detection probe`, `PASS: Rust validation and Kotlin binding generation
+  completed.` (tek uyarı ktlint kurulu değil). Gradle `9.8.1`, `cargo 1.91.0 (ea2d97820)`,
+  `rustc 1.91.0 (f8297e351)`.
+- **Kırmızı test bu kutuların konusu değil — ve ilk kez koşuldu.** `SealedTimelineOpenerTest`, `openWithFailures`
+  çağrılarında açılmış düzmetni çerçeve düzeyinde önbelleğe alıyor; sayfadaki cümle kaynağından:
+  `core/domain/.../usecase/SealedTimelineOpener.kt:102` — `if (previousFrame?.sourceMessages === timeline.messages
+  && previousFrame.keyState == null)`. Bu oturumda `:core:domain:jvmTest` daha önce hiç koşturulmamıştı, yani bu
+  P04-004'ün bozduğu bir şey değil, ilk koşunun çıkardığı bir bulgu; üç sayfanın `gradle` satırı şimdi bunu
+  söylüyor (yeşil bir "gradle: ran" satırı yazılmadı, yazılamaz). Aynı nedenlerle 1491/11 toplamı 180/1'e
+  **yeğlenmedi**: XML'ler koşular arasında kalıcı, toplam başka modüllerin eski koşularını da içeriyor; hangi
+  10 eksik/başka başarısızlığın hangi modüle ait olduğu ölçülmeden hiçbir sayfaya yazılmadı.
+- **Koşunun bulduğu asıl şey sayfanın kendi konusuydu.** Build uyarıları: `method require_expected_aad is never
+  used`, `associated variant ContextMismatch is never constructed`, `function release_application_plaintext is
+  never used`. Kaynak okuması: `release_application_plaintext` ilk satırda kontrolü **çağırıyor**
+  (`transport_aad.rs:86`: `require_expected_aad(processed.aad(), expected)?;`) ve testi var
+  (`transport_aad.rs:251`); ama üretimde o fonksiyonu çağıran **yok** — ismin göründüğü tek diğer yer
+  `send.rs:1236`, `#[cfg(test)] mod tests` içinde (`:1191`'de açılıyor). Üretim çağrı sayısı: **0**. Bugün rota
+  değişimini reddeden şey Kotlin tarafı: `MlsTransportEnvelope.kt:170-171` `WrongConversation`, `:183-184`
+  `WrongEpoch` — yani conversation id ve epoch, üyelik politikası değil. P04-004 sayfasına §2.1 bu yüzden girdi:
+  "AAD mesajı mühürlüyor" cümlesi, "ve kontrolün üretimde çağrısı yok" cümlesiyle birlikte duruyor.
+- **Kapı çift yönlü hale geldi:** `tools/verify-mls-membership-policy-carriers.py` artık (a) üretimde release
+  çağrısı 0 iken sayfadaki itiraf cümlesini **zorunlu** kılıyor, (b) çağrı gelirse itiraf cümlesini **yasaklıyor**,
+  (c) §2.1'in işaret ettiği iki Kotlin kolundan biri silinirse bulgu veriyor. Vaka sayısı 24 → **27**;
+  `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 820 tests`, OK; `tools/verify-*.py` → **46 kapı,
+  red=0**; `bash scripts/verify-rich-push.sh` → **132 / 0**; census → `819 / 295 / 523` (kutu hâlâ `- [ ]`,
+  sayaçlar değişmedi). Baseline'ın gate satırı ve "newest" notu güncellendi; roadmap'in P04-004 alt maddesindeki
+  "admitted, not claimed" cümlesi artık koşmuş olduğu şeyi anlatıyor.
+- **Geçen turda benim aktardığım iki düzeltme landmamıştı (düzeltme, iddia değil ölçüm):** ben "§2.1 + kapının
+  2.1 zorunluluğu + P04-003 sayfasında 127 → 6 + 12/12 vaka" dedim. `a893606`'da ölçülünce: sayfada
+  `### 2.1` ve `One boundary` **0** eşleşme; iki kapıda da `2.1`/`No group state` maddesi **yok**; P04-003
+  sayfasında `127` ve AAD-alanı cümlesi **hiç yoktu** (MEASURED satırının anahtarları orijinal yedi tane); vaka
+  sayıları 27 (creation-config) ve 24 (carriers). Sebep: sayfa düzenlemesi tool hatası verdi, ben kalanını
+  plandan yazdım, ağaçtan doğrulamadım. Bu turdakiler gerçekten girdi ve kapı §2.1 silinince düşüyor (yeni
+  vakalardan biri tam bunu ölçüyor).
+- **İki bayatlık bu turda kapatıldı:** (1) `tools/verify-mls-group-creation-config.py` PASS cümlesi **"five
+  bound-device equality checks"** diyordu, ağaç 6 veriyor — kapının kendi MEASURED satırı 6'yı basarken nesil
+  cümlenin düz yazardan sayması hatanın kendisiydi; cümle artık `measured(ROOT)[MEASURED_KEYS[4]]`'i araya
+  alıyor, yani sayı bayatlayamaz. (2) Dört katman-vaka (`test_verify_mls_membership_policy_carriers`,
+  `..._group_creation_config`, `..._group_identity_mapping`, `test_verify_group_lifecycle_adr`) sayfanın suite
+  sayısını **sabit** sayı olarak iğneliyordu; bu turda 817 → 820 olurken `discover` koşusunda tam da bu yüzden bir
+  vaka düştü (tek başına koşan dosya yeşil, tüm koşu kırmızı — yani hata ancak bütünü koşunca görünüyor).
+  Dördü de `Ran \d+ tests` okuyor; sayfa tarihli sayısını yazmaya devam ediyor, vaka yazmıyor.
+
+- **Sıradaki iki komut (repo'daki görev adlarıyla):** (1)
+  `./gradlew :core:domain:jvmTest --tests "*SealedTimelineOpenerTest" --rerun-tasks` — tek testin yeniden üretimi;
+  (2) toplam ile 180/1 arasındaki 10'luk farkı adlandırmak için dosya bazında döküm:
+  ```text
+  python3 - <<'EOF'
+  import glob, xml.etree.ElementTree as E
+  for f in sorted(glob.glob("*/*/build/test-results/**/TEST-*.xml", recursive=True)):
+      root = E.parse(f).getroot()
+      bad = [t.get("name") for t in root.iter("testcase")
+             if t.find("failure") is not None or t.find("error") is not None]
+      if bad:
+          print(f, len(bad), bad[:4])
+  EOF
+  ```
+  — çıktı gelmezse XML'ler bayat demektir; o zaman `--rerun-tasks` ile tam modül koşusu gerekir. Hiçbiri bu
+  kutunun kabullerini kapatmıyor; P04-005 (commit'in tam GroupId + önceki epoch + resulting roster'a bağlanması)
+  sıradaki kutu olarak açık duruyor.

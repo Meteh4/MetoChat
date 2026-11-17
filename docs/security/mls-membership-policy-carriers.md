@@ -44,6 +44,30 @@ The AAD projection itself is the six fields above, each bounded (`MAX_IDENTIFIER
 deliberately *not* in the envelope's serialized fields — the envelope's comment says the receiver must supply that
 identity "from its authenticated message row", because the row's sender is the authenticated thing.
 
+### 2.1. The check that is wired inside, and the caller that is not (owner build, 2026-11-17)
+
+The build above warned about this page's own subject, and the warnings are easy to misread as "the AAD is never
+checked". They do not mean that. `release_application_plaintext` calls the equality check on its first line —
+`require_expected_aad(processed.aad(), expected)?;` (`transport_aad.rs:86`) — so the inside of the guard is wired and
+tested (`aad_mismatch_refuses_release`, `transport_aad.rs:251`). What has no production caller is the **entry point**:
+the other place that name appears, `send.rs:1236`, sits inside `#[cfg(test)] mod tests` (opened at `send.rs:1191`).
+Counted in production code with the definitions excluded: **0** release call sites, 1 internal call to the check; the
+gate prints both and refuses this admission the moment the first stops being 0.
+
+So nothing on the shipped native path refuses a message on AAD grounds. What refuses a route change today is the
+Kotlin envelope, at parse time: `MlsTransportEnvelope.kt:170-171` throws
+`MlsTransportEnvelopeFailure.WrongConversation` when the decoded conversation id is not the one the caller expected,
+and `:183-184` throws `WrongEpoch` when the decoded epoch is not the expected one. Two consequences, pulling against
+each other.
+
+* Weaker than §2 can sound read alone: the native comparison §2 describes is a tested library function that the
+  shipped path does not call. "The AAD seals the message" without this sentence is the same overreach in a nicer
+  outfit, and §2's own load-bearing line is why the page does not get to say the guard protects group state either.
+* Harder to fix than "then just call it": those two arms compare a **conversation id** and an **epoch**, not a
+  membership policy. A peer on the same route in the same epoch whose policy expectation differs is exactly what
+  `WrongConversation`/`WrongEpoch` cannot see, so wiring the release path would not add a carrier. The hole §1-§4
+  describe stays open either way, which is why this box stays shut.
+
 ## 3. What carries "admin" is SQL, and it is unversioned by design
 
 There is no policy version to authenticate: measured, **0** columns anywhere in the migration tree match
@@ -107,11 +131,26 @@ by this gate, and the gate fails if the checkbox moves while they do not:
 
 ## Layer status
 
-**Layer status.** `gradle`: not run, and not claimed — the Kotlin side of §4 (`MlsNativeCommittedLeafSetCodec`,
-`MlsDeviceLifecycleCoordinator`) is read as source. `cargo`: not run; there is no `cargo` on `PATH` here, so every
+**Layer status.** `gradle`: ran on 2026-11-17 on the owner's machine, and it came back red. `./gradlew
+:core:crypto:jvmTest :core:domain:jvmTest :core:data:jvmTest :feature:chat:impl:jvmTest` → **BUILD FAILED in 1m 25s**
+at `:core:domain:jvmTest`, with `180 tests completed, 1 failed` —
+`SealedTimelineOpenerTest > aProgressOnlyEmissionReusesTheOpenedFrameWithoutWalkingMessagesAgain`,
+`java.lang.AssertionError` at `SealedTimelineOpenerTest.kt:57`. `:core:crypto:jvmTest` and `:core:data:jvmTest` were
+`UP-TO-DATE` and `:feature:chat:impl` stopped at `compileKotlinJvm`, so no `feature/*` result file exists. The two
+filters that name this box's Kotlin arms both came back green: `:core:crypto:jvmTest --tests
+"*MlsTransportEnvelopeTest"` → `BUILD SUCCESSFUL in 12s`, and `:core:data:jvmTest --tests
+"*MlsIncomingMessageProcessorTest" --tests "*MessageSendConfirmationTest" --tests "*MlsAtomicCommitTest"` →
+`BUILD SUCCESSFUL in 8s`. Aggregate of the recorded result files under `core/*/build/test-results`: **1491 tests,
+11 failed** over 6 modules. The red test caches opened plaintext across timeline emissions
+(`core/domain/.../usecase/SealedTimelineOpener.kt:102` reuses a frame when `previousFrame.sourceMessages ===
+timeline.messages`); that module had never been run on this work, so it is a first-run finding and not something
+P04-004 caused. `cargo`: ran on 2026-11-17 in `native/mls-core` — `./validate.sh` → `test result: ok. 36 passed;
+0 failed`, `PASS: forbidden-feature scan and clonable detection probe`, `PASS: Rust validation and Kotlin binding
+generation completed.` — and the same build warned that `require_expected_aad`, `release_application_plaintext` and
+`ContextMismatch` are never used, which §2.1 reads as an absent caller rather than an absent check. Every
 OpenMLS sentence above is quoted from the pinned `v0.9.2` source read from a tarball fetched from the allowed host,
 and from `native/mls-core/src/` — no other box's test figure is borrowed as support for it. `unit-test`: the tools
-suite ran on 2026-11-17 (`Ran 817 tests`, OK), the run that carries this gate's 24 cases; it covers the gates
+suite ran on 2026-11-17 (`Ran 820 tests`, OK), the run that carries this gate's 27 cases; it covers the gates
 staying honest, not the protocol.
 `device`: none; nothing here was observed on a phone. `probe`: not run — §4's reachability claim would need a
 65-leaf group, which needs P04-006's Add batching to exist first.

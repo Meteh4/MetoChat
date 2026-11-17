@@ -85,6 +85,13 @@ DIGEST_COLUMN = re.compile(r"leaf_set|roster|digest", re.I)
 POLICY_COLUMN = re.compile(r"\b[a-z0-9_]*(?:policy|roster)[a-z0-9_]*\b", re.I)
 FN_DEF = re.compile(r"create(?:\s+or\s+replace)?\s+function\s+public\.([a-z_][a-z0-9_]*)\s*\(", re.I)
 AAD_FIELDS = re.compile(r"let fields = \[([\s\S]{0,700}?)\n\s*\];")
+# The app-level AAD equality guard, and where it is *called*. In the default-feature build the owner ran on
+# 2026-11-17, `require_expected_aad`, `release_application_plaintext` and `AadContextError::ContextMismatch` were all
+# reported as never used: the guard exists, and only `#[cfg(test)]` code reaches it. Production refuses a foreign
+# route in Kotlin (`MlsTransportEnvelope.parse` → `WrongConversation` / `WrongEpoch`), which is a different arm.
+AAD_RELEASE_CALL = re.compile(r"(?<!fn )release_application_plaintext\s*\(")
+AAD_REQUIRE_CALL = re.compile(r"(?<!fn )require_expected_aad\s*\(")
+KOTLIN_ROUTE_GUARD = re.compile(r"MlsTransportEnvelopeFailure\.Wrong(?:Conversation|Epoch)")
 
 STATUS_MARKER = "**Layer status.**"
 LAYERS = ("gradle", "cargo", "unit-test", "device", "probe")
@@ -113,6 +120,8 @@ OVERREACH = [
                 r"\s+carried)", re.I),
      "an admin policy version exists as stored data"),
 ]
+AAD_GUARD_DEAD_ADMISSION = re.compile(r"(?:has|still has) no production caller|no production call site", re.I)
+
 NEGATOR = re.compile(r"\b(?:not|never|no\b|nothing|cannot|can't|won't|without|only|refus\w+|forbid\w+|absent|"
                      r"instead|rather\s+than|zero|\b0\b)", re.I)
 HEDGE = re.compile(r"overclaim|would be wrong|is false|not true|no claim|deliberately not claimed|the box's word|"
@@ -213,6 +222,30 @@ def measured(root: Path) -> dict[str, int]:
 
 def sender_functions(root: Path) -> list[str]:
     return sorted({name for name, body in function_bodies(root) if "device_not_active" in body})
+
+
+def aad_release_path(root: Path) -> tuple[int, int]:
+    """(times native production code calls the authenticated release entry point, times the release entry point
+    itself calls the equality check). Today that is `(0, 1)`: the check is wired inside the function, and nothing in
+    production calls the function — which is exactly what the owner's build warnings said."""
+    release = requires = 0
+    for path in sorted((root / SRC).glob("*.rs")):
+        if path.name.startswith("uniffi-bindgen"):
+            continue
+        text = production(strip_rs(read(path)))
+        release += len(AAD_RELEASE_CALL.findall(text))
+        requires += len(AAD_REQUIRE_CALL.findall(text))
+    return release, requires
+
+
+KOTLIN_ENVELOPE = "core/crypto/src/commonMain/kotlin/com/metoly/metochat/core/crypto/MlsTransportEnvelope.kt"
+
+
+def kotlin_route_guards(root: Path) -> int | None:
+    """The two arms that refuse a route change today, or `None` when the tree under inspection has no Kotlin side
+    (a mutation case copies `native/mls-core` alone, and must not be scored on a file it never carried)."""
+    text = read(root / KOTLIN_ENVELOPE)
+    return len(KOTLIN_ROUTE_GUARD.findall(text)) if text else None
 
 
 def parse_measured(raw: str) -> dict[str, int] | None:
@@ -350,6 +383,19 @@ def check(root: Path) -> tuple[list[str], list[str]]:
     if not re.search(r"it\.epoch == nativeLifecycle\.epoch", read(root / COORDINATOR)):
         findings.append("E4: the Kotlin no longer epoch-checks the parsed committed leaf set, which is the only "
                         "thing tying §4's digest to the commit it claims to describe")
+    guard_calls = aad_release_path(root)
+    if guard_calls[0] == 0 and not AAD_GUARD_DEAD_ADMISSION.search(raw):
+        findings.append("E4: the page no longer records that native's AAD equality guard has no production caller. "
+                        "The owner's 2026-11-17 build said so in four warnings (`require_expected_aad`, "
+                        "`release_application_plaintext`, `ContextMismatch` never used); if the guard is ever wired "
+                        "in, §2 has to say which arm refuses the mismatch instead")
+    if guard_calls[0] and AAD_GUARD_DEAD_ADMISSION.search(raw):
+        findings.append(f"E4: native now calls the authenticated release path ({guard_calls[0]} production call "
+                        f"site(s)) while §2 still says it has none — the tree moved and the page did not")
+    if (arms := kotlin_route_guards(root)) is not None and arms < 2:
+        findings.append(f"E4: the Kotlin envelope throws {kotlin_route_guards(root)} route-refusal arm(s) "
+                        f"(`WrongConversation`/`WrongEpoch`); §2 points at those as the production refusal, so a "
+                        f"drop here removes the only comparison the claim has")
 
     # E5 — overreach.
     for para in prose_only(raw).split("\n\n"):
@@ -389,6 +435,9 @@ def check(root: Path) -> tuple[list[str], list[str]]:
     notes.append(f"lifecycle-table columns: " + "; ".join(
         f"{t}=[{', '.join(table_columns(root, t))}]" for t in LIFECYCLE_TABLES))
     notes.append(f"device_not_active raised by: {', '.join(sender_functions(root)) or '(none)'}")
+    rel, req = aad_release_path(root)
+    notes.append(f"AAD authenticated-release entry points in production native: {rel} (the release fn calls the "
+                 f"equality check {req}×); Kotlin route-refusal arms: {kotlin_route_guards(root)}")
     notes.append(f"checkbox: {'ticked' if ticked else 'open'}; §6 precondition satisfied: {ready}")
     return findings, notes
 

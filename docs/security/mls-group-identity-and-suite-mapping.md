@@ -137,7 +137,9 @@ constraints are live and validated, and `conversations.group_e2ee_enabled` carri
 **Layer status.** `gradle`: none for this box — no Kotlin changed, and the counts above are tree counts. `cargo`: no
 run; there is no `cargo` on `PATH` in this environment, so §3's native sentence is read from
 `native/mls-core/src/lifecycle.rs` and `transport_aad.rs` source, and no other box's test figure is borrowed as
-support for it. `unit-test`: the tools suite ran on 2026-11-17 (`Ran 766 tests`, OK), the same run that carries this gate's 23
+support for it — except as a pointer: the crate's own run landed on 2026-11-17 (`native/mls-core` → `./validate.sh`,
+`36 passed; 0 failed`) and is recorded on `docs/security/mls-membership-policy-carriers.md`; it covers that
+`transport_aad.rs` compiles and its tests pass, which is not a claim of this box. `unit-test`: the tools suite ran on 2026-11-17 (`Ran 766 tests`, OK), the same run that carries this gate's 23
 cases; it covers the gates, not the protocol. `device`: none; whether a client *displays* a sealed legacy row honestly is
 P04-044/P04-046's observation. `probe`: not run; the experiment that would bear on §4 is to take a historical-opaque row and attempt the bound-attempt update through the definer path, expecting `EE008` — a claim read from the trigger's body and from its live `prosecdef`/privilege rows, not from a transaction log.
 

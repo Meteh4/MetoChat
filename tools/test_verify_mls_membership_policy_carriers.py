@@ -6,11 +6,16 @@ page has to move with it. Every case below breaks a fact in a copy of the tree, 
 satisfy_the_precondition` plus `test_the_box_may_not_stay_open_once_the_tree_satisfies_it` break it in the direction
 that would make the *page* wrong rather than the tree.
 
-Two cases exist because the first version of the gate was itself wrong. The Rust AAD field list carries a trailing
+Three cases exist because the first version of the gate was itself wrong. The Rust AAD field list carries a trailing
 comma, so `1 + count(",")` reported 7 fields for a 6-field projection and the honest page failed (`test_the_projection_
-count_counts_entries_not_commas`); and reading only `create table` statements hid a column added by a later
+count_counts_entries_not_commas`); reading only `create table` statements hid a column added by a later
 `alter table … add column`, which is exactly how a follow-up migration would satisfy the box's precondition
-(`table_columns` now walks alters too, and the carrier case proves it by adding a digest column that way).
+(`table_columns` now walks alters too, and the carrier case proves it by adding a digest column that way); and a
+structural check added after the owner's 2026-11-17 build read the Kotlin envelope in trees that never staged it,
+which turned three honest cases red until `stage()` carried the file and the check learned to answer `None` for a
+layer a copy does not have, rather than `0` (`test_the_kotlin_arms_the_page_points_at_must_exist`). A fourth thing
+is fixed here rather than in a case: the layer verdicts quote the suite's own size, so the needles read
+`Ran \\d+ tests` instead of pinning a number that moves every time a case is added.
 """
 
 import importlib.util
@@ -29,7 +34,7 @@ SPEC.loader.exec_module(guard)
 ROOT = Path(__file__).resolve().parents[1]
 NATIVE_RELS = sorted(f"{guard.SRC}/{p.name}" for p in (ROOT / guard.SRC).glob("*.rs")
                      if not p.name.startswith("uniffi-bindgen"))
-OTHER_RELS = [guard.DOC, guard.ROADMAP, guard.VALIDATE, guard.COORDINATOR]
+OTHER_RELS = [guard.DOC, guard.ROADMAP, guard.VALIDATE, guard.COORDINATOR, guard.KOTLIN_ENVELOPE]
 STAGED: list[Path] = []
 
 
@@ -167,6 +172,42 @@ class Case(unittest.TestCase):
 
     # ---- E4: the structure under the prose -------------------------------------------------------------------
 
+    def test_an_unwired_release_path_must_be_admitted_on_the_page(self) -> None:
+        """The 2026-11-17 build warned that `release_application_plaintext` is never used, and §2.1 says so.
+
+        The admission is the load-bearing half: a page that described the native guard as the thing that refuses a
+        mismatched message would be claiming an enforcement point that does not exist. So the gate requires the
+        sentence while the production call-site count is 0, and an edit that turns the admission into a claim is a
+        finding.
+        """
+        root = stage()
+        doc_edit(root, "What has no production caller is the **entry point**",
+                 "What has a production caller is the **entry point**")
+        found = guard.findings(root)
+        self.assertTrue(any("E4:" in f and "no production caller" in f for f in found), found)
+
+    def test_a_wired_release_path_forbids_the_admission(self) -> None:
+        """The other direction, which is the one that matters in a year: wire the call and the page has to move."""
+        root = stage()
+        edit(root, f"{guard.SRC}/send.rs", "group.set_aad(authenticated_data.clone());",
+             "group.set_aad(authenticated_data.clone());\n"
+             "        let _plain = crate::transport_aad::release_application_plaintext(processed, &expected_aad)?;")
+        found = guard.findings(root)
+        self.assertTrue(any("E4:" in f and "now calls the authenticated release path" in f for f in found), found)
+
+    def test_the_kotlin_arms_the_page_points_at_must_exist(self) -> None:
+        """§2.1 sends the reader to the Kotlin envelope for the refusal native does not perform.
+
+        Both arms have to be there for that sentence to mean anything: drop one and the page points at a check that
+        no longer rejects that message.
+        """
+        root = stage()
+        edit(root, guard.KOTLIN_ENVELOPE,
+             "                throw MlsTransportEnvelopeException(MlsTransportEnvelopeFailure.WrongConversation)\n",
+             "                // the route check was deleted by a mutation case\n")
+        found = guard.findings(root)
+        self.assertTrue(any("E4:" in f and "route-refusal arm" in f for f in found), found)
+
     def test_a_send_path_that_stops_binding_the_aad_is_a_finding(self) -> None:
         root = stage()
         edit(root, f"{guard.SRC}/send.rs", "group.set_aad(authenticated_data.clone());", "let _ = &authenticated_data;")
@@ -262,7 +303,7 @@ class Case(unittest.TestCase):
 
     def test_an_undated_run_is_not_a_verdict(self) -> None:
         root = stage()
-        edit_span(root, guard.DOC, r"`unit-test`: the tools\nsuite ran on 2026-11-17 \(`Ran 817 tests`, OK\)",
+        edit_span(root, guard.DOC, r"`unit-test`: the tools\nsuite ran on 2026-11-17 \(`Ran \d+ tests`, OK\)",
                   "`unit-test`: the tools suite ran and the gates are green")
         self.assertTrue(any("unit-test" in f and "reads as a run" in f for f in guard.findings(root)))
 

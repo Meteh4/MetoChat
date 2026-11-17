@@ -502,9 +502,12 @@ def main(argv: list[str]) -> int:
             print(f"FINDING: {f}")
         print(f"FAIL: MLS group creation config/binding — {len(found)} finding(s)")
         return 1
+    # The count is interpolated, not spelled out: the sentence said "five" while the tree said 6, which is the same
+    # class of bug the gate exists to catch.
+    bound = measured(ROOT)[MEASURED_KEYS[4]]
     print(f"PASS: MLS group creation config/binding — {DOC}: one production creation site taking its config from "
-          f"approved(), configs unbuildable elsewhere, staging that flushes only the no-add branch, five bound-device "
-          f"equality checks, and a DS that binds the sender device and (correctly) nothing more")
+          f"approved(), configs unbuildable elsewhere, staging that flushes only the no-add branch, {bound} "
+          f"bound-device equality checks, and a DS that binds the sender device and (correctly) nothing more")
     return 0
 
 

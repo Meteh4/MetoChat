@@ -291,7 +291,7 @@ class Case(unittest.TestCase):
 
     def test_an_undated_run_is_not_a_verdict(self) -> None:
         root = stage()
-        edit_span(root, guard.DOC, r"`unit-test`: the tools suite ran on 2026-11-17 \(`Ran 766 tests`, OK\)",
+        edit_span(root, guard.DOC, r"`unit-test`: the tools suite ran on 2026-11-17 \(`Ran \d+ tests`, OK\)",
                   "`unit-test`: the tools suite ran and the gates are green")
         self.assertTrue(any("unit-test" in f and "reads as a run" in f for f in guard.findings(root)))
 

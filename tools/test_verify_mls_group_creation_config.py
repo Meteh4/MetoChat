@@ -294,14 +294,14 @@ class Case(unittest.TestCase):
 
     def test_an_undated_run_is_not_a_verdict(self) -> None:
         root = stage()
-        edit_span(root, guard.DOC, r"`unit-test`: the tools suite ran on 2026-11-17 \(`Ran 793 tests`,\nOK\)",
+        edit_span(root, guard.DOC, r"`unit-test`: the tools suite ran on 2026-11-17 \(`Ran \d+ tests`,\nOK\)",
                   "`unit-test`: the tools suite ran and the gates are green")
         self.assertTrue(any("unit-test" in f and "reads as a run" in f for f in guard.findings(root)))
 
     def test_a_missing_layer_verdict_is_named(self) -> None:
         root = stage()
-        edit_span(root, guard.DOC, r"`gradle`: none for this box — the create path is Rust and SQL, and no Kotlin "
-                                   r"file changed\.", "`gradle` and `device` are discussed together elsewhere.")
+        edit_span(root, guard.DOC, r"`gradle`: ran on 2026-11-17 on the owner's machine and the run was red — "
+                                   r"`\./gradlew", "`gradle` and `device` are discussed together elsewhere. `x`")
         found = guard.findings(root)
         self.assertTrue(any("carries no verdict for `gradle`" in f for f in found), found)
 
