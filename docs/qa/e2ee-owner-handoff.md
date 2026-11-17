@@ -16234,3 +16234,63 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   584/0 hiçbir sayfaya "P04-004 kapandı" yazdırmıyor; kapının E3'ü taşıyıcı 0 iken `- [x]` görürse bulunuyor
   (vaka: `test_ticking_the_box_while_no_carrier_exists_is_a_finding`). Sıradaki kutu P04-005 — *"a commit cannot be
   replayed into another group or epoch context"* (roadmap:1424).
+
+### AUDIT-399 — P04-005 ölçümle kapandı; kapı ilk kez tick'in kendisini de koruyor (2026-11-17)
+
+- **Kutu:** roadmap `:1424` `- [ ]` → `- [x]`. Gerekçe tek cümle değil, iki uçta ayrı ölçüm. Native tarafta
+  `native/mls-core/src/lifecycle.rs`: **6** commit sınırının exact MLS group id karşılaştırması (`:460, 535, 676,
+  819, 845, 875`), **7** epoch-bitşiklik yeri (`:461, 482, 677, 690, 809, 826, 846`), **1** kabul edilen commit'i
+  pending kayda hash ile bağlayan yer (`:382`). DS tarafında kazanan `accept_mls_group_commit`
+  (`supabase/migrations/20261114144144_mls_group_lifecycle_runtime_hardening.sql`) dolu bir cursor'da **6** alanı
+  bayt bayt karşılaştırıyor (`:98-107`) — aynıysa mevcut receipt'i dönendiriyor, farklıysa **EM019** — epoch'u
+  `max(e.epoch) + 1` ile sıralıyor (`:115-119`, sapma **EM020**) ve **2** `for update` kilidi alıyor (`:76, 97`).
+  Kabul maddesi *"another group or epoch context"* dediği için kutu kapanıyor; grup-id uyuşmazlığı **EM017**,
+  imza/roster eksikliği **EM024** olarak sayfada tek tek yazılı.
+- **Sayfa/kapı:** `docs/security/mls-commit-binding-and-replay-context.md` +
+  `tools/verify-mls-commit-binding-context.py`
+  (F1 kopya-cümle denetimi + 5 ödünç kaynak + Box satırı, F2 yedi rakamın yeniden türetilmesi, F3 çift yönlü
+  tick-bağı, F4 altı yapısal olgu, F5 negasyon-duyarlı taşma linti, F6 karşılaştırılan kolon sayımı, F7 tarihli
+  `select`-only okuma + katman hükümleri). Sibling'ten (P04-004) farkı yön: oradaki kapı kutuyu **açık** tutuyor,
+  buradaki kapalı tutuyor — F3 koruyuculardan biri kaybolursa tick'i bulur, koruyucular tamken kutu açıksa sayfayı
+  bulur.
+- **Kapı iki kez kendi hatasını verdi; vakalar ondan sonra yazıldı.** (1) *"Kazanan migration"*
+  `function public.accept_mls_group_commit` aramasıyla çözülmeye çalışılınca aynı dosyanın `grant execute` satırına
+  iniyor; dilim `$$;` sonrasından başladığı için içinde **hiç** koruyucu yok ve ağacın tamamı yeşilken kapı
+  "hardening kaybolmuş" diyordu — F3 bunu *kutuyu geri açarak* "düzeltirdi". Düzeltme:
+  `create\s+or\s+replace\s+function\s+public\.<fn>\b` + `sorted(glob, reverse=True)`; vaka:
+  `test_the_win_is_the_migration_that_defines_the_function_last`. (2) `MEASURED:` bloğu üç fiziksel satıra sarıyor;
+  satır satır okumak yedi rakamın üçünü döndürdü, `;` ile bölüp strip etmemek anahtarların başına `"; "` taşıdı.
+  Düzeltme: satırları birleştir ve `key=<int>` olmayan her parça için `None` döndür — atlamak değil, çünkü
+  atladığın an kapı, kendisinin okuyamadığı bir sayfayla hemfikir olur.
+- **Census dersi (bu turda çözüldü):** tick'ten hemen sonra `tools/count-roadmap-census.py` **FAIL** dönüyordu; Total
+  satırı `819 | 295 | 523 ✓` bastığı için okuma yanılmış. Bulunan satır: `FAIL: P04: recounted (67, 9, 58), table
+  says (67, 8, 59)`. Tablo P04 `8→9`, Total `295→296` ve `523→522`; ardından `PASS: 819 task lines, §1.3 reproduced
+  exactly (819 total / 296 completed / 522 applicable remaining)`. `:1424` satırının `TASK` regex'iyle sayıldığı ve
+  `PROGRESS_SNAPSHOT` aralığının (`:77-142`) dışında kaldığı ayrıca doğrulandı. **Kural: census'un satır başına
+  bastığı ✓'e değil, çıkış durumuna bak; Total satırı tek başına hiçbir şeyi doğrulamıyor.**
+- **Dosya ↔ deploy sayısal sıhhati:** `select`-only okuma, proje `wflcfgmqwymgqnuuxwqc`, 2026-11-17 — deploy edilen
+  gövde **6289** karakter / **137** satır / **13** `raise exception` / **13** `errcode` / **10** ayrı kod / **2**
+  `for update`, ve `public.mls_group_commit_events` **12** kolon; dosyadaki fonksiyon bölgesi aynı **13/13/10/2**.
+  Sunucu tarafındaki tek fark düz yazı: `--` yorum işareti **0**, `roster`/`digest` kelimesi **0** — §4'ün "store
+  sayar, doğrulayamaz" bulgusunun sunucudan okunan hali (karşılaştırılacak kolon yok).
+- **Roster tavanı, tam cümle:** store sayıyor ve kendi tavanını uyguluyor (`:121-122` `> 150` → EM024; `:165-166`
+  `leaf_count + array_length(p_key_packages, 1)`), projeksiyonu **doğrulamıyor**; istemci boş projeksiyonla sonuç
+  üretmeyi reddediyor (`lifecycle.rs:1259` → `InvalidInput`) ve onu `max_group_leaves()` = **64** ile boyutlandırıyor
+  (`:535-541`). 64-150 çifti uzlaştırılmadı ve bu kutunun işi değil — P04-004'ün taşıyıcısı. Mesaj düzeyi replay
+  P04-008/-009'un; sayfada §5 olarak yazılı, kapının F5 linti "hiçbir şekilde replay edilemez" cümlesini
+  reddediyor.
+- **Sayım üretim kodundan:** Rust desenleri `#[cfg(test)] mod tests` bloğu düşürülerek sayıldı; altı desenin
+  üretim sayıları bütün-dosya sayılarıyla aynı (6/7/1/1/1) — yani kapı test aynasıyla yeşil olmuyor.
+- **Basline işlendi:** `46 → 47` `tools/verify-*.py`, `52 → 53` giriş noktası (bu iki sayıyı
+  `scripts/verify-rich-push.sh` ağaçla karşılaştırıyor; baseline düzeltilmeden önce aynı betik `132 / 2` veriyordu,
+  sonra `132 checks, 0 failure(s)`), ve discover satırı `Ran 820` → `**861 tests**`. Sayının kendisi iddia değil:
+  `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 861 tests in 207.942s`, `OK`. Sayfanın `unit-test`
+  hükmü bu koşuyu tarihli taşıyor. **Log okuma tuzağı:** suite bittiğinde logun `tail`'i `OK` satırını değil bir
+  witness alt sürecinin `#` yorumlarını gösteriyor; sayı `grep "Ran [0-9]* tests"` ile okunmalı — bu turda iki kez
+  yakalandı.
+- **Yeşiller:** 47 kapının tamamı rc=0 ve hiçbiri `FAIL`/`FINDING` satırı basmadı; 8'i son satırda `PASS` yerine
+  `OK`/kendi özet cümlesini basıyor (`verify-kotlin-io-imports`, `-manifest-limits`, `-migration-schemas`,
+  `-product-claims`, `-readme-functions`, `-retention-config-privileges`, `-room-schemas`, `-storage-erasure`) —
+  son-satırı-`PASS` kuralı onlarda yanlış pozitif veriyor, kırmızıda değil. Bu gate'in vakaları **41 / 41 OK**;
+  carriers kapısı PASS ve vakaları **27 / 27 OK**; census PASS (yukarıda); `docs/qa` tarafında P04-004 hâlâ
+  `- [ ]` — taşıyıcı 0, kapı izin vermiyor.
