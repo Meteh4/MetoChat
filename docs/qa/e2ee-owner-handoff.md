@@ -15647,3 +15647,55 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   cihazla "rotasyon sonrası eski yaprak türetemiyor" deneyi **yapılmadı** — P04-068'in kabulü tam olarak bu deney.
 - **Yeşiller:** 41 `tools/verify-*.py` rc=0; `Ran 700 tests … OK` (685 + 15); rich-push **132 / 0**; census
   `819 / 291 / 527` PASS (§1.3'te P04 satırı `67 / 4 / 63`).
+
+### AUDIT-386 — P04-020 kapandı: belge "politika geleceği keser" diyemiyor, çünkü sayılar iki katmanda **farklı zamanlarda** toplanıyor (2026-11-17)
+
+- **Ölçülen (migration ağacından türetildi; canlı sorgu değil):** `realtime.messages` üzerinde membership kapılı
+  `select` politikası **1**, `public.messages` üzerinde **1** — aynı predikat (`is_conversation_participant`), iki
+  farklı anda çalışıyor: ilki **join**'de (ADR 0002: Postgres Changes "per subscriber per change" RLS çalıştırır,
+  Broadcast seçilme sebebi tam olarak bu olmaması), ikincisi **her okuma**da. `accept_mls_group_commit` içinde
+  membership yazımı **0**, `remove_group_member` içinde membership silme **1** (ve commit üretmiyor); yaprağı tahliye
+  edebilecek istemci yolu **0** (`MlsProposalIntent.RemoveDevice` bildirimden ibaret). Sayılar dosya adası sıra ile
+  create/drop **replay**'inden geliyor — `20261102120000_last_seen_privacy.sql` iki presence politikasını **drop**
+  ediyor, bu yüzden "kaç tane var" sorusuna metin sayımı yanlış cevap veriyor. `select pg_policies …` read-only
+  katalog sorgusu bu satırı "migration'dan okundu"dan "canlıda doğrulandı"ya çevirirdi; **bu turda çalıştırılmadı.**
+- **Kutunun kabulü üç erişimi ayırıyordu, belge de üç bölümde ayırıyor:** hint join'de yetkilendirilir, eski
+  şifreli satır okuma başına, future epoch gizliliği ise hiçbir Realtime/RLS meselesi değil — MLS'te taşıma iptali
+  ile kriptografik tahliye ayrı işler. Zorunlu cümle (kapı arıyor): *"transport revocation is real and cryptographic
+  eviction is not"*. `revoke_mls_device` cevap değil: yeni KeyPackage'i durdurur, ağaca dokunmaz (P03-098).
+- **Kapı 42: `tools/verify-realtime-authz-cache-limits-doc.py`.** D1 üç bölüm + **ödünç alınan iki değişmez**: hint
+  taşıma-yükü `tools/verify-realtime-hints-only.py`'nin, eski satırların şifreçözülebilirliği
+  `docs/security/group-fs-pcs-limits.md`'nin; belge bunları kendi sözleriyle yeniden kanıtlarsa bulgu veriyor — aynı
+  kuralın iki otoritesi olur. D2 `MEASURED:` satırındaki her sayıyı yeniden türetiyor ve tanınmayan/kesir olmayan
+  anahtarı redediyor. D4'ün yasağı cümle düzeyinde: politika/RLS/membership/cache öznelerinden birinin "geleceği
+  engellediği" iddiası bulgu — kod span'ları ve veri satırı silindikten **sonra** düz yazı okunuyor. D5 yol haritasını
+  bağlıyor: P04-068 işaretli ama ağaçta 0 üreticiyse bu da bulgu.
+- **Üç kural hatasını vaka yazarken buldum:** (1) `MEASURED:` anahtarlarını backtick'le yazmıştım — kapı anahtarları
+  normalize ediyor ama belge-kapı eşleşmesi tipografi cezası üretiyordu (P04-039'daki aynı tuzak); (2) D4 önce tüm
+  sayfayı tarıyordu ve **veri satırındaki** sayıya takıldı (noktalama olmayan satır bir sonraki paragrafı yuttu) —
+  hedefi düz yazı olan bir iddia lint'i, veriye yöneldiğinde sessizce yanlış şeyi yasaklıyor; (3) en zevksizi: test
+  yardımcılarım `edit_all`/`edit_span` `return root` yerine `return path.parent` ediyordu, guard'a **belge dizini**
+  gidiyor ve "sayfa yok" cevabı D1/D4 vakalarını yeşillendiriyordu. Guard'ın "bulunamadı" yolunun testin geçme yolu
+  olabilmesi, mutasyon testlerinin en sık rastlanan sahte yeşili; düzeltme sonrası 15 vaka `OK`.
+- **Borrowed greenness geri alındı:** satır ilk yazıldığında `cargo` hükmü "2026-11-17, `36 passed; 0 failed`"
+  diye başlıyordu — yani P04-039'un sayfasındaki bir koşuya dayanıyordu. Bu ortamda `cargo` yok (`which cargo` →
+  yok), dolayısıyla sayı ne doğrulanabildi ne de tekrarlanabildi; hük artık **itiraf**: "no run backs this page", sayı
+  `group-fs-pcs-limits.md`'den **alıntı** ve yukarıdaki hiçbir cümleye destek sayılmıyor. P04-039'un kendi satırına
+  dokunmadım — iki yönde de ölçümüm olmayan bir şeyi düzeltmiş olurum; yalnız bu sayfanın ona yaslanmadığı kayıtlı.
+- **Kardeş sayfa bulunuyor, grep'in büyük/küçük harf yüzünden kaçırdığı yerde:** bu turda `grep -rln realtime
+  docs/security/*.md` **0 dosya** döndü ve sayfa "realtime'dan bahseden ilk belge" diye yazıldı; oysa
+  `docs/security/revocation-latency.md` (P02-035) üçüncü satırında **"companion P04-020"** diyerek bu kutuyu
+  zaten bekliyordu ve §3.4'te "Realtime authorizes a channel at subscribe time" cümlesini yazıyor. Desen `realtime`
+  (küçük) arama kelimesiydi, belgede geçen biçim `Realtime`. Sayfa artık bunu söylüyor: iki metin **iki kapı değil,
+  aynı mekanizmanın iki tarifi**, ve token ömrü yarısı (canlı ölçülmüş `jwt_exp`) orada durduğu için burada
+  tekrarlanmıyor — yeniden kanıtlanan ödünç değişmez D1'in bulgu sebebi, aynı kuralın ikinci otoritesi olmasın.
+- **Kayıtlar:** `docs/qa/static-verification-baseline.md` — giriş noktası **48** (`42 tools/verify-*.py` + 5 script +
+  tasarım kontrolü; bu iki sayıyı `scripts/verify-rich-push.sh` ağaca karşı doğruluyor, elle yazılırsa bayatlıyor),
+  iki yeni kapı cümlesi listeye eklendi, unittest satırı yeniden sayıldı ve 42. kapı için tablo satırı açıldı.
+- **İddia edilmeyen:** kod değişmedi, SQL yazılmadı, canlı katalog okunmadı; `probe` **çalıştırılmadı** — sayfanın en
+  çok isteyeceği deney işaretli: sohbet ekranı açık bir üyeyi çıkar, rejoin'e kadar gelen hint sayısını say ve her
+  hint'in tetiklediği yenilemenin boş döndüğünü gör (P04-054'ün usulü); Supabase'in kendi cache TTL'i hakkında ADR
+  0002'nin ötesinde hiçbir şey söylenmiyor.
+- **Yeşiller:** 42 `tools/verify-*.py` rc=0 (`for f in tools/verify-*.py; do python3 "$f"; done`); `Ran 715 tests …
+  OK` (`python3 -m unittest discover -s tools -p 'test_*.py'`, 700 + 15); rich-push **132 / 0**; census
+  `819 / 292 / 526` PASS (§1.3'te P04 satırı `67 / 5 / 62`).
