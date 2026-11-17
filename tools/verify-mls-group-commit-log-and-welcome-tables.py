@@ -279,8 +279,8 @@ HOPS: tuple[tuple[str, tuple[tuple[str, str], ...], tuple[str, ...]], ...] = (
 
 # F4 — pinned line ranges: every key citation must remain in-bounds and keep the exact symbol it cites.
 PINS: dict[tuple[str, int, int], str] = {
-    (ROADMAP, 1443, 1443): r"\*\*P04-014 \[IMPL\]\*\*",
-    (ROADMAP, 1444, 1444): r"\*\*P04-015 \[IMPL\]\*\*",
+    (ROADMAP, 1444, 1444): r"\*\*P04-014 \[IMPL\]\*\*",
+    (ROADMAP, 1445, 1445): r"\*\*P04-015 \[IMPL\]\*\*",
     (SQL_LIFE, 7, 18): r"create table if not exists public\.mls_conversation_groups",
     (SQL_LIFE, 8, 12): r"leaf_count integer not null default 1",
     (SQL_LIFE, 8, 8): r"references public\.conversations \(id\) on delete cascade",

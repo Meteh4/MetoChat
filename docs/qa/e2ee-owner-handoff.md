@@ -16675,3 +16675,73 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 - **Kalan:** P04-012 zaten `[x]` (`:1441`); sıradaki açık kutu **P04-013** (`MetoChat_E2EE_Remediation_Roadmap.md:1442` —
   sahnelenen grup commit'ini birleştirmeden önce commit gönderenin yaprak kimlik bilgisini ve oluşan üye kümesini istemci
   tarafında doğrulama). P04-004, P04-007 ve P04-010 ölçülerek bilerek açık kalmaya devam ediyor.
+
+### AUDIT-406 — 2026-11-17 — P04-013 ölçülerek bilerek AÇIK bırakıldı (`[ ]`): gönderen imzası ve `(account_id, device_id)` korunuyor, ancak birleştirme öncesi `StagedCommit` incelemesi, akran `signature_key`->parmak izi bağı, alıcı `committedLeafSet`/dizin/`keyHistory` kontrolü ve alıcı testleri sıfır; yeni kapı + 64 mutasyon vakası
+
+- **Kutu ve karar:** `MetoChat_E2EE_Remediation_Roadmap.md:1442` (`P04-013 [IMPL]`) — sahnelenen bir grup commit'ini
+  birleştirmeden önce commit gönderenin yaprak kimlik bilgisini ve oluşan üye kümesini istemci tarafında doğrulama;
+  kabul ölçütü *"server acceptance alone cannot silently rewrite the cryptographic roster"*. Koddan ve canlı katalogdan
+  ölçüldü, **`[ ]` bilerek açık tutuldu**; §1.3 sayımı değişmeden `P04: 67 / 13 / 54` ve `Total: **819** / 300 / 518`
+  olarak kaldı (`P04-014` `:1444`, `P04-015` `:1445` ve `P04-068` `:1509` satır kaymaları `P04-010` ve `P04-011`
+  sayfalarında senkronlandı). Sayfa: `docs/security/mls-staged-commit-credential-and-roster-verification.md`; kapı:
+  `tools/verify-mls-staged-commit-credential-and-roster-verification.py` (54. `tools/verify-*.py` kapısı, 60. toplam
+  giriş noktası); mutasyon paketi: `tools/test_verify_mls_staged_commit_credential_and_roster_verification.py` (**64**
+  vaka).
+- **Ağaçta gerçekten tutan kısım:** `apply_existing_group_commit` (`native/mls-core/src/lifecycle.rs:786-929`)
+  `StagedMlsStorageBackend` (`receive.rs:601, 639, 724-754`) içinde çalışır; `merge_staged_commit` (`:882`) öncesinde
+  `Sha256(commit)`, `epoch + 1 == accepted_epoch`, `PublicMessage` + `ContentType::Commit`, `group_id`,
+  `Sender::Member(expected_sender_index)` ve `process_message` (`:843`) ile yerel ağaçtaki Ed25519 imzasını doğrular.
+  Toplam **4** gönderen bağlama noktası (Rust `lifecycle.rs:562, 751, 857` + Kotlin
+  `MlsDeviceLifecycleCoordinator.kt:675`), `parse_device_binding`'in **10** yapısal önkoşulunu ve
+  `binding_matches_sender`'ın **2** alan karşılaştırmasını (`account_id`, `device_id`) uygular. Toplam **5**
+  `encode_committed_leaf_set` çağrısından **3**'ü alıcı yollarındadır (`lifecycle.rs:593, 761, 908`) ve kalıcı `flush()`
+  (`:611, 926`) öncesinde `CredentialType::Basic`, `parse_device_binding`, `1..=64` yaprak sınırı ve tekil
+  `(account_id, device_id)` zorunluluğunu denetler. Pasif bir sunucu mevcut dürüst bir yaprak adına commit imzası
+  üretemez.
+- **Kutuyu açık tutan beş ölçülmüş sıfır ve kriptografik açık:** (1)
+  `pre-merge proposal or member inspections on StagedCommit = 0` — `merge_staged_commit` öncesinde yalnızca `epoch()` ve
+  `group_context().group_id()` okunur (`lifecycle.rs:874-875`), `add/update/remove/psk_proposals()` ve `self_removed()`
+  hiç çağrılmaz; `join_group` da `into_group` öncesinde `staged.members()` üzerinde yalnızca `.count()` bakar
+  (`:535-541`). (2) `commit-apply or Welcome-join consumers of committedLeafSet = 0` ve (3)
+  `commit-apply or Welcome-join directory or key-history reads = 0` — `joinAcceptedEventInternal`
+  (`MlsDeviceLifecycleCoordinator.kt:671-682`) `committedLeafSet`'i hiç okumadan `lifecycleResult.clear()` ile sıfırlar;
+  dizin ve `KeyHistoryRepository` kontrolü yalnızca gönderim yolundaki **2** noktada
+  (`resolveOutgoingConversationLocked` `:401-455` ve `validateCommittedLeafSet` `:459-498`) commit diske yazıldıktan
+  sonra çalışır, üstelik `accept_mls_group_commit` (`20261114144144:125-153`) yalnızca çağıranın `p_key_packages`
+  dizisine koyduğu paketleri denetler. (4) `peer signature-key-to-fingerprint checks = 0` — `fingerprint(&public)`
+  üretim kodunda yalnızca yerel cihaz kurulumunda (`lifecycle.rs:160`) çağrılır; `leaf_public_key` ve
+  `binding_signature` istemci tarafında hiçbir okuma sorgusunda seçilmez, sunucu ise Ed25519 imzası doğrulamaz. Bu
+  yüzden kötü niyetli bir DS, aktif bir cihazın tüketilmemiş `mls_key_packages` satırını kendi `K_ds` anahtarıyla
+  imzaladığı fakat `BasicCredential` içine o cihazın `(account_id, device_id, key_version, FP)` metnini kopyaladığı bir
+  `KeyPackage` ile değiştirdiğinde dürüst gönderenin `Add` commit'i, alıcıların `apply_existing_group_commit`'i,
+  `resolveCommittedLeafSet` ve doğrulanmış `KeyHistoryLedger` pinleri sessizce geçer. (5)
+  `unit tests invoking recipient commit or Welcome entry points = 0` — `process_existing_group_commit`,
+  `apply_existing_group_commit`, `already_applied_group_commit` ve `join_group`'u çağıran birim testi yoktur.
+- **Canlı katalog doğrulaması (`2026-11-17`, `select`-only, `wflcfgmqwymgqnuuxwqc`):** Üç salt-okunur sorgu
+  `get_mls_group_commit_events` (**10** sütun, `has_fp/has_leaf_pub/has_binding_sig = false`),
+  `get_mls_conversation_devices` (**6** sütun, `has_fp = true`, `has_leaf_pub/has_binding_sig = false`),
+  `get_mls_key_packages` (**5** sütun, üçü de `false`), `mls_devices` (**12** sütun), `mls_active_devices` (**8** sütun),
+  **15** cihaz/paket/commit yordamından yalnızca `register_mls_device` ve `mls_device_key_history_record`'un
+  `leaf_public_key`/`binding_signature`'a dokunduğunu, `register_mls_device` açıklamasındaki *"The signature is not
+  verified here — pgcrypto has no Ed25519 verifier and ADR 0077 puts the Authentication Service in the client."*
+  cümlesini ve `accept_mls_group_commit`'teki `if p_key_packages is not null then` korumasını bire bir doğruladı.
+- **Kapı tekniği:** Kapının ilk koşusu taslaktaki `KeyChangeClass.FirstSeen` / `KeyHistoryChangeKind.FirstSeen` isim
+  farkını, `MlsKeyPackageEntry.accountId` / `.userId` alan adını, üç adet 1 satır kaymış alıntıyı (`ADR 0077:26-33`,
+  `MlsCommittedLeafSet.kt:127`, `KeyHistoryLedger.kt:69-74`) ve §1.3 tablosundaki `N/A` + M-kapısı aritmetiğini
+  yakaladı. F3 çift yönlüdür (`[x]` erken işaretlenirse veya beş kapanış sıfırı + `64/150` yaprak sınırı çözülüp sayfa
+  açık bırakılırsa ya da açık kardeşler `P02-056`/`P02-059`/`P04-004`/`P04-010`/`P04-027` kapanırsa kırmızı verir).
+- **Yeşiller:** `python3 tools/verify-mls-staged-commit-credential-and-roster-verification.py --report` → `0` (10 ölçüm,
+  90 kaynak pini, 10 adım tablosu, 5 çift yönlü abartı kuralı); bu kutunun **64** mutasyon vakası OK; tam
+  `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 1253 tests`, OK (baseline `60` toplam giriş noktası /
+  `54` `tools/verify-*.py` olarak güncellendi, `1189, 1125, 1061, …` zinciri korundu);
+  `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` → OK; tüm **54** `tools/verify-*.py` kapısı `0`; tüm
+  **5** `scripts/verify-*` betiği (`verify-rich-push.sh` → `132 checks, 0 failure(s)` dahil) `0`;
+  `python3 tools/design-system-reuse-check.py` → `0`; `python3 tools/count-roadmap-census.py` → PASS; `git diff --check`
+  → temiz.
+- **Koşulmayanlar:** `gradle` bu oturumda koşulmadı (sayfa `AUDIT-398`'in
+  `TOTAL 584 tests 0 failed 0 errors 0 skipped (76 classes)` kaydını tarihli alıntılar), `cargo` koşulmadı (ortamda
+  kurulu değil; **36** `#[test]` dosyalardan sayıldı, bunlardan **2**'si `binding_matches_sender` birim testi), `device`
+  bağlı donanım olmadığı için park halinde, `probe` (canlı `KeyPackage` ikamesi ve duyurulmamış `Add` deneyi) koşulmadı.
+- **Kalan:** Sıradaki açık kutu **P04-014** (`MetoChat_E2EE_Remediation_Roadmap.md:1444` — grup başına kilit altında tek
+  yetkili commit sıra numarası ve commit gönderenin iddia ettiği önceki epoch'un ayrı kaydedilmesi; ADR 0077). P04-004,
+  P04-007, P04-010 ve P04-013 ölçülerek bilerek açık kalmaya devam ediyor.

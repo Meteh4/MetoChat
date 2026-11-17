@@ -15,7 +15,7 @@ the leaf-evicting and self-update halves remain zero. **Cross-references:** ADR 
 requirements `SR-09` (`docs/security/e2ee-security-requirements.md:31`) and `SR-11`
 (`docs/security/e2ee-security-requirements.md:33`), and open boxes `P03-098`
 (`MetoChat_E2EE_Remediation_Roadmap.md:1236`), `P03-102` (`MetoChat_E2EE_Remediation_Roadmap.md:1113`), and
-`P04-068` (`MetoChat_E2EE_Remediation_Roadmap.md:1508`).
+`P04-068` (`MetoChat_E2EE_Remediation_Roadmap.md:1509`).
 
 MEASURED: production native Remove or Update commit sites=0; production native Add commit sites
 advancing the key schedule=1; production client callers constructing a RemoveDevice or SelfUpdate
