@@ -16079,3 +16079,54 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   cümlelik hali: *"a `:core:domain` patch is committed the same day (AUDIT-394) and is not verified here"*.
   Sayaçlar değişmedi: 46 kapı `red=0`, `Ran 820 tests` OK, `scripts/verify-rich-push.sh` 132 / 0, census
   `819 / 295 / 523`, P04-004 `- [ ]`.
+
+### AUDIT-395 — Yama yeşil döndü, `1491 / 11` sahiplendirildi: 1 düzeldi, 9 bayat, 1 açık; ve bir derleyici uyarısı P04-005'e dair bir delik **değil** (2026-11-17)
+
+- **Sahibin koşusu, geldiği gibi:** `./gradlew :core:domain:cleanJvmTest :core:domain:jvmTest --no-build-cache` →
+  **BUILD SUCCESSFUL in 30s**, `19 actionable tasks: 9 executed, 10 up-to-date`. Bu, modülün tamamı — AUDIT-393'te
+  kırmızı çıkan sınıf dahil. Yani AUDIT-394'teki yama **doğrulandı**; "burada derlenemez, kararı koşu verir"
+  cümlesi artık kararını görmüş haliyle duruyor (sayfadaki `gradle` hükmü ve baseline §7 güncellendi).
+  `./gradlew :core:data:jvmTest --tests "*MlsAtomicCommitTest" --tests "*MlsCommittedLeafSetTest" --rerun-tasks` →
+  **BUILD SUCCESSFUL in 1m 11s**, `30 actionable tasks: 30 executed` — bu kutuların MLS lifecycle kolları, hiçbir
+  şey up-to-date'e sığınmadan.
+- **11 sayısının dökümü (10'unun yeri bulundu):**
+  * **1** — `SealedTimelineOpenerTest`: düzeldi (yukarıdaki yeşil).
+  * **4** — `iosSimulatorArm64Test` sonuç dizininden: `IosMlsNativeSmokeTest` (3 × `iOS MLS Keychain operation
+    failed (-25291)`) ve `NativeMlsSessionAdapterTest :: missingOrChangedDevicePinStopsBeforeNativePreparation`
+    (`Expected value to be true.`). Üç bağımsız ölçümle **bayat**: `NativeMlsSessionAdapter`,
+    `IosMlsNativeSmokeTest` ve `keychainSqlcipherSignerAndExactPackagesSurviveColdReopen` adları ağaçta **0**
+    dosyada geçiyor; `core/data/src/` altında `iosTest` kaynak kümesi **yok** (`androidMain commonMain commonTest
+    iosMain jvmMain jvmTest`); ve `-25291` kodu depoda hiçbir yerde ele alınmıyor/iddia edilmiyor (`grep 25291` →
+    0). Yani bunlar bu ağacın üretemeyeceği sonuçlar; hangi Apple statüsüne karşılık geldiğini **yazmıyorum**,
+    çünkü repo onu bilmiyor.
+  * **5** — `MetoDatabaseMigrationTest` (`1 × UnsatisfiedLinkError: no sqliteJni` + `4 × NoClassDefFoundError:
+    BundledSQLiteDriver$NativeLibraryObject`). Bu, repo'nun **kendi** kaydettiği boşluk: `scripts/selftest`
+    satırları `core/database` zincirini "deliberately the **jvm** target and not the Android host one" diye
+    koşuyor, gerekçesi ise istisnasız bu hata — host JVM'de `sqliteJni` yüklenmiyor (AUDIT-240). Kısa yoldan:
+    bu XML'ler `core/database/src/androidHostTest/jniLibs` yolunu basan bir androidHost koşusundan kalma.
+  * **1 — AÇIK:** `com.metoly.metochat.core.data.e2ee.MlsPastEpochSecretCleanupTest ::
+    foregroundRegistryIsBoundedAndDoesNotGrowWithStaleInput` → `expected:<256> but was:<0>`.
+- **Açık olan tek şey için ölçülenler (sonuç değil, ham bilgi):** test ağaçta ve **şu an derleniyor** (koşu 2'nin
+  `compileTestKotlinJvm` uyarıları `MlsPastEpochSecretCleanupTest.kt:40:9` ve `:46:9`'u satır satır adlandırıyor),
+  yani bayat sınıf değil. Beklenti kodla uyumlu: `MlsPastEpochSecretCleanup.kt:185` `MAX_REGISTERED_GROUPS = 256`,
+  tahliye `:126`, tetik `:77-78` `combine(liveUpdates.isAppInForeground, startup.state) { foreground, state ->
+  foreground && state is MlsStartupRecoveryState.Ready }`; sahte de doğru bağlanmış — `FakeLiveUpdates.foreground`
+  ile `isAppInForeground` **aynı** StateFlow (`test:94-101`). Yani "fake yanlış akışı veriyor" açıklaması yok;
+  kalan iki açıklama (a) XML bugünkü `jvmTest` koşulundan değil (o sınıf bu turda çalıştırılmadı), (b)
+  `runCurrent()` zamanlamasıyla ilgili gerçek bir davranış. Hangisi olduğunu **bilmiyorum** ve sayfaya ikisini de
+  yazmıyorum; ayıran komut:
+  `./gradlew :core:data:jvmTest --tests "*MlsPastEpochSecretCleanupTest" --rerun-tasks`.
+  Bayatlık sorusunun cevabı ise her XML'in damgası:
+  `python3 - <<'EOF'` / `glob.glob("core/*/build/test-results/**/TEST-*.xml", recursive=True)` üzerinden
+  `os.path.getmtime` basan döngü (AUDIT-393'teki dökümün `[{stamp}]` sütunu olan hali).
+- **Derleyici uyarısı, yanlış alarm olarak kapatıldı:** `w: MlsOutgoingMessageSender.kt:466:17 Condition is always
+  'true'`. İlk okumada P04-005'in tam kalbine dokunuyor gibi görünüyor — `:467` `candidate.epoch !=
+  conversation.checkpoint.epoch` kontrolü, commit'in önceki epoch'a bağını denetliyor ve "her zaman null" bir
+  koşulun içindeyse ulaşılamaz olabilirdi. Değil: `existing != null` yolu `:348`'deki blokta ele alınıp **her**
+  kolda dönüyor (`:366`, `:372`, `:380`, `:417`, `:420` ve blok sonunda `return@withLock flushPending(...)`),
+  `conversation == null` yolu da `:323`'de dönüyor. Yani `:466` gereksiz bir null kontrolü; altındaki epoch
+  denetimi **çalışıyor**. Uyarı kozmetik, bir korumanın öldüğü iddia edilmiyor — ve P04-005 sayfası bunu
+  gerektirirse kendi ölçümüyle yazacak.
+- **Yeşiller:** 46 kapı `red=0`; `Ran 820 tests` OK; `scripts/verify-rich-push.sh` 132 / 0; census
+  `819 / 295 / 523` (P04-004 hâlâ `- [ ]` — yamanın yeşil olması kutunun kabul maddesiyle ilgili değil, taşıyıcı
+  hâlâ yok); baseline §7 bloğunun tamamı exit 0.

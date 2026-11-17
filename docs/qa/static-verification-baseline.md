@@ -291,8 +291,7 @@ covered by this baseline.
 **What this section cannot run, and what that means for the newest source change.** Kotlin has no toolchain in
 this workspace — `docs/adr/0048-e2ee-messaging.md:629` says so of its own verification gate — so a change under
 `core/**/src/**/*.kt` is checked by reading and by the owner's run, never by a local build. The 2026-11-17 patch
-to `SealedTimelineOpener.openWithFailures` is exactly such a change, and no line of this baseline claims it is
-green. The command that decides it:
+to `SealedTimelineOpener.openWithFailures` is exactly such a change: the agent could only read it, and the owner's run on 2026-11-17 decided it — `:core:domain:cleanJvmTest :core:domain:jvmTest --no-build-cache` → **BUILD SUCCESSFUL in 30s**, whole module, the previously failing class included (AUDIT-394/AUDIT-395). The command that decides it:
 
 ```bash
 ./gradlew :core:domain:cleanJvmTest :core:domain:jvmTest --no-build-cache
