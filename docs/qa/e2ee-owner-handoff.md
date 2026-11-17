@@ -16231,6 +16231,6 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   11-01 15:58 damgasıyla duruyor; silinmedi. Ağaçta 0 dosyada karşılığı olan sınıf adlarını taşıdığı için bir
   toplama karışırsa yine yanlış okutur; temizlik komutu AUDIT-396'da.
 - **Kutu yine `- [ ]`:** "sorun yok" cümlesi **koşu hakkında**, kutunun kabul maddesi **taşıyıcı hakkında**.
-  584/0 hiçbir sayfaya "P04-004 kapandı" yazdırmıyor; kapının E3'ü taşıyıcı 0 iken `- [x]` göürse bulunuyor
+  584/0 hiçbir sayfaya "P04-004 kapandı" yazdırmıyor; kapının E3'ü taşıyıcı 0 iken `- [x]` görürse bulunuyor
   (vaka: `test_ticking_the_box_while_no_carrier_exists_is_a_finding`). Sıradaki kutu P04-005 — *"a commit cannot be
   replayed into another group or epoch context"* (roadmap:1424).
