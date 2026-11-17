@@ -89,9 +89,12 @@ change, not a documentation fix, and this page does not pretend otherwise.
 
 ## What is deliberately not claimed
 
-* **Layer status.** `gradle`: not run for this box — nothing in the ceiling path's Kotlin changed, and the
-  retargeted `SendGroupEncryptedMessageRequestDtoTest` belongs to AUDIT-383, whose own compile-proof is still the
-  owner's next `./gradlew :core:network:jvmTest`. `cargo`: executed 2026-11-17, `36 passed; 0 failed` in
+* **Layer status.** `gradle`: executed 2026-11-17 — the owner's `./gradlew :core:network:allTests` came back
+  **BUILD SUCCESSFUL in 51s** (127 tasks, 15 executed, 112 up-to-date; only the `TopicLocksTest` opt-in warnings),
+  which is the suite the retargeted `SendGroupEncryptedMessageRequestDtoTest` of AUDIT-383 lives in, and
+  `:core:data:jvmTest` came back **BUILD SUCCESSFUL in 1m 9s** (30 tasks), which is the module that owns the
+  `EM024` pairing quoted below. Nothing in this box's ceiling path changed, so no *new* behaviour was exercised
+  — the ceiling arms themselves ran under `cargo`. `cargo`: executed 2026-11-17, `36 passed; 0 failed` in
   `native/mls-core` — that runs `operational_policy::tests` (5, four of them asserting `max_past_epochs()` against
   `MAX_PAST_EPOCHS` at `:183`, `:221`, `:234`, `:253`) and `lifecycle::tests` (3, including
   `group_result_rejects_more_than_the_bounded_package_batch`), so the Rust arms quoted above are now executed rather

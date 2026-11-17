@@ -15595,3 +15595,21 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   koşusuna (`./gradlew :core:network:jvmTest`) bağlı. Bu kayıt, o koşu yapılmadan "yeşil" demiyor.
 - **Yeşiller:** 40 `tools/verify-*.py` rc=0; `Ran 685 tests … OK` (672 + 13; 17 P04-030 ve 15 P04-032 kapısının vakaları bu geceden sonra da aynı sayıda, ama içerikleri değişti); rich-push **132 / 0**; census `818 / 290 / 527` PASS —
   kutu kapanmadı, sayaç değişmedi; taban çizgisi 46 giriş noktasına ve 40 kapıya çıkarıldı.
+### AUDIT-384 — `:core:network:allTests` yeşil: AUDIT-383'ün "koşulmayan" satırı geri alınıyor (2026-11-17)
+
+- **Ölçülen (sahip):** `./gradlew :core:network:allTests` → **BUILD SUCCESSFUL in 51s**, `127 actionable tasks: 15
+  executed, 112 up-to-date`. Uyarılar yalnızca `TopicLocksTest.kt:28/:32/:44/:57/:60` — `ExperimentalCoroutinesApi`
+  opt-in gürültüsü, üç hedefte de aynı beş satır; başka hiçbir uyarı yok. Koşulan derleme kolları:
+  `compileTestKotlinIosSimulatorArm64`, `compileTestKotlinJvm`, `compileAndroidHostTest`. Yani yeniden
+  yapılandırılan `SendGroupEncryptedMessageRequestDtoTest` **derleniyor** ve modülün test kolu geçiyor;
+  AUDIT-383'ün "Bu kayıt, o koşu yapılmadan 'yeşil' demiyor" dediği satır buradan itibaren **koşulmuş** durumdadır.
+- **Kayıt neden ayrı bir blokta:** AUDIT-383 o sırada doğruyu söylüyordu; kanıt gelince eski blok
+  düzeltilmiyor, üzerine ölçülen ekleniyor (bu dosyanın geri-alım usulü bu). P04-030 belgesindeki `gradle` hükmü de
+  aynı koşuyla "executed 2026-11-17, BUILD SUCCESSFUL in 51s (127 tasks, 15 executed)" oldu; kapı artık hükmü
+  sınıflandırdığı için bu cümleyi tarih + sayı taşıdığı için kabul ediyor — eski kelime araması ise "koşulmadı" ile
+  "koşuldu"yu ayırt edemiyordu, yani doğrulanabilir hiçbir şey söylemiyordu.
+- **Koşunun cevaplamadığı:** build, cihaz ve 151 üyeli grup probu hâlâ yok; `EM024` reddinin ekranda ne yaptığı
+  gözlemlenmedi (P04-049'unki ayrı); `:core:network`'ün derlenmesi RFC'nin *sunucu* tarafıyla anlaştığını kanıtlamaz
+  — tel sözleşmesini `tools/verify-rpc-parameter-contract.py` statik olarak kuruyor, canlı RPC'yi probe'lar kurar.
+- **Yeşiller:** 40 `tools/verify-*.py` rc=0; `Ran 685 tests … OK`; rich-push **132 / 0**; census `818 / 290 / 527`
+  PASS. Kutu durumu değişmedi (bu turda hiçbir `P04-0NN` açılıp kapanmadı); kayıt ve iki belge güncellendi.
