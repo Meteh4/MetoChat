@@ -1,0 +1,137 @@
+# Where the membership policy actually lives, and what the group state authenticates
+
+**Box:** P04-004 — **open; this page does not close it.** **Written:** 2026-11-17. **Owned by:**
+`tools/verify-mls-membership-policy-carriers.py`, which re-derives every count here from
+`native/mls-core/src/*.rs` and `supabase/migrations/` and **refuses the box's checkbox** while the first measured
+number below is still zero. Enforcement of the policy that *does* exist is owned by
+`tools/verify-admin-sql-authority.py` (P04-012) and ADR 0068; the committed leaf-set checkpoint and its Kotlin
+consumer are P03-035's; the equality of the 150 ceiling across layers is
+`tools/verify-leaf-ceiling-and-size-bounds.py`'s (P04-030); the create-path config, the staging rule and the
+`identity.binding` chain are `tools/verify-mls-group-creation-config.py`'s (P04-003); and the Kotlin side of the
+same AAD projection is `tools/verify-mls-group-identity-mapping.py`'s (P04-002). Those are cited, not re-proved.
+
+MEASURED: MLS group context extensions carried by this tree = 0; fields in the transport AAD projection = 6; policy or roster columns in the migration tree = 0; roster-shaped columns on the three MLS lifecycle tables = 1; leaves the committed projection may carry = 64; group leaves the product policy permits = 150; functions that compare a commit sender to an active registered device = 2
+
+## 1. The box asks for a carrier; the tree has three different ones
+
+P04-004 asks for "the application-level membership policy carried in group context extensions (conversation ID,
+admin policy version, roster digest)", with the acceptance that *"policy data is authenticated by the MLS group state
+and cannot be rewritten by the server."* Measured against the tree, each of the three named payloads exists **somewhere
+else**, and none of them rides in a group context extension:
+
+| the box names | what the tree carries | where it is authenticated | server-rewritable? |
+| --- | --- | --- | --- |
+| conversation ID | one of **6** AAD fields: account, conversation, GroupId, sender device, client message id, epoch | the application message's AEAD, per message (`group.set_aad(...)`, `send.rs:707`) | no — a rewritten tuple fails the receiver's own recomputation |
+| admin policy version | **nothing** — 0 `policy`/`roster` columns exist in the migration tree; authority is `conversation_participants.role`, checked inside the membership-track functions | SQL, at the moment of the membership RPC; no version number exists to compare | yes, in the sense that it is *never inside the ciphertext*: the DS's rows can change and no MLS message notices |
+| roster digest | `encode_committed_leaf_set` — version 1, the epoch, the leaf count, then sorted `(account, device, key_version, fingerprint)` frames, computed from `group.members()` | MLS group state (it is read out of the OpenMLS tree), capped at **64** leaves | not stored by the DS at all — see §4 |
+
+So the honest sentence is not "implemented" nor "missing": **the policy is split**, and the part the box calls
+"authenticated by the group state" is authenticated per *message* rather than per *group*.
+
+## 2. Per-message AAD is not group-state authentication, and OpenMLS says so
+
+`MlsGroup::set_aad` in the pinned 0.9.2 is documented as *"Sets the additional authenticated data (AAD) for the next
+outgoing message. This is ephemeral and will be reset by every API call that successfully returns an
+`MlsMessageOut`."* It is not part of `GroupContext`, not in the tree hash, and not in the confirmed transcript — so a
+member that changes its AAD changes nothing the other members can detect about the *group*; what changes is whether
+the next ciphertext opens. That is a real and useful property (the receiver recomputes the projection from its own
+authenticated row and refuses a mismatch — see the `aad()` comparisons in `release_application_plaintext`), but the
+box's acceptance is about the group state, and per-message AAD is not it.
+
+The AAD projection itself is the six fields above, each bounded (`MAX_IDENTIFIER_BYTES = 128`,
+`MAX_GROUP_ID_BYTES = 255`, `EPOCH_BYTES = 8` exactly), refused if empty, prefixed by `AAD_DOMAIN`
+(`"MetoChat MLS transport AAD\0"`) and the `[2, 0, 1]` version/suite prefix. `account_id` is *in* the projection and
+deliberately *not* in the envelope's serialized fields — the envelope's comment says the receiver must supply that
+identity "from its authenticated message row", because the row's sender is the authenticated thing.
+
+## 3. What carries "admin" is SQL, and it is unversioned by design
+
+There is no policy version to authenticate: measured, **0** columns anywhere in the migration tree match
+`policy|roster`, and the only `role` column lives on `conversation_participants`. The MLS lifecycle track never reads
+it — `accept_mls_group_commit` authorizes on membership plus an `active` device, and the **2** functions that compare
+a sender against a device (`accept_mls_group_commit`, `acknowledge_mls_group_commit`) raise `EE025`
+`device_not_active` rather than consulting a role. ADR 0068 records that division and P04-012's gate pins it, so this
+page adds only the observation that matters for the box: **a "policy version" field does not exist in either layer**,
+which means an implementation of P04-004 is not filling a gap in a schema — it is inventing the field, and then
+deciding what a stale version means for a group whose members are offline.
+
+## 4. The roster projection: strongest and weakest part of the picture
+
+`encode_committed_leaf_set` reads the roster out of the MLS tree, not out of a server answer: every member's Basic
+credential is parsed, the set is sorted by `(account, device)`, an empty set, a duplicate `(account, device)` pair, an
+over-long fingerprint, or a non-Basic credential is a refusal. That makes it the one item in the table above that is
+genuinely *authenticated by group state* — a DS cannot rewrite it without producing a different tree hash, and it is
+recomputed on every commit.
+
+Two measured limits sit on it, and both belong in the box's decision:
+
+* **It is capped at 64 leaves** (`const MAX_LEAVES: usize = 64`), while the product policy permits **150**
+  (`const MAX_GROUP_LEAVES: usize = 150`, pinned across four layers by P04-030's gate). Those two numbers are not
+  reconciled by any gate in `tools/`; the page records the mismatch rather than explaining it away, and admits that
+  whether it is reachable in a running app has not been observed here — `group.members()` on a group with a pending
+  commit reflects the *committed* tree (P03-035's "excludes pending" clause), so the ceiling that bites is the
+  committed roster's size, not the size after the adds.
+* **The DS never stores it.** Measured, **1** roster-shaped column exists on the three MLS lifecycle tables and it is
+  `leaf_count`, a counter, not a digest; the leaf-set bytes are returned to the client, parsed by
+  `MlsNativeCommittedLeafSetCodec`, epoch-checked, and used to reconcile the local device directory. So the roster
+  digest has no server-side twin to be rewritten *by*, and equally no server-side record a second device can compare
+  against. Both halves of that sentence matter: the box's "cannot be rewritten by the server" is currently satisfied
+  by absence, which is not the same as satisfied by authentication.
+
+## 5. Why the box's mechanism is excluded rather than merely undone
+
+OpenMLS 0.9.2 does have the thing the box describes — `set_safe_aad(items)`, whose staged items are assembled into the
+authenticated data by `crate::framing::safe_aad::assemble_authenticated_data`, i.e. policy bound by
+`ComponentId` rather than by an opaque blob. It is compiled out: the API sits behind
+`#[cfg(feature = "extensions-draft")]`, and `native/mls-core/validate.sh` fails the build if the resolved feature
+graph contains `extensions-draft` at all (it is one of the strings in that script's `forbidden` alternation, alongside
+`all-ciphersuites` and `test-utils`). Measured, that leaves **0** extension-carrying calls in production native.
+
+So P04-004's implementation decision is not "add a field"; it is "either relax a deliberate dependency guard and
+take a draft extension surface into the product, or carry the policy in a structure the group signs itself". Both
+options have to answer a second question the tree currently dodges — a `group_id` is opaque bytes to the DS, so any
+policy an app writes into group state is something the DS cannot interpret *and* cannot veto; that is exactly why
+P04-001's ADR keeps authority in SQL. This page takes no position; it records the two doors and leaves the box open.
+
+## 6. The acceptance precondition, as a measurement
+
+The box may be checked off when **all four** of these read differently from today. Each is a number, each is derived
+by this gate, and the gate fails if the checkbox moves while they do not:
+
+| today | required | why |
+| --- | --- | --- |
+| group context extensions carried: **0** | ≥ 1, and a policy field inside it | without a carrier there is nothing for the group state to authenticate |
+| `policy`/`roster` columns in the tree: **0** | a versioned policy field, or an explicit decision that the digest *is* the version | "admin policy version" currently has no representation to staleness-check |
+| roster columns on the lifecycle tables: **1** (`leaf_count`) | a digest column, or a documented client-only scope | a per-device comparison needs a server-visible value, otherwise "cannot be rewritten" stays an argument from absence |
+| the 64 / 150 pair | reconciled, by gate or by an ADR sentence | a roster carrier that cannot represent the permitted group size is a ceiling bug wearing a policy hat |
+
+## Layer status
+
+**Layer status.** `gradle`: not run, and not claimed — the Kotlin side of §4 (`MlsNativeCommittedLeafSetCodec`,
+`MlsDeviceLifecycleCoordinator`) is read as source. `cargo`: not run; there is no `cargo` on `PATH` here, so every
+OpenMLS sentence above is quoted from the pinned `v0.9.2` source read from a tarball fetched from the allowed host,
+and from `native/mls-core/src/` — no other box's test figure is borrowed as support for it. `unit-test`: the tools
+suite ran on 2026-11-17 (`Ran 817 tests`, OK), the run that carries this gate's 24 cases; it covers the gates
+staying honest, not the protocol.
+`device`: none; nothing here was observed on a phone. `probe`: not run — §4's reachability claim would need a
+65-leaf group, which needs P04-006's Add batching to exist first.
+
+## What is deliberately not claimed
+
+No claim that this page closes P04-004, and no claim that it *should*: the acceptance's carrier does not exist.
+No claim that the per-message AAD is weak — it is the strongest binding in the tree; the claim is narrower, that it
+is not group-state authentication. No claim about whether the 64/150 mismatch is reachable at runtime, only that
+nothing in `tools/` reconciles the two numbers. No claim that `extensions-draft` could not be enabled, only that
+`validate.sh` currently forbids it. The live read-back below is schema evidence with a date and says nothing about
+behaviour.
+
+**Live read-back (2026-11-17, `select`-only, project `wflcfgmqwymgqnuuxwqc`).** Two catalog reads, no DDL, no row
+contents. Column census over the five lifecycle relations: `mls_conversation_groups` has **5** columns of which
+exactly **1** matches `policy|admin|roster|leaf` (`leaf_count`); `mls_group_commit_events` has **12** columns and
+**0** such matches — the roster digest has no server-side column, as §4 says; `mls_group_commit_acknowledgements`
+**7**/**0**, `conversations` **10**/**0**, `conversation_participants` **11**/**0** (its authority is the `role`
+column, which the pattern deliberately does not count as a *policy* column because the box's word is a version).
+Across all of `public`: **0** columns whose name contains `policy`, **0** containing `roster`, `role` present on
+exactly **2** relations (`conversation_participants` and its index), and **1** function whose *name* mentions policy
+— `signal_presence_policy_change`, a presence RPC, unrelated to membership. The box's "admin policy version" is not
+absent by oversight of a query; it is absent from the deployed schema.

@@ -15852,3 +15852,43 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   `PendingGroupCommit`'in drop semantiğinden okundu, cihaz günlüğünden değil.
 - **Yeşiller:** 45 `tools/verify-*.py` rc=0; `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 793
   tests`, OK; `bash scripts/verify-rich-push.sh` → **132 / 0**; census → `819 / 295 / 523` PASS (P04 `67 / 8 / 59`).
+
+### AUDIT-391 — P04-004 **açık bırakıldı** (ölçülü), taşıyıcı yok; ve sahibi yanlış olan bir Gradle komutu düzeltildi (2026-11-17)
+
+- **Ne teslim edildi:** `docs/security/mls-membership-policy-carriers.md` + `tools/verify-mls-membership-policy-carriers.py`
+  (E1–E7, **24** vaka). Bu **kutu kapatmadı** — kutunun istediği taşıyıcı ağaçta yok, ve kapı tam bunu ölçüyor:
+  üretim native'inde grup context extension taşıyan çağrı **0**; migration ağacında `policy|roster` adlı kolon **0**;
+  üç lifecycle tablosunda roster-şekilli kolon **1** (o da `leaf_count` sayacı, digest değil); AAD projeksiyonu **6**
+  alan; `encode_committed_leaf_set` **64** yaprakla sınırlı ve ürün politikası **150** diyor; `device_not_active`
+  yükselten fonksiyon **2**.
+- **Kabul maddesinin neden "kısmen" bile sayılmadığı:** conversation ID gerçekten cryptographic olarak bağlı
+  (`group.set_aad(...)` → `send.rs:707`), ama OpenMLS 0.9.2 bu API'yi **"ephemeral and will be reset by every API
+  call that successfully returns an `MlsMessageOut`"** diye tanımlıyor — yani *mesajın* AEAD'ı, grup durumu değil.
+  Roster ise MLS durumundan türetiliyor (doğru yarı) ama sunucu onu **hiç saklamıyor**: "sunucu yeniden yazamaz"
+  bugün yokluktan geliyor, doğrulamadan gelmiyor. Sayfa bu ayrımı düz cümleyle yazıyor; kapı E5 tam tersini iddia
+  eden cümleyi buluyor ("DS roster'ı saklar", "AAD grup durumunun parçası", "policy version kolonu var") ve
+  inkâr eden dürüst cümleyi bırakıyor.
+- **Neden mekanik olarak "excluded":** OpenMLS'te `set_safe_aad`/`assemble_authenticated_data` var ama
+  `#[cfg(feature = "extensions-draft")]` arkasında; `native/mls-core/validate.sh` çözümlemede `extensions-draft`
+  görürse **build'i patlatıyor**. Yani kutu bir alan eklemek değil, ya bilinçli bir bağımlılık korumasını gevşetmek
+  ya da grubun kendi imzaladığı bir yapı tasarlamak kararı. Sayfa karar vermiyor; iki kapıyı da yazıyor.
+- **Kapının bulduğu iki hata (ikisi de "yeşil sanırken kör" ailesinden):** AAD alan sayımı virgül sayıyordu — Rust
+  listesi trailing comma taşıdığı için 6 alanlık projeksiyon **7** çıktı ve dürüst sayfa ceza yedi; `table_columns`
+  yalnız `create table` okuyordu, yani `alter table … add column` ile gelecek digest kolonunu **görmeyecek** ve
+  kutu yanlış sebeple kapalı kalacaktı. Şimdi alanlar girdiyle sayılıyor, kolonlar create + alter üzerinden toplanıyor;
+  ikisi de vakayla sabit.
+- **Kutu işaretlenirse ne oluyor:** E3 çift yönlü. Ağaç §6'yı karşılamadan `- [x]` görürse: `has P04-004 checked while
+  the tree carries 0 group context extension(s)…`. Tam tersi (taşıyıcı + roster kolonu geldi, kutu hâlâ açık ve sayfa
+  yokluk anlatıyor) de bulgu — yoksa "ölçülü açıklık" kaydı bayat bir iddiaya dönüşür.
+- **Komut düzeltmesi (sahibin koşusu bana bağlı bir hatayı ortaya çıkardı):** bu oturumda `./gradlew
+  :core:crypto:testDebugUnitTest :core:data:testDebugUnitTest` verildi ve Gradle `task 'testDebugUnitTest' not
+  found` dedi. Repo'nun kendi belgeleri (`docs/adr/0048-e2ee-messaging.md:625`) doğru görev adlarını taşıyor: KMP
+  kütüphane modüllerinde JVM koşusu **`jvmTest`**, Android host koşusu `testAndroidHostTest`. Doğru:
+  `./gradlew :core:crypto:jvmTest :core:domain:jvmTest :core:data:jvmTest :feature:chat:impl:jvmTest`. Rust tarafı:
+  `native/mls-core/validate.sh` (fmt + `cargo test --locked` + build + feature denetimi) — sahip 2026-11-17'de bunu
+  koşmuş ve `36 passed; 0 failed` raporlanmıştı. Yanlış görev adını repo belgeleri değil, ben ürettim; bu kayıt
+  yüzünden.
+- **Yeşiller:** `for f in tools/verify-*.py` → **46 kapı**, `red=0`; `python3 -m unittest discover -s tools -p
+  'test_*.py'` → `Ran 817 tests`, OK; `bash scripts/verify-rich-push.sh` → **132 / 0**;
+  `python3 tools/count-roadmap-census.py` → `819 / 295 / 523` PASS — **kutu açık kaldığı için sayaçlar değişmedi**,
+  roadmap'te P04-004'ün altında tarihli bir `MEASURED … left OPEN` alt maddesi duruyor.
