@@ -133,6 +133,14 @@ MEASURED_KEYS = (
     f"tables written inside {COMMIT_FN}",
 )
 
+LIVE_MARKER = "**Live read-back"
+# Either the record says a live catalog read backs its counts, with the date, the `select`-only route and the numbers
+# it read, or it says plainly that no such read was made. Silence is the third option this rule exists to forbid: a
+# reader who cannot tell which of the two happened will assume the stronger.
+NO_LIVE_ADMISSION = re.compile(r"no live (?:catalog|database) read|no live read was made|none was run", re.I)
+LIVE_ROUTE = re.compile(r"\bselect`-only", re.I)
+LIVE_REF = re.compile(r"\b[a-z0-9]{20}\b")
+
 STATUS_MARKER = "**Layer status.**"
 LAYERS = ("gradle", "cargo", "unit-test", "device", "probe")
 _UNRUN = re.compile(r"\bno\b|\bnot\b|\bnone\b|\bnever\b|unobserved|unrun|\bnot run\b", re.I)
@@ -431,6 +439,28 @@ def check(root: Path) -> tuple[list[str], list[str]]:
                 findings.append(f"A6: {GAP_BOX} is checked while the tree still produces no leaf-evicting commit")
         except Exception as exc:  # pragma: no cover - the sibling gate is a hard dependency
             findings.append(f"A6: {GAP_BOX} is checked, and the producer count could not be read to confirm it ({exc})")
+
+    # A8 — the live read-back, if any, has to be a read-back and not an adjective.
+    if LIVE_MARKER in raw:
+        seg = " ".join(raw.split(LIVE_MARKER, 1)[1].split("\n\n", 1)[0].split())
+        if not _DATED.search(seg):
+            findings.append("A8: the live read-back carries no date; a schema read is only as current as the day it "
+                            "ran, and an undated one becomes a promise about today")
+        if not LIVE_ROUTE.search(seg):
+            findings.append("A8: the live read-back does not name its route as `select`-only, which is the whole "
+                            "reason a catalog read is admissible here at all")
+        if not LIVE_REF.search(seg):
+            findings.append("A8: the live read-back does not name the project it was run against")
+        if len(re.findall(r"\*\*\d+\*\*", seg)) < 2:
+            findings.append("A8: the live read-back quotes no numbers, so it reads as 'we also checked' rather "
+                            "than as a measurement")
+        if NO_LIVE_ADMISSION.search(raw):
+            findings.append("A8: the record carries a live read-back and also admits there was no live read — one of "
+                            "the two is stale, and the reader cannot tell which")
+    elif not NO_LIVE_ADMISSION.search(raw):
+        findings.append("A8: the record neither reports a live catalog read nor admits that there was none; the "
+                        "distinction between 'read from the files' and 'read from the database' is the thing a "
+                        "security reader needs first")
 
     # A7 — scope admission.
     findings.extend(status_findings(flat))

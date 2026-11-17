@@ -324,11 +324,39 @@ class Case(unittest.TestCase):
         self.assertTrue(any("P04-068 is checked while the tree still produces no leaf-evicting commit" in f
                             for f in guard.findings(root)))
 
+    # ---- A8: the live read-back has to be a read-back ----------------------------------------------------
+
+    def test_an_undated_live_read_is_not_a_measurement(self) -> None:
+        root = stage()
+        edit_span(root, guard.DOC, r"\*\*Live read-back \(2026-11-17,", "**Live read-back (")
+        found = guard.findings(root)
+        self.assertTrue(any("A8:" in f and "carries no date" in f for f in found), found)
+
+    def test_a_live_read_and_an_admission_of_none_cannot_coexist(self) -> None:
+        root = stage()
+        edit_span(root, guard.DOC, r"The\s+figures were read from `supabase/migrations/`",
+                  "No live catalog read was made, and none was run. The figures were read from `supabase/migrations/`")
+        found = guard.findings(root)
+        self.assertTrue(any("A8:" in f and "one of the two is stale" in f for f in found), found)
+
+    def test_a_record_with_no_live_read_must_say_so(self) -> None:
+        root = stage()
+        text = _path(root, guard.DOC).read_text(encoding="utf-8")
+        start = text.find(guard.LIVE_MARKER)
+        stop = text.find("## Decision authority", start)
+        assert 0 < start < stop
+        stripped = (text[:start].rstrip() + "\n\n" + text[stop:]).replace(
+            "The figures were read from `supabase/migrations/` and then re-checked against the deployed catalog ",
+            "")
+        _path(root, guard.DOC).write_text(stripped, encoding="utf-8")
+        found = guard.findings(root)
+        self.assertTrue(any("A8:" in f and "neither reports a live catalog read" in f for f in found), found)
+
     # ---- A7: the scope admission ------------------------------------------------------------------------
 
     def test_an_undated_run_is_not_a_verdict(self) -> None:
         root = stage()
-        edit_span(root, guard.DOC, r"`unit-test`: the tools suite ran on 2026-11-17 \(`Ran 740 tests`, OK\)",
+        edit_span(root, guard.DOC, r"`unit-test`: the tools suite ran on 2026-11-17 \(`Ran 743 tests`, OK\)",
                   "`unit-test`: the tools suite passes")
         found = guard.findings(root)
         self.assertTrue(any("unit-test" in f and "reads as a run" in f for f in found), found)

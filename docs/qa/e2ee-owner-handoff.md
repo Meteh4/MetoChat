@@ -15746,3 +15746,34 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   `bash scripts/verify-rich-push.sh` → **132 / 0**; `python3 tools/count-roadmap-census.py` → `819 / 293 / 525`
   PASS (§1.3'te P04 satırı `67 / 6 / 61`). Baseline: giriş noktası **49** (`43 tools/verify-*.py` + 5 script +
   tasarım kontrolü), unittest satırı yeniden sayıldı, 43. kapı için tablo satırı ve "added under" cümlesi açıldı.
+
+### AUDIT-388 — İki sayfa canlı katalogdan da okundu: `pg_policies` ve `pg_proc` **select-only**, ADR 0068'e A8 eklendi (2026-11-17)
+
+- **Ne çalıştırıldı:** `wflcfgmqwymgqnuuxwqc` üzerinde iki **`select`** sorgusu — `pg_policy`/`pg_class` (beş tablo +
+  `realtime.messages`) ve `pg_proc` (sekiz lifecycle tanımı, `prosecdef`, `has_function_privilege`,
+  `pg_get_functiondef` üzerinde iki needle, `pg_trigger` sayısı). DDL yok, yazım yok, satır okuması yok.
+  Bu, P04-001'in kapanış notundaki ve AUDIT-387'nin "canlı katalog okuması yok" cümlesini **geçersiz kılar**; o
+  satırlar düzeltildi, silinmedi — kaydın kendisi gibi, düzeltme de tarih taşır.
+- **Sayımlar tuttu:** `realtime.messages` canlıda **5** politika taşıyor ve tam **1**'inin `USING`'i
+  `is_conversation_participant` içeriyor (adı *Participants can receive conversation broadcasts*); `public.messages`
+  **1**/1. `mls_conversation_groups`, `mls_group_commit_events`, `mls_group_commit_acknowledgements`:
+  `relrowsecurity = true`, **0** politika — yani "yol yalnız RPC" öncülü live da doğru. `pg_proc`: sekiz tanımın
+  hepsi `prosecdef`; MLS-track **4** gövdede admin-role testi **yok**, membership-track **3**'ünde var;
+  `handoff_mls_group_creator_before_profile_delete` için `authenticated` execute **yok** ve `profiles` üzerinde
+  **1** internal-olmayan trigger var — §4'ün "istemciye açık ownership transfer 0" cümlesi şemada da doğru.
+- **Yarı doğru olan bir hatıra düzeltildi:** bu oturmanın kaydı `20261102120000_last_seen_privacy.sql:174/184` için
+  "iki presence politikasını **drop** ediyor" diyordu; satırlar drop **ve aynı anda recreate** ediyor (:175/:185).
+  Yani canlıdaki beş politika ağaçla çelişmiyor — ve "kaç tane var" sorusuna metin sayımının değil, create/drop
+  **replay**'inin doğru cevap vermesinin sebebi tam olarak bu. Kapının `policy_state`'i zaten bu yüzden tüm ağacı
+  dosya sırasında yeniden çalıştırıyor.
+- **Kural A8 (yeni):** bir kayıt canlı okuma taşıyorsa bu **tarih + `select`-only rotası + proje ref'i + sayılar**
+  biçiminde olmak zorunda; taşımıyorsa **açıkça "yok"** demek zorunda; ikisi bir aradaysa bulgu var
+  ("biri bayat, okuyucu hangisinin olduğunu bilemez"). Sessizlik üçüncü seçenek değil — bir güvenlik okuyucusunun
+  önce ayırt etmesi gereken şey "dosyadan okundu" ile "veritabanından okundu". Vakalar: tarihsiz okuma,
+  çelişen itiraf, ve ikisi de olmayan kayıt → **28** vaka; `Ran 743 tests`, OK.
+- **İddia edilmeyen:** katalog okuması **şema** doğrular, **davranış** doğrulamaz — join edilmiş bir kanala ne
+  olduğu, `remove_group_member` sonrası kaç hint geldiği ve refetch'in boş dönüp dönmediği hâlâ ölçülmedi; `probe`
+  hükmü iki sayfada da **not run** olarak duruyor. İki sayfanın rakamları için birinci otorite migration ağacıdır;
+  canlı şema ondan önde olabilir, dosyalar olamaz.
+- **Yeşiller:** 43 `tools/verify-*.py` rc=0; `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 743
+  tests`, OK; `bash scripts/verify-rich-push.sh` → **132 / 0**; census → `819 / 293 / 525` PASS (kutular değişmedi).

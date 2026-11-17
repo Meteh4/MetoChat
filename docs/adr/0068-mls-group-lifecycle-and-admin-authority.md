@@ -20,6 +20,18 @@ MEASURED: MLS-track lifecycle functions naming an admin role in their body = 0; 
 body tests an admin role = 3; migrations defining a proposal lane = 0; leaf_count decrements in the migration
 tree = 0; client-callable group ownership-transfer RPCs = 0; tables written inside accept_mls_group_commit = 3
 
+**Live read-back (2026-11-17, `select`-only, project `wflcfgmqwymgqnuuxwqc`):** every count above agrees with the
+deployed database. `pg_proc` holds all eight definitions, each `prosecdef = true`; the four MLS-track bodies test no
+admin role and the three membership-track bodies do; `handoff_mls_group_creator_before_profile_delete` has
+`has_function_privilege('authenticated', …, 'execute') = false` and one non-internal trigger on `profiles`, so §4's
+"no client-callable ownership transfer" is true of the live schema, not just of the files. `pg_policies` counts
+**5** policies on `realtime.messages` of which exactly **1** is membership-gated, **1** on `public.messages`
+(membership-gated), and **0** on each of `mls_conversation_groups`, `mls_group_commit_events` and
+`mls_group_commit_acknowledgements` with `relrowsecurity = true` on all three — which is the precondition §1's
+"the RPC is the only write path" and `tools/verify-admin-sql-authority.py` both rely on. The read proves no *runtime*
+behaviour: it says nothing about what a row-level check does with a joined channel, and §2's race and §5's exposure
+still wait on the probe below.
+
 ## Decision authority
 
 Owner delegation to continue ("benim yapmam gereken bir şey yoksa devam edebilirsin", 2026-11-17) covered writing
@@ -198,7 +210,7 @@ record exists so the *protocol* claim is never used to imply a *metadata* claim,
 **Layer status.** `gradle`: none for this record — no Kotlin or Gradle input changed, and the counts above are
 migration-tree counts, not test results. `cargo`: no run; this environment has no `cargo` on `PATH`, so §2's native
 sentence is read from `lifecycle.rs` source and its comments, not from an executed suite, and this record refuses to
-borrow another box's figure as its own. `unit-test`: the tools suite ran on 2026-11-17 (`Ran 740 tests`, OK) — that
+borrow another box's figure as its own. `unit-test`: the tools suite ran on 2026-11-17 (`Ran 743 tests`, OK) — that
 run covers the gates, including this file's, and is therefore evidence that this page stays honest, not evidence that
 the lifecycle works. `device`: none; the admin semantics in §4 render in UI owned by P04-044 and P04-046. `probe`:
 none; the experiment that would bear on §2 is two devices proposing against one group and observing which one gets
@@ -206,8 +218,11 @@ none; the experiment that would bear on §2 is two devices proposing against one
 
 ## What is deliberately not claimed
 
-No claim that this record changed behaviour: no migration, no Kotlin, no Rust was written for it. No claim that the
-numbers above were read from a deployed database — a `select`-only catalog query would confirm the three MLS tables'
-grants and policies as they exist live, and none was run, so every figure here is a reading of `supabase/migrations/`.
+No claim that this record changed behaviour: no migration, no Kotlin, no Rust was written for it. The
+figures were read from `supabase/migrations/` and then re-checked against the deployed catalog (the dated read-back
+above); the read-back is the only evidence in this record that touches a live project, it is `select`-only, and it
+confirms schema facts rather than behaviour — no row was inserted, no commit was submitted, and no runtime window was
+measured. Where the two could disagree, the migration tree is the authority this ADR is written against, because the
+deployed database can be ahead of it and the files cannot.
 No claim about ADR 0077's or 0078's correctness; they are dependencies, cited not reviewed. No claim that a member
 removed by an admin has been evicted from a group's key schedule, and no product copy may infer one from §4.

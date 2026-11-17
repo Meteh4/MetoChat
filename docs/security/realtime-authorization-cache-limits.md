@@ -9,6 +9,14 @@ MEASURED: membership-gated SELECT policies on realtime.messages = 1; membership-
 public.messages = 1; membership writes inside accept_mls_group_commit = 0; membership deletes inside
 remove_group_member = 1; client paths that can produce a leaf-evicting commit = 0
 
+The counts above are re-derived from `supabase/migrations/`. They were also read back from the deployed project on
+2026-11-17 (`select`-only, against `pg_policies`): `realtime.messages` carries **5** policies there and exactly **1**
+of them names `is_conversation_participant` in its `USING` clause — that one is *Participants can receive conversation
+broadcasts*, the SELECT policy §1 is about; the other four are the two presence policies, the broadcast send policy
+and the inbox receive policy, none of which carries a chat hint to anybody — and `public.messages` carries **1**,
+that one. The two
+reads agree, and the migration tree remains what this page is written against.
+
 ## 1. Hints: authorized once, when the channel is joined
 
 The chat hint is a **private Broadcast** on `conversation:<id>`, sent from the database with `realtime.send`
@@ -113,4 +121,4 @@ lifetime is read from the channel code rather than observed on a wire.
 No claim that a removed member's device was locked out in real time; no measurement of how long a joined channel
 actually keeps receiving after `remove_group_member`; no assertion about Supabase's own internal cache TTL beyond what
 ADR 0002 records as the reason Broadcast was chosen; no claim that any of this was executed — no build, no device,
-no live probe, no SQL written to the project.
+no live probe. The one contact with the deployed project was a `select`-only read of `pg_policies` on 2026-11-17, recorded above; nothing in this page was measured by writing to anything.
