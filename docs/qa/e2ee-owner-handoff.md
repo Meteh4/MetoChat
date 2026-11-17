@@ -16407,3 +16407,57 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 - **Yeşiller:** 49 kapının tamamı rc=0, hiçbiri `FAIL`/`FINDING` basmadı (16s sweep); bu kutunun vakaları
   39 / 39 OK; P04-006'nın 46, P04-005'in 41 ve carriers'ın 27 vakası OK; census ve rich-push yukarıda.
   Kalan: P04-007'nin kendisi (iki sıfır flip olacak), P04-008, P04-009 ve P04-004 (taşıyıcı 0).
+
+### AUDIT-402 — P04-008 ölçümlü kapandı: kabul maddesi tutuyor, başlığın client-ID yarısı sayfada yazılı (2026-11-17)
+
+- **Kutu:** roadmap `:1430` `- [x]` yapıldı ve §1.3 birlikte taşındı (P04 satırı `67 | 11 | 56`, Total `819 | 298 |
+  520`); `python3 tools/count-roadmap-census.py` → `PASS: 819 task lines, §1.3 reproduced exactly (819 total / 298
+  completed / 520 applicable remaining)`. Bu seride ilk kez **kabul maddesi tutan** bir kutu kapandı: P04-004 ve
+  P04-007 kapıyı tick'i *tutmamak* için yazılmıştı, buradaki kapı kazanılmış tick'i *bırakmamak* için yazıldı. F3
+  iki yönlü çalışıyor: koruyuculardan biri düşünce tick reddediliyor, koruyucular dururken tick açığa alınınca sayfa
+  reddediliyor.
+- **Dokuz rakam, kapının `--report` çıktısından:** OpenMLS'e teslim eden üretim adresi **2** (`receive.rs:511` +
+  `lifecycle.rs:843`, `#[cfg(test)] mod tests` blokları çıkarıldıktan sonra — yoksa kutunun kendi testi kanıt olurdu),
+  AAD'ye giren projeksiyon alanı **6**, satır↔zarf rota maçının bağlacı **4**, `ConstraintViolation` ile ret veren
+  post-native kapı **2**, çözüldükten sonra serbest bırakılan içerik türü **1**, Kotlin ayrıştırıcısındaki tipli rota
+  ret kolu **2**, commit girişinin `process_message`'dan *sonra* kendi başına tekrar ettiği grup/epoch/gönderici
+  denetimi **3**; sıfırlar: uygulama yolunda kimlik doğrulamasıyla karşılaştırılmış gönderici bilgisi **0** ve native
+  AAD serbest kapısının kendi dosyası dışındaki üretim çağrısı **0**.
+- **Asimetri sayfanın merkezi (§2, §3, §5):** kabul maddesi "üyeli olmayan yaprak" redini OpenMLS'e bırakıyor — imza
+  ağaca karşı doğrulanıyor ve `map_err(|_| MessageInvalid)` hiçbir varyanttan düz metin geçirmiyor. Başlığın
+  "client ID"si ise mesaj başına denetlenmiyor: `.sender()` crate'in üretim kodunda **4** kez geçiyor ve dördü de
+  `lifecycle.rs:465/671/824/847` — kapı bu tanık listesini birebir sabitliyor, `receive.rs`'te bir tane belirirse
+  sayfanın ana iddiası kırmızıya dönüyor. Giden taraf `sender_device_id`yi AAD'ye koyuyor (`send.rs:707`), yani alan
+  imzalanan iddianın kendisi; `receive.rs`, `MlsIncomingMessageProcessor.kt` ve `MlsReceiveRecoveryStartup.kt`'te ona
+  göre karar veren tek satır yok (üç dosyada da **0**), karar veren tek yer `MlsTransportEnvelope.kt:66`'daki kopya.
+- **Takılı olmayan kapı (§4):** `transport_aad.rs:73-95` aynı karşılaştırmayı native'te yapıyor ama üretim çağrısı
+  **0**; crate'teki tek çağrı `send.rs:1236` bir test modülünde (`send.rs:896`), `transport_aad.rs:86`'daki çağrı da
+  çağrılmayan bir fonksiyonun içinde. P04-004 sayfasının taşıdığı `dead_code` uyarısı (`require_expected_aad`,
+  `release_application_plaintext`, `ContextMismatch` "never used") aynı sıfırı derleyiciden doğruluyor. Bağla ya da
+  sil; ikisi de bu kutunun kabul maddesi değil.
+- **Canlı okuma (yalnız `select`, `wflcfgmqwymgqnuuxwqc`, §6):** `information_schema.columns`'ta `mls%` sütunları
+  **10** (`messages` ve `message_details`'ta dördü de nullable; `mls_messages`'ta `mls_transport` +
+  `mls_message_digest` NOT NULL). `enforce_mls_attempt_binding_update()` canlı bir satırda `mls_transport`,
+  `mls_group_id`, `mls_epoch` veya `mls_message_digest`ten birini değiştiren UPDATE'i `EE008` ile reddediyor — 4.
+  zıplamanın güvendiği satır sonradan başka bir şifre metnine yönlendirilemiyor, ancak silme hareket ettirir.
+  `enforce_group_message_encryption()` zarfla birlikte eski imzalı-şifre demetini ya da düz `body`'yi `EG013`/`EM015`
+  ile reddediyor; `require_mls_canonical_ledger_row()` kanonik defter satırı olmayan projeksiyonu `EE031` ile.
+  Benzersizlik anahtarları `(sender_id, client_id)` ve `(conversation_id, group_id, epoch, client_id)`: grup ve epoch
+  kalıcı anahtarın içinde, `mls_message_digest` hiçbir indekste değil — bağlanmış ve değiştirilemez, ama
+  tekilleştirilmemiş. P04-009'un sınırı tam bu cümle.
+- **Kapı tekniği:** sayfada 39 ayrı satır alıntısı (47 geçiş) var, kapının `PINS` tablosu 38'ini sabitliyor.
+  `masked_lines()` test modüllerini ve yorumları **satarak değil boşlatarak** çıkarıyor, böylece `receive.rs:511`
+  sayfadaki numara dosyadaki numara olarak kalıyor; kodu bir satır kaydırıp yalnızca sayfayı yeniden
+  numaralandırmak yetmiyor — iğneleri taşımak bilinçli bir kapı düzenlemesi; vaka bunu iki yönde de yokluyor.
+  `unit-test` çıpası zincire gevşetildi: `Ran N tests` satırın kaydettiği sayılardan biri olmalı,
+  en yenisiyle eşit olmak zorunda değil. Aynı değişiklik P04-007'nin kapısına da uygulandı (bir sonraki kutu
+  kapanışı eski sayfaların tarihli alıntısını yeniden yazmaya zorlayamaz) ve onun ilgili vakası ikiye bölündü
+  (39 → 40 vaka); bu turda başka kutunun kapısına dokunulan tek yer budur.
+- **Yeşiller:** bu kutunun **53** vakası OK; P04-007'in 40 vakası OK ve kapısı rc=0; P04-006 (46), P04-005 (41) ve
+  carriers'ın (27) vakaları OK; `tools/verify-*.py` süpürmesi **50 kapı, 0 başarısız** (15s, hiçbiri `FAIL`/
+  `FINDING` basmadı); census yukarıdaki gibi PASS; `bash scripts/verify-rich-push.sh` → `132 checks, 0 failure(s)`;
+  tam `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 1000 tests`, OK — baseline satırı bu koşuyu
+  kaydediyor. `gradle`, `cargo`, `device` ve `probe` hükümleri sayfanın §7'sinde tarihli alıntı olarak duruyor; bu
+  turda yeniden koşulmadı.
+- **Kalan:** P04-007'nin iki sıfırı (flush hâlâ bir durable sınırın içinden geçmiyor), P04-009 (mükerrer teslim),
+  P04-004 (taşıyıcı 0).

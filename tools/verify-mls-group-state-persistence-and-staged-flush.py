@@ -459,11 +459,15 @@ def check(root: Path) -> tuple[list[str], list[str]]:
                             f"`test result: ok. {n} passed` and a census of {census} disagree; one of them "
                             "moved")
     unit_page = UNIT_LINE.search(raw)
-    mb = re.search(r"discover -s tools[^\n]*?\*\*(\d+) tests\*\*", read(root / BASELINE))
-    if unit_page and mb and unit_page.group(1) != mb.group(1):
-        findings.append(f"F7: `unit-test` quotes `Ran {unit_page.group(1)} tests` while the baseline's tools "
-                        f"discover row records **{mb.group(1)} tests**; the page promises the counting run, "
-                        "so the two have to be the same run")
+    row = re.search(r"discover -s tools[^\n]*", read(root / BASELINE))
+    # The row is a chain — `**998 tests** (measured 2026-11-17; 946, 907, …)` — and each page quotes the run it
+    # was written against. Pinning only the newest number would make every later box closure rewrite this
+    # box's dated quote, which is exactly the history-writing this gate must not do.
+    recorded = set(re.findall(r"\b\d{2,4}\b", re.sub(r"\d{4}-\d{2}-\d{2}", "", row.group(0)))) if row else set()
+    if unit_page and recorded and unit_page.group(1) not in recorded:
+        findings.append(f"F7: `unit-test` quotes `Ran {unit_page.group(1)} tests`, which the baseline's tools "
+                        "discover row does not record as a run at all; the page promises the counting run, so "
+                        "quote one it actually reported")
 
     if findings:
         return findings, notes

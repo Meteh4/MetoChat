@@ -375,13 +375,21 @@ class Case(unittest.TestCase):
                text.replace("mod tests {", "mod tests {\n        #[test]\n        fn flush_wrap_never_opens_a_tx() { }", 1))
         self.assertTrue(any("F7" in f and "census" in f for f in fnd(root)), fnd(root))
 
-    def test_a_moved_baseline_run_count_is_a_finding(self) -> None:
+    def test_a_run_count_the_baseline_never_records_is_a_finding(self) -> None:
+        # The baseline's discover row is a chain — `**998 tests** (measured …; 946, 907, …)` — and this page
+        # quotes the run it was written against. A later box closure moving the row's newest number must not
+        # force this box's dated quote to be rewritten; inventing a count is the thing to refuse.
+        root = stage()
+        doc_edit(root, "`Ran 946 tests`, OK", "`Ran 1234 tests`, OK")
+        self.assertTrue(any("F7" in f and "does not record as a run" in f for f in fnd(root)), fnd(root))
+
+    def test_the_newest_baseline_run_moving_leaves_this_page_green(self) -> None:
         root = stage()
         text = (root / guard.BASELINE).read_text(encoding="utf-8")
         m = re.search(r"\*\*(\d+) tests\*\* \(measured", text)
         assert m
         _write(root, guard.BASELINE, text.replace(m.group(0), "**9999 tests** (measured", 1))
-        self.assertTrue(any("F7" in f and "baseline" in f for f in fnd(root)), fnd(root))
+        self.assertEqual([], fnd(root))
 
 
 if __name__ == "__main__":
