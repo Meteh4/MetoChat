@@ -35,8 +35,8 @@ It does not turn source inspection or PGlite into acceptance evidence for a nati
 
 Companion open boxes include `P04-015` (`MetoChat_E2EE_Remediation_Roadmap.md:1446`). Their
 other references are `P04-063` (`MetoChat_E2EE_Remediation_Roadmap.md:1505`), `P04-064`
-(`MetoChat_E2EE_Remediation_Roadmap.md:1506`), `P04-065` (`MetoChat_E2EE_Remediation_Roadmap.md:1507`),
-and `P04-066` (`MetoChat_E2EE_Remediation_Roadmap.md:1508`).
+(`MetoChat_E2EE_Remediation_Roadmap.md:1506`), `P04-065` (`MetoChat_E2EE_Remediation_Roadmap.md:1508`),
+and `P04-066` (`MetoChat_E2EE_Remediation_Roadmap.md:1509`).
 
 MEASURED: winning SQL functions locking mls_conversation_groups for update=4;
   winning SQL inserts into mls_group_commit_events=1;
@@ -103,7 +103,7 @@ not the current message-ledger gate.
 | Current sequence migration overview and schema | `20270118131700_mls_group_commit_sequence.sql:1-6, :39-53` | Sequence, claim, supersede constraints, and the explicit non-validation boundary. |
 | Current acceptance RPC | `20270118131700_mls_group_commit_sequence.sql:64-85, :152-158, :196-218, :251-267` | Separate receipt fields, group lock, optional supersede validation, next sequence, and append. |
 | Current replay/message RPCs | `20270118131700_mls_group_commit_sequence.sql:280-361, :681-702` | Sequence ordering/cursor and the removal of the max-event-epoch message gate. |
-| Roadmap dependencies | `MetoChat_E2EE_Remediation_Roadmap.md:1444, :1446, :1505-1508` | P04-014 and its recovery, Welcome, and manual-test dependencies remain open. |
+| Roadmap dependencies | `MetoChat_E2EE_Remediation_Roadmap.md:1444, :1446, :1505-1509` | P04-014 and its recovery, Welcome, and manual-test dependencies remain open. |
 
 ## 3. Catch-up and recovery semantics
 
@@ -188,7 +188,7 @@ changes are necessary but do not complete the acceptance criteria.
 
 The P04-014 checkbox at `MetoChat_E2EE_Remediation_Roadmap.md:1444` therefore remains open.
 Dependencies P04-063, P04-064, P04-065, and P04-066 remain unchecked.
-The roadmap range for these boxes is `MetoChat_E2EE_Remediation_Roadmap.md:1505-1508`.
+The roadmap range for these boxes is `MetoChat_E2EE_Remediation_Roadmap.md:1505-1509`.
 P04-015 remains open at `MetoChat_E2EE_Remediation_Roadmap.md:1446`.
 
 ## 6. Last read-only corroboration against the deployed Supabase catalog
