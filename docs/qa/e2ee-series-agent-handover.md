@@ -68,7 +68,7 @@ git status --short                            # must now show only this box's fi
 | `tools/verify-*.py` | the gates (**55** now). Template: `verify-mls-group-epoch-sender-authentication.py`; newest closed-box gate: `verify-mls-group-commit-log-and-welcome-tables.py`; newest open-box gate: `verify-mls-group-commit-sequence-and-prior-epoch-ordering.py` |
 | `tools/test_verify_*.py` | mutation suites. Template: `test_verify_mls_group_epoch_sender_authentication.py` (53 cases); newest: `test_verify_mls_group_commit_sequence_and_prior_epoch_ordering.py` (64), preceded by `test_verify_mls_staged_commit_credential_and_roster_verification.py` (64), after `test_verify_mls_group_commit_log_and_welcome_tables.py` (64), `test_verify_mls_rotation_on_removal_revocation_and_compromise.py` (64) and `test_verify_mls_duplicate_delivery_idempotency.py` (61) |
 | `docs/qa/static-verification-baseline.md` | the registration table: §1's entry-point sentence (61 total / 55 `tools/verify-*.py`), one row per gate in §2, and the `discover -s tools` row (`1317` newest: 1253 prior + 64 P04-014 cases) whose count every page pegs to |
-| `docs/qa/e2ee-owner-handoff.md` | AUDIT ledger (Turkish), appended at the end; newest is `AUDIT-407` |
+| `docs/qa/e2ee-owner-handoff.md` | AUDIT ledger (Turkish), appended at the end; newest is `AUDIT-409` |
 | `tools/count-roadmap-census.py` | recomputes §1.3 from the task lines and refuses a table that does not reproduce |
 | `scripts/verify-rich-push.sh` | the aggregate sweep (132 checks), and the script that compares the baseline's two entry-point numbers against the filesystem |
 | `docs/qa/p06-011-client-idempotency-measured.md` | the prose precedent for idempotency/dedup language — read it before writing a dedup page |
@@ -293,10 +293,10 @@ A green gate is **not** compile-proof: it grades text. Say "the gate passes", ne
   merged. Its prior P04-014 neighbours remain documented in the evidence page and include the lifecycle,
   commit-hardening and replay migrations, ADR 0077, plus the Kotlin catch-up coordinator.
 - **Current static-verification state:** 61 total verifier entry points, 55 `tools/verify-*.py`, and
-  1317 tools tests (1253 prior plus the new 64-case P04-014 suite); 1317 is the **last full tools-suite run**
-  from AUDIT-407, not rerun after the AUDIT-408 sender edit. AUDIT-407 remains the P04-014 evidence record and
-  unrun owner layers; AUDIT-408 records the later sender-warning cleanup, affected static gate reruns, and
-  the still-pending owner Gradle rerun. Roadmap census remains **819 / 300 / 518**.
+  1317 tools tests (1253 prior plus the new 64-case P04-014 suite); the full suite was rerun after the
+  AUDIT-408 sender edit and passed under AUDIT-409. AUDIT-407 remains the P04-014 evidence record; AUDIT-408
+  records the sender-warning cleanup and pending owner Gradle rerun; AUDIT-409 records this full suite and the
+  open-box triage, with no checkboxes closed. Roadmap census remains **819 / 300 / 518**.
 - **Owner layers still missing (do not fill them in):** `scripts/selftest` output and `native/mls-core/validate.sh`
   after P04-008's tree; pages keep quoting the dated AUDIT-398 (`TOTAL 584 tests … 76 classes`) and `36 passed`
   figures instead.
