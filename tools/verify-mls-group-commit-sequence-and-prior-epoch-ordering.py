@@ -138,10 +138,10 @@ SHORT_FILE_MAP = {
 PINS: tuple[tuple[str, int, int, str], ...] = (
     (ROADMAP, 1444, 1444, r"\[ \] \*\*P04-014 \[IMPL\]\*\*"),
     (ROADMAP, 1446, 1446, r"\[ \] \*\*P04-015 \[IMPL\]\*\*"),
-    (ROADMAP, 1505, 1505, r"\[ \] \*\*P04-063 \[IMPL\]\*\*"),
-    (ROADMAP, 1506, 1506, r"\[ \] \*\*P04-064 \[IMPL\]\*\*"),
-    (ROADMAP, 1508, 1508, r"\[ \] \*\*P04-065 \[IMPL\]\*\*"),
-    (ROADMAP, 1509, 1509, r"\[ \] \*\*P04-066 \[OWNER\]\*\*"),
+    (ROADMAP, 1506, 1506, r"\[ \] \*\*P04-063 \[IMPL\]\*\*"),
+    (ROADMAP, 1507, 1507, r"\[ \] \*\*P04-064 \[IMPL\]\*\*"),
+    (ROADMAP, 1509, 1509, r"\[ \] \*\*P04-065 \[IMPL\]\*\*"),
+    (ROADMAP, 1510, 1510, r"\[ \] \*\*P04-066 \[OWNER\]\*\*"),
     (ADR_0077, 20, 20, r"DS-assigned sequence number is not the MLS epoch"),
     (ADR_0077, 72, 75, r"claimed\*\* `prior_epoch` as separate values"),
     (ADR_0064, 125, 130, r"PURE_CIPHERTEXT_WIRE_FORMAT_POLICY"),
@@ -1505,14 +1505,14 @@ def check_f7(root: Path, text: str, aux: dict[str, int]) -> list[str]:
     tools_count = len(list((root / "tools").glob("verify-*.py"))) if (root / "tools").is_dir() else -1
     scripts_count = len([p for p in (root / "scripts").glob("verify-*") if p.is_file()]) if (root / "scripts").is_dir() else -1
     total_entrypoints = tools_count + scripts_count + int((root / "tools/design-system-reuse-check.py").is_file())
-    if (tools_count, scripts_count, total_entrypoints) != (55, 5, 61):
+    if (tools_count, scripts_count, total_entrypoints) != (56, 5, 62):
         findings.append(f"F7: filesystem verifier entry points drifted: tools={tools_count}, scripts={scripts_count}, total={total_entrypoints}")
     unit_row = re.search(r"(?m)^\| `python3 -m unittest discover -s tools -p 'test_\*\.py'` \| 0 \| \*\*(\d+) tests\*\*", baseline)
-    if not unit_row or int(unit_row.group(1)) != 1317 or "1253" not in baseline:
-        findings.append("F7: baseline tools unittest row must record 1317 and preserve the 1253 history")
+    if not unit_row or int(unit_row.group(1)) != 1371 or "1253" not in baseline:
+        findings.append("F7: baseline tools unittest row must record 1371 and preserve the 1253 history")
     doc_total = re.search(r"`Ran (\d+) tests`, OK", sec7)
-    if not doc_total or int(doc_total.group(1)) != 1317:
-        findings.append("F7: §7 unit-test verdict must peg the recorded baseline at Ran 1317 tests, OK")
+    if not doc_total or int(doc_total.group(1)) != 1371:
+        findings.append("F7: §7 unit-test verdict must peg the recorded baseline at Ran 1371 tests, OK")
     case_count = aux.get("mutation_case_count", -1)
     if f"**{case_count}** mutation" not in sec7 or case_count != 64:
         findings.append(f"F7: §7 must report the live 64-case mutation suite; source count={case_count}")
@@ -1537,7 +1537,7 @@ def check_f7(root: Path, text: str, aux: dict[str, int]) -> list[str]:
     if f"**Next box:** P04-015 (`{ROADMAP}:1446`)" not in read(root, HANDOVER):
         findings.append(f"F7: {HANDOVER} must advance its next-box pin to P04-015 at {ROADMAP}:1446")
     handover_flat = re.sub(r"\s+", " ", read(root, HANDOVER))
-    for token in ("61 total", "55 `tools/verify-*.py`", "1317", AUDIT, "P04-014"):
+    for token in ("62 total", "56 `tools/verify-*.py`", "1371", AUDIT, "P04-014"):
         if token not in handover_flat:
             findings.append(f"F7: {HANDOVER} missing current series state {token!r}")
     if not re.search(r"P04-014[^\n]{0,180}(?:deliberately|purpose|open)", handover_flat, re.I):
