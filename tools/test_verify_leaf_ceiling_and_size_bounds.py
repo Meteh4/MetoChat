@@ -18,7 +18,7 @@ guard = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(guard)
 
 ROOT = Path(__file__).resolve().parents[1]
-DS_FILE = "supabase/migrations/20261114144144_mls_group_lifecycle_runtime_hardening.sql"
+DS_FILE = "supabase/migrations/20270118131700_mls_group_commit_sequence.sql"
 STAGED: list[Path] = []
 
 

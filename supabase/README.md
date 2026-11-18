@@ -739,13 +739,13 @@ message content was read: the message table was counted, not selected from.
 |---|---|---|---|
 | tables with `enable row level security` | 48 | 48 of 48 | yes, exactly |
 | tables with `force row level security` | 0 | 0 | yes — and see the bypass note below |
-| `revoke` statements | 362 | — (privileges are read per object, not counted) | n/a |
-| `grant` statements | 258 | — | n/a |
-| `security definer` / `security invoker` | 300 / 41 | 225 functions in `public` | the live total is larger: platform and trigger bodies are included |
+| `revoke` statements | 364 | — (privileges are read per object, not counted) | n/a |
+| `grant` statements | 260 | — | n/a |
+| `security definer` / `security invoker` | 303 / 41 | 225 functions in `public` | the live total is larger: platform and trigger bodies are included |
 | functions a client cannot execute | — | 103 locked, 10 reachable as `anon` | the `anon` set is trigger support bodies, not RPCs |
-| `set search_path = ''` pins | 352 of 353 pins written | 223 of 225 carry a pin | the 2 without are the append-only guards named in §4's directory section |
+| `set search_path = ''` pins | 355 of 356 pins written | 223 of 225 carry a pin | the 2 without are the append-only guards named in §4's directory section |
 | policies | 68 created − 9 dropped | 45 in `pg_policy`, 19 tables with none | **no** — and that is the point: policy counts are not recoverable from text |
-| migrations defining a function | 136 first definitions, 220 redefinitions | — | rollback limits: `docs/qa/p09-013-rollback-limits.md` |
+| migrations defining a function | 136 first definitions, 223 redefinitions | — | rollback limits: `docs/qa/p09-013-rollback-limits.md` |
 <!-- end generated table -->
 
 **Why the middle column cannot be derived from the last one.** The repository writes 68 `create policy` statements

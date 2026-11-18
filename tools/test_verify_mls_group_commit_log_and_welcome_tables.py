@@ -101,8 +101,8 @@ class VerifyMlsGroupCommitLogAndWelcomeTablesTest(unittest.TestCase):
             truth,
             {
                 "additive MLS group-lifecycle server tables": 3,
-                "total columns across the three group-lifecycle tables": 24,
-                "validated CHECK constraints across the three group-lifecycle tables": 11,
+                "total columns across the three group-lifecycle tables": 27,
+                "validated CHECK constraints across the three group-lifecycle tables": 12,
                 "RLS policies or client table grants on the three group-lifecycle tables": 0,
                 "server-side proposal tables columns or functions": 0,
                 "winning public functions referencing the three group-lifecycle tables": 6,
@@ -467,10 +467,22 @@ class VerifyMlsGroupCommitLogAndWelcomeTablesTest(unittest.TestCase):
         root = self.make_tree()
         self.add_migration(
             root,
-            "20270118131700_nullable_welcome.sql",
+            "20270201000000_nullable_welcome.sql",
             "alter table public.mls_group_commit_events alter column welcome drop not null;\n",
         )
-        self.assert_fails_with(root, "F3:", "welcome is no longer mandatory")
+        self.assert_fails_with(root, "F3:", "welcome shape moved away from §4")
+
+    def test_36b_f3_reinstating_mandatory_nonempty_welcome_demands_section4_update(self) -> None:
+        # The other direction: P04-014 dropped `..._welcome_nonempty`, so a later migration that restores it makes
+        # §4's "an empty Welcome is now storable" false. Both halves of the claim are guarded.
+        root = self.make_tree()
+        self.add_migration(
+            root,
+            "20270201000000_forbid_welcomeless.sql",
+            "alter table public.mls_group_commit_events add constraint "
+            "mls_group_commit_events_welcome_nonempty check (welcome <> '');\n",
+        )
+        self.assert_fails_with(root, "F3:", "welcome shape moved away from §4")
 
     def test_37_f3_closing_open_sibling_p04_014_demands_deferral_update(self) -> None:
         root = self.make_tree()
@@ -481,13 +493,13 @@ class VerifyMlsGroupCommitLogAndWelcomeTablesTest(unittest.TestCase):
 
     def test_38_f4_schema_table_column_drift_fails(self) -> None:
         root = self.make_tree()
-        self.replace_once(root, GATE.DOC, "| 12 | `PRIMARY KEY (id)`", "| 13 | `PRIMARY KEY (id)`")
-        self.assert_fails_with(root, "F4:", "cols=13")
+        self.replace_once(root, GATE.DOC, "| 15 | `PRIMARY KEY (id)`", "| 16 | `PRIMARY KEY (id)`")
+        self.assert_fails_with(root, "F4:", "cols=16")
 
     def test_39_f4_schema_table_check_count_drift_fails(self) -> None:
         root = self.make_tree()
-        self.replace_once(root, GATE.DOC, "| **5**: `epoch >= 1`", "| **4**: `epoch >= 1`")
-        self.assert_fails_with(root, "F4:", "must start with `**5**:`")
+        self.replace_once(root, GATE.DOC, "| **6**: `epoch >= 1`", "| **5**: `epoch >= 1`")
+        self.assert_fails_with(root, "F4:", "must start with `**6**:`")
 
     def test_40_f4_hop_table_dropped_token_fails(self) -> None:
         root = self.make_tree()
@@ -545,15 +557,18 @@ class VerifyMlsGroupCommitLogAndWelcomeTablesTest(unittest.TestCase):
 
     # ── F5: Deep structural contracts (9) ────────────────────────────────────────────────────────────
 
-    def test_46_f5_dropping_epoch_unique_constraint_fails(self) -> None:
+    def test_46_f5_dropping_sequence_unique_constraint_fails(self) -> None:
+        # P04-014 replaced `..._group_matches_conversation (conversation_id, group_id, epoch)` with
+        # `..._sequence_unique (conversation_id, group_id, commit_seq)`. The live rule is the sequence one, so that
+        # is what a mutation has to drop now.
         root = self.make_tree()
         self.add_migration(
             root,
-            "20270118131700_drop_uniq.sql",
+            "20270201000000_drop_uniq.sql",
             "alter table public.mls_group_commit_events "
-            "drop constraint mls_group_commit_events_group_matches_conversation;\n",
+            "drop constraint mls_group_commit_events_sequence_unique;\n",
         )
-        self.assert_fails_with(root, "F5:", "mls_group_commit_events_group_matches_conversation")
+        self.assert_fails_with(root, "F5:", "mls_group_commit_events_sequence_unique")
 
     def test_47_f5_re_adding_sender_user_profile_fk_fails(self) -> None:
         root = self.make_tree()
@@ -577,13 +592,15 @@ class VerifyMlsGroupCommitLogAndWelcomeTablesTest(unittest.TestCase):
 
     def test_49_f5_dropping_security_definer_on_gateway_rpc_fails(self) -> None:
         root = self.make_tree()
-        path = root / GATE.SQL_REDACT
+        # The winning `get_mls_group_commit_events` lives in the P04-014 sequence migration, so that body is the
+        # one that has to stay `security definer`; the older redaction file is history.
+        path = root / GATE.SQL_SEQUENCE
         path.write_text(path.read_text(encoding="utf-8").replace("security definer", "security invoker"), encoding="utf-8")
         self.assert_fails_with(root, "F5:", "get_mls_group_commit_events")
 
     def test_50_f5_dropping_per_device_welcome_redaction_fails(self) -> None:
         root = self.make_tree()
-        path = root / GATE.SQL_REDACT
+        path = root / GATE.SQL_SEQUENCE
         path.write_text(
             path.read_text(encoding="utf-8").replace("e.recipient_device_ids && my_devices", "true"),
             encoding="utf-8",

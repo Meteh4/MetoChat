@@ -13,15 +13,15 @@ emptied to make a migration re-runnable proves the migration ran twice; it does 
 
 ## 2. Why "replay the previous migration" is usually not available
 
-Counted from the 90 expansion migrations on and after `20261114143539` (145 files in `supabase/migrations/` total):
+Counted from the 91 expansion migrations on and after `20261114143539` (146 files in `supabase/migrations/` total):
 
-CENSUS: files=90 replaces=119 orphans=97 coldrops=4 tabledrops=0 fndrops=9 idxadds=16 idxdrops=0 applydml=8 trigadds=30 trigdrops=20 histfiles=7 histstmts=11 histhidden=7
+CENSUS: files=91 replaces=122 orphans=100 coldrops=4 tabledrops=0 fndrops=12 idxadds=16 idxdrops=0 applydml=9 trigadds=30 trigdrops=20 histfiles=7 histstmts=11 histhidden=7
 
-* **`orphans=97` of `replaces=119`.** Ninety-seven of the redefinitions in the expansion window define a function for
+* **`orphans=100` of `replaces=122`.** One hundred of the redefinitions in the expansion window define a function for
   the first time *in the repository* — there is no earlier `create function` anywhere in the tree to restore. For
   those, "roll back" has exactly one meaning: `drop function`, returning the database to a state where the feature did
   not exist. A redefinition whose previous body is not in the repo cannot be undone by replaying a file.
-* **`applydml=8`.** Eight migrations write rows when they are applied (`insert into` / `update` / `delete from` at
+* **`applydml=9`.** Nine migrations write rows when they are applied (`insert into` / `update` / `delete from` at
   top level, function bodies excluded). Their effects live in data, not in DDL, so no later DDL undoes them; `20261117120000`
   (`update public.messages set ciphertext = null, nonce = null, header = null`) destroyed message content by design
   and no migration in the tree can bring it back.
@@ -152,6 +152,7 @@ time, forward fix only; **D** drops a table, column or function, so objects or d
 | `20270118131400 mls_revocation_audit` | 1 | 0 | 0 | 1 | 1 (0) | 0 | 0 | 0 | 2/2 | **A** |
 | `20270118131500 push_registration_session_binding` | 0 | 1 | 0 | 2 | 2 (1) | 2 | 0 | 0 | 0/0 | **D** |
 | `20270118131600 mls_directory_fetch_bound` | 0 | 0 | 0 | 0 | 2 (2) | 0 | 0 | 0 | 0/0 | **B** |
+| `20270118131700 mls_group_commit_sequence` | 0 | 3 | 0 | 0 | 3 (3) | 3 | 0 | 1 | 0/0 | **D** |
 <!-- end generated table -->
 
 ## 4. The one sanctioned ledger edit, and why it is not a precedent

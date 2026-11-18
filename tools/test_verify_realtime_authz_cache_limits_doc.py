@@ -23,7 +23,7 @@ SPEC.loader.exec_module(guard)
 
 ROOT = Path(__file__).resolve().parents[1]
 MESSAGING = "supabase/migrations/20261008200000_messaging.sql"
-HARDENING = "supabase/migrations/20261114144144_mls_group_lifecycle_runtime_hardening.sql"
+HARDENING = "supabase/migrations/20270118131700_mls_group_commit_sequence.sql"
 GROUP_EVENTS = "supabase/migrations/20261015120800_group_photos_and_membership_events.sql"
 REL = [guard.DOC, guard.ADR002, guard.ROADMAP, MESSAGING, HARDENING, GROUP_EVENTS]
 STAGED: list[Path] = []

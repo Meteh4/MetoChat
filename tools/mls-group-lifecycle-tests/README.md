@@ -20,4 +20,4 @@ sides of this table, so a chain that drifts without it goes red.
 
 | file | count | migrations replayed, in the order the file lists them | run by |
 |---|---|---|---|
-| `mls-group-lifecycle.test.mjs` | 4 | `20261114143539_mls_key_package_mailbox.sql`, `20261114143610_mls_group_lifecycle.sql`, `20261114143626_mls_group_welcome_acknowledgements.sql`, `20261114144144_mls_group_lifecycle_runtime_hardening.sql` | `npm test` |
+| `mls-group-lifecycle.test.mjs` | 6 | `20261114143539_mls_key_package_mailbox.sql`, `20261114143610_mls_group_lifecycle.sql`, `20261114143626_mls_group_welcome_acknowledgements.sql`, `20261114144144_mls_group_lifecycle_runtime_hardening.sql`, `20270118124900_mls_canonical_messages.sql`, `20270118131700_mls_group_commit_sequence.sql` | `npm test` |

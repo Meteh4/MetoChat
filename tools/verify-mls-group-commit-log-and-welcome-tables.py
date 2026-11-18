@@ -70,6 +70,7 @@ SQL_GRP_SEARCH_PREV = f"{MIG_DIR}/20270118120100_group_search_sealed_preview.sql
 SQL_CONFLICT = f"{MIG_DIR}/20270118125200_mls_message_conflict.sql"
 SQL_PAGING = f"{MIG_DIR}/20270118130700_mls_group_commit_event_paging.sql"
 SQL_REDACT = f"{MIG_DIR}/20270118130800_mls_group_commit_welcome_redaction.sql"
+SQL_SEQUENCE = f"{MIG_DIR}/20270118131700_mls_group_commit_sequence.sql"
 RESTORE_NAME = Path(SQL_RESTORE).name
 
 KDATA = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data"
@@ -95,6 +96,9 @@ EXPECTED_COLS = {
     "mls_group_commit_events": (
         "id", "conversation_id", "group_id", "epoch", "commit", "commit_hash", "welcome",
         "sender_user_id", "sender_device_id", "key_packages", "recipient_device_ids", "accepted_at",
+        # P04-014: the DS-assigned append order, the committer's untrusted prior-epoch claim, and the
+        # supersede pointer. All three are additive; the table is the same log with an explicit order.
+        "commit_seq", "claimed_prior_epoch", "supersedes_seq",
     ),
     "mls_group_commit_acknowledgements": (
         "receipt_id", "user_id", "device_id", "group_id", "epoch", "commit_hash", "acknowledged_at",
@@ -102,7 +106,9 @@ EXPECTED_COLS = {
 }
 EXPECTED_CHECKS = {
     "mls_conversation_groups": 2,
-    "mls_group_commit_events": 5,
+    # P04-014 added `commit_seq > 0` and relaxed `welcome` from 1..6M chars to 0..6M chars
+    # (`mls_group_commit_events_welcome_nonempty` -> `..._welcome_bounded`).
+    "mls_group_commit_events": 6,
     "mls_group_commit_acknowledgements": 4,
 }
 GATEWAY_RPCS = (
@@ -185,7 +191,7 @@ for _rel in (
     SQL_SOCIAL, SQL_GROUPS, SQL_ARCHIVE, SQL_RECEIPTS, SQL_SENDER_KEYS,
     SQL_KP, SQL_LIFE, SQL_ACK, SQL_HARD, SQL_HANDOFF,
     SQL_DM_LIST, SQL_GRP_SEARCH, SQL_GRP_KEY, SQL_GRP_STATE, SQL_GRP_LIST_PREV,
-    SQL_RESTORE, SQL_GRP_SEARCH_PREV, SQL_CONFLICT, SQL_PAGING, SQL_REDACT,
+    SQL_RESTORE, SQL_GRP_SEARCH_PREV, SQL_CONFLICT, SQL_PAGING, SQL_REDACT, SQL_SEQUENCE,
     DIR_SRC, COORD, CONV_NET, GRP_NET, GKEY_NET,
     EF_EXPORT, EF_PUSH, EF_UNFURL,
 ):
@@ -348,11 +354,11 @@ PINS: dict[tuple[str, int, int], str] = {
     (SQL_GROUPS, 460, 460): r"function public\.remove_group_member",
     (SQL_GROUPS, 508, 508): r"function public\.leave_group_conversation",
     (SQL_KP, 7, 7): r"create table if not exists public\.mls_key_packages",
-    (DIR_SRC, 431, 569): r'"acknowledge_mls_group_commit"',
-    (DIR_SRC, 520, 539): r"welcome = row\.welcome\.orEmpty\(\)",
-    (COORD, 704, 704): r"acknowledgeWelcome\(joinedReceipt\)",
-    (COORD, 802, 802): r"loadGroupCommitEventPage\(conversationId, cursor\)",
-    (COORD, 1008, 1015): r"source\.acknowledgeGroupCommit\(",
+    (DIR_SRC, 596, 596): r'"acknowledge_mls_group_commit"',
+    (DIR_SRC, 568, 582): r"welcome = row\.welcome\.orEmpty\(\)",
+    (COORD, 596, 606): r"acknowledgeWelcome\(matching\)",
+    (COORD, 886, 891): r"loadGroupCommitEventPage\(",
+    (COORD, 1139, 1146): r"source\.acknowledgeGroupCommit\(",
     (CONV_NET, 30, 30): r'"get_my_conversations"',
     (CONV_NET, 49, 49): r'"search_my_conversations"',
     (CONV_NET, 63, 63): r'"get_my_conversations"',
@@ -655,19 +661,28 @@ def collect_schema_facts(root: Path) -> SchemaFacts:
                     clause, re.I,
                 ):
                     facts.not_null_cols[tname].discard(alt_nn.group(1).lower())
-                for addchk in re.finditer(
-                    r"add\s+constraint\s+([a-z0-9_]+)\s+check\s*\((.+)\)",
-                    clause, re.I,
+                # One ALTER TABLE may drop a constraint and immediately re-add it under the same name
+                # (`20270118131700_mls_group_commit_sequence.sql:39-53` does exactly that for five constraints).
+                # Applying every drop after every add erased those re-additions, so the surviving schema was
+                # reported as if the constraints had simply disappeared. Walk the clause in source order instead.
+                actions: list[tuple[int, str, re.Match[str]]] = []
+                for pat, kind in (
+                    (r"add\s+constraint\s+([a-z0-9_]+)\s+check\s*\((.+)\)", "add_check"),
+                    (r"add\s+constraint\s+([a-z0-9_]+)\s+(unique\s*\([^)]*\))", "add_unique"),
+                    (r"drop\s+constraint\s+(?:if\s+exists\s+)?([a-z0-9_]+)", "drop"),
                 ):
-                    facts.checks[tname][addchk.group(1).lower()] = addchk.group(2)
-                for dropcon in re.finditer(
-                    r"drop\s+constraint\s+(?:if\s+exists\s+)?([a-z0-9_]+)",
-                    clause, re.I,
-                ):
-                    cname = dropcon.group(1).lower()
-                    facts.checks[tname].pop(cname, None)
-                    facts.uniques[tname].pop(cname, None)
-                    facts.fks[tname].pop(cname, None)
+                    for m in re.finditer(pat, clause, re.I):
+                        actions.append((m.start(), kind, m))
+                for _, kind, m in sorted(actions, key=lambda item: item[0]):
+                    cname = m.group(1).lower()
+                    if kind == "add_check":
+                        facts.checks[tname][cname] = m.group(2)
+                    elif kind == "add_unique":
+                        facts.uniques[tname][cname] = squash(m.group(2))
+                    else:
+                        facts.checks[tname].pop(cname, None)
+                        facts.uniques[tname].pop(cname, None)
+                        facts.fks[tname].pop(cname, None)
 
             # Indexes, policies, grants on group tables
             for im in re.finditer(
@@ -1123,10 +1138,18 @@ def legacy_readability_intact(facts: SchemaFacts, truth: dict[str, int]) -> tupl
         reasons.append("a server-side proposal identifier landed while §4 still records zero")
     if truth["post-20270118120000 CREATE TABLE statements for the three group-lifecycle tables"] != 0:
         reasons.append("a post-20270118120000 CREATE TABLE landed while §5 still records zero")
-    if "welcome" not in facts.not_null_cols.get("mls_group_commit_events", set()) or (
-        "mls_group_commit_events_welcome_nonempty" not in facts.checks.get("mls_group_commit_events", {})
-    ):
-        reasons.append("mls_group_commit_events.welcome is no longer mandatory/non-empty while §4 records it as such")
+    # §4's claim moved with P04-014: an empty welcome is now legal, a missing one is not. Both halves are checked,
+    # in both directions, so neither the old mandatory-non-empty wording nor a silent relaxation of `not null`
+    # can slip past this box.
+    ev_checks = facts.checks.get("mls_group_commit_events", {})
+    welcome_not_null = "welcome" in facts.not_null_cols.get("mls_group_commit_events", set())
+    welcome_bounded = "mls_group_commit_events_welcome_bounded" in ev_checks
+    welcome_nonempty = "mls_group_commit_events_welcome_nonempty" in ev_checks
+    if not welcome_not_null or not welcome_bounded or welcome_nonempty:
+        reasons.append(
+            "mls_group_commit_events.welcome shape moved away from §4's `not null` + `..._welcome_bounded` "
+            f"(not_null={welcome_not_null}, bounded={welcome_bounded}, nonempty={welcome_nonempty})"
+        )
     for ltbl, pol_name, expected_using in (
         ("conversations", "Participants can read their conversations", "public.is_conversation_participant(id)"),
         (
@@ -1344,8 +1367,11 @@ def f5_structural_contracts(root: Path, facts: SchemaFacts) -> list[str]:
             out.append(f"F5: `public.{t}` has {got_chk} CHECK constraints, expected {EXPECTED_CHECKS[t]}")
 
     ev_uniqs = facts.uniques.get("mls_group_commit_events", {})
+    # P04-014 replaces the epoch-unique rule with sequence-unique: two candidates may now claim the same prior
+    # epoch, and the DS order — not the target epoch — is what cannot fork. Both rules still stop a distinct kind
+    # of duplicate, so the page has to keep the sequence one and stop asserting the epoch one.
     for cname, cols_pat in (
-        ("mls_group_commit_events_group_matches_conversation", r"unique\s*\(\s*conversation_id\s*,\s*group_id\s*,\s*epoch\s*\)"),
+        ("mls_group_commit_events_sequence_unique", r"unique\s*\(\s*conversation_id\s*,\s*group_id\s*,\s*commit_seq\s*\)"),
         ("mls_group_commit_events_hash_unique", r"unique\s*\(\s*conversation_id\s*,\s*group_id\s*,\s*commit_hash\s*\)"),
     ):
         if cname not in ev_uniqs or not re.search(cols_pat, ev_uniqs[cname], re.I):
@@ -1401,7 +1427,7 @@ def f5_structural_contracts(root: Path, facts: SchemaFacts) -> list[str]:
 
     ev_body = squash(facts.winning_fns.get("get_mls_group_commit_events", ("", "", ""))[2])
     for pat, desc in (
-        (r"order\s+by\s+e\.epoch\s+asc", "epoch-ascending window ordering"),
+        (r"order\s+by\s+o\.commit_seq\s+asc", "commit_seq-ascending window ordering"),
         (r"e\.recipient_device_ids\s*&&\s*my_devices", "per-device Welcome redaction"),
         (r"cardinality\(e\.recipient_device_ids\)\s*=\s*0", "empty-recipient legacy Welcome fallback (§4)"),
     ):

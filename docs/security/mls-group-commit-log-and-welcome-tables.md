@@ -33,8 +33,8 @@ re-owning `docs/adr/0068-mls-group-lifecycle-and-admin-authority.md` (`tools/ver
 (`MetoChat_E2EE_Remediation_Roadmap.md:1444`) and `P04-015` (`MetoChat_E2EE_Remediation_Roadmap.md:1446`).
 
 MEASURED: additive MLS group-lifecycle server tables=3; total columns across the three
-  group-lifecycle tables=24; validated CHECK constraints across the three group-lifecycle
-  tables=11; RLS policies or client table grants on the three group-lifecycle tables=0;
+  group-lifecycle tables=27; validated CHECK constraints across the three group-lifecycle
+  tables=12; RLS policies or client table grants on the three group-lifecycle tables=0;
   server-side proposal tables columns or functions=0; winning public functions referencing
   the three group-lifecycle tables=6; legacy membership mutations across MLS migrations and
   group-lifecycle functions=0; winning non-MLS public functions referencing
@@ -46,8 +46,11 @@ MEASURED: additive MLS group-lifecycle server tables=3; total columns across the
 
 ## 1. The three additive tables and their deny-by-default envelope
 
-The Delivery Service installs **3** additive `public` tables for MLS group state (**24** columns, **11** validated
-`CHECK` constraints, **7** indexes of which **6** are unique, and **6** surviving outbound foreign keys). None of
+The Delivery Service installs **3** additive `public` tables for MLS group state (**27** columns, **12** validated
+`CHECK` constraints, **7** indexes of which **6** are unique, and **6** surviving outbound foreign keys).
+P04-014 grew the commit log by three columns — `commit_seq`, `claimed_prior_epoch`, and `supersedes_seq` —
+and replaced the epoch-unique rule with `UNIQUE (conversation_id, group_id, commit_seq)`, so two candidates
+may now claim the same prior epoch while the Delivery Service's own append order still cannot fork. None of
 the three grants direct PostgREST access: every table runs `enable row level security` and
 `revoke all ... from anon, authenticated`, leaving **0** RLS policies and **0** client table privileges so all reads
 and writes pass through `SECURITY DEFINER` routines with `set search_path = ''`.
@@ -55,7 +58,7 @@ and writes pass through `SECURITY DEFINER` routines with `set search_path = ''`.
 | table | birth site | cols | primary and unique keys | CHECK constraints | surviving outbound foreign keys | access posture |
 | --- | --- | --- | --- | --- | --- | --- |
 | `public.mls_conversation_groups` | `20261114143610_mls_group_lifecycle.sql:7-18` | 5 | `PRIMARY KEY (conversation_id)`; `UNIQUE (group_id)` | **2**: `group_id <> '' and char_length(group_id) <= 512`; `leaf_count between 1 and 150` | `conversations(id) ON DELETE CASCADE`; `profiles(id) ON DELETE RESTRICT` | RLS on, **0** policies, `revoke all` from `anon, authenticated` |
-| `public.mls_group_commit_events` | `20261114143610_mls_group_lifecycle.sql:20-50` | 12 | `PRIMARY KEY (id)`; `UNIQUE (conversation_id, group_id, epoch)`; `UNIQUE (conversation_id, group_id, commit_hash)` | **5**: `epoch >= 1`; `commit` 1..6,000,000 chars; `commit_hash` 64 lowercase hex; `welcome` 1..6,000,000 chars; UUIDv4 `sender_device_id` | `conversations(id) ON DELETE CASCADE`; `mls_conversation_groups(group_id) ON DELETE CASCADE` | RLS on, **0** policies, `revoke all` from `anon, authenticated` |
+| `public.mls_group_commit_events` | `20261114143610_mls_group_lifecycle.sql:20-50`, resized by `20270118131700_mls_group_commit_sequence.sql:9-53` | 15 | `PRIMARY KEY (id)`; `UNIQUE (conversation_id, group_id, commit_seq)`; `UNIQUE (conversation_id, group_id, commit_hash)` | **6**: `epoch >= 1`; `commit` 1..6,000,000 chars; `commit_hash` 64 lowercase hex; `welcome` 0..6,000,000 chars; UUIDv4 `sender_device_id`; `commit_seq > 0` | `conversations(id) ON DELETE CASCADE`; `mls_conversation_groups(group_id) ON DELETE CASCADE` | RLS on, **0** policies, `revoke all` from `anon, authenticated` |
 | `public.mls_group_commit_acknowledgements` | `20261114143626_mls_group_welcome_acknowledgements.sql:8-30` | 7 | `PRIMARY KEY (receipt_id, user_id, device_id)`; plus btree `(user_id, device_id, acknowledged_at)` | **4**: UUIDv4 `device_id`; `epoch >= 1`; `commit_hash` 64 lowercase hex; `group_id <> ''` | `mls_group_commit_events(id) ON DELETE CASCADE`; `profiles(id) ON DELETE CASCADE` | RLS on, **0** policies, `revoke all` from `anon, authenticated` |
 
 Three column-level details explain how the schema divides directory metadata, commit order, and Welcome delivery:
@@ -103,7 +106,7 @@ matched on the client by four RPC bindings in `MlsDeviceDirectorySource.kt`.
 | 5 | confirm Welcome join | `20261114143626_mls_group_welcome_acknowledgements.sql:32-118` | `acknowledge_mls_group_commit` locks `mls_group_commit_events` by `p_receipt_id` (`EM022`), verifies `(group_id, epoch, commit_hash)` (`EM023`) and `p_device_id = any(event_recipient_devices)` when non-empty (`EM026`), verifies caller membership (`EE007`), and upserts `mls_group_commit_acknowledgements` |
 | 6 | fence message epoch | `20270118125200_mls_message_conflict.sql:89-98, 322-329` | `commit_mls_message` locks `mls_conversation_groups` `for update`, normalises `group_id` to unpadded base64url, and refuses any fresh canonical row whose `p_mls_epoch` differs from `coalesce(max(e.epoch), 0)` in `mls_group_commit_events` (`EM020`) |
 | 7 | hand off creator on account delete | `20261114173908_mls_account_deletion_handoff.sql:33-82` | `handoff_mls_group_creator_before_profile_delete` (revoked from `public, anon, authenticated`) reassigns `created_by` to a deterministic survivor or removes an unpopulated row in `mls_conversation_groups` |
-| 8 | client RPC bridge | `MlsDeviceDirectorySource.kt:431-569` | calls `get_or_create_mls_group`, `accept_mls_group_commit`, `get_mls_group_commit_events`, and `acknowledge_mls_group_commit` only via `.rpc(...)` — turning server `NULL` `welcome` into `""` for non-recipients (`MlsDeviceDirectorySource.kt:520-539`) and driving join receipts from `MlsDeviceLifecycleCoordinator.kt:704, 802, 1008-1015` |
+| 8 | client RPC bridge | `MlsDeviceDirectorySource.kt:596` | calls `get_or_create_mls_group`, `accept_mls_group_commit`, `get_mls_group_commit_events`, and `acknowledge_mls_group_commit` only via `.rpc(...)` — turning server `NULL` `welcome` into `""` for non-recipients (`MlsDeviceDirectorySource.kt:568-582`) and driving join receipts from `MlsDeviceLifecycleCoordinator.kt:596-606, 886-891, 1139-1146` |
 
 Authority checks inside hop 2 are owned by `docs/qa/p04-012-admin-sql-authority.md` and
 `tools/verify-admin-sql-authority.py`; paging bounds, byte-budget accounting, and client cursor rules inside hop 4
@@ -179,14 +182,18 @@ tables, columns, functions, or parameters contain `proposal`. As
 `docs/adr/0068-mls-group-lifecycle-and-admin-authority.md` §2 and
 `docs/security/mls-duplicate-delivery-before-second-mutation.md` §4 record, the DS admits only finished per-epoch
 Commits; concurrent committers do not pool proposals on the server and instead meet `EM019` or `EM020`.
-- **Inline, mandatory, non-scrubbed Welcome storage.** The tree adds no separate `mls_welcomes` mailbox table:
-Welcome ciphertext sits inline in `mls_group_commit_events.welcome`
-(`20261114143610_mls_group_lifecycle.sql:27, 37`), paired with `recipient_device_ids`
+- **Inline, non-scrubbed Welcome storage, now boundable to empty.** The tree adds no separate `mls_welcomes`
+mailbox table: Welcome ciphertext sits inline in `mls_group_commit_events.welcome`
+(`20261114143610_mls_group_lifecycle.sql:27`), paired with `recipient_device_ids`
 (`20261114143610_mls_group_lifecycle.sql:31, 45-46`) and the separate receipt ledger
 `mls_group_commit_acknowledgements` (`20261114143626_mls_group_welcome_acknowledgements.sql:8-24`). Three concrete
-limits follow: (1) `welcome text not null` plus `mls_group_commit_events_welcome_nonempty` and the `p_welcome = ''`
-`EM016` guard (`20261114144144_mls_group_lifecycle_runtime_hardening.sql:44-50`) forbid welcomeless `Remove` and
-`SelfUpdate` commits until relaxed under `P04-010` and `P04-068`; (2) both `get_mls_group_commit_events`
+limits follow: (1) `welcome` is still `text not null`, but P04-014 dropped
+`mls_group_commit_events_welcome_nonempty` (`20261114143610_mls_group_lifecycle.sql:37`) and the `p_welcome = ''`
+`EM016` guard (`20261114144144_mls_group_lifecycle_runtime_hardening.sql:44-50`), replacing the constraint with
+the length-only `mls_group_commit_events_welcome_bounded` and the refusal of a merely missing value
+(`20270118131700_mls_group_commit_sequence.sql:32-37, 106-115`), so an empty Welcome is now storable and only the
+`not null` column and `P04-010`'s additive-only `leaf_count` still shape `Remove` and `SelfUpdate` commits; (2)
+both `get_mls_group_commit_events`
 (`20270118130800_mls_group_commit_welcome_redaction.sql:101, 106`) and `acknowledge_mls_group_commit`
 (`20261114143626_mls_group_welcome_acknowledgements.sql:89-92`) retain a legacy fallback when `recipient_device_ids`
 is empty (`cardinality = 0`), leaving pre-recipient rows unredacted; and (3) `acknowledge_mls_group_commit`
@@ -196,11 +203,17 @@ group cascade deletion (its one-time secrecy rests on atomic `mls_key_packages` 
 `20261114144144_mls_group_lifecycle_runtime_hardening.sql:130-150`, not on server-side Welcome erasure after ack).
 End-to-end join semantics for post-acceptance Welcome consumption remain open under `P04-015`
 (`MetoChat_E2EE_Remediation_Roadmap.md:1446`).
-- **Order keyed on `epoch`, not a separate DS sequence column.** `mls_group_commit_events` enforces linear order per
-`(conversation_id, group_id)` directly on `epoch` (`20261114143610_mls_group_lifecycle.sql:24, 41`;
-`20261114144144_mls_group_lifecycle_runtime_hardening.sql:115-119`) and carries neither an independent DS sequence
-column nor a separate claimed-prior-epoch column. Reconciling that shape with ADR 0077's sequence-versus-epoch split
-belongs to open box `P04-014` (`MetoChat_E2EE_Remediation_Roadmap.md:1444`) and is not claimed here.
+- **Order now keyed on a DS sequence, with the epoch kept as a claim.** This began as an epoch-ordered log
+(`20261114143610_mls_group_lifecycle.sql:24, 41`; the old
+`select max(e.epoch) + 1 from public.mls_group_commit_events` assignment at
+`20261114144144_mls_group_lifecycle_runtime_hardening.sql:115-119` is the shape it replaced) and P04-014 has
+since added `commit_seq`,
+`claimed_prior_epoch`, and `supersedes_seq`, replaced `UNIQUE (conversation_id, group_id, epoch)` with
+`UNIQUE (conversation_id, group_id, commit_seq)`, and re-pointed the paging window at
+`order by o.commit_seq asc` (`20270118131700_mls_group_commit_sequence.sql:9-53, 280-361`). The epoch a committer
+names is now an untrusted claim; the append order is the Delivery Service's. Reconciling this page's older
+epoch-ordered reading with ADR 0077's sequence-versus-epoch split is recorded in
+`docs/security/mls-group-commit-sequence-and-prior-epoch-ordering.md` (`P04-014`) and is not claimed here.
 
 ## 5. The filename-order replay inversion between `20261114*` and `20270118120000`
 

@@ -216,7 +216,7 @@ class P04014VerifierMutationTests(unittest.TestCase):
 
     def test_11_f1_rejects_non_contiguous_section_numbers(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.DOC, "## 6. Corroboration", "## 8. Corroboration")
+        self.replace_once(root, gate.DOC, "## 6. Last read-only corroboration", "## 8. Last read-only corroboration")
         self.assert_fails_with(root, "F1: expected contiguous sections 1..7")
 
     def test_12_f1_rejects_fenced_code_blocks(self) -> None:
@@ -273,8 +273,8 @@ class P04014VerifierMutationTests(unittest.TestCase):
                 "malformed MEASURED chunk",
             ),
             (
-                "commit supersede or invalid-commit skip paths across SQL and client=0",
-                "commit supersede or invalid-commit skip paths across SQL and client=0;",
+                "commit supersede or invalid-commit skip paths across SQL and client=5",
+                "commit supersede or invalid-commit skip paths across SQL and client=5;",
                 "MEASURED block must not end with a semicolon",
             ),
         )
@@ -308,7 +308,7 @@ class P04014VerifierMutationTests(unittest.TestCase):
         root = self.stage_tree()
         self.replace_once(
             root,
-            gate.SQL_HARD,
+            gate.SQL_SEQUENCE,
             "    insert into public.mls_group_commit_events (",
             "    update public.mls_group_commit_events set epoch = epoch;\n    insert into public.mls_group_commit_events (",
         )
@@ -317,10 +317,10 @@ class P04014VerifierMutationTests(unittest.TestCase):
     def test_23_f2_recounts_replay_order_and_catchup_entry_points(self) -> None:
         mutations = (
             (
-                gate.SQL_REDACT,
-                "order by o.epoch asc;",
-                "order by o.epoch desc;",
-                "order by epoch asc clauses in get_mls_group_commit_events",
+                gate.SQL_SEQUENCE,
+                "order by o.commit_seq asc;",
+                "order by o.commit_seq desc;",
+                "get_mls_group_commit_events must order all three windows/results by commit_seq ASC",
             ),
             (
                 gate.KT_IN,
@@ -389,9 +389,17 @@ class P04014VerifierMutationTests(unittest.TestCase):
 
     def test_31_f3_fires_in_reverse_when_every_closing_precondition_lands(self) -> None:
         root = self.stage_tree()
+        roadmap = (root / gate.ROADMAP).read_text(encoding="utf-8")
+        for dependency in ("P04-063", "P04-064", "P04-065", "P04-066"):
+            roadmap = roadmap.replace(f"- [ ] **{dependency}", f"- [x] **{dependency}", 1)
+        self.write_rel(root, gate.ROADMAP, roadmap)
         text = (root / gate.DOC).read_text(encoding="utf-8")
-        measured = dict(zip(gate.MEASURED_KEYS, (4, 1, 0, 3, 2, 1, 1, 0, 0, 1)))
-        aux = {"commit_seq_order_clauses": 1, "commit_seq_receipt_references": 1}
+        measured = dict(zip(gate.MEASURED_KEYS, (4, 1, 0, 0, 2, 1, 1, 0, 0, 1)))
+        aux = {
+            "commit_seq_order_clauses": 3,
+            "commit_seq_receipt_references": 1,
+            "catchup_kotlin_test_count": 4,
+        }
         findings = gate.check_f3(root, text, measured, aux)
         self.assertTrue(
             any("all P04-014 closing preconditions now measure present" in item for item in findings),
@@ -402,7 +410,7 @@ class P04014VerifierMutationTests(unittest.TestCase):
 
     def test_32_f4_requires_all_ten_ordering_hops(self) -> None:
         root = self.stage_tree()
-        self.remove_line_start(root, gate.DOC, "| 6 | message epoch gate |")
+        self.remove_line_start(root, gate.DOC, "| 6 | message epoch non-gate |")
         self.assert_fails_with(root, "F4: expected 10 hop rows in §1, found 9")
 
     def test_33_f4_rejects_a_mislabelled_hop(self) -> None:
@@ -413,11 +421,11 @@ class P04014VerifierMutationTests(unittest.TestCase):
     def test_34_f4_requires_each_hop_evidence_token(self) -> None:
         root = self.stage_tree()
         doc = (root / gate.DOC).read_text(encoding="utf-8").splitlines()
-        index = next(i for i, line in enumerate(doc) if line.startswith("| 4 | hard epoch advance |"))
-        self.assertIn("max(e.epoch)", doc[index])
-        doc[index] = doc[index].replace("max(e.epoch)", "latest_epoch")
+        index = next(i for i, line in enumerate(doc) if line.startswith("| 4 | DS sequence allocation |"))
+        self.assertIn("max(e.commit_seq)", doc[index])
+        doc[index] = doc[index].replace("max(e.commit_seq)", "latest_sequence")
         self.write_rel(root, gate.DOC, "\n".join(doc) + "\n")
-        self.assert_fails_with(root, "F4: hop 4 omits evidence token 'max(e.epoch)'")
+        self.assert_fails_with(root, "F4: hop 4 omits evidence token 'max(e.commit_seq)'")
 
     def test_35_f4_rejects_out_of_bounds_line_citations(self) -> None:
         root = self.stage_tree()
@@ -454,7 +462,7 @@ class P04014VerifierMutationTests(unittest.TestCase):
 
     def test_41_f5_requires_server_hash_validation_to_remain_in_the_accept_rpc(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.SQL_HARD, "decode(p_commit, 'base64')", "decode(p_commit, 'hex')")
+        self.replace_once(root, gate.SQL_SEQUENCE, "decode(p_commit, 'base64')", "decode(p_commit, 'hex')")
         self.assert_fails_with(root, "accept_mls_group_commit lost structural token \"decode(p_commit, 'base64')\"")
 
     def test_42_f5_keeps_the_event_table_rls_private(self) -> None:
@@ -494,7 +502,7 @@ class P04014VerifierMutationTests(unittest.TestCase):
             "supabase/migrations/20991231235957_p04_014_test_column.sql",
             "alter table public.mls_group_commit_events add column audit_marker text;\n",
         )
-        self.assert_fails_with(root, "mls_group_commit_events expected 12 effective columns, found 13")
+        self.assert_fails_with(root, "mls_group_commit_events expected 15 effective columns, found 16")
 
     def test_44_f5_keeps_the_full_canonical_projection_join_width_visible(self) -> None:
         root = self.stage_tree()
@@ -506,15 +514,15 @@ class P04014VerifierMutationTests(unittest.TestCase):
         )
         self.assert_fails_with(root, "require_mls_canonical_ledger_row join fields changed")
 
-    def test_45_f5_requires_catchup_to_abort_on_a_rejected_commit(self) -> None:
+    def test_45_f5_requires_catchup_to_fail_when_rejections_remain_unresolved(self) -> None:
         root = self.stage_tree()
-        self.replace_all(
+        self.replace_once(
             root,
             gate.KT_COORD,
-            "if (!joinAcceptedEventInternal(conversationId, event, ByteArray(0))) return false",
-            "if (!joinAcceptedEventInternal(conversationId, event, ByteArray(0))) continue",
+            "return !hasUnresolvedRejectedCandidate",
+            "return true",
         )
-        self.assert_fails_with(root, "catch-up must stall on a non-advancing page and abort on rejected commit")
+        self.assert_fails_with(root, "sequence catch-up lost 'return !hasUnresolvedRejectedCandidate'")
 
     def test_46_f5_requires_the_committer_receipt_guard_before_native_merge(self) -> None:
         root = self.stage_tree()
@@ -539,7 +547,7 @@ class P04014VerifierMutationTests(unittest.TestCase):
     def test_48_f5_requires_the_opaque_non_mls_pglite_witness(self) -> None:
         root = self.stage_tree()
         self.replace_once(root, gate.PGLITE, "Buffer.alloc(32, 7)", "Buffer.alloc(32, 8)")
-        self.assert_fails_with(root, "PGlite witness no longer demonstrates non-MLS commit bytes")
+        self.assert_fails_with(root, "PGlite sequence/supersede witness lost 'Buffer.alloc(32, 7)'")
 
     def test_49_f5_requires_the_verbatim_policy_comment_quote(self) -> None:
         root = self.stage_tree()

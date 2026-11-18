@@ -145,9 +145,10 @@ class KeyPackageClaimSemanticsTest(unittest.TestCase):
     def test_the_rule_count_matches_the_measured_sites(self):
         sites = sum(len(ratchet.CLAIM_ASSIGN.findall(ratchet.strip_comments(t))) for _, t in
                     ratchet.load_repository_files())
-        # 5 since P03-023: `20270118130500` redefines the standalone claim, so the same single conditional
-        # UPDATE appears in one more definition. The count is a measurement of the tree, not a constant to protect.
-        self.assertEqual(sites, 5, "claim sites changed; re-measure before trusting the ratchet's pass")
+        # 6 since P04-014: `20270118131700_mls_group_commit_sequence.sql` redefines accept_mls_group_commit, so
+        # the same single conditional UPDATE appears in one more definition (after `20270118130500` added the
+        # standalone claim). The count is a measurement of the tree, not a constant to protect.
+        self.assertEqual(sites, 6, "claim sites changed; re-measure before trusting the ratchet's pass")
 
     MIGRATION_WITH_LIFETIME = (
         "alter table public.mls_key_packages\n"

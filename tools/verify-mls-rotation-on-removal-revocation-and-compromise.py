@@ -82,10 +82,14 @@ SQL_DIR = "supabase/migrations"
 SQL_GROUP_MEMBER = f"{SQL_DIR}/20261015120800_group_photos_and_membership_events.sql"
 SQL_LIFECYCLE = f"{SQL_DIR}/20261114143610_mls_group_lifecycle.sql"
 SQL_ACK = f"{SQL_DIR}/20261114143626_mls_group_welcome_acknowledgements.sql"
-SQL_ACCEPT = f"{SQL_DIR}/20261114144144_mls_group_lifecycle_runtime_hardening.sql"
+SQL_ACCEPT_PRIOR = f"{SQL_DIR}/20261114144144_mls_group_lifecycle_runtime_hardening.sql"
+SQL_ACCEPT = f"{SQL_DIR}/20270118131700_mls_group_commit_sequence.sql"
 SQL_HANDOFF = f"{SQL_DIR}/20261114173908_mls_account_deletion_handoff.sql"
 SQL_SEND = f"{SQL_DIR}/20270118124800_mls_message_attempt_binding.sql"
-SQL_COMMIT = f"{SQL_DIR}/20270118125200_mls_message_conflict.sql"
+SQL_COMMIT_PRIOR = f"{SQL_DIR}/20270118125200_mls_message_conflict.sql"
+SQL_COMMIT = f"{SQL_DIR}/20270118131700_mls_group_commit_sequence.sql"
+# The 20270118125200 definition is retained in HISTORY below as the pre-P04-014 shape; the 20270118131700
+# migration replaces `commit_mls_message`, so every live claim has to read that body.
 SQL_KP_GET = f"{SQL_DIR}/20270118130000_mls_key_package_lifetime_expiry.sql"
 SQL_KP_PUB = f"{SQL_DIR}/20270118130100_mls_key_package_publish_quota.sql"
 SQL_KP_STOCK = f"{SQL_DIR}/20270118130300_mls_key_package_stock_count.sql"
@@ -95,7 +99,8 @@ SQL_REVOKE = f"{SQL_DIR}/20270118131400_mls_revocation_audit.sql"
 SQL_DIR_BOUND = f"{SQL_DIR}/20270118131600_mls_directory_fetch_bound.sql"
 
 SQL_FILES = (
-    SQL_GROUP_MEMBER, SQL_LIFECYCLE, SQL_ACK, SQL_ACCEPT, SQL_HANDOFF, SQL_SEND, SQL_COMMIT,
+    SQL_GROUP_MEMBER, SQL_LIFECYCLE, SQL_ACK, SQL_ACCEPT, SQL_ACCEPT_PRIOR, SQL_HANDOFF, SQL_SEND,
+    SQL_COMMIT, SQL_COMMIT_PRIOR,
     SQL_KP_GET, SQL_KP_PUB, SQL_KP_STOCK, SQL_KP_CLAIM, SQL_EVENTS, SQL_REVOKE, SQL_DIR_BOUND,
 )
 
@@ -144,7 +149,6 @@ PINS: dict[tuple[str, int, int], str] = {
     (DELETION, 172, 176): "deleteGroupState(groupId.bytes)",
     (DELETION, 278, 281): "val bytes = conversationId.encodeToByteArray()",
     (SQL_LIFECYCLE, 27, 27): "welcome text not null",
-    (SQL_LIFECYCLE, 37, 37): "constraint mls_group_commit_events_welcome_nonempty check (welcome <> ''",
     (SQL_LIFECYCLE, 90, 90): "value := encode(uuid_send(gen_random_uuid()), 'base64')",
     (RECEIVE, 392, 394): ".delete_past_epoch_secrets(&provider, self.operational_policy.past_epoch_cleanup())",
     (RECEIVE, 418, 424): ".delete(provider.storage())",
@@ -156,32 +160,30 @@ PINS: dict[tuple[str, int, int], str] = {
     (DEV_SEC, 53, 55): "groupStateDeletion?.revokeDevice(current)",
     (DEV_SEC, 131, 139): "source.revokeDeviceAttempt(deviceId = deviceId, keyVersion = keyVersion)",
     (DEV_CMP, 40, 45): "groupStateDeletion?.revokeDevice(currentDevice)",
-    (SQL_ACCEPT, 44, 50): "or p_welcome is null or p_welcome = ''",
-    (SQL_ACCEPT, 69, 69): "and d.lifecycle = 'active'",
-    (SQL_ACCEPT, 144, 144): "and d.lifecycle = 'active'",
-    (SQL_ACCEPT, 165, 167): "set leaf_count = leaf_count + coalesce(array_length(p_key_packages, 1), 0)",
+    (SQL_ACCEPT, 148, 148): "and d.lifecycle = 'active'",
+    (SQL_ACCEPT, 240, 240): "and d.lifecycle = 'active'",
     (SQL_ACK, 68, 68): "and d.lifecycle = 'active'",
     (SQL_KP_GET, 63, 63): "where d.lifecycle = 'active'",
     (SQL_KP_STOCK, 49, 49): "and d.lifecycle = 'active'",
     (SQL_KP_PUB, 48, 48): "and d.lifecycle in ('pending_approval', 'active')",
-    (SQL_COMMIT, 190, 190): "envelope_sender_device := convert_from(",
-    (SQL_COMMIT, 301, 317): "raise exception 'mls_message_conflict' using errcode = 'EM027'",
-    (SQL_COMMIT, 322, 329): "raise exception 'mls_epoch_conflict' using errcode = 'EM020'",
+    (SQL_COMMIT, 663, 679): "raise exception 'mls_message_conflict' using errcode = 'EM027'",
+    (SQL_COMMIT, 704, 723): "raise exception 'mls_message_conflict' using errcode = 'EM027'",
     (SQL_SEND, 222, 222): "envelope_sender_device := convert_from(",
+    (SQL_COMMIT, 552, 555): "envelope_sender_device := convert_from(",
     (SQL_EVENTS, 75, 91): "from public.mls_devices d",
     (SQL_DIR_BOUND, 150, 160): "join public.mls_devices d on d.user_id = cp.user_id",
     (LEAF_SET, 91, 91): "val active = current.values.filter { it.lifecycle == DeviceLifecycle.Active }",
     (LEAF_SET, 108, 116): "committed == it.leaves",
-    (COORD, 128, 128): "if (!synchronizeAcceptedEventsLocked(conversationId))",
-    (COORD, 159, 164): "own.binding.signingKeyFingerprint != fingerprint",
-    (COORD, 204, 204): "if (own?.lifecycle != DeviceLifecycle.Active)",
-    (COORD, 293, 293): "group.welcomes.size != 1",
-    (COORD, 401, 455): "resolveCommittedLeafSet(",
-    (COORD, 494, 496): "!refreshed.hasCredentialReview()",
-    (SENDER, 329, 329): "MlsOutgoingCommitResult.GroupUnresolved",
-    (SENDER, 333, 343): "MlsOutgoingCommitResult.CredentialChangeBlocked",
-    (SENDER, 466, 466): "if (candidate.epoch != conversation.checkpoint.epoch)",
-    (SENDER, 843, 843): "suspend fun submit(",
+    (COORD, 143, 143): "if (!synchronizeAcceptedEventsLocked(conversationId))",
+    (COORD, 174, 179): "own.binding.signingKeyFingerprint != fingerprint",
+    (COORD, 219, 219): "if (own?.lifecycle != DeviceLifecycle.Active)",
+    (COORD, 309, 309): "group.welcomes.size != 1",
+    (COORD, 422, 476): "resolveCommittedLeafSet(",
+    (COORD, 515, 517): "!refreshed.hasCredentialReview()",
+    (SENDER, 338, 338): "MlsOutgoingCommitResult.GroupUnresolved",
+    (SENDER, 342, 352): "MlsOutgoingCommitResult.CredentialChangeBlocked",
+    (SENDER, 475, 475): "if (candidate.epoch != conversation.checkpoint.epoch)",
+    (SENDER, 852, 852): "suspend fun submit(",
     (SEND, 647, 652): "group.past_epoch_deletion_policy()",
     (SEND, 709, 709): "group.create_message(&provider, &signer, plaintext.0.as_slice())",
     (SEND, 724, 729): "if pre_digest == post_digest",
@@ -201,9 +203,9 @@ HOPS: tuple[tuple[int, str, str, str], ...] = (
     (5, "Device revocation stops at `mls_devices`", SQL_REVOKE, "create or replace function public.revoke_mls_device("),
     (6, "Honest-sender deadlock and Add-before-checkpoint ordering", LEAF_SET, "committed == it.leaves"),
     (7, "Suspected compromise blocks sends without rotating leaf material", SENDER, "MlsOutgoingCommitResult.CredentialChangeBlocked"),
-    (8, "Three server-side Add-only assumptions block welcomeless commits", SQL_ACCEPT, "or p_welcome is null or p_welcome = ''"),
     (9, "Single native encryption entry with mandatory ratchet advance", SEND, "if pre_digest == post_digest"),
-    (10, "Canonical epoch-cursor check and bounded past-epoch retention", SQL_COMMIT, "if p_mls_epoch <> current_epoch then"),
+    (8, "Two server-side Add-only assumptions block welcomeless commits", SQL_ACCEPT, "or p_welcome is null"),
+    (10, "Canonical replay identity and bounded past-epoch retention", SQL_COMMIT, "saved.epoch is distinct from p_mls_epoch"),
 )
 
 NATIVE_REMOVE_UPDATE_RE = re.compile(
@@ -497,6 +499,10 @@ def measured(root: Path) -> dict[str, int]:
 
     sql_all = all_sql_cleaned(root)
     accept_body = funcs.get("accept_mls_group_commit", "")
+    # P04-014 dropped `mls_group_commit_events_welcome_nonempty` in favour of `..._welcome_bounded`
+    # (`20270118131700_mls_group_commit_sequence.sql:32-37`) so a self-update or Remove can carry an empty
+    # Welcome. The blocker fell; what survives is the surrogate: the column is still `not null`, so an empty
+    # welcome is expressible but a missing one is not, and the page must say exactly that.
     has_welcome_check = bool(
         re.search(
             r"constraint\s+mls_group_commit_events_welcome_nonempty\s+check\s*\(\s*welcome\s*<>\s*''",
@@ -509,6 +515,10 @@ def measured(root: Path) -> dict[str, int]:
             re.I,
         )
     )
+    welcome_still_not_null = bool(
+        re.search(r"\bwelcome\s+text\s+not\s+null\b", sql_all, re.I)
+        and not re.search(r"alter\s+column\s+welcome\s+drop\s+not\s+null", sql_all, re.I)
+    )
     rejects_blank_welcome = bool(
         re.search(r"p_welcome\s+is\s+null\s+or\s+p_welcome\s*=\s*''", accept_body, re.I)
     )
@@ -520,7 +530,7 @@ def measured(root: Path) -> dict[str, int]:
         )
         and not re.search(r"\bleaf_count\s*-", sql_all, re.I)
     )
-    server_blockers = int(has_welcome_check) + int(rejects_blank_welcome) + int(additive_only_leaf)
+    server_blockers = int(welcome_still_not_null) + int(rejects_blank_welcome) + int(additive_only_leaf)
 
     active_preds = sum(
         len(re.findall(r"\blifecycle\s*=\s*'active'", funcs.get(fname, ""), re.I))
@@ -745,16 +755,28 @@ def findings(root: Path) -> list[str]:
     # F3 — bidirectional checkbox and second-clause status rule.
     total_creates, guarded_creates = count_create_message_sites(root)
     funcs = winning_sql_functions(root)
+    # P04-014 retired the DS epoch cursor on purpose: `p_mls_epoch` is now an authenticated-envelope claim,
+    # not Delivery Service truth, so `p_mls_epoch <> current_epoch` / EM020 no longer exists in the winner.
+    # Requiring it kept this box's `**Holds**` tied to a gate the tree deliberately deleted. The ledger's real
+    # non-reuse contribution is the byte-exact retry identity below plus the client's own epoch checkpoint.
     commit_body = funcs.get("commit_mls_message", "")
-    epoch_gate_ok = bool(
-        re.search(r"if\s+p_mls_epoch\s*<>\s*current_epoch\s+then", commit_body, re.I)
-        and "'EM020'" in commit_body
+    ledger_replay_ok = bool(
+        re.search(r"saved\.epoch\s+is\s+distinct\s+from\s+p_mls_epoch", commit_body, re.I)
+        and commit_body.count("'EM027'") >= 2
+        and "current_epoch" not in commit_body
+    )
+    client_checkpoint_ok = bool(
+        re.search(
+            r"if\s*\(\s*candidate\.epoch\s*!=\s*conversation\.checkpoint\.epoch\s*\)",
+            clean_kotlin(read(root / SENDER)),
+        )
     )
     non_reuse_ok = (
         total_creates == 1
         and guarded_creates == 1
         and 0 <= got[MEASURED_KEYS[8]] <= 5
-        and epoch_gate_ok
+        and ledger_replay_ok
+        and client_checkpoint_ok
     )
     first_half_landed = (
         got[MEASURED_KEYS[0]] >= 1
@@ -784,7 +806,8 @@ def findings(root: Path) -> list[str]:
         out.append(
             "F3: §1 still marks the second acceptance clause `**Holds**` after a secret-non-reuse fence broke "
             f"(total_creates={total_creates}, guarded_creates={guarded_creates}, "
-            f"max_past_epochs={got[MEASURED_KEYS[8]]}, epoch_gate_ok={epoch_gate_ok})"
+            f"max_past_epochs={got[MEASURED_KEYS[8]]}, ledger_replay_ok={ledger_replay_ok}, "
+            f"client_checkpoint_ok={client_checkpoint_ok})"
         )
 
     # F4 — resolve every cite, verify all source PINS, and check all 10 numbered hops.
@@ -916,8 +939,8 @@ def findings(root: Path) -> list[str]:
         ("15 public functions", "function inventory verified live"),
         ("39 validated constraints", "constraint inventory verified live"),
         ("26 columns", "column inventory verified live"),
-        ("`mls_group_commit_events_welcome_nonempty`", "welcomeless-commit schema blocker"),
-        ("`EM020`", "live epoch-conflict code"),
+        ("`mls_group_commit_events_welcome_bounded`", "welcomeless-commit schema shape"),
+        ("`EM027`", "live message-conflict code"),
         ("**0** `last_resort` columns", "last-resort column absence"),
     ):
         if marker not in flat:

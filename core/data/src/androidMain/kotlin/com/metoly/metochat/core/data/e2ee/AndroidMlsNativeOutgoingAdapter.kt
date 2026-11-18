@@ -318,12 +318,12 @@ internal class AndroidMlsNativeOutgoingAdapter(
         acceptedCommitHash: ByteArray,
         expectedSenderAccountId: String,
         expectedSenderDeviceId: String,
-    ): MlsNativeGroupLifecycle? = withContext(ioDispatcher) {
+    ): MlsNativeGroupCommitOutcome = withContext(ioDispatcher) {
         operationMutex.withLock {
-            val ownerId = owner.userId.value ?: return@withLock null
-            if (ownerId != accountId || deviceId.isBlank() || acceptedCommitHash.size != 32) return@withLock null
-            val bound = processorFor(ownerId, deviceId) ?: return@withLock null
-            if (!isCurrentBinding(bound)) return@withLock null
+            val ownerId = owner.userId.value ?: return@withLock MlsNativeGroupCommitOutcome.Unavailable
+            if (ownerId != accountId || deviceId.isBlank() || acceptedCommitHash.size != 32) return@withLock MlsNativeGroupCommitOutcome.Unavailable
+            val bound = processorFor(ownerId, deviceId) ?: return@withLock MlsNativeGroupCommitOutcome.Unavailable
+            if (!isCurrentBinding(bound)) return@withLock MlsNativeGroupCommitOutcome.Unavailable
             val nativeGroupId = groupId.copyOf()
             val nativeCommit = acceptedCommit.copyOf()
             val nativeHash = acceptedCommitHash.copyOf()
@@ -341,15 +341,20 @@ internal class AndroidMlsNativeOutgoingAdapter(
                         expectedSenderDeviceId,
                     )
                     .also { nativeResult = it }
-                MlsNativeLifecycleCodec.parseGroupLifecycle(result)
+                MlsNativeLifecycleCodec.parseGroupLifecycle(result)?.let(MlsNativeGroupCommitOutcome::Applied)
+                    ?: MlsNativeGroupCommitOutcome.Unavailable
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (_: MlsNativeOutgoingException.MessageInvalid) {
+                MlsNativeGroupCommitOutcome.Rejected
+            } catch (_: MlsNativeOutgoingException.WrongGroup) {
+                MlsNativeGroupCommitOutcome.Rejected
             } catch (error: Throwable) {
                 log.e {
-                    "[MLS-DIAG] native existing-group commit failed " +
+                    "[MLS-DIAG] native existing-group commit unavailable " +
                         "code=${error.androidMlsFailureCode().value}"
                 }
-                null
+                MlsNativeGroupCommitOutcome.Unavailable
             } finally {
                 nativeResult?.fill(0)
                 nativeHash.fill(0)
@@ -373,12 +378,12 @@ internal class AndroidMlsNativeOutgoingAdapter(
         acceptedCommitHash: ByteArray,
         expectedSenderAccountId: String,
         expectedSenderDeviceId: String,
-    ): MlsNativeGroupLifecycle? = withContext(ioDispatcher) {
+    ): MlsNativeGroupCommitOutcome = withContext(ioDispatcher) {
         operationMutex.withLock {
-            val ownerId = owner.userId.value ?: return@withLock null
-            if (ownerId != accountId || deviceId.isBlank() || acceptedCommitHash.size != 32) return@withLock null
-            val bound = processorFor(ownerId, deviceId) ?: return@withLock null
-            if (!isCurrentBinding(bound)) return@withLock null
+            val ownerId = owner.userId.value ?: return@withLock MlsNativeGroupCommitOutcome.Unavailable
+            if (ownerId != accountId || deviceId.isBlank() || acceptedCommitHash.size != 32) return@withLock MlsNativeGroupCommitOutcome.Unavailable
+            val bound = processorFor(ownerId, deviceId) ?: return@withLock MlsNativeGroupCommitOutcome.Unavailable
+            if (!isCurrentBinding(bound)) return@withLock MlsNativeGroupCommitOutcome.Unavailable
             val nativeGroupId = groupId.copyOf()
             val nativeWelcome = welcome.copyOf()
             val nativeTree = ratchetTree.copyOf()
@@ -400,14 +405,19 @@ internal class AndroidMlsNativeOutgoingAdapter(
                         expectedSenderDeviceId,
                     )
                     .also { nativeResult = it }
-                MlsNativeLifecycleCodec.parseGroupLifecycle(result)
+                MlsNativeLifecycleCodec.parseGroupLifecycle(result)?.let(MlsNativeGroupCommitOutcome::Applied)
+                    ?: MlsNativeGroupCommitOutcome.Unavailable
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (_: MlsNativeOutgoingException.MessageInvalid) {
+                MlsNativeGroupCommitOutcome.Rejected
+            } catch (_: MlsNativeOutgoingException.WrongGroup) {
+                MlsNativeGroupCommitOutcome.Rejected
             } catch (error: Throwable) {
                 log.e {
-                    "[MLS-DIAG] native Welcome join failed code=${error.androidMlsFailureCode().value}"
+                    "[MLS-DIAG] native Welcome join unavailable code=${error.androidMlsFailureCode().value}"
                 }
-                null
+                MlsNativeGroupCommitOutcome.Unavailable
             } finally {
                 nativeResult?.fill(0)
                 nativeHash.fill(0)

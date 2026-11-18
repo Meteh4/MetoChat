@@ -269,16 +269,16 @@ class P04013VerifierMutationTests(unittest.TestCase):
         self.replace_once(
             root,
             gate.KT_COORD,
-            "                    bindingMatchesSender(\n"
-            "                        binding = lifecycleResult.senderBinding,\n"
-            "                        accountId = event.senderAccountId,\n"
-            "                        deviceId = event.senderDeviceId,\n"
-            "                    )",
-            "                    lifecycleResult.senderBinding.isNotEmpty()\n"
-            "                    // removed\n"
-            "                    // removed\n"
-            "                    // removed\n"
-            "                    // removed",
+            "                bindingMatchesSender(\n"
+            "                    binding = lifecycleResult.senderBinding,\n"
+            "                    accountId = event.senderAccountId,\n"
+            "                    deviceId = event.senderDeviceId,\n"
+            "                )",
+            "                lifecycleResult.senderBinding.isNotEmpty()\n"
+            "                // removed\n"
+            "                // removed\n"
+            "                // removed\n"
+            "                // removed",
         )
         self.assert_fails_with(
             root, "MEASURED 'client commit and Welcome sender-binding checks' says 4 but tree measures 3"
@@ -398,8 +398,10 @@ class P04013VerifierMutationTests(unittest.TestCase):
         self.replace_once(
             root,
             gate.KT_COORD,
-            "        if (!targetedToThisDevice) return@withContext true",
-            "        if (!targetedToThisDevice) return@withContext joinedLifecycle?.committedLeafSet != null",
+            "        if (localEpoch == null && !targetedToThisDevice) return@withContext MlsAcceptedGroupCommitResult.Skipped",
+            "        if (localEpoch == null && !targetedToThisDevice) return@withContext "
+            "if (joinedLifecycle?.committedLeafSet != null) "
+            "MlsAcceptedGroupCommitResult.Applied(0) else MlsAcceptedGroupCommitResult.Skipped",
         )
         self.assert_fails_with(
             root,
@@ -411,8 +413,10 @@ class P04013VerifierMutationTests(unittest.TestCase):
         self.replace_once(
             root,
             gate.KT_COORD,
-            "        if (!targetedToThisDevice) return@withContext true",
-            "        if (!targetedToThisDevice) return@withContext directory.loadConversationDevices(conversationId) is AppResult.Success",
+            "        if (localEpoch == null && !targetedToThisDevice) return@withContext MlsAcceptedGroupCommitResult.Skipped",
+            "        if (localEpoch == null && !targetedToThisDevice) return@withContext "
+            "if (source.loadConversationDevices(conversationId) is AppResult.Success) "
+            "MlsAcceptedGroupCommitResult.Applied(0) else MlsAcceptedGroupCommitResult.Skipped",
         )
         self.assert_fails_with(
             root,
@@ -511,8 +515,11 @@ class P04013VerifierMutationTests(unittest.TestCase):
         self.replace_once(
             root,
             gate.KT_COORD,
-            "        if (!targetedToThisDevice) return@withContext true",
-            "        if (!targetedToThisDevice) return@withContext joinedLifecycle?.committedLeafSet != null && directory.loadConversationDevices(conversationId) is AppResult.Success",
+            "        if (localEpoch == null && !targetedToThisDevice) return@withContext MlsAcceptedGroupCommitResult.Skipped",
+            "        if (localEpoch == null && !targetedToThisDevice) return@withContext "
+            "if (joinedLifecycle?.committedLeafSet != null && "
+            "source.loadConversationDevices(conversationId) is AppResult.Success) "
+            "MlsAcceptedGroupCommitResult.Applied(0) else MlsAcceptedGroupCommitResult.Skipped",
         )
         self.write_rel(
             root,

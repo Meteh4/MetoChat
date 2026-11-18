@@ -40,6 +40,21 @@ internal const val MlsKeyPackageStockTarget = 25
  */
 internal const val MlsKeyPackageReplenishRoundsPerPass = 3
 
+/** Result of handling one ordered group-commit candidate without conflating rejection with I/O failure. */
+internal sealed interface MlsAcceptedGroupCommitResult {
+    /** Native OpenMLS verified and durably applied this event at [epoch]. */
+    data class Applied(val epoch: Long) : MlsAcceptedGroupCommitResult
+
+    /** This event has no Welcome for a device that has not joined this group. */
+    data object Skipped : MlsAcceptedGroupCommitResult
+
+    /** Native OpenMLS rejected the candidate without changing the durable group state. */
+    data object Rejected : MlsAcceptedGroupCommitResult
+
+    /** The candidate could not safely be assessed or its post-apply bookkeeping failed. */
+    data object Refused : MlsAcceptedGroupCommitResult
+}
+
 /**
  * Owner/device lifecycle gate used by the production outgoing route.
  *
@@ -288,6 +303,7 @@ internal class MlsDeviceLifecycleCoordinator(
                     }
                 }
                 if (
+                    group.epoch < 1 ||
                     group.commit.isEmpty() ||
                     group.commitHash.size != 32 ||
                     group.welcomes.size != 1 ||
@@ -310,6 +326,7 @@ internal class MlsDeviceLifecycleCoordinator(
                         welcome = transportBase64.encode(group.welcomes.single()),
                         senderDeviceId = deviceId,
                         keyPackages = selectedPackageStrings,
+                        claimedPriorEpoch = group.epoch - 1,
                     )
                 ) {
                     is AppResult.Success -> result.data
@@ -322,6 +339,10 @@ internal class MlsDeviceLifecycleCoordinator(
                 if (
                     receipt.groupId != groupIdText ||
                     receipt.epoch != group.epoch ||
+                    receipt.claimedPriorEpoch != group.epoch - 1 ||
+                    receipt.commitSeq < 1 ||
+                    receipt.supersedesSeq != null ||
+                    receipt.acceptedAt.isBlank() ||
                     !receipt.commitHash.equals(localHash.toLowerHex(), ignoreCase = true)
                 ) {
                     // The response cannot authorize this local pending commit. It is unsafe to
@@ -503,140 +524,152 @@ internal class MlsDeviceLifecycleCoordinator(
         event: MlsGroupCommitEvent,
         ratchetTree: ByteArray = ByteArray(0),
     ): Boolean = withLifecycleLock {
-        joinAcceptedEventInternal(conversationId, event, ratchetTree)
+        when (joinAcceptedEventInternal(conversationId, event, ratchetTree)) {
+            is MlsAcceptedGroupCommitResult.Applied,
+            MlsAcceptedGroupCommitResult.Skipped,
+            -> true
+            MlsAcceptedGroupCommitResult.Rejected,
+            MlsAcceptedGroupCommitResult.Refused,
+            -> false
+        }
     }
 
     private suspend fun joinAcceptedEventInternal(
         conversationId: String,
         event: MlsGroupCommitEvent,
         ratchetTree: ByteArray,
-    ): Boolean = withContext(ioDispatcher) {
-        val accountId = owner.userId.value?.takeIf { it.isNotBlank() } ?: return@withContext false
+    ): MlsAcceptedGroupCommitResult = withContext(ioDispatcher) {
+        val accountId = owner.userId.value?.takeIf { it.isNotBlank() }
+            ?: return@withContext MlsAcceptedGroupCommitResult.Refused
         val deviceId = runCatching { identity.deviceInfo().deviceId }.getOrNull()?.takeIf { it.isNotBlank() }
-            ?: return@withContext false
+            ?: return@withContext MlsAcceptedGroupCommitResult.Refused
         val groupIdText = when (val result = source.loadOrCreateGroupId(conversationId)) {
             is AppResult.Success -> result.data
-            is AppResult.Failure -> return@withContext false
+            is AppResult.Failure -> return@withContext MlsAcceptedGroupCommitResult.Refused
         }
         if (
             groupIdText != event.groupId ||
             event.receiptId.isBlank() ||
             event.senderAccountId.isBlank() ||
             event.senderDeviceId.isBlank() ||
-            event.epoch < 1
-        ) return@withContext false
+            event.epoch < 1 ||
+            event.commitSeq < 1 ||
+            event.claimedPriorEpoch < 0 ||
+            event.claimedPriorEpoch == Long.MAX_VALUE ||
+            event.epoch != event.claimedPriorEpoch + 1 ||
+            event.supersedesSeq?.let { it < 1 || it >= event.commitSeq } == true
+        ) return@withContext MlsAcceptedGroupCommitResult.Refused
 
-        val targetedToThisDevice = event.recipientDeviceIds.isEmpty() ||
-            event.recipientDeviceIds.contains(deviceId)
+        // An empty recipient set is a real no-Welcome commit (for example an Update or Remove),
+        // not a broadcast Welcome. A device without local group state can only join a Welcome
+        // explicitly addressed to this device; an existing member processes every Commit.
+        val targetedToThisDevice = event.recipientDeviceIds.contains(deviceId)
         val groupIdForEpoch = runCatching { groupIdBase64.decode(groupIdText) }.getOrNull()
-            ?: return@withContext false
-        val localEpoch = when (val epoch = native.currentGroupEpoch(accountId, deviceId, groupIdForEpoch.copyOf())) {
-            is MlsNativeGroupEpoch.Present -> epoch.value
-            MlsNativeGroupEpoch.Missing -> null
-            MlsNativeGroupEpoch.Unavailable -> {
-                groupIdForEpoch.fill(0)
-                return@withContext false
+            ?: return@withContext MlsAcceptedGroupCommitResult.Refused
+        val localEpoch = try {
+            when (val epoch = native.currentGroupEpoch(accountId, deviceId, groupIdForEpoch.copyOf())) {
+                is MlsNativeGroupEpoch.Present -> epoch.value
+                MlsNativeGroupEpoch.Missing -> null
+                MlsNativeGroupEpoch.Unavailable -> return@withContext MlsAcceptedGroupCommitResult.Refused
             }
+        } finally {
+            groupIdForEpoch.fill(0)
         }
-        groupIdForEpoch.fill(0)
-        // A Welcome for another device must not be staged or handed to native when this installation
-        // has no local group. If the group exists, the same Commit still has to advance this member.
-        if (localEpoch == null && !targetedToThisDevice) return@withContext true
+        if (localEpoch == null && !targetedToThisDevice) return@withContext MlsAcceptedGroupCommitResult.Skipped
 
-        val expectedAcknowledgement = MlsWelcomeAcknowledgement(
-            conversationId = conversationId,
-            receiptId = event.receiptId,
-            groupId = event.groupId,
-            epoch = event.epoch,
-            commitHash = event.commitHash.lowercase(),
-            deviceId = deviceId,
-        )
+        // Acknowledgement state is needed only for a device that is joining from a Welcome. Existing
+        // group members apply the authenticated Commit but are not Welcome recipients.
+        val expectedAcknowledgement = if (targetedToThisDevice) {
+            MlsWelcomeAcknowledgement(
+                conversationId = conversationId,
+                receiptId = event.receiptId,
+                groupId = event.groupId,
+                epoch = event.epoch,
+                commitHash = event.commitHash.lowercase(),
+                deviceId = deviceId,
+            )
+        } else {
+            null
+        }
         when (val pending = acknowledgements.pending()) {
-            MlsWelcomeAcknowledgementPending.Unavailable -> return@withContext false
+            MlsWelcomeAcknowledgementPending.Unavailable -> return@withContext MlsAcceptedGroupCommitResult.Refused
             is MlsWelcomeAcknowledgementPending.Available -> {
-                val matching = pending.entries
-                    .firstOrNull { targetedToThisDevice && it.sameReceipt(expectedAcknowledgement) }
-                if (matching?.joined == true) {
-                    // The exact Welcome was already joined and only its server receipt remained.
-                    // Retry the idempotent acknowledgement, never native join again.
-                    return@withContext acknowledgeWelcome(matching)
+                val matching = expectedAcknowledgement?.let { expected ->
+                    pending.entries.firstOrNull { it.sameReceipt(expected) }
                 }
-                // Do not hide an acknowledgement failure behind an unrelated join. Staged rows
-                // are deliberately not acked here: their native join may have been interrupted,
-                // and this very event is the recovery attempt.
+                if (matching?.joined == true) {
+                    // Native state is already durable; retry only the exact DS acknowledgement.
+                    return@withContext if (acknowledgeWelcome(matching)) {
+                        MlsAcceptedGroupCommitResult.Applied(event.epoch)
+                    } else {
+                        MlsAcceptedGroupCommitResult.Refused
+                    }
+                }
                 var allAcknowledged = true
                 pending.entries
                     .filter { it.joined }
                     .forEach { entry ->
                         if (!acknowledgeWelcome(entry)) allAcknowledged = false
                     }
-                if (!allAcknowledged) return@withContext false
+                if (!allAcknowledged) return@withContext MlsAcceptedGroupCommitResult.Refused
             }
         }
 
-        // Only a Welcome recipient acknowledges this event. Existing members still process the
-        // authenticated Commit, but they are not in recipient_device_ids and must not manufacture a
-        // recipient acknowledgement for the sender's accepted membership mutation.
-        if (targetedToThisDevice) {
-            // Stage the exact receipt before native consumes the Welcome. If the process dies after
-            // provider flush but before promotion, catch-up can safely rerun native's idempotent
-            // join; an unpromoted row is never sent to the DS acknowledgement RPC.
-            when (acknowledgements.enqueue(expectedAcknowledgement)) {
-                MlsWelcomeAcknowledgementMutation.Applied,
-                MlsWelcomeAcknowledgementMutation.AlreadyExists -> Unit
-                MlsWelcomeAcknowledgementMutation.Conflict,
-                MlsWelcomeAcknowledgementMutation.InvalidInput,
-                MlsWelcomeAcknowledgementMutation.Unavailable -> return@withContext false
-            }
-        }
-
-        // The Welcome consumes a local KeyPackageBundle. Recreate/publish the next public package
-        // only when this event targets the installation; existing members must instead process the
-        // authenticated Commit against their current group state, and a non-target device must not
-        // manufacture a package merely to probe an unrelated Welcome.
-        if (targetedToThisDevice && localEpoch == null && !ensureLocalKeyPackage(accountId, deviceId).accepted) {
-            return@withContext false
+        if (localEpoch == null && expectedAcknowledgement != null && !ensureLocalKeyPackage(accountId, deviceId).accepted) {
+            return@withContext MlsAcceptedGroupCommitResult.Refused
         }
 
         val groupId = runCatching { groupIdBase64.decode(groupIdText) }.getOrNull()
-            ?: return@withContext false
+            ?: return@withContext MlsAcceptedGroupCommitResult.Refused
         val commit = runCatching { transportBase64.decode(event.commit) }.getOrNull() ?: run {
             groupId.fill(0)
-            return@withContext false
+            return@withContext MlsAcceptedGroupCommitResult.Refused
         }
         val commitHash = event.commitHash.hexToBytes()?.takeIf { it.size == 32 } ?: run {
             groupId.fill(0)
             commit.fill(0)
-            return@withContext false
+            return@withContext MlsAcceptedGroupCommitResult.Refused
         }
-        // The durable epoch preflight chooses the protocol operation. A missing local group may
-        // consume the Welcome only when this device was selected; an initialized group must never
-        // receive a Welcome-shaped call, because its transition is the authenticated Commit path.
         val welcome = if (localEpoch == null) {
-            // This is the one path that consumes Welcome bytes, and it is the invitee's. A blank here means the
-            // server redacted an event that *is* addressed to this device — a redaction predicate that has gone
-            // wrong, not a page to skip. Refuse loudly: `transportBase64.decode("")` would otherwise hand native
-            // a zero-length Welcome and turn a server bug into an opaque protocol failure (P03-096).
+            // This is the one path that consumes Welcome bytes. A redacted or empty Welcome for
+            // an addressed device is a transport refusal, not a candidate that may be skipped.
             if (event.welcome.isBlank()) {
                 log.w {
-                    "[MLS-DIAG] MLS group commit welcome redacted while needed epoch=${event.epoch} " +
+                    "[MLS-DIAG] MLS group commit welcome missing while needed epoch=${event.epoch} " +
                         "code=${MlsFailureCode.GroupCommitWelcomeRedacted.value}"
                 }
                 groupId.fill(0)
                 commit.fill(0)
                 commitHash.fill(0)
-                return@withContext false
+                return@withContext MlsAcceptedGroupCommitResult.Refused
             }
             runCatching { transportBase64.decode(event.welcome) }.getOrNull() ?: run {
                 groupId.fill(0)
                 commit.fill(0)
                 commitHash.fill(0)
-                return@withContext false
+                return@withContext MlsAcceptedGroupCommitResult.Refused
             }
         } else {
             ByteArray(0)
         }
-        val joinedLifecycle = try {
+
+        expectedAcknowledgement?.let { expected ->
+            when (acknowledgements.enqueue(expected)) {
+                MlsWelcomeAcknowledgementMutation.Applied,
+                MlsWelcomeAcknowledgementMutation.AlreadyExists -> Unit
+                MlsWelcomeAcknowledgementMutation.Conflict,
+                MlsWelcomeAcknowledgementMutation.InvalidInput,
+                MlsWelcomeAcknowledgementMutation.Unavailable -> {
+                    groupId.fill(0)
+                    welcome.fill(0)
+                    commit.fill(0)
+                    commitHash.fill(0)
+                    return@withContext MlsAcceptedGroupCommitResult.Refused
+                }
+            }
+        }
+
+        val nativeOutcome = try {
             if (localEpoch == null) {
                 native.joinGroup(
                     accountId = accountId,
@@ -662,6 +695,10 @@ internal class MlsDeviceLifecycleCoordinator(
                     expectedSenderDeviceId = event.senderDeviceId,
                 )
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            MlsNativeGroupCommitOutcome.Unavailable
         } finally {
             groupId.fill(0)
             welcome.fill(0)
@@ -669,51 +706,58 @@ internal class MlsDeviceLifecycleCoordinator(
             commitHash.fill(0)
             ratchetTree.fill(0)
         }
-        val joined = joinedLifecycle?.let { lifecycleResult ->
-            try {
-                lifecycleResult.kind == MlsNativeGroupLifecycle.Kind.Joined &&
-                    bindingMatchesSender(
-                        binding = lifecycleResult.senderBinding,
-                        accountId = event.senderAccountId,
-                        deviceId = event.senderDeviceId,
-                    )
-            } finally {
-                lifecycleResult.clear()
-            }
-        } == true
-        // A device with no local group already skipped an event projected to another recipient
-        // above. Once native was invoked, however, any refusal is fatal: existing members must not
-        // release application plaintext against a stale epoch just because the Commit was not a
-        // Welcome targeted at this installation.
-        if (!joined) return@withContext false
-        if (!targetedToThisDevice) return@withContext true
 
-        // Native state is now durable. Promote the staged receipt before the network call so a
-        // process death at either boundary is recoverable without replaying the Welcome.
-        val joinedReceipt = expectedAcknowledgement.copy(joined = true)
-        when (acknowledgements.markJoined(expectedAcknowledgement)) {
-            MlsWelcomeAcknowledgementMutation.Applied,
-            MlsWelcomeAcknowledgementMutation.AlreadyExists -> {
-                // Report the join before the network acknowledgement: the durable local fact is what a
-                // later "was this mine to read?" question needs, and a lost RPC must not lose it.
-                recordLeafJoin(expectedAcknowledgement)
-                // The branch must keep evaluating to the acknowledgement's Boolean: this `when` is the
-                // function's return value, and appending a Unit call after it silently widens the branch
-                // to Any. Naming the result and ending with it keeps the type, and keeps the top-up
-                // strictly after the network acknowledgement so a slow mailbox write never delays the ack.
-                val acknowledged = acknowledgeWelcome(joinedReceipt)
-                // ADR 0078 §1's second replenishment trigger: the Welcome consumed one of this device's
-                // packages, so the mailbox is topped up now rather than on the next send.
-                replenishAfterWelcome(accountId, deviceId)
-                acknowledged
+        val lifecycleResult = when (nativeOutcome) {
+            MlsNativeGroupCommitOutcome.Rejected -> {
+                expectedAcknowledgement?.let { expected ->
+                    if (acknowledgements.delete(expected) != MlsWelcomeAcknowledgementMutation.Applied) {
+                        return@withContext MlsAcceptedGroupCommitResult.Refused
+                    }
+                }
+                log.w {
+                    "[MLS-DIAG] native rejected ordered group Commit seq=${event.commitSeq} " +
+                        "epoch=${event.epoch} code=${MlsFailureCode.MessageInvalid.value}"
+                }
+                return@withContext MlsAcceptedGroupCommitResult.Rejected
             }
-            MlsWelcomeAcknowledgementMutation.Conflict,
-            MlsWelcomeAcknowledgementMutation.InvalidInput,
-            MlsWelcomeAcknowledgementMutation.Unavailable -> {
-                log.w { "[MLS-DIAG] joined Welcome could not be promoted for DS acknowledgement code=${MlsFailureCode.StorageUnavailable.value}" }
-                false
+            MlsNativeGroupCommitOutcome.Unavailable -> return@withContext MlsAcceptedGroupCommitResult.Refused
+            is MlsNativeGroupCommitOutcome.Applied -> nativeOutcome.lifecycle
+        }
+        val joined = try {
+            lifecycleResult.epoch == event.epoch &&
+                lifecycleResult.kind == MlsNativeGroupLifecycle.Kind.Joined &&
+                bindingMatchesSender(
+                    binding = lifecycleResult.senderBinding,
+                    accountId = event.senderAccountId,
+                    deviceId = event.senderDeviceId,
+                )
+        } finally {
+            lifecycleResult.clear()
+        }
+        if (!joined) return@withContext MlsAcceptedGroupCommitResult.Refused
+
+        val acknowledgement = expectedAcknowledgement
+        if (acknowledgement != null) {
+            when (acknowledgements.markJoined(acknowledgement)) {
+                MlsWelcomeAcknowledgementMutation.Applied,
+                MlsWelcomeAcknowledgementMutation.AlreadyExists -> {
+                    recordLeafJoin(acknowledgement)
+                    val acknowledged = acknowledgeWelcome(acknowledgement.copy(joined = true))
+                    replenishAfterWelcome(accountId, deviceId)
+                    if (!acknowledged) return@withContext MlsAcceptedGroupCommitResult.Refused
+                }
+                MlsWelcomeAcknowledgementMutation.Conflict,
+                MlsWelcomeAcknowledgementMutation.InvalidInput,
+                MlsWelcomeAcknowledgementMutation.Unavailable -> {
+                    log.w {
+                        "[MLS-DIAG] joined Welcome could not be promoted for DS acknowledgement " +
+                            "code=${MlsFailureCode.StorageUnavailable.value}"
+                    }
+                    return@withContext MlsAcceptedGroupCommitResult.Refused
+                }
             }
         }
+        MlsAcceptedGroupCommitResult.Applied(event.epoch)
     }
 
     /**
@@ -748,80 +792,168 @@ internal class MlsDeviceLifecycleCoordinator(
         }
 
     private suspend fun synchronizeAcceptedEventsLocked(conversationId: String): Boolean {
-            val accountId = owner.userId.value?.takeIf { it.isNotBlank() } ?: return false
-            val deviceId = runCatching { identity.deviceInfo().deviceId }
-                .getOrNull()
-                ?.takeIf { it.isNotBlank() }
-                ?: return false
-            val groupIdText = when (val result = source.loadOrCreateGroupId(conversationId)) {
-                is AppResult.Success -> result.data
-                is AppResult.Failure -> return false
-            }
-            if (!retryPendingAcknowledgements()) return false
-            val pending = when (val result = acknowledgements.pending()) {
-                MlsWelcomeAcknowledgementPending.Unavailable -> return false
-                is MlsWelcomeAcknowledgementPending.Available -> result.entries
-            }
-            val stagedForConversation = pending.filter {
-                !it.joined && it.conversationId == conversationId
-            }
-            if (stagedForConversation.isNotEmpty()) {
-                for (staged in stagedForConversation) {
-                    // One bounded page, not the whole history. This used to read `loadGroupCommitEvents(
-                    // conversationId, 0L)` — every Commit event the conversation ever had, for the only purpose
-                    // of finding this device's own receipt — so a new member's first sync grew with the group's
-                    // age (P03-049). Epochs are contiguous, because `accept_mls_group_commit` records only
-                    // `current + 1`, so the wanted event is the first row above `staged.epoch - 1`.
-                    val page = when (val result = source.loadGroupCommitEventPage(conversationId, staged.epoch - 1)) {
+        val accountId = owner.userId.value?.takeIf { it.isNotBlank() } ?: return false
+        val deviceId = runCatching { identity.deviceInfo().deviceId }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: return false
+        val groupIdText = when (val result = source.loadOrCreateGroupId(conversationId)) {
+            is AppResult.Success -> result.data
+            is AppResult.Failure -> return false
+        }
+        if (!retryPendingAcknowledgements()) return false
+        val pending = when (val result = acknowledgements.pending()) {
+            MlsWelcomeAcknowledgementPending.Unavailable -> return false
+            is MlsWelcomeAcknowledgementPending.Available -> result.entries
+        }
+        val stagedForConversation = pending.filter {
+            !it.joined && it.conversationId == conversationId
+        }
+        if (stagedForConversation.isNotEmpty()) {
+            for (staged in stagedForConversation) {
+                // A staged Welcome receipt may be several sequence positions behind the page boundary
+                // because earlier same-epoch candidates were rejected. Walk bounded pages until the
+                // exact receipt is found; the sequence cursor is never treated as MLS state.
+                var afterSequence = 0L
+                var event: MlsGroupCommitEvent? = null
+                while (event == null) {
+                    val page = when (
+                        val result = source.loadGroupCommitEventPage(
+                            conversationId = conversationId,
+                            afterEpoch = staged.epoch - 1,
+                            afterSequence = afterSequence,
+                        )
+                    ) {
                         is AppResult.Success -> result.data
                         is AppResult.Failure -> return false
                     }
-                    val event = page.firstOrNull { it.receiptId == staged.receiptId }
-                        ?: return false
-                    if (!joinAcceptedEventInternal(conversationId, event, ByteArray(0))) return false
+                    if (page.isEmpty()) return false
+                    var lastSequence = afterSequence
+                    for (candidate in page) {
+                        if (candidate.commitSeq <= lastSequence) return false
+                        lastSequence = candidate.commitSeq
+                        if (candidate.receiptId == staged.receiptId) {
+                            event = candidate
+                            break
+                        }
+                    }
+                    if (event == null) {
+                        if (lastSequence <= afterSequence) return false
+                        afterSequence = lastSequence
+                    }
+                }
+                when (joinAcceptedEventInternal(conversationId, event, ByteArray(0))) {
+                    is MlsAcceptedGroupCommitResult.Applied -> Unit
+                    MlsAcceptedGroupCommitResult.Skipped,
+                    MlsAcceptedGroupCommitResult.Rejected,
+                    MlsAcceptedGroupCommitResult.Refused,
+                    -> return false
                 }
             }
-            val groupId = runCatching { groupIdBase64.decode(groupIdText) }.getOrNull()
-                ?: return false
-            val afterEpoch = when (val epoch = native.currentGroupEpoch(accountId, deviceId, groupId.copyOf())) {
-                is MlsNativeGroupEpoch.Present -> epoch.value
-                MlsNativeGroupEpoch.Missing -> 0L
+        }
+
+        val groupId = runCatching { groupIdBase64.decode(groupIdText) }.getOrNull()
+            ?: return false
+        if (groupId.isEmpty() || groupId.size > 255) {
+            groupId.fill(0)
+            return false
+        }
+        val epochGroupId = groupId.copyOf()
+        var localEpoch: Long? = try {
+            when (val epoch = native.currentGroupEpoch(accountId, deviceId, epochGroupId)) {
+                is MlsNativeGroupEpoch.Present -> epoch.value.takeIf { it >= 0 } ?: run {
+                    groupId.fill(0)
+                    return false
+                }
+                MlsNativeGroupEpoch.Missing -> null
                 MlsNativeGroupEpoch.Unavailable -> {
                     groupId.fill(0)
                     return false
                 }
             }
+        } finally {
+            epochGroupId.fill(0)
             groupId.fill(0)
-            // Read one bounded page at a time and stop only on an empty one. The server caps a response by rows
-            // and by bytes, so a short page means "cap reached" just as easily as "nothing more" — and only
-            // "no rows above my epoch" may be read as caught up (P03-049). Processing inside the loop is what
-            // makes this memory-bounded: the group state advances by each page and the page itself is dropped,
-            // so a device six months behind costs the same as one epoch behind.
-            var cursor = afterEpoch
-            while (true) {
-                val page = when (val result = source.loadGroupCommitEventPage(conversationId, cursor)) {
-                    is AppResult.Success -> result.data.sortedBy { it.epoch }
-                    is AppResult.Failure -> return false
-                }
-                if (page.isEmpty()) return true
-                var newest = cursor
-                for (event in page) {
-                    if (!joinAcceptedEventInternal(conversationId, event, ByteArray(0))) return false
-                    if (event.epoch > newest) newest = event.epoch
-                }
-                if (newest <= cursor) {
-                    // Rows came back at or below the epoch this device already holds, so the cursor cannot move
-                    // and the next round would re-read the same page forever. The refusal is the point: a silent
-                    // `return true` here is how an unsyncable member looks healthy.
+        }
+
+        // The catch-up cursor is independent from the durable MLS epoch. A rejected event advances
+        // only this in-call DS sequence cursor so a later candidate from the same local epoch can be
+        // examined; it never changes native state or becomes a persistent skip. If no later candidate
+        // verifies, catch-up remains failed and the same rejected event is surfaced again next time.
+        var afterSequence = 0L
+        var hasUnresolvedRejectedCandidate = false
+        while (true) {
+            val page = when (
+                val result = source.loadGroupCommitEventPage(
+                    conversationId = conversationId,
+                    afterEpoch = localEpoch ?: 0L,
+                    afterSequence = afterSequence,
+                )
+            ) {
+                is AppResult.Success -> result.data
+                is AppResult.Failure -> return false
+            }
+            if (page.isEmpty()) {
+                if (hasUnresolvedRejectedCandidate) {
                     log.w {
-                        "[MLS-DIAG] group commit catch-up stalled newest=$newest cursor=$cursor " +
+                        "[MLS-DIAG] no verified replacement followed a rejected group Commit " +
+                            "code=${MlsFailureCode.GroupCommitCatchUpStalled.value}"
+                    }
+                }
+                return !hasUnresolvedRejectedCandidate
+            }
+
+            var lastSequence = afterSequence
+            for (event in page) {
+                if (event.commitSeq <= lastSequence) {
+                    log.w {
+                        "[MLS-DIAG] group commit sequence did not advance " +
                             "code=${MlsFailureCode.GroupCommitCatchUpStalled.value}"
                     }
                     return false
                 }
-                cursor = newest
+                lastSequence = event.commitSeq
+
+                // A page is selected at the epoch held when the request began. If an earlier event
+                // in that same page was applied, later candidates claiming its old prior epoch lose
+                // without another native merge attempt. Advancing this DS cursor does not advance MLS.
+                if (localEpoch != null && event.claimedPriorEpoch < localEpoch) {
+                    afterSequence = event.commitSeq
+                    continue
+                }
+
+                when (val result = joinAcceptedEventInternal(conversationId, event, ByteArray(0))) {
+                    is MlsAcceptedGroupCommitResult.Applied -> {
+                        if (result.epoch != event.epoch) return false
+                        localEpoch = result.epoch
+                        afterSequence = event.commitSeq
+                        hasUnresolvedRejectedCandidate = false
+                    }
+                    MlsAcceptedGroupCommitResult.Skipped -> {
+                        afterSequence = event.commitSeq
+                    }
+                    MlsAcceptedGroupCommitResult.Rejected -> {
+                        // OpenMLS refused the candidate without flushing group state. Keep the local
+                        // epoch unchanged while seeking another ordered candidate in this same epoch.
+                        afterSequence = event.commitSeq
+                        hasUnresolvedRejectedCandidate = true
+                        log.w {
+                            "[MLS-DIAG] rejected Commit remains unapplied at local epoch=${localEpoch ?: 0L} " +
+                                "seq=${event.commitSeq}"
+                        }
+                    }
+                    MlsAcceptedGroupCommitResult.Refused -> return false
+                }
+            }
+            if (afterSequence != page.last().commitSeq || lastSequence != page.last().commitSeq) {
+                log.w {
+                    "[MLS-DIAG] group commit page cursor stalled " +
+                        "code=${MlsFailureCode.GroupCommitCatchUpStalled.value}"
+                }
+                return false
             }
         }
+    }
 
     /**
      * Tops up this installation's own mailbox while it is below ADR 0078 §1's low-stock threshold.

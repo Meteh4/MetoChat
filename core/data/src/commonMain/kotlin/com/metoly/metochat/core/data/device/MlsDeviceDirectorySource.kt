@@ -90,6 +90,9 @@ internal data class MlsGroupCommitReceiptDto(
     @SerialName("receipt_id") val receiptId: String,
     @SerialName("group_id") val groupId: String,
     @SerialName("epoch") val epoch: Long,
+    @SerialName("commit_seq") val commitSeq: Long,
+    @SerialName("claimed_prior_epoch") val claimedPriorEpoch: Long,
+    @SerialName("supersedes_seq") val supersedesSeq: Long? = null,
     @SerialName("commit_hash") val commitHash: String,
     @SerialName("accepted_at") val acceptedAt: String,
 )
@@ -98,6 +101,9 @@ internal data class MlsGroupCommitReceipt(
     val receiptId: String,
     val groupId: String,
     val epoch: Long,
+    val commitSeq: Long,
+    val claimedPriorEpoch: Long,
+    val supersedesSeq: Long?,
     val commitHash: String,
     val acceptedAt: String,
 )
@@ -107,6 +113,9 @@ internal data class MlsGroupCommitEventDto(
     @SerialName("receipt_id") val receiptId: String,
     @SerialName("group_id") val groupId: String,
     @SerialName("epoch") val epoch: Long,
+    @SerialName("commit_seq") val commitSeq: Long,
+    @SerialName("claimed_prior_epoch") val claimedPriorEpoch: Long,
+    @SerialName("supersedes_seq") val supersedesSeq: Long? = null,
     @SerialName("commit") val commit: String,
     @SerialName("commit_hash") val commitHash: String,
     /** Null when the server redacted it: the event is not addressed to this caller (P03-096). */
@@ -120,7 +129,14 @@ internal data class MlsGroupCommitEventDto(
 internal data class MlsGroupCommitEvent(
     val receiptId: String,
     val groupId: String,
+    /** Sender-claimed target MLS epoch; never a server ordering cursor. */
     val epoch: Long,
+    /** Authoritative DS order assigned under the per-group row lock. */
+    val commitSeq: Long,
+    /** Untrusted sender claim for the MLS state from which this Commit was built. */
+    val claimedPriorEpoch: Long,
+    /** Explicit protocol link to the earlier rejected candidate, not proof of cryptographic validity. */
+    val supersedesSeq: Long?,
     val commit: String,
     val commitHash: String,
     val welcome: String,
@@ -202,15 +218,20 @@ internal interface MlsDeviceDirectorySource {
         welcome: String,
         senderDeviceId: String,
         keyPackages: List<String>,
+        claimedPriorEpoch: Long = epoch - 1,
+        supersedesSeq: Long? = null,
     ): AppResult<MlsGroupCommitReceipt, String> = AppResult.Failure("MLS commit acceptance unavailable")
 
     /**
-     * One bounded page of the conversation's group Commit events above [afterEpoch], oldest epoch first.
+     * One bounded page of the conversation's group Commit events whose sender-claimed prior epoch
+     * is at least [afterEpoch], ordered by authoritative DS sequence. [afterSequence] advances the
+     * page within one unchanged local epoch after a rejected candidate; it never advances MLS state.
      *
-     * Empty means caught up; non-empty means ask again from the newest epoch you processed. Those are the only
-     * two readings. A page must never be read as a complete history, because the server caps a response by rows
-     * *and* by bytes and returns a lone oversized row to keep a reader's cursor moving — so a short page can mean
-     * "the cap was reached", not "there is nothing more" (P03-049).
+     * The sequence cursor advances through ordered events independently from the local MLS epoch. An empty page
+     * means no more rows match the supplied epoch/sequence filters; the coordinator may report caught up only when
+     * no rejected candidate remains unresolved. A page must never be read as a complete history, because the server
+     * caps a response by rows *and* by bytes and returns a lone oversized row to keep the cursor moving — so a
+     * short page can mean "the cap was reached", not "there is nothing more" (P03-049).
      *
      * A row this build cannot interpret fails the read as [MlsFailureCode.GroupCommitRowUnrecognized] rather than
      * being skipped: skipping is how a member ends up trusting a group state that never saw an intermediate
@@ -219,6 +240,7 @@ internal interface MlsDeviceDirectorySource {
     suspend fun loadGroupCommitEventPage(
         conversationId: String,
         afterEpoch: Long,
+        afterSequence: Long = 0,
     ): AppResult<List<MlsGroupCommitEvent>, String> = AppResult.Failure("MLS group commit events unavailable")
 
     /** Records recipient acknowledgement only after native OpenMLS has joined the exact event. */
@@ -443,6 +465,8 @@ internal class SupabaseMlsDeviceDirectorySource(
         welcome: String,
         senderDeviceId: String,
         keyPackages: List<String>,
+        claimedPriorEpoch: Long,
+        supersedesSeq: Long?,
     ): AppResult<MlsGroupCommitReceipt, String> =
         suspendRunCatching {
             val rows = supabase.postgrest.rpc(
@@ -456,6 +480,8 @@ internal class SupabaseMlsDeviceDirectorySource(
                     put("p_welcome", welcome)
                     put("p_sender_device_id", senderDeviceId)
                     put("p_key_packages", buildJsonArray { keyPackages.forEach { add(JsonPrimitive(it)) } })
+                    put("p_claimed_prior_epoch", claimedPriorEpoch)
+                    supersedesSeq?.let { put("p_supersedes_seq", it) }
                 },
             ).decodeList<MlsGroupCommitReceiptDto>()
             rows.singleOrNull()?.let { row ->
@@ -463,6 +489,9 @@ internal class SupabaseMlsDeviceDirectorySource(
                     receiptId = row.receiptId,
                     groupId = row.groupId,
                     epoch = row.epoch,
+                    commitSeq = row.commitSeq,
+                    claimedPriorEpoch = row.claimedPriorEpoch,
+                    supersedesSeq = row.supersedesSeq,
                     commitHash = row.commitHash,
                     acceptedAt = row.acceptedAt,
                 )
@@ -478,6 +507,7 @@ internal class SupabaseMlsDeviceDirectorySource(
     override suspend fun loadGroupCommitEventPage(
         conversationId: String,
         afterEpoch: Long,
+        afterSequence: Long,
     ): AppResult<List<MlsGroupCommitEvent>, String> =
         suspendRunCatching {
             supabase.postgrest
@@ -486,6 +516,7 @@ internal class SupabaseMlsDeviceDirectorySource(
                     buildJsonObject {
                         put("p_conversation_id", conversationId)
                         put("p_after_epoch", afterEpoch)
+                        put("p_after_sequence", afterSequence)
                         put("p_limit", MlsGroupCommitEventPageSize)
                     },
                 ).decodeList<MlsGroupCommitEventDto>()
@@ -496,7 +527,12 @@ internal class SupabaseMlsDeviceDirectorySource(
                     val events = ArrayList<MlsGroupCommitEvent>(rows.size)
                     for (index in rows.indices) {
                         val event = toGroupCommitEvent(rows[index])
-                        if (event == null) {
+                        if (
+                            event == null ||
+                            event.commitSeq <= afterSequence ||
+                            event.claimedPriorEpoch < afterEpoch.coerceAtLeast(0) ||
+                            events.lastOrNull()?.commitSeq?.let { event.commitSeq <= it } == true
+                        ) {
                             return@let AppResult.Failure(
                                 "MLS group commit event row $index unrecognized code=" +
                                     MlsFailureCode.GroupCommitRowUnrecognized.value,
@@ -515,14 +551,17 @@ internal class SupabaseMlsDeviceDirectorySource(
         )
 
     private fun toGroupCommitEvent(row: MlsGroupCommitEventDto): MlsGroupCommitEvent? {
-        // `welcome` is deliberately NOT part of the validity test. The server sends NULL when the event is not
-        // addressed to this caller (P03-096), and existing members never read the field at all — treating a
-        // redaction as an unreadable row would fail every catch-up page for the majority of the group. The empty
-        // string is the marker the coordinator turns into a refusal if it *does* need the bytes.
+        // NULL Welcome is the server's deliberate recipient redaction (P03-096); an empty Welcome is also
+        // valid for a Commit that has no invitation. A missing Welcome only becomes an error if an unjoined
+        // target device actually needs those bytes. Neither shape may make the event row disappear.
         if (
             row.groupId.isBlank() || row.commit.isBlank() || row.commitHash.length != 64 ||
+            row.commitHash.any { it !in '0'..'9' && it !in 'a'..'f' && it !in 'A'..'F' } ||
             row.senderDeviceId.isBlank() || row.senderUserId.isBlank() || row.receiptId.isBlank() ||
-            (row.welcome != null && row.welcome.isBlank())
+            row.epoch < 1 || row.commitSeq < 1 || row.claimedPriorEpoch < 0 ||
+            row.claimedPriorEpoch == Long.MAX_VALUE || row.epoch != row.claimedPriorEpoch + 1 ||
+            row.supersedesSeq?.let { it < 1 || it >= row.commitSeq } == true ||
+            row.acceptedAt.isBlank()
         ) {
             return null
         }
@@ -530,6 +569,9 @@ internal class SupabaseMlsDeviceDirectorySource(
             receiptId = row.receiptId,
             groupId = row.groupId,
             epoch = row.epoch,
+            commitSeq = row.commitSeq,
+            claimedPriorEpoch = row.claimedPriorEpoch,
+            supersedesSeq = row.supersedesSeq,
             commit = row.commit,
             commitHash = row.commitHash,
             welcome = row.welcome.orEmpty(),

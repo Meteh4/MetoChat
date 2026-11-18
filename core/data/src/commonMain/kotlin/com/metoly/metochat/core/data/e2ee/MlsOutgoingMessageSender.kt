@@ -78,6 +78,15 @@ internal sealed interface MlsNativeGroupEpoch {
     data object Unavailable : MlsNativeGroupEpoch
 }
 
+/** A native verifier distinguishes an invalid remote Commit from local/provider unavailability. */
+internal sealed interface MlsNativeGroupCommitOutcome {
+    data class Applied(val lifecycle: MlsNativeGroupLifecycle) : MlsNativeGroupCommitOutcome
+    /** OpenMLS refused this candidate without flushing any group state. */
+    data object Rejected : MlsNativeGroupCommitOutcome
+    /** The candidate could not be assessed, for example because protected storage was unavailable. */
+    data object Unavailable : MlsNativeGroupCommitOutcome
+}
+
 internal interface MlsNativeOutgoingAdapter {
     /** True only on a target that has the approved native outbound processor installed. */
     val enabled: Boolean
@@ -143,7 +152,7 @@ internal interface MlsNativeOutgoingAdapter {
         acceptedCommitHash: ByteArray,
         expectedSenderAccountId: String,
         expectedSenderDeviceId: String,
-    ): MlsNativeGroupLifecycle? = null
+    ): MlsNativeGroupCommitOutcome = MlsNativeGroupCommitOutcome.Unavailable
 
     /** Joins a Welcome after its exact DS commit receipt/hash and authenticated sender binding are checked. */
     suspend fun joinGroup(
@@ -157,7 +166,7 @@ internal interface MlsNativeOutgoingAdapter {
         acceptedCommitHash: ByteArray,
         expectedSenderAccountId: String,
         expectedSenderDeviceId: String,
-    ): MlsNativeGroupLifecycle? = null
+    ): MlsNativeGroupCommitOutcome = MlsNativeGroupCommitOutcome.Unavailable
 }
 
 /** Targets without the native OpenMLS producer fail closed; no legacy ciphertext fallback is exposed here. */
@@ -198,7 +207,7 @@ internal object UnavailableMlsNativeOutgoingAdapter : MlsNativeOutgoingAdapter {
         acceptedCommitHash: ByteArray,
         expectedSenderAccountId: String,
         expectedSenderDeviceId: String,
-    ): MlsNativeGroupLifecycle? = null
+    ): MlsNativeGroupCommitOutcome = MlsNativeGroupCommitOutcome.Unavailable
 }
 
 internal sealed interface MlsOutgoingCommitResult {

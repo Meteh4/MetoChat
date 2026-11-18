@@ -203,13 +203,22 @@ class Case(unittest.TestCase):
 
     # ---- F4 — the structural facts the prose rests on ---------------------------------------------------------
 
-    def test_the_epoch_cursor_has_to_stay_a_cursor(self) -> None:
+    def test_the_ds_sequence_has_to_stay_the_cursor(self) -> None:
+        """P04-014 moved ordering off the epoch maximum and onto `commit_seq`; the page must follow or fail."""
         root = stage()
-        replace_line(root, mig(root), "select max(e.epoch) + 1 from public.mls_group_commit_events as e",
-                     "        select 1 from public.mls_group_commit_events as e")
+        replace_line(root, mig(root), "select coalesce(max(e.commit_seq), 0) + 1",
+                     "        select coalesce(max(e.epoch), 0) + 1")
+        found = guard.findings(root)
+        self.assertTrue(any(f.startswith("F4:") and "commit_seq" in f for f in found), found)
+
+    def test_an_epoch_maximum_sneaking_back_in_is_a_finding(self) -> None:
+        """A second guard: the retired epoch cursor must not reappear beside the sequence."""
+        root = stage()
+        insert_after(root, mig(root), "select coalesce(max(e.commit_seq), 0) + 1",
+                     "    if p_epoch <> coalesce(max(e.epoch) + 1, 1) then\n"
+                     "        raise exception 'mls_epoch_conflict' using errcode = 'EM020';\n    end if;")
         found = guard.findings(root)
         self.assertTrue(any(f.startswith("F4:") and "max(e.epoch) + 1" in f for f in found), found)
-        self.assertTrue(any(f.startswith("F4:") and "EM020" in f for f in found), found)
 
     def test_a_leaf_set_that_may_be_empty_breaks_the_pages_fourth_section(self) -> None:
         root = stage()
@@ -231,8 +240,10 @@ class Case(unittest.TestCase):
 
     def test_the_second_row_lock_matters_because_the_page_counts_two(self) -> None:
         root = stage()
-        edit(root, mig(root), "       and e.epoch = p_epoch\n     for update;",
-             "       and e.epoch = p_epoch;")
+        edit(root, mig(root), "       and e.commit_hash = lower(p_commit_hash)\n     for update;",
+             "       and e.commit_hash = lower(p_commit_hash);")
+        edit(root, mig(root), "           and e.commit_seq = p_supersedes_seq\n         for update;",
+             "           and e.commit_seq = p_supersedes_seq;")
         self.assertTrue(any(f.startswith("F4:") and "takes 1 row lock" in f for f in guard.findings(root)))
 
     def test_a_coordinator_that_stops_epoch_checking_the_leaf_set_is_a_finding(self) -> None:
@@ -254,7 +265,7 @@ class Case(unittest.TestCase):
         replace_line(root, mig(root), "raise exception 'mls_commit_hash_mismatch' using errcode = 'EM018';",
                      "        null;")
         found = guard.findings(root)
-        self.assertTrue(any(f.startswith("F2:") and "on the page but the tree gives 9" in f for f in found), found)
+        self.assertTrue(any(f.startswith("F2:") and "on the page but the tree gives 8" in f for f in found), found)
         self.assertTrue(any(f.startswith("F3:") and "DS guards complete: False" in f for f in found), found)
 
     def test_a_roster_column_in_a_later_migration_would_change_the_sixth_figure(self) -> None:
@@ -295,21 +306,21 @@ class Case(unittest.TestCase):
 
     # ---- F6 — the same-cursor comparison, counted by compared columns -----------------------------------------
 
-    def test_a_seventh_compared_field_has_to_move_the_prose(self) -> None:
+    def test_a_ninth_compared_field_has_to_move_the_prose(self) -> None:
         root = stage()
         insert_after(root, mig(root), "or existing.key_packages <> coalesce(p_key_packages, '{}')",
                      "   or existing.transport_key <> p_transport_key")
         found = guard.findings(root)
-        self.assertTrue(any("F6:" in f and "compares 7 field" in f for f in found), found)
-        self.assertTrue(any(f.startswith("F2:") and "on the page but the tree gives 7" in f for f in found), found)
+        self.assertTrue(any("F6:" in f and "compares 9 field" in f for f in found), found)
+        self.assertTrue(any(f.startswith("F2:") and "on the page but the tree gives 9" in f for f in found), found)
 
     def test_a_repeated_column_adds_nothing_to_the_count(self) -> None:
         """The figure counts *columns*, so a second clause about a column already compared changes nothing."""
         root = stage()
-        self.assertEqual(6, keys()[guard.MEASURED_KEYS[3]])
+        self.assertEqual(8, keys()[guard.MEASURED_KEYS[3]])
         insert_after(root, mig(root), "or existing.key_packages <> coalesce(p_key_packages, '{}')",
                      "   or existing.key_packages <> coalesce(p_key_packages, '{}')")
-        self.assertEqual(6, guard.measured(root)[guard.MEASURED_KEYS[3]])
+        self.assertEqual(8, guard.measured(root)[guard.MEASURED_KEYS[3]])
         self.assertEqual([], guard.findings(root))
 
     def test_the_win_is_the_migration_that_defines_the_function_last(self) -> None:

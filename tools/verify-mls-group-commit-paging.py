@@ -165,9 +165,22 @@ def check_client_loop(root: Path) -> None:
         fail(f"{COORDINATOR} still calls the unbounded loadGroupCommitEvents; the whole-history read was the defect")
     if "while (true) {" not in text:
         fail(f"{COORDINATOR} reads group commit events without a loop, so a capped page is a truncated history")
-    if "page.isEmpty()) return true" not in text:
+    # P04-014 tightened the empty-page arm: the loop now returns `!hasUnresolvedRejectedCandidate`, so an empty
+    # page stops *and* admits a preceding rejection it never resolved. Accept either shape, but require that an
+    # empty page is what ends the read — a loop that only exits on a non-empty page would spin forever, and one
+    # that returns a bare `true` would report a rejected candidate as caught up.
+    if "page.isEmpty()" not in text:
         fail(f"{COORDINATOR} does not stop on an empty page — the only response that may be read as 'caught up'")
-    if "loadGroupCommitEventPage(conversationId, 0" in text:
+    elif "page.isEmpty()) return true" in text:
+        fail(f"{COORDINATOR} treats an empty page as an unconditional success; after P04-014 an empty page is "
+             "caught up only when no rejected candidate was left unresolved")
+    elif "return !hasUnresolvedRejectedCandidate" not in text:
+        fail(f"{COORDINATOR} stops on an empty page without consulting `hasUnresolvedRejectedCandidate`, so a "
+             "rejected Commit that no later candidate replaced is reported as caught up")
+    # P04-014 moved the page call to named arguments (`afterEpoch = …`, `afterSequence = …`), so the old
+    # positional `loadGroupCommitEventPage(conversationId, 0` needle stopped matching while the hazard it names —
+    # asking from epoch zero — is still expressible. Read the argument, not the call shape.
+    if re.search(r"afterEpoch\s*=\s*0L?\b", text):
         fail(f"{COORDINATOR} asks for a page starting at epoch 0, which is the whole-history read wearing a cap")
     if "GroupCommitCatchUpStalled" not in text:
         fail(f"{COORDINATOR} cannot tell a page that advanced its cursor from one that did not, so a stuck "

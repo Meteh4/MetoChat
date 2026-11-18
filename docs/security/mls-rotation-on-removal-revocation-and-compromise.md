@@ -20,7 +20,7 @@ requirements `SR-09` (`docs/security/e2ee-security-requirements.md:31`) and `SR-
 MEASURED: production native Remove or Update commit sites=0; production native Add commit sites
 advancing the key schedule=1; production client callers constructing a RemoveDevice or SelfUpdate
 proposal=0; MLS group writes inside remove_group_member, leave_group_conversation, and
-revoke_mls_device=0; server-side Add-only assumptions blocking a welcomeless Remove or Update commit=3;
+revoke_mls_device=0; server-side Add-only assumptions blocking a welcomeless Remove or Update commit=2;
 winning SQL predicates requiring an active device row on MLS RPCs=5; active-device predicates in
 commit_mls_message and send_mls_message=0; production native outgoing message-creation sites enforcing
 a post-ratchet digest change=1; maximum past MLS epochs retained for delayed decryption=5; native
@@ -29,11 +29,14 @@ group-deletion tombstone checks keyed on the opaque GroupId=11.
 The acceptance splits cleanly down its conjunction. Its second half — *old secrets are not reused for new
 messages* — holds across native encryption, client outbox retries, and the deployed ledger: the one production
 `create_message` call refuses if the sender ratchet does not advance, retries re-send the stored ciphertext
-without re-encrypting, `commit_mls_message` rejects any fresh row at a stale epoch (`EM020`), and past-epoch
-decryption material stays capped at five epochs and seven days. Its first half — *the removed leaf is excluded
-from the new epoch's key schedule* — is **zero** across all three named triggers: nothing builds an MLS `Remove`
-or `Update` commit, no removal or revocation RPC writes an MLS group table, and the commit ledger rejects any
-epoch without a non-empty `Welcome`. Where an honest client compensates today is by refusing to send
+without re-encrypting, `commit_mls_message` keys its replay identity on the exact epoch the payload claims
+(`EM027`), and past-epoch decryption material stays capped at five epochs and seven days. Its first half — *the
+removed leaf is excluded from the new epoch's key schedule* — is **zero** across all three named triggers:
+nothing builds an MLS `Remove` or `Update` commit, no removal or revocation RPC writes an MLS group table, and
+the commit ledger still cannot represent a `Remove`'s signed leaf decrement. Until P04-014 the ledger was also
+the last place a welcomeless commit died; that specific rule is **gone by design** — see hop 8 — so the count of
+surviving Add-only assumptions is **2**, not **3**: the `welcome not null` column and the additive-only
+`leaf_count` write. Where an honest client compensates today is by refusing to send
 (`resolveCommittedLeafSet` returns `null`) once the directory drops a participant or marks a device non-active,
 trading group liveness for confidentiality without advancing the epoch or excluding the leaf.
 
@@ -43,13 +46,13 @@ trading group liveness for confidentiality without advancing the epoch or exclud
 | --- | --- | --- | --- | --- | --- |
 | **Membership removal** (`remove_group_member`, `leave_group_conversation`) | Deletes `conversation_participants` row (`20261015120800_group_photos_and_membership_events.sql:503-504`, `:558-559`); **0** MLS group writes; MLS RPCs refuse the removed account with `EE007` | **0** `Remove` commits; leaf stays unblanked in surviving members' ratchet tree | Refuses new sends with `GroupUnresolved` because `resolveCommittedLeafSet` (`MlsCommittedLeafSet.kt:108-116`) fails when native leaves outnumber active directory rows | Calls `deleteConversationGroup` (`OfflineFirstGroupRepository.kt:467`), hashing the 36-byte conversation UUID (`MlsGroupStateDeletion.kt:278-281`) instead of the opaque 16-byte `GroupId` | **Open** — access removed and honest sends stall, leaf never evicted |
 | **Device revocation** (`revoke_mls_device`) | Sets `mls_devices.lifecycle = 'revoked'` + audit row (`20270118131400_mls_revocation_audit.sql:259-278`); **0** MLS group writes; **5** winning SQL `lifecycle = 'active'` predicates stop KeyPackage offer/stock and commit submit/ack, **0** in `commit_mls_message` or `send_mls_message` | **0** `Remove` commits; if a new device is added first (`MlsDeviceLifecycleCoordinator.kt:279-340`), `add_members` advances the epoch with the revoked leaf still inside the new key schedule | Refuses new sends with `GroupUnresolved` via `resolveCommittedLeafSet` (`MlsDeviceLifecycleCoordinator.kt:447-454`) once `directoryLeafSet` drops the non-active row (`MlsCommittedLeafSet.kt:91`) | Cooperative self-wipe via `revokeDevice` (`DefaultDeviceSecurityCenter.kt:54`, `SupabaseMlsDeviceComparisonRepository.kt:44`) deletes `knownGroups` when the revoked device reads its directory | **Open** — mailbox closed and honest sends stall, leaf stays in tree and message RPCs omit active-device check |
-| **Suspected compromise** (local key mismatch, peer key change, post-last-resort, 7-day cadence) | No compromise RPC; **0** `last_resort` columns on `mls_key_packages`; directory exposes `key_version` and `signing_key_fingerprint` via `get_mls_conversation_devices` (`20270118131600_mls_directory_fetch_bound.sql:150-160`) | **0** `self_update`, `propose_self_update`, or `commit_to_pending_proposals` sites across `native/mls-core/src/*.rs` (ADR 0078 §1/§2 deferred to `P04-068`) | Local fingerprint mismatch returns `null` (`MlsDeviceLifecycleCoordinator.kt:159-164`); unapproved peer key change returns `CredentialChangeBlocked` (`MlsOutgoingMessageSender.kt:333-343`) and fails `validateCommittedLeafSet` (`MlsDeviceLifecycleCoordinator.kt:496`) | Local vault is not rotated automatically; comparison marks `Unexplained` or `Rollback` (`SupabaseMlsDeviceComparisonRepository.kt:70-73`) | **Open** — fail-closed send block only, zero leaf-key rotation |
-| **Old secrets not reused for new messages** (second acceptance clause) | `commit_mls_message` replays exact `(conversation_id, client_id)` envelopes (`20270118125200_mls_message_conflict.sql:307-317`), rejects altered retries with `EM027` (`20270118125200_mls_message_conflict.sql:314`), and rejects new rows with `p_mls_epoch <> current_epoch` as `EM020` (`:322-329`) | Single `group.create_message` (`send.rs:709`) requires `MaxEpochs(5)` (`:647-652`) and refuses `pre_digest == post_digest` (`:726-729`); cleanup enforces `MAX_PAST_EPOCHS = 5` and 7-day age (`operational_policy.rs:16-22`, `receive.rs:392-394`) | Catches up commits before prepare (`MlsDeviceLifecycleCoordinator.kt:128`), enforces `candidate.epoch == conversation.checkpoint.epoch` (`MlsOutgoingMessageSender.kt:466`), and `submit` (`:845`) replays stored bytes with **0** encryption calls | Foreground and `afterCatchUp` run `deletePastEpochSecrets` (`MlsPastEpochSecretCleanup.kt:85`, `:136-139`, `:166`); `MlsLeafProcessingStore.kt:72` bounds leaf reach to `MAX_RETAINED_PAST_EPOCHS = 5L` | **Holds** across every epoch transition and every message inside an epoch |
+| **Suspected compromise** (local key mismatch, peer key change, post-last-resort, 7-day cadence) | No compromise RPC; **0** `last_resort` columns on `mls_key_packages`; directory exposes `key_version` and `signing_key_fingerprint` via `get_mls_conversation_devices` (`20270118131600_mls_directory_fetch_bound.sql:150-160`) | **0** `self_update`, `propose_self_update`, or `commit_to_pending_proposals` sites across `native/mls-core/src/*.rs` (ADR 0078 §1/§2 deferred to `P04-068`) | Local fingerprint mismatch returns `null` (`MlsDeviceLifecycleCoordinator.kt:174-179`); unapproved peer key change returns `CredentialChangeBlocked` (`MlsOutgoingMessageSender.kt:342-352`) and fails `validateCommittedLeafSet` (`MlsDeviceLifecycleCoordinator.kt:517`) | Local vault is not rotated automatically; comparison marks `Unexplained` or `Rollback` (`SupabaseMlsDeviceComparisonRepository.kt:70-73`) | **Open** — fail-closed send block only, zero leaf-key rotation |
+| **Old secrets not reused for new messages** (second acceptance clause) | `commit_mls_message` replays exact `(conversation_id, client_id)` envelopes (`20270118131700_mls_group_commit_sequence.sql:663-679`) and rejects altered retries — including the concurrent-insert loser — with `EM027` (`20270118131700_mls_group_commit_sequence.sql:676`, `:721`) | Single `group.create_message` (`send.rs:709`) requires `MaxEpochs(5)` (`:647-652`) and refuses `pre_digest == post_digest` (`:726-729`); cleanup enforces `MAX_PAST_EPOCHS = 5` and 7-day age (`operational_policy.rs:16-22`, `receive.rs:392-394`) | Catches up commits before prepare (`MlsDeviceLifecycleCoordinator.kt:143`), enforces `candidate.epoch == conversation.checkpoint.epoch` (`MlsOutgoingMessageSender.kt:475`), and `submit` (`:845`) replays stored bytes with **0** encryption calls | Foreground and `afterCatchUp` run `deletePastEpochSecrets` (`MlsPastEpochSecretCleanup.kt:85`, `:136-139`, `:166`); `MlsLeafProcessingStore.kt:72` bounds leaf reach to `MAX_RETAINED_PAST_EPOCHS = 5L` | **Holds** across every epoch transition and every message inside an epoch |
 
 Two consequences follow from reading the table as one system rather than file by file. First, an unmodified
 surviving client does not silently encrypt fresh messages to a removed member or a revoked device: the exact
 leaf-set comparison in `MlsCommittedLeafSet.kt:108-116` converts a missing `Remove` into
-`MlsOutgoingCommitResult.GroupUnresolved` (`MlsOutgoingMessageSender.kt:329`), permanently stalling honest sends
+`MlsOutgoingCommitResult.GroupUnresolved` (`MlsOutgoingMessageSender.kt:338`), permanently stalling honest sends
 in that group because no path shrinks the native leaf set. Second, a client pre-send refusal is not a protocol
 exclusion: the leaf stays in the ratchet tree, a concurrent `add_members` commit rolls the epoch with its
 `UpdatePath` still covering that leaf, and `commit_mls_message` accepts current-epoch ciphertext from a
@@ -109,8 +112,8 @@ non-cooperative sender without checking whether the sending device row is still 
    `revokeDeviceAttempt` succeeds; cooperative self-erasure fires only when the revoked device loads its own
    directory in `DefaultDeviceSecurityCenter.kt:53-55` or in `SupabaseMlsDeviceComparisonRepository.kt:40-45`.
    Across winning SQL bodies, **5** predicates demand `lifecycle = 'active'`: commit sender
-   (`20261114144144_mls_group_lifecycle_runtime_hardening.sql:69`, `EE025`), consumed package
-   (`20261114144144_mls_group_lifecycle_runtime_hardening.sql:144`, `EE024`), commit acknowledger
+   (`20270118131700_mls_group_commit_sequence.sql:148`, `EE025`), consumed package
+   (`20270118131700_mls_group_commit_sequence.sql:240`, `EE024`), commit acknowledger
    (`20261114143626_mls_group_welcome_acknowledgements.sql:68`, `EE025`), offered mailbox package
    (`20270118130000_mls_key_package_lifetime_expiry.sql:63`), and own stock count
    (`20270118130300_mls_key_package_stock_count.sql:49`), alongside the upload filter
@@ -118,18 +121,20 @@ non-cooperative sender without checking whether the sending device row is still 
    (`20270118130100_mls_key_package_publish_quota.sql:48`, `EE022`). Neither `commit_mls_message`
    (`20270118125200_mls_message_conflict.sql:190`) nor `send_mls_message`
    (`20270118124800_mls_message_attempt_binding.sql:222`) joins `envelope_sender_device` to `public.mls_devices`
-   (**0** active-device predicates), and `get_mls_group_commit_events`
+   (**0** active-device predicates — `commit_mls_message` reads the sender device out of the envelope at
+   `20270118131700_mls_group_commit_sequence.sql:552-555` and never joins it to `mls_devices`), and
+   `get_mls_group_commit_events`
    (`20270118130800_mls_group_commit_welcome_redaction.sql:75-91`) checks account participation rather than active
    device state — so when the owning account stays a group member, only the cooperative check at
-   `MlsDeviceLifecycleCoordinator.kt:204` stops the revoked device from sending at the current epoch, and nothing
+   `MlsDeviceLifecycleCoordinator.kt:219` stops the revoked device from sending at the current epoch, and nothing
    stops that account's session from reading a subsequent `Add` commit whose tree still includes the revoked leaf.
 6. **Honest-sender deadlock and Add-before-checkpoint ordering.** Before returning a group route to the sender,
-   `resolveOutgoingConversationLocked` (`MlsDeviceLifecycleCoordinator.kt:401-455`) reads every participant device
+   `resolveOutgoingConversationLocked` (`MlsDeviceLifecycleCoordinator.kt:422-476`) reads every participant device
    row from `get_mls_conversation_devices` (`20270118131600_mls_directory_fetch_bound.sql:150-160`) and checks
    `resolveCommittedLeafSet` (`MlsCommittedLeafSet.kt:108-116`). Because `directoryLeafSet` retains only active
    rows (`MlsCommittedLeafSet.kt:91`) and `resolveCommittedLeafSet` requires `committed == it.leaves`, any removed
    participant or revoked device left in `native.leaves` returns `null` and surfaces as `GroupUnresolved`
-   (`MlsOutgoingMessageSender.kt:329`). In `MlsDeviceLifecycleCoordinator.kt:279-351`, however, a pending
+   (`MlsOutgoingMessageSender.kt:338`). In `MlsDeviceLifecycleCoordinator.kt:279-351`, however, a pending
    `add_members` commit for a newly discovered active KeyPackage is submitted and merged
    (`MlsDeviceLifecycleCoordinator.kt:304-340`) *before* `resolveOutgoingConversationLocked` runs
    (`MlsDeviceLifecycleCoordinator.kt:345`), advancing the group into a new epoch that still contains the stale
@@ -137,21 +142,25 @@ non-cooperative sender without checking whether the sending device row is still 
 7. **Suspected compromise blocks sends without rotating leaf material.** ADR 0078 mandates a self-update commit at
    least every seven days and immediately after a last-resort join or suspected compromise
    (`docs/adr/0078-mls-operational-policy.md:34` and `:84`). In the shipped client, a local signing-key
-   fingerprint mismatch returns `null` (`MlsDeviceLifecycleCoordinator.kt:159-164`); an unapproved peer key change
+   fingerprint mismatch returns `null` (`MlsDeviceLifecycleCoordinator.kt:174-179`); an unapproved peer key change
    flagged by `observeDirectoryKeyHistory` (`MlsDeviceLifecycleCoordinator.kt:361-390`) returns
-   `CredentialChangeBlocked` (`MlsOutgoingMessageSender.kt:333-343`) and fails `validateCommittedLeafSet`
-   (`MlsDeviceLifecycleCoordinator.kt:494-496`); zero `last_resort` columns or `LastResortExtension` sites exist;
+   `CredentialChangeBlocked` (`MlsOutgoingMessageSender.kt:342-352`) and fails `validateCommittedLeafSet`
+   (`MlsDeviceLifecycleCoordinator.kt:515-517`); zero `last_resort` columns or `LastResortExtension` sites exist;
    and zero periodic or post-compromise self-update callers exist (tracked in `P04-068`).
-8. **Three server-side Add-only assumptions block welcomeless commits.** Neither an MLS `Remove` nor a
-   `SelfUpdate` emits a `Welcome` or claims a `KeyPackage`. Today three server rules forbid that shape: (a)
-   `public.mls_group_commit_events.welcome` is `not null` with validated check constraint
-   `mls_group_commit_events_welcome_nonempty` (`20261114143610_mls_group_lifecycle.sql:27` and `:37`), (b)
-   `accept_mls_group_commit` rejects `p_welcome is null or p_welcome = ''` with `EM016`
-   (`20261114144144_mls_group_lifecycle_runtime_hardening.sql:44-50`), and (c) `accept_mls_group_commit` updates
-   `leaf_count` strictly by `leaf_count + coalesce(array_length(p_key_packages, 1), 0)`
-   (`20261114144144_mls_group_lifecycle_runtime_hardening.sql:165-167`, with **0** `leaf_count` subtractions
-   anywhere in `supabase/migrations/`), paired on the client with the guard `group.welcomes.size != 1` at
-   `MlsDeviceLifecycleCoordinator.kt:293`.
+8. **Two server-side Add-only assumptions block welcomeless commits, down from three.** Neither an MLS
+   `Remove` nor a `SelfUpdate` emits a `Welcome` or claims a `KeyPackage`. P04-014 removed one of the three
+   blockers: `mls_group_commit_events_welcome_nonempty` is dropped and replaced by the length-only
+   `mls_group_commit_events_welcome_bounded`, whose own comment says *a self-update/Remove Commit has no
+   Welcome* and that empty bytes are a real no-Welcome marker
+   (`20270118131700_mls_group_commit_sequence.sql:32-37`), and the winning
+   `accept_mls_group_commit` accepts `p_welcome = ''`, refusing only a missing value
+   (`20270118131700_mls_group_commit_sequence.sql:106-115`). Two blockers remain: (a) `welcome` is still
+   `not null` on the table (`20261114143610_mls_group_lifecycle.sql:27`, never dropped), so a `Remove` can
+   store an empty string but no absent value, and (b) `accept_mls_group_commit` updates `leaf_count` strictly
+   by `leaf_count + coalesce(array_length(p_key_packages, 1), 0)`
+   (`20270118131700_mls_group_commit_sequence.sql:264-266`, with **0** `leaf_count` subtractions anywhere in
+   `supabase/migrations/`), so no `Remove` can record the leaf it deletes. The client still pairs that with the
+   guard `group.welcomes.size != 1` at `MlsDeviceLifecycleCoordinator.kt:309`.
 
 ## 3. Why old secrets are not reused for new messages
 
@@ -165,18 +174,24 @@ past-epoch cleanup:
    serializing the MLS ciphertext, it compares the staged provider digest against `loaded_state_digest` and fails
    with `ProviderUnavailable` if `pre_digest == post_digest` (`send.rs:724-729`), making it impossible to stage a
    new application message whose sender-ratchet state did not move forward. On the client, `ensureConversation`
-   catches up accepted commits first (`MlsDeviceLifecycleCoordinator.kt:128`), `prepareAndCommit` rejects
-   `candidate.epoch != conversation.checkpoint.epoch` (`MlsOutgoingMessageSender.kt:466`) and re-runs
+   catches up accepted commits first (`MlsDeviceLifecycleCoordinator.kt:143`), `prepareAndCommit` rejects
+   `candidate.epoch != conversation.checkpoint.epoch` (`MlsOutgoingMessageSender.kt:475`) and re-runs
    `validateCommittedLeafSet` (`MlsOutgoingMessageSender.kt:477-501`) before persisting, and retry submission in
-   `MlsOutgoingMessageSender.kt:843` sends the already-sealed `MlsOutboxEnvelope` to `commitMlsMessage`
+   `MlsOutgoingMessageSender.kt:852` sends the already-sealed `MlsOutboxEnvelope` to `commitMlsMessage`
    (`MlsOutgoingMessageSender.kt:971`) and `sendMlsMessage` (`:1009`) with **0** calls back to `native.prepare`.
-10. **Canonical epoch-cursor check and bounded past-epoch retention.** Holding `for update` on the group row,
-    `commit_mls_message` returns an identical retry even after a later commit advanced the cursor
-    (`20270118125200_mls_message_conflict.sql:301-317`), rejects an altered same-ID retry with `EM027`
-    (`20270118125200_mls_message_conflict.sql:314`), and rejects every fresh row where
-    `p_mls_epoch <> current_epoch` with `EM020` (`20270118125200_mls_message_conflict.sql:322-329`, mapped to
-    retryable `MlsFailureCode.StaleEpoch` in `MlsRemoteRejection.kt:173`; the downstream projection RPC
-    `send_mls_message` does not re-check `current_epoch`, relying on the canonical row committed ahead of it).
+10. **Canonical replay identity and bounded past-epoch retention.** Holding `for update` on the canonical row,
+    the winning `commit_mls_message` returns an identical retry even after a later commit advanced the group
+    (`20270118131700_mls_group_commit_sequence.sql:663-679`), rejects an altered same-ID retry with `EM027`
+    (`20270118131700_mls_group_commit_sequence.sql:676`, and again on the concurrent-insert loser at
+    `20270118131700_mls_group_commit_sequence.sql:704-723`), and compares
+    `saved.epoch is distinct from p_mls_epoch` as one of five identity fields
+    (`20270118131700_mls_group_commit_sequence.sql:672`). P04-014 **retired** the old
+    `p_mls_epoch <> current_epoch` / `EM020` fence on purpose;
+    `MlsRemoteRejection.kt:173` still maps that code for older servers, but the winning body carries no
+    `current_epoch`. Epoch truth moved to the client's own checkpoint: `candidate.epoch !=
+    conversation.checkpoint.epoch` refuses to prepare (`MlsOutgoingMessageSender.kt:475`). The downstream
+    projection RPC `send_mls_message` does not check an epoch either, relying on the canonical row committed
+    ahead of it.
     Retained decryption secrets are bounded by `MAX_PAST_EPOCHS: usize = 5`,
     `SENDER_RATCHET_OUT_OF_ORDER_TOLERANCE: u32 = 32`, `SENDER_RATCHET_MAX_FORWARD_DISTANCE: u32 = 1_000`, and a
     seven-day `PAST_EPOCH_CLEANUP_AGE` (`operational_policy.rs:16-22`), with `KeepAll` and `usize::MAX` rejected
@@ -198,14 +213,18 @@ Two `select`-only catalog queries executed on 2026-11-17 against Supabase projec
   `handoff_mls_group_creator_before_profile_delete`, `leave_group_conversation`, `publish_mls_key_package`,
   `remove_group_member`, `revoke_mls_device`, and `send_mls_message`. All three of `remove_group_member`,
   `leave_group_conversation`, and `revoke_mls_device` carry zero references to `mls_conversation_groups` or
-  `mls_group_commit_events`; the live `commit_mls_message` enforces `p_mls_epoch <> current_epoch` (`EM020`) and
-  carries zero `mls_devices` predicates; `send_mls_message` checks neither `current_epoch` nor `mls_devices`; the
+  `mls_group_commit_events`; the `commit_mls_message` in that snapshot enforced `p_mls_epoch <> current_epoch`
+  (`EM020`) and carried zero `mls_devices` predicates — P04-014 has since replaced that body, so the epoch
+  fence is history and `EM027` is the live replay code; `send_mls_message` checks neither `current_epoch` nor
+  `mls_devices`; the
   live `get_mls_conversation_devices` applies `mls_directory_row_limit()` without filtering out revoked rows; and
   `accept_mls_group_commit` carries both `d.lifecycle = 'active'` predicates, the blank-welcome `EM016` refusal,
   and the additive `leaf_count` update.
 - **39 validated constraints across 5 `mls_*` tables and 26 columns across 3 group/mailbox tables:** on table
-  `mls_group_commit_events` (12 columns), `welcome` is `NOT NULL` under validated check constraint
-  `mls_group_commit_events_welcome_nonempty` (`welcome <> ''` and `char_length(welcome) <= 6000000`); on table
+  `mls_group_commit_events` (12 columns), `welcome` was `NOT NULL` under validated check constraint
+  `mls_group_commit_events_welcome_nonempty` (`welcome <> ''` and `char_length(welcome) <= 6000000`); P04-014
+  drops that constraint and replaces it with `mls_group_commit_events_welcome_bounded`
+  (`char_length(welcome) <= 6000000`), leaving `not null` as the only welcome-shape blocker; on table
   `mls_conversation_groups` (5 columns), `leaf_count` is bounded `1..150` by validated constraint
   `mls_conversation_groups_leaf_count_bounded`; on `mls_key_packages` (9 columns), `expires_at` defaults to
   `now() + '28 days'::interval` and **0** `last_resort` columns exist; on `mls_devices`, validated constraints

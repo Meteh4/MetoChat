@@ -34,7 +34,7 @@ ENVELOPE = "core/crypto/src/commonMain/kotlin/com/metoly/metochat/core/crypto/Ml
 COORDINATOR = ("core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/"
                "MlsDeviceLifecycleCoordinator.kt")
 MIG = "supabase/migrations"
-WINNER = "20261114144144_mls_group_lifecycle_runtime_hardening.sql"
+WINNER = "20270118131700_mls_group_commit_sequence.sql"
 ACCEPT_FN = "accept_mls_group_commit"
 
 MEASURED_KEYS = (
@@ -70,7 +70,9 @@ ROSTER_CEILING = re.compile(r"staged\.members\(\)\.count\(\)\s*>[\s\S]{0,120}max
 NO_FALLBACK = re.compile(r"never fall back to the 36-byte conversation UUID representation")
 DS_COMPARED = re.compile(r"(?:if|or)\s+existing\.([a-z_]+)\s*<>")
 DS_CODES = re.compile(r"errcode = '(E[MK][0-9]{3}|EE[0-9]{3})'")
-DS_GUARDS = ("wrong_mls_group", "mls_epoch_conflict", "mls_commit_hash_mismatch")
+# The three refusal codes the *winning* accept body raises. `mls_epoch_conflict`/EM020 was retired with the
+# epoch cursor it belonged to; `mls_commit_conflict` (EM019) is what replaced it at the same seam.
+DS_GUARDS = ("wrong_mls_group", "mls_commit_hash_mismatch", "mls_commit_conflict")
 ROSTER_COLUMN = re.compile(r"(?:create table|add column)[\s\S]{0,120}?\b"
                            r"(roster|leaf_set|committed_leaf|member_digest|roster_digest)\w*"
                            r"\s+(?:text|bytea|uuid|jsonb)")
@@ -294,12 +296,16 @@ def check(root: Path) -> tuple[list[str], list[str]]:
     if not NO_FALLBACK.search(read(root / SENDER)):
         findings.append("F4: the send path no longer carries the 36-byte-UUID fallback refusal, and §2 is built on "
                         "that sentence existing next to the code it governs")
-    if "max(e.epoch) + 1" not in body:
-        findings.append("F4: the DS no longer orders commits by `max(e.epoch) + 1`; §3's cursor sentence and EM020 "
-                        "both depend on it")
-    if body.count("for update") < 2:
+    if "coalesce(max(e.commit_seq), 0) + 1" not in body:
+        findings.append("F4: the DS no longer allocates order from `coalesce(max(e.commit_seq), 0) + 1`; §3's "
+                        "cursor paragraph depends on the sequence being the only ordering truth")
+    if "coalesce(max(e.epoch) + 1, 1)" in body or "max(e.epoch) + 1" in body:
+        findings.append("F4: the winning accept body still infers ordering from `max(e.epoch) + 1`; the sequence "
+                        "must be the cursor, and an epoch maximum reintroduces the slot the sender controls")
+    if body.count("for update") < 3:
         findings.append(f"F4: the accept function takes {body.count('for update')} row lock(s); §3's "
-                        "\"looked up … with `for update`\" and §6's read-back both claim 2")
+                        "\"looked up … with `for update`\" depends on three — the group row, the existing-hash "
+                        "row and the supersede target")
     for guard in DS_GUARDS:
         if guard not in body and f"`{guard}`" not in raw:
             findings.append(f"F4: `{guard}` is gone from the winning accept body and the page does not say so")
@@ -319,12 +325,12 @@ def check(root: Path) -> tuple[list[str], list[str]]:
 
     # F6 — the same-cursor comparison counted by compared columns, not by `or`s on one line.
     fields = sorted({m.group(1) for m in DS_COMPARED.finditer(body)})
-    if len(fields) < 6:
+    if len(fields) < 8:
         findings.append(f"F6: the same-cursor check compares {len(fields)} field(s) ({fields}); the page's "
-                        "\"six fields … must match it exactly\" needs the list to say so too")
-    elif len(fields) > 6 and re.search(r"six fields", raw):
+                        "\"eight fields … must match it exactly\" needs the list to say so too")
+    elif len(fields) > 8 and re.search(r"eight fields", raw):
         findings.append(f"F6: the store now compares {len(fields)} fields at an occupied cursor while the page "
-                        "still counts six — the wider the check, the more the prose has to move")
+                        "still counts eight — the wider the check, the more the prose has to move")
 
     # F7 — the read-back shape, then the layer verdicts.
     flat = " ".join(raw.split())

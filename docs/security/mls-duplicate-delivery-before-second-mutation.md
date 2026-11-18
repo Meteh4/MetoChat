@@ -94,22 +94,27 @@ provider-backed one its only durable effect is deleting the journal row it no lo
 answers anything about rows.
 
 - The client does not ask for a commit it already has. `synchronizeAcceptedEventsLocked` reads the local epoch from
-  the provider (`native.currentGroupEpoch`, `MlsDeviceLifecycleCoordinator.kt:786-793`) and pages the DS with
-  `loadGroupCommitEventPage(conversationId, cursor)` (`MlsDeviceLifecycleCoordinator.kt:800-802`). The deployed page
+  the provider (`native.currentGroupEpoch`, `MlsDeviceLifecycleCoordinator.kt:862-877`) and pages the DS with
+  `loadGroupCommitEventPage(conversationId, afterEpoch, afterSequence)` (`MlsDeviceLifecycleCoordinator.kt:886-895`). The deployed page
   is `where e.epoch > greatest(coalesce(p_after_epoch, 0), 0) order by e.epoch asc`
   (`20261114143610_mls_group_lifecycle.sql:317-322`), so an already-merged epoch is not re-delivered by the query at
-  all, and the comment at `MlsDeviceLifecycleCoordinator.kt:795-799` records why a bounded page replaced a
+  all, and the comment at `MlsDeviceLifecycleCoordinator.kt:879-884` records why a bounded page replaced a
   full-history read (P03-049).
-- A page that comes back with nothing above the cursor is *refused*, not skipped: `if (newest <= cursor)` logs
-  `GroupCommitCatchUpStalled` and returns `false` (`MlsDeviceLifecycleCoordinator.kt:812-821`), with the comment "a
-  silent `return true` here is how an unsyncable member looks healthy". A duplicate cannot quietly become a successful
+- A page that comes back with nothing above the cursor is *refused*, not skipped, and so is a page whose committed
+  sequence stopped advancing: both log `GroupCommitCatchUpStalled` and return `false`
+  (`MlsDeviceLifecycleCoordinator.kt:896-904` for the empty page, `:948-954` for a stalled cursor). The empty-page
+  branch is guarded by `hasUnresolvedRejectedCandidate`, so a rejection that no later candidate replaces also fails
+  closed (`:896-903`) rather than looking like a completed replay. A duplicate cannot quietly become a successful
   no-op at this hop.
 - The path that could re-enter native with the same event after a crash is closed by the acknowledgement ledger, not
   by the epoch: `pending.entries.firstOrNull { … it.sameReceipt(expectedAcknowledgement) }` returns
-  `acknowledgeWelcome(matching)` under the comment "*Retry the idempotent acknowledgement, never native join again*"
-  (`MlsDeviceLifecycleCoordinator.kt:557-562`). Before native is called, `acknowledgements.enqueue` accepts `Applied`
-  and `AlreadyExists` and refuses the other three arms (`MlsDeviceLifecycleCoordinator.kt:584-590`); that store is the
-  metadata table, not an MLS one (`MlsWelcomeAcknowledgementStore.kt:78-85`).
+  `acknowledgeWelcome(matching)` under the comment "*Native state is already durable; retry only the exact DS
+  acknowledgement*" — the 2026-11-17 form of the same rule, which no longer re-joins natively
+  (`MlsDeviceLifecycleCoordinator.kt:600-606`). After native is called, only a `Joined` result whose epoch and sender
+  binding check out is promoted: `MlsWelcomeAcknowledgementMutation.Applied`/`AlreadyExists` record the leaf join and
+  retry the DS receipt, while `Conflict`/`InvalidInput`/`Unavailable` refuse the event
+  (`MlsDeviceLifecycleCoordinator.kt:740-758`); that store is the metadata table, not an MLS one
+  (`MlsWelcomeAcknowledgementStore.kt:78-85`).
 - Inside native, an event at the epoch the group already sits on never reaches verification: `lifecycle.rs:681-692`
   routes `group.epoch() == accepted_epoch` to `already_applied_group_commit` and `group.epoch() + 1 != accepted_epoch`
   to `WrongGroup`. That is the whole "skip an epoch" answer for commits — an event two epochs behind is refused, an
@@ -189,7 +194,7 @@ mutation" will need a key; today the queue has an identity for the payload and n
 - **0** typed arms for `EM027` in the remote-rejection table (`MlsRemoteRejection.kt`). That table carries **12**
   `(function, code)` pairs naming one of the two ledger RPCs — **10** for `accept_mls_group_commit`, **2** for
   `commit_mls_message` — and `EM019` and `EM020` each have one. The message-ledger conflict is mapped instead in
-  `MlsOutgoingMessageSender.mapMlsRemoteFailure` at `MlsOutgoingMessageSender.kt:1087-1091`, where an `EM027` or any
+  `MlsOutgoingMessageSender.mapMlsRemoteFailure` at `MlsOutgoingMessageSender.kt:1096-1100`, where an `EM027` or any
   `EM` code becomes `MessagePreparationException(MessageError.ConfirmationUnknown)` and stops retrying: same verdict,
   different owner, and this page does not pretend the table covers it.
 

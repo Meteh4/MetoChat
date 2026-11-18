@@ -193,34 +193,34 @@ PINS: tuple[tuple[str, int, int, str], ...] = (
     (KT_NATIVE, 125, 126, "committedLeafSet.isEmpty()"),
     (KT_LEAF, 109, 116, "fun resolveCommittedLeafSet"),
     (KT_LEAF, 127, 127, "MAX_LEAVES = 64"),
-    (KT_OUT, 333, 343, "CredentialChangeBlocked"),
-    (KT_OUT, 477, 477, "lifecycle.validateCommittedLeafSet"),
+    (KT_OUT, 352, 362, "CredentialChangeBlocked"),
+    (KT_OUT, 486, 486, "lifecycle.validateCommittedLeafSet"),
     (KT_LEDGER, 69, 74, "KeyChangeClass.FirstSeen"),
     (KT_LEDGER, 141, 155, "?: return false"),
     (KT_DIR, 119, 130, "data class MlsGroupCommitEvent"),
-    (KT_DIR, 314, 322, '"signing_key_fingerprint"'),
-    (KT_DIR, 340, 349, '"change_kind"'),
-    (KT_DIR, 619, 620, '"p_binding_signature"'),
-    (KT_COORD, 128, 128, "synchronizeAcceptedEventsLocked"),
-    (KT_COORD, 171, 172, "bindingSignature"),
-    (KT_COORD, 248, 256, "transportBase64.decode(row.keyPackage)"),
-    (KT_COORD, 304, 304, "acceptGroupCommit"),
-    (KT_COORD, 335, 335, "native.commitGroup"),
-    (KT_COORD, 345, 345, "resolveOutgoingConversationLocked"),
-    (KT_COORD, 401, 455, "resolveCommittedLeafSet"),
-    (KT_COORD, 426, 426, "MlsNativeCommittedLeafSetCodec.parse"),
-    (KT_COORD, 447, 447, "resolveCommittedLeafSet"),
-    (KT_COORD, 459, 498, "fun validateCommittedLeafSet"),
+    (KT_DIR, 341, 341, '"signing_key_fingerprint"'),
+    (KT_DIR, 368, 368, '"change_kind"'),
+    (KT_DIR, 662, 663, '"p_binding_signature"'),
+    (KT_COORD, 143, 143, "synchronizeAcceptedEventsLocked"),
+    (KT_COORD, 187, 188, "bindingSignature"),
+    (KT_COORD, 267, 275, "transportBase64.decode(row.keyPackage)"),
+    (KT_COORD, 320, 320, "acceptGroupCommit"),
+    (KT_COORD, 356, 356, "native.commitGroup"),
+    (KT_COORD, 366, 366, "resolveOutgoingConversationLocked"),
+    (KT_COORD, 422, 476, "resolveCommittedLeafSet"),
+    (KT_COORD, 447, 447, "MlsNativeCommittedLeafSetCodec.parse"),
+    (KT_COORD, 468, 468, "resolveCommittedLeafSet"),
+    (KT_COORD, 480, 519, "fun validateCommittedLeafSet"),
     (KT_COORD, 509, 717, "fun joinAcceptedEventInternal"),
-    (KT_COORD, 515, 527, "event.senderDeviceId.isBlank()"),
-    (KT_COORD, 529, 530, "event.recipientDeviceIds"),
-    (KT_COORD, 641, 641, "native.joinGroup"),
-    (KT_COORD, 654, 654, "native.processExistingGroupCommit"),
-    (KT_COORD, 671, 687, "bindingMatchesSender"),
-    (KT_COORD, 675, 675, "bindingMatchesSender"),
+    (KT_COORD, 554, 566, "event.senderDeviceId.isBlank()"),
+    (KT_COORD, 566, 567, "event.recipientDeviceIds"),
+    (KT_COORD, 674, 674, "native.joinGroup"),
+    (KT_COORD, 687, 687, "native.processExistingGroupCommit"),
+    (KT_COORD, 729, 745, "bindingMatchesSender"),
+    (KT_COORD, 729, 729, "bindingMatchesSender"),
     (KT_COORD, 750, 824, "fun synchronizeAcceptedEventsLocked"),
-    (KT_COORD, 1064, 1068, "Only the account/device fields are compared"),
-    (KT_COORD, 1069, 1114, "fun bindingMatchesSender"),
+    (KT_COORD, 1197, 1201, "Only the account/device fields are compared"),
+    (KT_COORD, 1201, 1246, "fun bindingMatchesSender"),
     (SQL_HARD, 125, 153, "if p_key_packages is not null then"),
     (SQL_EXP, 27, 71, "function public.get_mls_key_packages"),
     (SQL_PUB, 16, 77, "function public.publish_mls_key_package"),
@@ -504,8 +504,16 @@ def compute_tree_measurements(root: Path) -> tuple[dict[str, int], dict[str, int
     if core_data_src.is_dir():
         for tf in sorted(core_data_src.rglob("*Test.kt")):
             tc = mask_c_like(tf.read_text(encoding="utf-8"))
+            # A *call*, not a declaration. A test fake in `MlsDeviceLifecycleCoordinatorCatchUpTest`
+            # overrides `processExistingGroupCommit`, and counting `override` as an invocation would
+            # credit P04-013 with a recipient test it does not have — the safe-but-false direction.
             kt_recipient_test_calls += len(
                 re.findall(r"\b(?:processExistingGroupCommit|joinGroup)\s*\(", tc)
+            )
+            # The override itself is then removed by name: a fake implementing the interface is a
+            # declaration, and counting it would credit P04-013 with a recipient test it does not have.
+            kt_recipient_test_calls -= len(
+                re.findall(r"\boverride\s+suspend\s+fun\s+(?:processExistingGroupCommit|joinGroup)\s*\(", tc)
             )
     recipient_test_calls = rust_recipient_test_calls + kt_recipient_test_calls
 
@@ -1109,6 +1117,9 @@ def check_f5_structural_witnesses(
             "receipt_id",
             "group_id",
             "epoch",
+            "commit_seq",
+            "claimed_prior_epoch",
+            "supersedes_seq",
             "commit",
             "commit_hash",
             "welcome",

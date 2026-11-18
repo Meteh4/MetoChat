@@ -170,7 +170,7 @@ class Baseline(Case):
                 K[1]: 1,
                 K[2]: 0,
                 K[3]: 0,
-                K[4]: 3,
+                K[4]: 2,
                 K[5]: 5,
                 K[6]: 0,
                 K[7]: 1,
@@ -372,14 +372,22 @@ class F2MeasuredDerivations(Case):
         )
         self.assertFails(root, f"F2: `{K[3]}` is 0 on the page but the tree measures 1")
 
-    def test_dropping_welcome_nonempty_constraint_flips_server_blockers_to_two(self) -> None:
+    def test_readding_blank_welcome_refusal_flips_server_blockers_to_three(self) -> None:
+        # 20270118131700 drops both `..._welcome_nonempty` and the `p_welcome = ''` refusal on purpose. Putting the
+        # refusal back is the live mutation now, because the count rests at 2 and the page must move with it.
+        root = stage()
+        edit(root, guard.SQL_ACCEPT, "       or p_welcome is null",
+             "       or p_welcome is null or p_welcome = ''")
+        self.assertFails(root, f"F2: `{K[4]}` is 2 on the page but the tree measures 3")
+
+    def test_dropping_welcome_not_null_flips_server_blockers_to_one(self) -> None:
         root = stage()
         write(
             root,
-            f"{guard.SQL_DIR}/20270201000000_allow_welcomeless.sql",
-            "alter table public.mls_group_commit_events drop constraint if exists mls_group_commit_events_welcome_nonempty;\n",
+            f"{guard.SQL_DIR}/20270201000000_nullable_welcome.sql",
+            "alter table public.mls_group_commit_events alter column welcome drop not null;\n",
         )
-        self.assertFails(root, f"F2: `{K[4]}` is 3 on the page but the tree measures 2")
+        self.assertFails(root, f"F2: `{K[4]}` is 2 on the page but the tree measures 1")
 
     def test_dropping_active_device_predicate_flips_five_to_four(self) -> None:
         root = stage()
@@ -391,8 +399,8 @@ class F2MeasuredDerivations(Case):
         edit(
             root,
             guard.SQL_COMMIT,
-            "if p_mls_epoch <> current_epoch then",
-            "if not exists (select 1 from public.mls_devices d where d.device_id = envelope_sender_device and d.lifecycle = 'active') then raise exception 'device_not_active' using errcode = 'EE025'; end if; if p_mls_epoch <> current_epoch then",
+            "    -- `p_mls_epoch` is an authenticated-envelope claim, not the Delivery Service's epoch truth.",
+            "    if not exists (select 1 from public.mls_devices d where d.device_id = envelope_sender_device and d.lifecycle = 'active') then raise exception 'device_not_active' using errcode = 'EE025'; end if;\n    -- `p_mls_epoch` is an authenticated-envelope claim, not the Delivery Service's epoch truth.",
         )
         self.assertFails(root, f"F2: `{K[6]}` is 0 on the page but the tree measures 2")
 
@@ -458,10 +466,10 @@ class F3BidirectionalCheckbox(Case):
         )
         write(
             root,
-            f"{guard.SQL_DIR}/20270201000000_welcomeless_commits.sql",
-            "alter table public.mls_group_commit_events drop constraint if exists mls_group_commit_events_welcome_nonempty;\n",
+            f"{guard.SQL_DIR}/20270201000000_nullable_welcome.sql",
+            "alter table public.mls_group_commit_events alter column welcome drop not null;\n",
         )
-        edit(root, guard.SQL_ACCEPT, "or p_welcome is null or p_welcome = ''", "or false")
+        edit(root, guard.SQL_ACCEPT, "       or p_welcome is null", "       or false")
         edit(
             root,
             guard.SQL_ACCEPT,
@@ -471,7 +479,7 @@ class F3BidirectionalCheckbox(Case):
         sync_measured_on_page(root)
         self.assertFails(root, "F3: Remove/SelfUpdate producers and welcomeless commit support are all non-zero")
 
-    def test_ticking_roadmap_fails_if_server_epoch_gate_breaks_even_after_first_half_lands(self) -> None:
+    def test_ticking_roadmap_fails_if_the_replay_identity_breaks_even_after_first_half_lands(self) -> None:
         root = stage()
         edit(
             root,
@@ -487,18 +495,29 @@ class F3BidirectionalCheckbox(Case):
         )
         write(
             root,
-            f"{guard.SQL_DIR}/20270201000000_welcomeless_commits.sql",
-            "alter table public.mls_group_commit_events drop constraint if exists mls_group_commit_events_welcome_nonempty;\n",
+            f"{guard.SQL_DIR}/20270201000000_nullable_welcome.sql",
+            "alter table public.mls_group_commit_events alter column welcome drop not null;\n",
         )
-        edit(root, guard.SQL_ACCEPT, "or p_welcome is null or p_welcome = ''", "or false")
+        edit(root, guard.SQL_ACCEPT, "       or p_welcome is null", "       or false")
         edit(
             root,
             guard.SQL_ACCEPT,
             "set leaf_count = leaf_count + coalesce(array_length(p_key_packages, 1), 0)",
             "set leaf_count = leaf_count - p_removed",
         )
-        edit(root, guard.SQL_COMMIT, "if p_mls_epoch <> current_epoch then", "if false then")
+        # P04-014 retired the server epoch gate, so §3's ledger fence is now the byte-exact replay identity.
+        # Both the pre-insert lookup and the concurrent-insert re-read compare it; break both.
+        text = (root / guard.SQL_COMMIT).read_text(encoding="utf-8")
+        assert text.count("saved.epoch is distinct from p_mls_epoch") == 2
+        write(
+            root,
+            guard.SQL_COMMIT,
+            text.replace("saved.epoch is distinct from p_mls_epoch", "saved.epoch is not distinct from p_mls_epoch"),
+        )
         edit(root, guard.ROADMAP, "- [ ] **P04-010 [IMPL]**", "- [x] **P04-010 [IMPL]**")
+        # Re-derive the MEASURED line so the only reason the tick is refused is the broken non-reuse fence,
+        # not a stale figure that hides it.
+        sync_measured_on_page(root)
         self.assertFails(root, "F3: P04-010 is ticked `[x]`", "non_reuse_ok=False")
 
     def test_breaking_sender_ratchet_check_invalidates_holds_verdict(self) -> None:
@@ -603,6 +622,12 @@ class F5CrossLayerCoherence(Case):
     def test_adding_active_filter_to_get_mls_group_commit_events_fails_f5(self) -> None:
         root = stage()
         edit(root, guard.SQL_EVENTS, "where d.user_id = me;", "where d.user_id = me and d.lifecycle = 'active';")
+        edit(
+            root,
+            guard.SQL_COMMIT,
+            "     where d.user_id = me;",
+            "     where d.user_id = me and d.lifecycle = 'active';",
+        )
         self.assertFails(root, "F5: `get_mls_group_commit_events` gained an active-device filter")
 
     def test_dropping_p03_098_non_eviction_copy_fails_f5(self) -> None:

@@ -2,8 +2,8 @@
 """Static verifier for P04-014: commit sequence versus the claimed prior MLS epoch.
 
 Recomputes the ten MEASURED figures from the checked-in SQL, Kotlin, Rust, and schema sources; keeps
-P04-014 open while the Delivery Service still uses an uninspected epoch as its ordering cursor; and
-requires the roadmap, source-pinned evidence page, baseline, and owner handoff to move together.
+P04-014 open until its dependent recovery work and required evidence are complete; and requires the
+roadmap, source-pinned evidence page, baseline, and owner handoff to move together.
 
 F1 page envelope, verbatim roadmap text, section shape, UTF-8 width, and backtick parity
 F2 strict MEASURED parser and ten independent source-derived figures
@@ -59,6 +59,7 @@ SQL_CANON = f"{MIG_DIR}/20270118124900_mls_canonical_messages.sql"
 SQL_CONFLICT = f"{MIG_DIR}/20270118125200_mls_message_conflict.sql"
 SQL_REDACT = f"{MIG_DIR}/20270118130800_mls_group_commit_welcome_redaction.sql"
 SQL_PROJECTION = f"{MIG_DIR}/20270118130900_mls_projection_ledger_requirement.sql"
+SQL_SEQUENCE = f"{MIG_DIR}/20270118131700_mls_group_commit_sequence.sql"
 
 KDATA = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data"
 KT_COORD = f"{KDATA}/e2ee/MlsDeviceLifecycleCoordinator.kt"
@@ -128,6 +129,7 @@ SHORT_FILE_MAP = {
     "20270118125200_mls_message_conflict.sql": SQL_CONFLICT,
     "20270118130800_mls_group_commit_welcome_redaction.sql": SQL_REDACT,
     "20270118130900_mls_projection_ledger_requirement.sql": SQL_PROJECTION,
+    "20270118131700_mls_group_commit_sequence.sql": SQL_SEQUENCE,
     "mls-group-lifecycle.test.mjs": PGLITE,
 }
 
@@ -161,16 +163,24 @@ PINS: tuple[tuple[str, int, int, str], ...] = (
     (SQL_PROJECTION, 54, 59, r"m\.client_id = new\.client_id"),
     (SQL_PROJECTION, 54, 75, r"EE031"),
     (SQL_ATTEMPT, 78, 411, r"function public\.send_mls_message"),
-    (KT_COORD, 304, 344, r"receipt\.groupId != groupIdText"),
-    (KT_COORD, 688, 688, r"if \(!joined\) return@withContext false"),
-    (KT_COORD, 775, 823, r"newest <= cursor"),
-    (KT_DIR, 88, 131, r"MlsGroupCommitReceiptDto"),
-    (KT_DIR, 453, 453, r'put\("p_epoch", epoch\)'),
-    (KT_DIR, 522, 527, r"row\.commit\.isBlank\(\)"),
-    (KT_DIR, 523, 523, r"row\.groupId\.isBlank\(\)"),
+    (SQL_SEQUENCE, 1, 6, r"per-group sequence.*claimed MLS epoch"),
+    (SQL_SEQUENCE, 39, 53, r"commit_seq_positive.*supersedes_same_group_fk"),
+    (SQL_SEQUENCE, 64, 85, r"p_claimed_prior_epoch.*p_supersedes_seq.*commit_seq"),
+    (SQL_SEQUENCE, 152, 158, r"for update;"),
+    (SQL_SEQUENCE, 196, 218, r"p_supersedes_seq.*max\(e\.commit_seq\).*next_commit_seq"),
+    (SQL_SEQUENCE, 251, 267, r"insert into public\.mls_group_commit_events.*commit_seq.*return next"),
+    (SQL_SEQUENCE, 280, 361, r"p_after_sequence.*order by e\.commit_seq asc.*order by o\.commit_seq asc"),
+    (SQL_SEQUENCE, 681, 702, r"p_mls_epoch.*authenticated-envelope claim"),
+    (KT_COORD, 304, 346, r"receipt\.groupId != groupIdText"),
+    (KT_COORD, 710, 724, r"MlsNativeGroupCommitOutcome\.Rejected"),
+    (KT_COORD, 879, 951, r"afterSequence.*MlsAcceptedGroupCommitResult\.Rejected"),
+    (KT_DIR, 88, 142, r"MlsGroupCommitReceiptDto.*commitSeq.*claimedPriorEpoch"),
+    (KT_DIR, 477, 484, r'put\("p_epoch", epoch\).*put\("p_claimed_prior_epoch", claimedPriorEpoch\)'),
+    (KT_DIR, 512, 540, r"p_after_sequence.*event\.commitSeq <= afterSequence"),
+    (KT_DIR, 553, 580, r"row\.groupId\.isBlank\(\).*row\.commitSeq < 1"),
     (KT_IN, 99, 103, r"lifecycle\.synchronizeAcceptedEvents"),
-    (KT_OUT, 971, 971, r"remote\.commitMlsMessage"),
-    (KT_OUT, 1009, 1009, r"remote\.sendMlsMessage"),
+    (KT_OUT, 980, 980, r"remote\.commitMlsMessage"),
+    (KT_OUT, 1018, 1018, r"remote\.sendMlsMessage"),
     (KT_REJECT, 166, 166, r"AcceptCommitConflict"),
     (KT_REJECT, 173, 173, r"CommitEpochConflict"),
     (KT_REJECT, 203, 203, r"AcceptEpochConflict"),
@@ -180,8 +190,10 @@ PINS: tuple[tuple[str, int, int, str], ...] = (
     (RS_LIFE, 796, 928, r"staged_storage\s*\.\s*flush"),
     (RS_RECEIVE, 510, 512, r"group\s*\.\s*process_message"),
     (RS_POLICY, 97, 98, r"The DS needs to order and recipients need to bind"),
-    (PGLITE, 65, 67, r"Buffer\.alloc\(32, 7\)"),
-    (PGLITE, 116, 119, r"welcome-envelope"),
+    (PGLITE, 73, 75, r"Buffer\.alloc\(32, 7\)"),
+    (PGLITE, 123, 135, r"welcome-envelope.*commit_seq.*claimed_prior_epoch"),
+    (PGLITE, 137, 149, r"rejected candidate.*supersede pointer"),
+    (PGLITE, 151, 180, r"future claim.*commit_seq"),
     (HANDOFF, 16214, 16214, r"TOTAL 584 tests 0 failed 0 errors 0 skipped"),
 )
 
@@ -212,27 +224,27 @@ QUOTES: tuple[tuple[str, int, int, str], ...] = (
 
 EXPECTED_HOPS = (
     (1, "group-row lock", "20261114143610_mls_group_lifecycle.sql"),
-    (2, "opaque hash check", "20261114144144_mls_group_lifecycle_runtime_hardening.sql"),
-    (3, "slot lock & retry", "20261114144144_mls_group_lifecycle_runtime_hardening.sql"),
-    (4, "hard epoch advance", "20261114144144_mls_group_lifecycle_runtime_hardening.sql"),
-    (5, "append & receipt", "20261114144144_mls_group_lifecycle_runtime_hardening.sql"),
-    (6, "message epoch gate", "20270118125200_mls_message_conflict.sql"),
-    (7, "ordered replay RPC", "20270118130800_mls_group_commit_welcome_redaction.sql"),
-    (8, "committer merge", "lifecycle.rs"),
-    (9, "recipient catch-up", "MlsDeviceLifecycleCoordinator.kt"),
+    (2, "opaque hash check", "20270118131700_mls_group_commit_sequence.sql"),
+    (3, "same-epoch supersede link", "20270118131700_mls_group_commit_sequence.sql"),
+    (4, "DS sequence allocation", "20270118131700_mls_group_commit_sequence.sql"),
+    (5, "append & sequence receipt", "20270118131700_mls_group_commit_sequence.sql"),
+    (6, "message epoch non-gate", "20270118131700_mls_group_commit_sequence.sql"),
+    (7, "sequence-ordered replay", "20270118131700_mls_group_commit_sequence.sql"),
+    (8, "committer receipt merge", "MlsDeviceLifecycleCoordinator.kt"),
+    (9, "recipient sequence catch-up", "MlsDeviceLifecycleCoordinator.kt"),
     (10, "native epoch bind", "lifecycle.rs"),
 )
 
 HOP_NEEDLES = {
     1: ("for update", "mls_conversation_groups"),
     2: ("sha256", "decoded_commit"),
-    3: ("for update", "EM019"),
-    4: ("max(e.epoch)", "EM020"),
-    5: ("insert", "accepted_at"),
-    6: ("current_epoch", "EE031"),
-    7: ("epoch asc", "epoch"),
-    8: ("receipt", "merge_pending_commit"),
-    9: ("catch-up", "cursor"),
+    3: ("supersedes_seq", "claimed_prior_epoch"),
+    4: ("max(e.commit_seq)", "next_commit_seq"),
+    5: ("commit_seq", "claimed_prior_epoch", "accepted_at"),
+    6: ("p_mls_epoch", "Delivery Service's epoch truth"),
+    7: ("commit_seq asc", "p_after_sequence"),
+    8: ("receipt.claimedPriorEpoch", "receipt.commitSeq", "native.commitGroup"),
+    9: ("afterSequence", "Rejected"),
     10: ("OpenMLS", "confirmation_tag"),
 }
 
@@ -474,14 +486,17 @@ def split_top_level_commas(src: str) -> list[str]:
 
 
 def table_state(root: Path, table: str) -> tuple[list[str], int]:
-    """Return effective columns and constraints from the checked-in migration chain."""
+    """Return effective columns and named/inline constraints from the migration chain."""
     mig_dir = root / MIG_DIR
     files = sorted(mig_dir.glob("*.sql")) if mig_dir.is_dir() else []
     columns: list[str] = []
-    constraints = 0
+    constraints: set[str] = set()
     target = re.escape(table)
     create_re = re.compile(
         rf"\bcreate\s+table\s+(?:if\s+not\s+exists\s+)?public\.{target}\s*\(", re.I
+    )
+    alter_re = re.compile(
+        rf"\balter\s+table\s+(?:only\s+)?public\.{target}\s+([^;]+);", re.I | re.S
     )
     for path in files:
         src = mask_sql_comments(path.read_text(encoding="utf-8"))
@@ -490,52 +505,57 @@ def table_state(root: Path, table: str) -> tuple[list[str], int]:
             open_idx = src.find("(", match.start())
             close_idx = _find_matching_paren(src, open_idx)
             if close_idx is not None:
-                for segment in split_top_level_commas(src[open_idx + 1:close_idx]):
+                for ordinal, segment in enumerate(split_top_level_commas(src[open_idx + 1:close_idx])):
                     field = re.match(r"\s*([a-z_][a-z0-9_]*)\b", segment, re.I)
                     if not field:
                         continue
                     name = field.group(1).lower()
                     if name not in {"constraint", "primary", "foreign", "unique", "check", "exclude"}:
                         columns.append(name)
-                    if name == "constraint" or re.search(
-                        r"\b(?:primary\s+key|references|unique|check)\b", segment, re.I
-                    ):
-                        constraints += 1
+                    named = re.match(r"\s*constraint\s+([a-z_][a-z0-9_]*)\b", segment, re.I)
+                    if named:
+                        constraints.add(named.group(1).lower())
+                    elif re.search(r"\b(?:primary\s+key|references|unique|check)\b", segment, re.I):
+                        constraints.add(f"inline_{name}_{ordinal}")
         if not columns:
             continue
-        add_col_re = re.compile(
-            rf"\balter\s+table\s+(?:only\s+)?public\.{target}\s+add\s+column\s+"
-            rf"(?:if\s+not\s+exists\s+)?([a-z_][a-z0-9_]*)\b", re.I
-        )
-        drop_col_re = re.compile(
-            rf"\balter\s+table\s+(?:only\s+)?public\.{target}\s+drop\s+column\s+"
-            rf"(?:if\s+exists\s+)?([a-z_][a-z0-9_]*)\b", re.I
-        )
-        for alter in add_col_re.finditer(src):
-            name = alter.group(1).lower()
-            if name not in columns:
-                columns.append(name)
-        for alter in drop_col_re.finditer(src):
-            name = alter.group(1).lower()
-            if name in columns:
-                columns.remove(name)
-        constraints -= len(
-            re.findall(
-                rf"\balter\s+table\s+(?:only\s+)?public\.{target}\s+drop\s+constraint\s+"
-                rf"(?:if\s+exists\s+)?[a-z_][a-z0-9_]*",
-                src,
-                re.I,
-            )
-        )
-        constraints += len(
-            re.findall(
-                rf"\balter\s+table\s+(?:only\s+)?public\.{target}\s+add\s+constraint\s+"
-                rf"[a-z_][a-z0-9_]*",
-                src,
-                re.I,
-            )
-        )
-    return columns, constraints
+        for alter in alter_re.finditer(src):
+            actions = split_top_level_commas(alter.group(1))
+            for action in actions:
+                add_column = re.match(
+                    r"\s*add\s+column\s+(?:if\s+not\s+exists\s+)?([a-z_][a-z0-9_]*)\b",
+                    action,
+                    re.I,
+                )
+                if add_column:
+                    name = add_column.group(1).lower()
+                    if name not in columns:
+                        columns.append(name)
+                    continue
+                drop_column = re.match(
+                    r"\s*drop\s+column\s+(?:if\s+exists\s+)?([a-z_][a-z0-9_]*)\b",
+                    action,
+                    re.I,
+                )
+                if drop_column:
+                    name = drop_column.group(1).lower()
+                    if name in columns:
+                        columns.remove(name)
+                    continue
+                add_constraint = re.match(
+                    r"\s*add\s+constraint\s+([a-z_][a-z0-9_]*)\b", action, re.I
+                )
+                if add_constraint:
+                    constraints.add(add_constraint.group(1).lower())
+                    continue
+                drop_constraint = re.match(
+                    r"\s*drop\s+constraint\s+(?:if\s+exists\s+)?([a-z_][a-z0-9_]*)\b",
+                    action,
+                    re.I,
+                )
+                if drop_constraint:
+                    constraints.discard(drop_constraint.group(1).lower())
+    return columns, len(constraints)
 
 
 def _seq_hits(root: Path, functions: dict[str, SqlFunction]) -> int:
@@ -875,22 +895,33 @@ def check_f3(root: Path, text: str, measured: dict[str, int], aux: dict[str, int
         MEASURED_KEYS[0]: 4,
         MEASURED_KEYS[1]: 1,
         MEASURED_KEYS[2]: 0,
-        MEASURED_KEYS[3]: 3,
+        MEASURED_KEYS[3]: 0,
         MEASURED_KEYS[4]: 2,
         MEASURED_KEYS[7]: 0,
+        MEASURED_KEYS[8]: 0,
     }
     drifted_holds = [key for key, value in expected_holds.items() if measured.get(key) != value]
     if drifted_holds:
         findings.append(f"F3: P04-014 holding guards changed: {', '.join(drifted_holds)}")
 
+    dependency_states: dict[str, str] = {}
+    for dependency in ("P04-063", "P04-064", "P04-065", "P04-066"):
+        match = re.search(rf"(?m)^- \[([ x~])\] \*\*{re.escape(dependency)}\b", roadmap)
+        if match:
+            dependency_states[dependency] = match.group(1)
+    dependencies_closed = len(dependency_states) == 4 and all(
+        dependency_states.get(box) == "x" for box in ("P04-063", "P04-064", "P04-065", "P04-066")
+    )
     close_ready = (
         measured.get(MEASURED_KEYS[5], 0) > 0
         and measured.get(MEASURED_KEYS[6], 0) > 0
         and measured.get(MEASURED_KEYS[7], 0) == 0
         and measured.get(MEASURED_KEYS[8], 0) == 0
         and measured.get(MEASURED_KEYS[9], 0) > 0
-        and aux.get("commit_seq_order_clauses", 0) > 0
+        and aux.get("commit_seq_order_clauses", 0) == 3
         and aux.get("commit_seq_receipt_references", 0) > 0
+        and aux.get("catchup_kotlin_test_count", 0) >= 4
+        and dependencies_closed
         and not drifted_holds
     )
     page_open = "left OPEN on purpose" in text
@@ -903,6 +934,8 @@ def check_f3(root: Path, text: str, measured: dict[str, int], aux: dict[str, int
                 (MEASURED_KEYS[9], measured.get(MEASURED_KEYS[9], 0) > 0),
             ) if not condition
         ]
+        if not dependencies_closed:
+            missing.append("P04-063/P04-064/P04-065/P04-066 owner and implementation evidence")
         findings.append(f"F3: {BOX} is ticked [x] while closing preconditions remain unmet: {', '.join(missing)}")
     elif box_state == "~":
         findings.append(f"F3: {BOX} cannot be marked [~] N/A")
@@ -927,7 +960,15 @@ def check_f3(root: Path, text: str, measured: dict[str, int], aux: dict[str, int
         if not match:
             findings.append(f"F3: companion box {sibling} missing from {ROADMAP}")
         elif match.group(1) != " ":
-            findings.append(f"F3: companion box {sibling} is now [{match.group(1)}]; re-evaluate {DOC}")
+            is_completed_dependency = (
+                sibling in {"P04-063", "P04-064", "P04-065", "P04-066"}
+                and match.group(1) == "x"
+                and box_state == "x"
+                and close_ready
+                and not page_open
+            )
+            if not is_completed_dependency:
+                findings.append(f"F3: companion box {sibling} is now [{match.group(1)}]; re-evaluate {DOC}")
 
     p04_actual, total_actual = _roadmap_counts(roadmap)
     p04_row = re.search(r"(?m)^\|\s*P04\s*\|\s*(\d+)\s*\|\s*(\d+)\s*\|\s*(\d+)\s*\|", roadmap)
@@ -1087,7 +1128,7 @@ def _table_shape_issues(root: Path) -> list[str]:
     findings: list[str] = []
     expected = {
         "mls_conversation_groups": 5,
-        "mls_group_commit_events": 12,
+        "mls_group_commit_events": 15,
         "mls_group_commit_acknowledgements": 7,
         "mls_messages": 9,
     }
@@ -1096,8 +1137,8 @@ def _table_shape_issues(root: Path) -> list[str]:
         if len(columns) != count:
             findings.append(f"F5: {table} expected {count} effective columns, found {len(columns)}")
     _, constraints = table_state(root, "mls_group_commit_events")
-    if constraints != 10:
-        findings.append(f"F5: mls_group_commit_events expected 10 effective constraints, found {constraints}")
+    if constraints != 15:
+        findings.append(f"F5: mls_group_commit_events expected 15 effective constraints, found {constraints}")
     return findings
 
 
@@ -1120,32 +1161,61 @@ def check_f5(root: Path, text: str, measured: dict[str, int], aux: dict[str, int
         "decode(p_commit, 'base64')",
         "encode(sha256(decoded_commit), 'hex')",
         "from public.mls_group_commit_events e",
-        "e.epoch = p_epoch",
-        "errcode = 'em019'",
-        "max(e.epoch) + 1",
-        "errcode = 'em020'",
+        "p_epoch <> p_claimed_prior_epoch + 1",
+        "existing.claimed_prior_epoch <> p_claimed_prior_epoch",
+        "superseded.claimed_prior_epoch <> p_claimed_prior_epoch",
+        "max(e.commit_seq)",
         "insert into public.mls_group_commit_events",
         "update public.mls_conversation_groups",
     ):
         if token not in _accept:
             findings.append(f"F5: accept_mls_group_commit lost structural token {token!r}")
+    if any(token in _accept for token in ("max(e.epoch)", "errcode = 'em020'")):
+        findings.append("F5: accept_mls_group_commit hard-gates on the uninspected MLS epoch")
+    if not all(token in accept.header.lower() for token in ("p_claimed_prior_epoch", "p_supersedes_seq", "commit_seq", "claimed_prior_epoch")):
+        findings.append("F5: acceptance receipt/header lost the separate sequence, prior-epoch claim, or supersede reference")
     if len(re.findall(r"\binsert\s+into\s+public\.mls_group_commit_events\b", _accept)) != 1:
         findings.append("F5: accept_mls_group_commit must keep its single append INSERT")
     if re.search(r"\b(?:update\s+public\.mls_group_commit_events|delete\s+from\s+public\.mls_group_commit_events)\b", _accept):
         findings.append("F5: accept_mls_group_commit mutates an accepted commit row")
+    _assert_order(
+        _accept,
+        (
+            "from public.mls_conversation_groups as g",
+            "for update",
+            "select coalesce(max(e.commit_seq), 0) + 1",
+            "insert into public.mls_group_commit_events",
+        ),
+        "F5: sequence allocation",
+        findings,
+    )
 
     replay_body = replay.body.lower()
-    if len(re.findall(r"\border\s+by\s+(?:[a-z_][a-z0-9_]*\.)?epoch\s+asc\b", replay_body)) != 3:
-        findings.append("F5: get_mls_group_commit_events must order all three windows/results by epoch ASC")
-    for token in ("p_after_epoch", "o.commit", "o.commit_hash", "order by o.epoch asc"):
+    sequence_orders = len(re.findall(r"\border\s+by\s+(?:[a-z_][a-z0-9_]*\.)?commit_seq\s+asc\b", replay_body))
+    if sequence_orders != 3:
+        findings.append("F5: get_mls_group_commit_events must order all three windows/results by commit_seq ASC")
+    if re.search(r"\border\s+by\s+(?:[a-z_][a-z0-9_]*\.)?epoch\s+asc\b", replay_body):
+        findings.append("F5: get_mls_group_commit_events still orders by MLS epoch")
+    for token in (
+        "p_after_epoch",
+        "p_after_sequence",
+        "e.claimed_prior_epoch",
+        "e.commit_seq",
+        "o.commit",
+        "o.commit_hash",
+        "order by o.commit_seq asc",
+        "case when o.welcome_for_me then o.welcome",
+    ):
         if token not in replay_body:
             findings.append(f"F5: get_mls_group_commit_events lost {token!r}")
-    if re.search(r"\bcommit_seq\b", replay.header + replay.body, re.I):
-        findings.append("F5: P04-014 still records the measured epoch cursor; update §1/MEASURED if sequence lands")
+    if not all(token in replay.header.lower() + replay.body.lower() for token in ("commit_seq", "claimed_prior_epoch", "supersedes_seq")):
+        findings.append("F5: event page lost sequence, claimed-prior-epoch, or supersede fields")
 
     msg_body = message.body.lower()
-    if not all(token in msg_body for token in ("max(e.epoch)", "p_mls_epoch <> current_epoch", "errcode = 'em020'")):
-        findings.append("F5: commit_mls_message epoch hard gate moved; update the measured deadlock argument")
+    if any(token in msg_body for token in ("max(e.epoch)", "current_epoch", "errcode = 'em020'")):
+        findings.append("F5: commit_mls_message retains an uninspected epoch hard gate")
+    if not all(token in msg_body for token in ("envelope_epoch <> p_mls_epoch", "saved.epoch is distinct from p_mls_epoch")):
+        findings.append("F5: commit_mls_message lost exact envelope/ledger epoch binding")
     sender_body = sender.body.lower()
     for table in ("mls_conversation_groups", "mls_group_commit_events", "mls_messages"):
         if re.search(rf"\b(?:from|join|update|insert\s+into)\s+public\.{table}\b", sender_body):
@@ -1194,7 +1264,19 @@ def check_f5(root: Path, text: str, measured: dict[str, int], aux: dict[str, int
             ),
             "incoming process",
         ),
-        (prep_body, ("source.acceptGroupCommit(", "receipt.groupId != groupIdText", "receipt.epoch != group.epoch", "receipt.commitHash.equals(", "native.commitGroup("), "commit receipt gate"),
+        (
+            prep_body,
+            (
+                "source.acceptGroupCommit(",
+                "receipt.groupId != groupIdText",
+                "receipt.epoch != group.epoch",
+                "receipt.claimedPriorEpoch != group.epoch - 1",
+                "receipt.commitSeq < 1",
+                "receipt.commitHash.equals(",
+                "native.commitGroup(",
+            ),
+            "commit receipt gate",
+        ),
     )
     for body, needles, label in assert_sequence:
         cursor = -1
@@ -1204,13 +1286,47 @@ def check_f5(root: Path, text: str, measured: dict[str, int], aux: dict[str, int
                 findings.append(f"F5: {label} missing or reordered {needle!r}")
                 break
             cursor = pos
-    if "newest <= cursor" not in sync_body or "if (!joinAcceptedEventInternal(conversationId, event, ByteArray(0))) return false" not in sync_body:
-        findings.append("F5: catch-up must stall on a non-advancing page and abort on rejected commit; no skip path")
-    if "result.data.sortedBy { it.epoch }" not in sync_body:
-        findings.append("F5: catch-up page no longer sorts accepted events by epoch")
+    for needle in (
+        "var afterSequence = 0L",
+        "var hasUnresolvedRejectedCandidate = false",
+        "event.commitSeq <= lastSequence",
+        "event.claimedPriorEpoch < localEpoch",
+        "MlsAcceptedGroupCommitResult.Rejected ->",
+        "hasUnresolvedRejectedCandidate = true",
+        "return !hasUnresolvedRejectedCandidate",
+    ):
+        if needle not in sync_body:
+            findings.append(f"F5: sequence catch-up lost {needle!r}")
+    join_body = extract_brace_body(
+        coord, r"\bprivate\s+suspend\s+fun\s+joinAcceptedEventInternal\b[^\{]*\{"
+    ) or ""
+    for needle in (
+        "MlsNativeGroupCommitOutcome.Rejected",
+        "MlsNativeGroupCommitOutcome.Unavailable",
+        "MlsAcceptedGroupCommitResult.Rejected",
+        "acknowledgements.delete(expected)",
+    ):
+        if needle not in join_body:
+            findings.append(f"F5: typed native Commit outcome handling lost {needle!r}")
     dir_code = mask_c_comments(read(root, KT_DIR))
-    if "row.groupId.isBlank() || row.commit.isBlank() || row.commitHash.length != 64" not in dir_code:
-        findings.append("F5: malformed commit row no longer fails closed in MlsDeviceDirectorySource")
+    for needle in (
+        "row.groupId.isBlank() || row.commit.isBlank() || row.commitHash.length != 64",
+        "row.commitSeq < 1",
+        "row.claimedPriorEpoch < 0",
+        "row.epoch != row.claimedPriorEpoch + 1",
+        "event.commitSeq <= afterSequence",
+    ):
+        if needle not in dir_code:
+            findings.append(f"F5: malformed sequence event validation lost {needle!r}")
+    catch_test = read(root, KT_CATCH_TEST)
+    for test_name in (
+        "rejectedCommitMovesOnlyTheSequenceCursorAndStillReportsCatchUpFailure",
+        "anOrderedReplacementCanApplyFromTheUnchangedEpochAfterARejectedCandidate",
+        "aPageWithNoTargetedWelcomeCanAdvanceAcrossSequencePages",
+        "theCatchUpStartsAtTheHeldEpochWithASeparateZeroSequenceCursor",
+    ):
+        if test_name not in catch_test:
+            findings.append(f"F5: catch-up test coverage lost {test_name}")
     if len(re.findall(r"synchronizeAcceptedEventsLocked\s*\(", prep_body)) != 1 or len(re.findall(r"lifecycle\.synchronizeAcceptedEvents\s*\(", receive_body)) != 1:
         findings.append("F5: the two inbound/outbound catch-up entry points changed")
 
@@ -1264,10 +1380,19 @@ def check_f5(root: Path, text: str, measured: dict[str, int], aux: dict[str, int
     if mixed_calls != 2 or "PURE_CIPHERTEXT_WIRE_FORMAT_POLICY" not in adr_0064 or "PURE_CIPHERTEXT_WIRE_FORMAT_POLICY" not in adr_0077:
         findings.append("F5: shipped MIXED wire policy / ADR PURE policy divergence changed; update §4")
 
-    # The PGlite witness deliberately accepts opaque non-MLS bytes under matching SHA-256.
+    # PGlite deliberately accepts opaque non-MLS bytes and exercises the storage/cursor contract,
+    # not client-side OpenMLS validity or production SHA-256 behavior.
     pglite = read(root, PGLITE)
-    if "Buffer.alloc(32, 7)" not in pglite or '"welcome-envelope"' not in pglite:
-        findings.append("F5: PGlite witness no longer demonstrates non-MLS commit bytes with an opaque Welcome")
+    for token in (
+        "Buffer.alloc(32, 7)",
+        '"welcome-envelope"',
+        "replacement.rows[0].commit_seq, 2",
+        "replacement.rows[0].supersedes_seq, 1",
+        "future.rows[0].claimed_prior_epoch, 8",
+        "afterFirstSequence.rows.map((row) => row.commit_seq), [2, 3]",
+    ):
+        if token not in pglite:
+            findings.append(f"F5: PGlite sequence/supersede witness lost {token!r}")
 
     # Pin each copied quotation to its actual source, then insist the page carries the same words.
     flat_doc = re.sub(r"\s+", " ", text)

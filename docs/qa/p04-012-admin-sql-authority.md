@@ -14,9 +14,9 @@ does check is attributable.
 
 ## The chain, in the order `accept_mls_group_commit` applies it
 
-Every step below is a `raise exception` in the winning definition
-(`supabase/migrations/20261114144144_mls_group_lifecycle_runtime_hardening.sql`, `SECURITY DEFINER
-SET search_path TO ''`), and the gate re-reads them from the body rather than from this table:
+Every refusal below is in the winning definition
+(`supabase/migrations/20270118131700_mls_group_commit_sequence.sql`, `SECURITY DEFINER
+SET search_path TO ''`), and the gate re-reads the authority and ordering checks from the body rather than from this table:
 
 | # | what is required | what happens when it is not met |
 |---|---|---|
@@ -27,8 +27,8 @@ SET search_path TO ''`), and the gate re-reads them from the body rather than fr
 | 5 | **own device:** `mls_devices` row with `d.user_id = me and d.device_id = p_sender_device_id and d.lifecycle = 'active'` | `device_not_active` (`EE025`) |
 | 6 | group binding, read `for update`: `mls_conversation_groups.group_id = p_group_id` | `wrong_mls_group` (`EM017`) |
 | 7 | **hash binding:** `encode(sha256(decode(p_commit,'base64')),'hex') = lower(p_commit_hash)` | `mls_commit_hash_mismatch` (`EM018`) |
-| 8 | replay/conflict: an existing row at that epoch must match commit, welcome, sender and key packages exactly | `mls_commit_conflict` (`EM019`) |
-| 9 | **ordering:** `p_epoch = max(e.epoch) + 1` (or 1 for the first) | `mls_epoch_conflict` (`EM020`) |
+| 8 | replay/conflict: an existing row for the same commit hash must match its epoch claim, supersede pointer, commit, welcome, sender and key packages exactly | `mls_commit_conflict` (`EM019`) |
+| 9 | **DS ordering:** under the group-row lock, `commit_seq = max(e.commit_seq) + 1` (or 1 for the first); the sender-claimed `prior_epoch` is stored separately and is not compared with prior event epochs | No server epoch-conflict refusal |
 | 10 | membership-size ceiling: `current_leaf_count + array_length(p_key_packages,1) > 150` refused | `mls_group_leaf_limit` (`EM024`) |
 | 11 | each key package claimable by exactly one participant device of *this* conversation, `updated = 1` | `key_package_unavailable` (`EE024`) |
 
@@ -70,15 +70,13 @@ The relay's own rejections are named per (function, code) pair in
 <!-- end generated table -->
 
 Verification does not stop at reading a code. Before applying a commit fetched from the Delivery Service,
-`apply_existing_group_commit` in `native/mls-core/src/lifecycle.rs:786` re-hashes it
-(`Sha256::digest(accepted_commit) != accepted_commit_hash` → `WrongGroup`), refuses anything that is not exactly
-`group.epoch() + 1` twice over (once against the stored `accepted_epoch`, once against the deserialised
-`protocol.epoch()`), requires `ContentType::Commit`, and requires
-`Sender::Member(index) if index == expected_sender_index` — the sender's leaf index the client expected, not the one
-the payload asserts. It also runs against a `StagedMlsStorageBackend`, so a transition that fails any of this cannot
-leave a half-applied group behind. The coordinator relies on the ordering rule in return: *"`accept_mls_group_commit`
-records only `current + 1`"* is why it can find its own receipt in one bounded page
-(`core/data/…/e2ee/MlsDeviceLifecycleCoordinator.kt:773`, P03-049).
+`apply_existing_group_commit` in `native/mls-core/src/lifecycle.rs` re-hashes the bytes, checks local group identity,
+requires `ContentType::Commit`, verifies the sender against the expected member, enforces adjacency against native
+state, and stages the transition so a failed validation cannot leave a half-applied group behind. This is the
+cryptographic/client boundary; the SQL `commit_seq` is only delivery order. The coordinator checks the receipt's
+sequence and prior-epoch claim before `native.commitGroup`, then uses sequence paging to locate the receipt rather
+than relying on the DS having verified the native epoch (`MlsDeviceLifecycleCoordinator.kt:304-346` and the current
+P04-014 evidence page).
 
 ## What the live catalog showed (pinned as data; re-run read-only)
 
