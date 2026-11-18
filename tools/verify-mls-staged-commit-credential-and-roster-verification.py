@@ -141,7 +141,7 @@ PINS: tuple[tuple[str, int, int, str], ...] = (
     (ROADMAP, 922, 922, "**P02-056"),
     (ROADMAP, 925, 925, "**P02-059"),
     (ROADMAP, 1444, 1444, "**P04-013 [IMPL]**"),
-    (ROADMAP, 1465, 1465, "**P04-027"),
+    (ROADMAP, 1466, 1466, "**P04-027"),
     (ADR_0077, 26, 33, "BasicCredential"),
     (RS_POLICY, 24, 24, "MAX_GROUP_LEAVES: usize = 150"),
     (RS_RECV, 601, 601, "struct StagedMlsStorageBackend"),

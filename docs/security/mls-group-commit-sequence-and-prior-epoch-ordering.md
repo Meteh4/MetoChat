@@ -34,9 +34,9 @@ It does not turn source inspection or PGlite into acceptance evidence for a nati
 - `docs/security/mls-staged-commit-credential-and-roster-verification.md` (P04-013, open).
 
 Companion open boxes include `P04-015` (`MetoChat_E2EE_Remediation_Roadmap.md:1448`). Their
-other references are `P04-063` (`MetoChat_E2EE_Remediation_Roadmap.md:1509`), `P04-064`
-(`MetoChat_E2EE_Remediation_Roadmap.md:1510`), `P04-065` (`MetoChat_E2EE_Remediation_Roadmap.md:1512`),
-and `P04-066` (`MetoChat_E2EE_Remediation_Roadmap.md:1513`).
+other references are `P04-063` (`MetoChat_E2EE_Remediation_Roadmap.md:1510`), `P04-064`
+(`MetoChat_E2EE_Remediation_Roadmap.md:1511`), `P04-065` (`MetoChat_E2EE_Remediation_Roadmap.md:1513`),
+and `P04-066` (`MetoChat_E2EE_Remediation_Roadmap.md:1514`).
 
 MEASURED: winning SQL functions locking mls_conversation_groups for update=4;
   winning SQL inserts into mls_group_commit_events=1;
@@ -139,7 +139,7 @@ retry or rejoin, no separate administrator or quorum, and the original ordered e
 The migration records a supersede pointer but cannot establish that a UI confirmation happened; the
 client-confirmed initiation flow and its tests remain open under P04-064. The owner policy is pinned
 in `docs/adr/0077-mls-as-ds-split-and-commit-ordering.md:72-75`.
-The roadmap pin for P04-064 is `MetoChat_E2EE_Remediation_Roadmap.md:1510`.
+The roadmap pin for P04-064 is `MetoChat_E2EE_Remediation_Roadmap.md:1511`.
 
 ## 4. Remaining adjacent protocol discrepancies
 
@@ -188,7 +188,7 @@ changes are necessary but do not complete the acceptance criteria.
 
 The P04-014 checkbox at `MetoChat_E2EE_Remediation_Roadmap.md:1446` therefore remains open.
 Dependencies P04-063, P04-064, P04-065, and P04-066 remain unchecked.
-The roadmap range for these boxes is `MetoChat_E2EE_Remediation_Roadmap.md:1509-1513`.
+The roadmap range for these boxes is `MetoChat_E2EE_Remediation_Roadmap.md:1510-1514`.
 P04-015 remains open at `MetoChat_E2EE_Remediation_Roadmap.md:1448`.
 
 ## 6. Last read-only corroboration against the deployed Supabase catalog
@@ -222,8 +222,9 @@ re-run. The last dated owner result was `36 passed; 0 failed` across **36** `#[t
 native/mls-core/src. The local PGlite command `node mls-group-lifecycle.test.mjs` passed, but is not
 live database or OpenMLS evidence. The Kotlin source class `MlsDeviceLifecycleCoordinatorCatchUpTest`
 (**4** tests) and `MlsRemoteRejectionTest` (**5** tests) are counted but have not compiled or run.
-The recorded whole-suite baseline is `Ran 1420 tests`, OK (measured 2026-11-17 after the two anchor cases;
-1418 followed P04-016's 47; `Ran 1317 tests` was the AUDIT-407 reading before this change). The current
+The recorded whole-suite baseline is `Ran 1468 tests`, OK (measured 2026-11-17 after P04-017 added
+48 cases; `Ran 1317 tests` was the AUDIT-407 reading before this series of additions). The current
+and 1418 followed P04-016's 47; `Ran 1317 tests` was the AUDIT-407 reading before this change). The current
 tree is **not green**: an earlier run reported 1,317 tests with 83 failures, and the next run reported
 77 failures. Both runs predate the latest guard edits, and the remaining failures are pinned-line and
 census drift left by this migration; a fresh full-suite result is still required. The sequence guard's
