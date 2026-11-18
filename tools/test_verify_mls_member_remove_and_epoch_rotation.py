@@ -264,14 +264,14 @@ class P04016VerifierMutationTests(unittest.TestCase):
     def test_26_f3_rejects_a_missing_companion(self) -> None:
         root = self.stage_tree()
         lines = (root / gate.ROADMAP).read_text(encoding="utf-8").split("\n")
-        idx = next(i for i, line in enumerate(lines) if line.startswith("- [") and "**P04-019" in line)
+        idx = next(i for i, line in enumerate(lines) if line.startswith("- [") and "**P04-022" in line)
         del lines[idx]
         self.write_rel(root, gate.ROADMAP, "\n".join(lines))
-        self.assert_fails_with(root, "companion box P04-019 missing")
+        self.assert_fails_with(root, "companion box P04-022 missing")
 
     def test_27_f3_rejects_a_drifted_census(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.ROADMAP, "| P04 | 67 | 13 | 54 |", "| P04 | 67 | 12 | 55 |")
+        self.replace_once(root, gate.ROADMAP, "| P04 | 67 | 14 | 53 |", "| P04 | 67 | 13 | 54 |")
         self.assert_fails_with(root, "P04 census drifted")
 
     def test_28_f3_accepts_a_tick_once_both_zeroes_close(self) -> None:

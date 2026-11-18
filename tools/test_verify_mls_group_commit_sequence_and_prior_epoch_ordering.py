@@ -378,8 +378,8 @@ class P04014VerifierMutationTests(unittest.TestCase):
 
     def test_30_f3_checks_both_roadmap_census_rows(self) -> None:
         mutations = (
-            ("| P04 | 67 | 13 | 54 |", "| P04 | 67 | 13 | 55 |", "P04 census differs"),
-            ("| **Total** | **819** | 300 | 518 |", "| **Total** | **820** | 300 | 518 |", "Total census differs"),
+            ("| P04 | 67 | 14 | 53 |", "| P04 | 67 | 13 | 54 |", "P04 census differs"),
+            ("| **Total** | **819** | 301 | 517 |", "| **Total** | **819** | 300 | 518 |", "Total census differs"),
         )
         for old, new, finding in mutations:
             with self.subTest(finding=finding):
@@ -652,20 +652,20 @@ class P04014VerifierMutationTests(unittest.TestCase):
 
     def test_62_f7_rechecks_baseline_verifier_entry_point_counts(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.BASELINE, "**65 separate verifier entry points**", "**60 separate verifier entry points**")
-        self.assert_fails_with(root, "baseline entry-point figures must be 65 total and 59 tools verifiers")
+        self.replace_once(root, gate.BASELINE, "**66 separate verifier entry points**", "**60 separate verifier entry points**")
+        self.assert_fails_with(root, "baseline entry-point figures must be 66 total and 60 tools verifiers")
 
     def test_63_f7_requires_current_unittest_counts_in_baseline_and_page(self) -> None:
         variants = (
             (
                 gate.BASELINE,
-                "**1514 tests**",
+                "**1555 tests**",
                 "**1316 tests**",
-                "baseline tools unittest row must record 1514",
+                "baseline tools unittest row must record 1555",
             ),
             (
                 gate.DOC,
-                "`Ran 1514 tests`, OK",
+                "`Ran 1555 tests`, OK",
                 "`Ran 1316 tests`, OK",
                 "§7 unit-test verdict must peg the recorded baseline",
             ),
@@ -686,9 +686,9 @@ class P04014VerifierMutationTests(unittest.TestCase):
             ),
             (
                 gate.HANDOVER,
-                "**Next box:** P04-019 (`MetoChat_E2EE_Remediation_Roadmap.md:1456`)",
-                "**Next box:** P04-020 (`MetoChat_E2EE_Remediation_Roadmap.md:1457`)",
-                "must advance its next-box pin to P04-019",
+                "**Next box:** P04-021 (`MetoChat_E2EE_Remediation_Roadmap.md:1462`)",
+                "**Next box:** P04-022 (`MetoChat_E2EE_Remediation_Roadmap.md:1463`)",
+                "must advance its next-box pin to P04-021",
             ),
         )
         for rel, old, new, finding in variants:

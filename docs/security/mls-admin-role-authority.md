@@ -119,3 +119,6 @@ policy into the group context is what would let a client verify it, and that is 
 - `native/mls-core/src/lifecycle.rs:264-276`
 - `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/group/OfflineFirstGroupRepository.kt:401-405`
 - `MetoChat_E2EE_Remediation_Roadmap.md` — P04-018 and the MEASURED note beneath it
+- `docs/security/mls-cached-leaf-set-invalidation.md` — P04-019 (closed by measurement): the send path that
+  this page's missing role gate would have to feed rebuilds its checkpoint every time, so a demotion still
+  cannot ride a cached authorization

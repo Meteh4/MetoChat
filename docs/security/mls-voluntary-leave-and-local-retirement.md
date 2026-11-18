@@ -120,3 +120,5 @@ between turns either into a roster change.
 - `native/mls-core/src/receive.rs:270`
 - `supabase/migrations/20261015120800_group_photos_and_membership_events.sql:482-537`
 - `MetoChat_E2EE_Remediation_Roadmap.md` — P04-017 and the MEASURED note beneath it
+- `docs/security/mls-cached-leaf-set-invalidation.md` — P04-019 (closed by measurement): retirement deletes
+  local state outright, and the measured absence of any leaf-set cache is why nothing stale survives it

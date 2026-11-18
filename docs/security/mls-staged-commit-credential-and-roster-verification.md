@@ -35,7 +35,7 @@ is updated in the same commit. **Related authorities (cited, not re-proved):**
 `docs/security/mls-group-commit-log-and-welcome-tables.md` (P04-011), and
 `docs/qa/p04-012-admin-sql-authority.md` (P04-012). Companion open boxes: `P02-056`
 (`MetoChat_E2EE_Remediation_Roadmap.md:922`), `P02-059` (`MetoChat_E2EE_Remediation_Roadmap.md:925`), and `P04-027`
-(`MetoChat_E2EE_Remediation_Roadmap.md:1467`).
+(`MetoChat_E2EE_Remediation_Roadmap.md:1468`).
 
 MEASURED: client commit and Welcome sender-binding checks=4; structural predicates in
   parse_device_binding=10; sender identity fields compared by binding_matches_sender=2;
@@ -297,7 +297,7 @@ not re-run here (no Rust toolchain on `PATH`); the checked-in `native/mls-core/s
 functions, of which **2** in `lifecycle.rs:1322-1354` test `binding_matches_sender` on standalone byte slices and
 **0** call `process_existing_group_commit`, `apply_existing_group_commit`, `already_applied_group_commit`, or
 `join_group`. `unit-test`: ran on 2026-11-17 — `python3 -m unittest discover -s tools -p 'test_*.py'` →
-`Ran 1514 tests`, OK (1468 plus P04-018's 46; the earlier totals are in the baseline) across the **64**
+`Ran 1555 tests`, OK (1514 plus P04-019's 41; the earlier totals are in the baseline) across the **64**
 mutation cases in `tools/test_verify_mls_staged_commit_credential_and_roster_verification.py`.
 `device`: not run;
 the owner last recorded this blocked 2026-11-17 environment state (`adb: no devices/emulators found` /

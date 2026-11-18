@@ -89,7 +89,7 @@ PINS: dict[tuple[str, int, int], str] = {
     (KT_REPO, 401, 405): r"override suspend fun removeMember",
 }
 
-OPEN_SIBLINGS = ("P04-017", "P04-019", "P04-021", "P04-027")
+OPEN_SIBLINGS = ("P04-017", "P04-021", "P04-027", "P04-068")
 
 OVERREACH: tuple[tuple[re.Pattern[str], str], ...] = (
     (

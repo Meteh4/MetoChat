@@ -135,3 +135,5 @@ What this page does not claim:
 - `native/mls-core/src/lifecycle.rs:424-431`
 - `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/group/OfflineFirstGroupRepository.kt:401-405`
 - `MetoChat_E2EE_Remediation_Roadmap.md` — P04-016 and the MEASURED note beneath it
+- `docs/security/mls-cached-leaf-set-invalidation.md` — P04-019 (closed by measurement): the rotation this
+  page leaves to the key schedule is picked up because no sender caches the epoch it would rotate past
