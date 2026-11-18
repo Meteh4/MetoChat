@@ -30,7 +30,7 @@ re-owning `docs/adr/0068-mls-group-lifecycle-and-admin-authority.md` (`tools/ver
 (`tools/verify-admin-sql-authority.py`), `tools/verify-mls-group-commit-paging.py` (`P03-049` and `P03-096`),
 `docs/security/mls-rotation-on-removal-revocation-and-compromise.md` (`P04-010` and `P04-068`),
 `docs/qa/p09-013-rollback-limits.md` (`tools/verify-rollback-limits-doc.py`), and open siblings `P04-014`
-(`MetoChat_E2EE_Remediation_Roadmap.md:1444`) and `P04-015` (`MetoChat_E2EE_Remediation_Roadmap.md:1445`).
+(`MetoChat_E2EE_Remediation_Roadmap.md:1444`) and `P04-015` (`MetoChat_E2EE_Remediation_Roadmap.md:1446`).
 
 MEASURED: additive MLS group-lifecycle server tables=3; total columns across the three
   group-lifecycle tables=24; validated CHECK constraints across the three group-lifecycle
@@ -195,7 +195,7 @@ deleting `mls_group_commit_events.welcome`, so Welcome ciphertext persists with 
 group cascade deletion (its one-time secrecy rests on atomic `mls_key_packages` consumption at
 `20261114144144_mls_group_lifecycle_runtime_hardening.sql:130-150`, not on server-side Welcome erasure after ack).
 End-to-end join semantics for post-acceptance Welcome consumption remain open under `P04-015`
-(`MetoChat_E2EE_Remediation_Roadmap.md:1445`).
+(`MetoChat_E2EE_Remediation_Roadmap.md:1446`).
 - **Order keyed on `epoch`, not a separate DS sequence column.** `mls_group_commit_events` enforces linear order per
 `(conversation_id, group_id)` directly on `epoch` (`20261114143610_mls_group_lifecycle.sql:24, 41`;
 `20261114144144_mls_group_lifecycle_runtime_hardening.sql:115-119`) and carries neither an independent DS sequence

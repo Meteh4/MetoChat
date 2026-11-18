@@ -35,7 +35,7 @@ is updated in the same commit. **Related authorities (cited, not re-proved):**
 `docs/security/mls-group-commit-log-and-welcome-tables.md` (P04-011), and
 `docs/qa/p04-012-admin-sql-authority.md` (P04-012). Companion open boxes: `P02-056`
 (`MetoChat_E2EE_Remediation_Roadmap.md:920`), `P02-059` (`MetoChat_E2EE_Remediation_Roadmap.md:923`), and `P04-027`
-(`MetoChat_E2EE_Remediation_Roadmap.md:1460`).
+(`MetoChat_E2EE_Remediation_Roadmap.md:1461`).
 
 MEASURED: client commit and Welcome sender-binding checks=4; structural predicates in
   parse_device_binding=10; sender identity fields compared by binding_matches_sender=2;
@@ -144,7 +144,7 @@ only roster comparison against `get_mls_conversation_devices`
 outgoing-only functions: `resolveOutgoingConversationLocked` (`MlsDeviceLifecycleCoordinator.kt:401-455`, the sole
 caller of `MlsNativeCommittedLeafSetCodec.parse` at `MlsDeviceLifecycleCoordinator.kt:426` and
 `resolveCommittedLeafSet` at `MlsDeviceLifecycleCoordinator.kt:447`, defined in `MlsCommittedLeafSet.kt:109-116`) and
-`validateCommittedLeafSet` (`MlsDeviceLifecycleCoordinator.kt:459-498`, called from `MlsOutgoingMessageSender.kt:478`
+`validateCommittedLeafSet` (`MlsDeviceLifecycleCoordinator.kt:459-498`, called from `MlsOutgoingMessageSender.kt:477`
 before atomic outbox persistence). Even the committer itself calls `resolveOutgoingConversationLocked` at
 `MlsDeviceLifecycleCoordinator.kt:345` only *after* `acceptGroupCommit` (`MlsDeviceLifecycleCoordinator.kt:304`) and
 `native.commitGroup` (`MlsDeviceLifecycleCoordinator.kt:335` -> `commit_group_pending` at `lifecycle.rs:376-399`) have
@@ -293,9 +293,9 @@ not re-run here (no Rust toolchain on `PATH`); the checked-in `native/mls-core/s
 functions, of which **2** in `lifecycle.rs:1322-1354` test `binding_matches_sender` on standalone byte slices and
 **0** call `process_existing_group_commit`, `apply_existing_group_commit`, `already_applied_group_commit`, or
 `join_group`. `unit-test`: ran on 2026-11-17 — `python3 -m unittest discover -s tools -p 'test_*.py'` →
-`Ran 1253 tests`, OK, including this gate's **64** mutation cases in
-`tools/test_verify_mls_staged_commit_credential_and_roster_verification.py`. `device`: not run, and blocked on the
-owner's last recorded 2026-11-17 environment state (`adb: no devices/emulators found` /
+`Ran 1317 tests`, OK (1253 prior tests plus the 64-case P04-014 suite), including this gate's **64** mutation
+cases in `tools/test_verify_mls_staged_commit_credential_and_roster_verification.py`. `device`: not run;
+the owner last recorded this blocked 2026-11-17 environment state (`adb: no devices/emulators found` /
 `com.android.builder.testing.api.DeviceException: No connected devices!`). `probe`: not run; §4's tampered-mailbox
 trace and §3's unannounced-Add trace are static derivations over source and `select`-only catalog reads, not executed
 against `wflcfgmqwymgqnuuxwqc`.

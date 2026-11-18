@@ -463,43 +463,41 @@ internal class MlsOutgoingMessageSender(
                 if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
                 return@withLock MlsOutgoingCommitResult.Refused
             }
-            if (existing == null) {
-                if (candidate.epoch != conversation.checkpoint.epoch) {
-                    log.e {
-                        "[MLS-DIAG] native epoch differs from committed leaf checkpoint " +
-                            "code=${MlsFailureCode.StaleEpoch.value} operation=${candidate.operationId.mlsDiagId()} " +
-                            "candidateEpoch=${candidate.epoch} checkpointEpoch=${conversation.checkpoint.epoch}"
-                    }
-                    if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
-                    return@withLock MlsOutgoingCommitResult.Refused
+            if (candidate.epoch != conversation.checkpoint.epoch) {
+                log.e {
+                    "[MLS-DIAG] native epoch differs from committed leaf checkpoint " +
+                        "code=${MlsFailureCode.StaleEpoch.value} operation=${candidate.operationId.mlsDiagId()} " +
+                        "candidateEpoch=${candidate.epoch} checkpointEpoch=${conversation.checkpoint.epoch}"
                 }
-                val checkpointGroupId = groupId.copyOf()
-                val checkpointValid = try {
-                    lifecycle.validateCommittedLeafSet(
-                        conversationId = conversationId,
-                        groupId = checkpointGroupId,
-                        checkpoint = conversation.checkpoint,
-                        candidateEpoch = candidate.epoch,
-                    )
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Throwable) {
-                    log.w {
-                        "[MLS-DIAG] committed leaf checkpoint recheck failed " +
-                            "code=${error.mlsFailureCode().value} conversation=${conversationId.mlsDiagId()}"
-                    }
-                    false
-                } finally {
-                    checkpointGroupId.fill(0)
+                if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
+                return@withLock MlsOutgoingCommitResult.Refused
+            }
+            val checkpointGroupId = groupId.copyOf()
+            val checkpointValid = try {
+                lifecycle.validateCommittedLeafSet(
+                    conversationId = conversationId,
+                    groupId = checkpointGroupId,
+                    checkpoint = conversation.checkpoint,
+                    candidateEpoch = candidate.epoch,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                log.w {
+                    "[MLS-DIAG] committed leaf checkpoint recheck failed " +
+                        "code=${error.mlsFailureCode().value} conversation=${conversationId.mlsDiagId()}"
                 }
-                if (!checkpointValid) {
-                    log.e {
-                        "[MLS-DIAG] committed leaf checkpoint changed before atomic write " +
-                            "code=${MlsFailureCode.StaleEpoch.value} conversation=${conversationId.mlsDiagId()}"
-                    }
-                    if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
-                    return@withLock MlsOutgoingCommitResult.Refused
+                false
+            } finally {
+                checkpointGroupId.fill(0)
+            }
+            if (!checkpointValid) {
+                log.e {
+                    "[MLS-DIAG] committed leaf checkpoint changed before atomic write " +
+                        "code=${MlsFailureCode.StaleEpoch.value} conversation=${conversationId.mlsDiagId()}"
                 }
+                if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
+                return@withLock MlsOutgoingCommitResult.Refused
             }
 
             val transport = try {
