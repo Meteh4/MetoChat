@@ -7,15 +7,15 @@ removed leaf is excluded from the new epoch's key schedule and old secrets are n
 `core/data`'s `e2ee` / `group` / `device` packages, and the Delivery Service RPCs in `supabase/migrations/`.
 **Guarded by:** the verification script `tools/verify-mls-rotation-on-removal-revocation-and-compromise.py` (with
 its mutation suite in `tools/test_verify_mls_rotation_on_removal_revocation_and_compromise.py`), which re-derives
-every figure below from the checked-in files and keeps `MetoChat_E2EE_Remediation_Roadmap.md:1434` unchecked while
+every figure below from the checked-in files and keeps `MetoChat_E2EE_Remediation_Roadmap.md:1436` unchecked while
 the leaf-evicting and self-update halves remain zero. **Cross-references:** ADR 0068
 (`docs/adr/0068-mls-group-lifecycle-and-admin-authority.md`), ADR 0078
 (`docs/adr/0078-mls-operational-policy.md`), `docs/security/group-fs-pcs-limits.md` (P04-039),
 `docs/security/realtime-authorization-cache-limits.md` (P04-020), `docs/security/revocation-latency.md` (P02-035),
 requirements `SR-09` (`docs/security/e2ee-security-requirements.md:31`) and `SR-11`
 (`docs/security/e2ee-security-requirements.md:33`), and open boxes `P03-098`
-(`MetoChat_E2EE_Remediation_Roadmap.md:1236`), `P03-102` (`MetoChat_E2EE_Remediation_Roadmap.md:1113`), and
-`P04-068` (`MetoChat_E2EE_Remediation_Roadmap.md:1510`).
+(`MetoChat_E2EE_Remediation_Roadmap.md:1238`), `P03-102` (`MetoChat_E2EE_Remediation_Roadmap.md:1115`), and
+`P04-068` (`MetoChat_E2EE_Remediation_Roadmap.md:1512`).
 
 MEASURED: production native Remove or Update commit sites=0; production native Add commit sites
 advancing the key schedule=1; production client callers constructing a RemoveDevice or SelfUpdate
@@ -232,7 +232,7 @@ Two `select`-only catalog queries executed on 2026-11-17 against Supabase projec
 
 ## 5. Closure contract: what must flip before the checkbox moves
 
-Ticking `MetoChat_E2EE_Remediation_Roadmap.md:1434` requires five code moves together: (1) native `Remove` and
+Ticking `MetoChat_E2EE_Remediation_Roadmap.md:1436` requires five code moves together: (1) native `Remove` and
 `SelfUpdate` commit builders, merge handling, and `self_removed()` local retirement in
 `native/mls-core/src/lifecycle.rs`, wired to real callers of `MlsProposalIntent.RemoveDevice` and
 `MlsProposalIntent.SelfUpdate`; (2) welcomeless commit persistence and signed `leaf_count` deltas in

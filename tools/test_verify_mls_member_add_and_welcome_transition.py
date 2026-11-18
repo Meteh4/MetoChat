@@ -256,7 +256,9 @@ class P04015VerifierMutationTests(unittest.TestCase):
 
     def test_22_f3_requires_the_page_and_gate_named_in_the_note(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.ROADMAP, gate.DOC, "docs/security/elsewhere.md")
+        self.replace_once(root, gate.ROADMAP,
+                          "Evidence page `docs/security/mls-member-add-and-welcome-transition.md`, gate",
+                          "Evidence page `docs/security/elsewhere.md`, gate")
         self.assert_fails_with(root, "MEASURED sub-bullet is missing `docs/security/mls-member-add-and-welcome-transition.md`")
 
     def test_23_f3_requires_the_open_reason_in_the_note(self) -> None:
@@ -465,6 +467,21 @@ class P04015VerifierMutationTests(unittest.TestCase):
             "",
         )
         self.assert_fails_with(root, "no verdict for `device`")
+
+    def test_49_f3_rejects_a_second_page_anchor_in_the_roadmap(self) -> None:
+        """A path repeated elsewhere in the roadmap is not an anchor a mutation can edit alone."""
+        root = self.stage_tree()
+        path = root / gate.ROADMAP
+        text = path.read_text(encoding="utf-8")
+        self.assertEqual(text.count(f"Evidence page `{gate.DOC}`"), 1)
+        self.write_rel(
+            root, gate.ROADMAP,
+            text.replace("## 6. Change and blocker log",
+                         f"| 2026-11-17 | X | Evidence page `{gate.DOC}` duplicated | y | z |\n\n"
+                         "## 6. Change and blocker log", 1),
+        )
+        self.assert_fails_with(root, "anchors; the note must be the only one a mutation can edit")
+
 
 
 if __name__ == "__main__":

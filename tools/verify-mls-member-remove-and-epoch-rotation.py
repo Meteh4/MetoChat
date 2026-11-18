@@ -351,6 +351,14 @@ def findings(root: Path) -> list[str]:
             for required in (DOC, GATE, "mutation cases"):
                 if required not in note:
                     out.append(f"F3: {BOX} MEASURED sub-bullet is missing `{required}`")
+            # A path that also appears in the roadmap's change log is not unique to this note;
+            # say so, because the mutation suite has to pick a needle that only the note carries.
+            anchor = f"Evidence page `{DOC}`"
+            if roadmap.count(anchor) != 1:
+                out.append(
+                    f"F3: `{ROADMAP}` carries {roadmap.count(anchor)} `{anchor}` anchors; the note "
+                    "must be the only one a mutation can edit"
+                )
             if state == " " and "left OPEN on purpose" not in note:
                 out.append(f"F3: [ ] {BOX} note must say 'left OPEN on purpose'")
 

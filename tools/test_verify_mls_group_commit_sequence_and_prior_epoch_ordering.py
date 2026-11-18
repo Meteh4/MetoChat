@@ -659,13 +659,13 @@ class P04014VerifierMutationTests(unittest.TestCase):
         variants = (
             (
                 gate.BASELINE,
-                "**1418 tests**",
+                "**1420 tests**",
                 "**1316 tests**",
-                "baseline tools unittest row must record 1418",
+                "baseline tools unittest row must record 1420",
             ),
             (
                 gate.DOC,
-                "`Ran 1418 tests`, OK",
+                "`Ran 1420 tests`, OK",
                 "`Ran 1316 tests`, OK",
                 "§7 unit-test verdict must peg the recorded baseline",
             ),

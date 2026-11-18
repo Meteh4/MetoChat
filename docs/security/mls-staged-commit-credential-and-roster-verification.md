@@ -22,7 +22,7 @@ reconciliation (`core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e
 `MlsCommittedLeafSet.kt`, `MlsNativeLifecycle.kt`, `MlsOutgoingMessageSender.kt`,
 `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/device/MlsDeviceDirectorySource.kt`,
 `KeyHistoryLedger.kt`). **Guarded by:** `tools/verify-mls-staged-commit-credential-and-roster-verification.py`, which
-recomputes all ten `MEASURED:` figures from source and refuses `[x]` on `MetoChat_E2EE_Remediation_Roadmap.md:1442`
+recomputes all ten `MEASURED:` figures from source and refuses `[x]` on `MetoChat_E2EE_Remediation_Roadmap.md:1444`
 while any closing precondition remains unmet — and fails the other way as soon as any measured zero flips so this page
 is updated in the same commit. **Related authorities (cited, not re-proved):**
 `docs/adr/0068-mls-group-lifecycle-and-admin-authority.md` (P04-001),
@@ -34,8 +34,8 @@ is updated in the same commit. **Related authorities (cited, not re-proved):**
 `docs/security/mls-rotation-on-removal-revocation-and-compromise.md` (P04-010, open),
 `docs/security/mls-group-commit-log-and-welcome-tables.md` (P04-011), and
 `docs/qa/p04-012-admin-sql-authority.md` (P04-012). Companion open boxes: `P02-056`
-(`MetoChat_E2EE_Remediation_Roadmap.md:920`), `P02-059` (`MetoChat_E2EE_Remediation_Roadmap.md:923`), and `P04-027`
-(`MetoChat_E2EE_Remediation_Roadmap.md:1463`).
+(`MetoChat_E2EE_Remediation_Roadmap.md:922`), `P02-059` (`MetoChat_E2EE_Remediation_Roadmap.md:925`), and `P04-027`
+(`MetoChat_E2EE_Remediation_Roadmap.md:1465`).
 
 MEASURED: client commit and Welcome sender-binding checks=4; structural predicates in
   parse_device_binding=10; sender identity fields compared by binding_matches_sender=2;
@@ -224,7 +224,7 @@ roster."*
 
 ## 5. The closing precondition, stated as measurements
 
-`MetoChat_E2EE_Remediation_Roadmap.md:1442` stays `[ ]` until a code commit moves all five items below together:
+`MetoChat_E2EE_Remediation_Roadmap.md:1444` stays `[ ]` until a code commit moves all five items below together:
 
 1. **Bind every peer `BasicCredential` to its actual leaf signing key (`peer signature-key-to-fingerprint checks` >
 0).** Require `fingerprint(signature_key).as_bytes() == parsed.fingerprint.as_slice()` (constant-time or exact digest
@@ -297,8 +297,8 @@ not re-run here (no Rust toolchain on `PATH`); the checked-in `native/mls-core/s
 functions, of which **2** in `lifecycle.rs:1322-1354` test `binding_matches_sender` on standalone byte slices and
 **0** call `process_existing_group_commit`, `apply_existing_group_commit`, `already_applied_group_commit`, or
 `join_group`. `unit-test`: ran on 2026-11-17 — `python3 -m unittest discover -s tools -p 'test_*.py'` →
-`Ran 1418 tests`, OK (1371 before the 47-case P04-016 suite, which followed the 48-case P04-015 and the
-64-case P04-014 suites), including this gate's **64** mutation
+`Ran 1420 tests`, OK (1418 added two anchor cases; that was 1371 plus P04-016's 47, which followed the
+48-case P04-015 and the 64-case P04-014 suites), including this gate's **64** mutation
 cases in `tools/test_verify_mls_staged_commit_credential_and_roster_verification.py`. `device`: not run;
 the owner last recorded this blocked 2026-11-17 environment state (`adb: no devices/emulators found` /
 `com.android.builder.testing.api.DeviceException: No connected devices!`). `probe`: not run; §4's tampered-mailbox

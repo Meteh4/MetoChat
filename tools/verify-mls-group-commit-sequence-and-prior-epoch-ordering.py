@@ -136,12 +136,12 @@ SHORT_FILE_MAP = {
 # Every pin is also a citation carried by the page. The regex is matched only inside this exact
 # source window; page-only renumbering therefore does not re-anchor a pin.
 PINS: tuple[tuple[str, int, int, str], ...] = (
-    (ROADMAP, 1444, 1444, r"\[ \] \*\*P04-014 \[IMPL\]\*\*"),
-    (ROADMAP, 1446, 1446, r"\[ \] \*\*P04-015 \[IMPL\]\*\*"),
-    (ROADMAP, 1507, 1507, r"\[ \] \*\*P04-063 \[IMPL\]\*\*"),
-    (ROADMAP, 1508, 1508, r"\[ \] \*\*P04-064 \[IMPL\]\*\*"),
-    (ROADMAP, 1510, 1510, r"\[ \] \*\*P04-065 \[IMPL\]\*\*"),
-    (ROADMAP, 1511, 1511, r"\[ \] \*\*P04-066 \[OWNER\]\*\*"),
+    (ROADMAP, 1446, 1446, r"\[ \] \*\*P04-014 \[IMPL\]\*\*"),
+    (ROADMAP, 1448, 1448, r"\[ \] \*\*P04-015 \[IMPL\]\*\*"),
+    (ROADMAP, 1509, 1509, r"\[ \] \*\*P04-063 \[IMPL\]\*\*"),
+    (ROADMAP, 1510, 1510, r"\[ \] \*\*P04-064 \[IMPL\]\*\*"),
+    (ROADMAP, 1512, 1512, r"\[ \] \*\*P04-065 \[IMPL\]\*\*"),
+    (ROADMAP, 1513, 1513, r"\[ \] \*\*P04-066 \[OWNER\]\*\*"),
     (ADR_0077, 20, 20, r"DS-assigned sequence number is not the MLS epoch"),
     (ADR_0077, 72, 75, r"claimed\*\* `prior_epoch` as separate values"),
     (ADR_0064, 125, 130, r"PURE_CIPHERTEXT_WIRE_FORMAT_POLICY"),
@@ -1508,11 +1508,11 @@ def check_f7(root: Path, text: str, aux: dict[str, int]) -> list[str]:
     if (tools_count, scripts_count, total_entrypoints) != (57, 5, 63):
         findings.append(f"F7: filesystem verifier entry points drifted: tools={tools_count}, scripts={scripts_count}, total={total_entrypoints}")
     unit_row = re.search(r"(?m)^\| `python3 -m unittest discover -s tools -p 'test_\*\.py'` \| 0 \| \*\*(\d+) tests\*\*", baseline)
-    if not unit_row or int(unit_row.group(1)) != 1418 or "1253" not in baseline:
-        findings.append("F7: baseline tools unittest row must record 1418 and preserve the 1253 history")
+    if not unit_row or int(unit_row.group(1)) != 1420 or "1253" not in baseline:
+        findings.append("F7: baseline tools unittest row must record 1420 and preserve the 1253 history")
     doc_total = re.search(r"`Ran (\d+) tests`, OK", sec7)
-    if not doc_total or int(doc_total.group(1)) != 1418:
-        findings.append("F7: §7 unit-test verdict must peg the recorded baseline at Ran 1418 tests, OK")
+    if not doc_total or int(doc_total.group(1)) != 1420:
+        findings.append("F7: §7 unit-test verdict must peg the recorded baseline at Ran 1420 tests, OK")
     case_count = aux.get("mutation_case_count", -1)
     if f"**{case_count}** mutation" not in sec7 or case_count != 64:
         findings.append(f"F7: §7 must report the live 64-case mutation suite; source count={case_count}")
@@ -1537,7 +1537,7 @@ def check_f7(root: Path, text: str, aux: dict[str, int]) -> list[str]:
     if f"**Next box:** P04-017 (`{ROADMAP}:1450`)" not in read(root, HANDOVER):
         findings.append(f"F7: {HANDOVER} must advance its next-box pin to P04-017 at {ROADMAP}:1450")
     handover_flat = re.sub(r"\s+", " ", read(root, HANDOVER))
-    for token in ("63 total", "57 `tools/verify-*.py`", "1418", AUDIT, "P04-014"):
+    for token in ("63 total", "57 `tools/verify-*.py`", "1420", AUDIT, "P04-014"):
         if token not in handover_flat:
             findings.append(f"F7: {HANDOVER} missing current series state {token!r}")
     if not re.search(r"P04-014[^\n]{0,180}(?:deliberately|purpose|open)", handover_flat, re.I):

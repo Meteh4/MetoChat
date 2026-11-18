@@ -240,7 +240,9 @@ class P04016VerifierMutationTests(unittest.TestCase):
 
     def test_22_f3_requires_the_note_to_name_the_page_and_gate(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.ROADMAP, gate.DOC, "docs/security/other.md")
+        self.replace_once(root, gate.ROADMAP,
+                          "Evidence page `docs/security/mls-member-remove-and-epoch-rotation.md`, gate",
+                          "Evidence page `docs/security/other.md`, gate")
         self.assert_fails_with(root, "MEASURED sub-bullet is missing `docs/security/mls-member-remove-and-epoch-rotation.md`")
 
     def test_23_f3_requires_the_open_reason_in_the_note(self) -> None:
@@ -437,6 +439,20 @@ class P04016VerifierMutationTests(unittest.TestCase):
         findings = gate.findings(root)
         self.assertTrue(any("F5:" in f for f in findings))
         self.assertTrue(any("says 0" in f for f in findings))
+
+    def test_48_f3_rejects_a_second_page_anchor_in_the_roadmap(self) -> None:
+        """The same lesson from the sibling gate: a duplicated path is not an anchor."""
+        root = self.stage_tree()
+        path = root / gate.ROADMAP
+        text = path.read_text(encoding="utf-8")
+        self.assertEqual(text.count(f"Evidence page `{gate.DOC}`"), 1)
+        self.write_rel(
+            root, gate.ROADMAP,
+            text.replace("## 6. Change and blocker log",
+                         f"| 2026-11-17 | X | Evidence page `{gate.DOC}` duplicated | y | z |\n\n"
+                         "## 6. Change and blocker log", 1),
+        )
+        self.assert_fails_with(root, "anchors; the note must be the only one a mutation can edit")
 
 
 if __name__ == "__main__":
