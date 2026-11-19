@@ -297,7 +297,7 @@ not re-run here (no Rust toolchain on `PATH`); the checked-in `native/mls-core/s
 functions, of which **2** in `lifecycle.rs:1322-1354` test `binding_matches_sender` on standalone byte slices and
 **0** call `process_existing_group_commit`, `apply_existing_group_commit`, `already_applied_group_commit`, or
 `join_group`. `unit-test`: ran on 2026-11-17 — `python3 -m unittest discover -s tools -p 'test_*.py'` →
-`Ran 1893 tests`, OK (1799 plus P04-026's 49 and P04-055's 22; the earlier totals are in the
+`Ran 1914 tests`, OK (1799 plus P04-026's 49 and P04-055's 22; the earlier totals are in the
 baseline) across the **64** mutation cases in
 `tools/test_verify_mls_staged_commit_credential_and_roster_verification.py`.
 `device`: not run;
