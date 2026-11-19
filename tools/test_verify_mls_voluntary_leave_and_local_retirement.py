@@ -272,8 +272,8 @@ class P04017VerifierMutationTests(unittest.TestCase):
         )
         self.replace_once(
             root, gate.KT_REPO,
-            "        groupStateDeletion?.deleteConversationGroup(conversationId)",
-            "        if (!groupStateDeletion.deleteConversationGroup(conversationId)) return",
+            "        val retired = groupStateDeletion?.deleteConversationGroup(conversationId)",
+            "        check(groupStateDeletion?.deleteConversationGroup(conversationId) == true)",
         )
         got = gate.measured(root)
         self.assertEqual(got[gate.MEASURED_KEYS[0]], 1)
@@ -314,8 +314,8 @@ class P04017VerifierMutationTests(unittest.TestCase):
         path = root / gate.DOC
         text = path.read_text(encoding="utf-8")
         long_form = ("`core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/group/"
-                     "OfflineFirstGroupRepository.kt:466-470`")
-        short_form = "`OfflineFirstGroupRepository.kt:466-470`"
+                     "OfflineFirstGroupRepository.kt:466-478`")
+        short_form = "`OfflineFirstGroupRepository.kt:466-478`"
         self.assertEqual(text.count(long_form), 1)
         # §2's prose cite and §7's full-path line both cover the pin; the case drops every form.
         self.assertIn(short_form, text)
@@ -327,8 +327,8 @@ class P04017VerifierMutationTests(unittest.TestCase):
     def test_34_f4_rejects_a_source_that_moved_under_its_pin(self) -> None:
         root = self.stage_tree()
         self.replace_once(root, gate.KT_REPO,
-                          "        groupStateDeletion?.deleteConversationGroup(conversationId)",
-                          "        groupStateDeletion?.deleteGroup(conversationId)")
+                          "        val retired = groupStateDeletion?.deleteConversationGroup(conversationId)",
+                          "        val retired = groupStateDeletion?.deleteGroup(conversationId)")
         self.assert_fails_with(root, "no longer carries")
 
     # --- F5 ---
@@ -356,8 +356,8 @@ class P04017VerifierMutationTests(unittest.TestCase):
     def test_37_f5_fires_when_the_retirement_call_changes_shape(self) -> None:
         root = self.stage_tree()
         self.replace_once(root, gate.KT_REPO,
-                          "        groupStateDeletion?.deleteConversationGroup(conversationId)",
-                          "        groupStateDeletion?.deleteConversation(conversationId)")
+                          "        val retired = groupStateDeletion?.deleteConversationGroup(conversationId)",
+                          "        val retired = groupStateDeletion?.deleteConversation(conversationId)")
         self.assert_fails_with(root, "the retirement call changed shape")
 
     # --- F6 ---
@@ -430,7 +430,7 @@ class P04017VerifierMutationTests(unittest.TestCase):
         root = self.stage_tree()
         path = root / gate.DOC
         text = path.read_text(encoding="utf-8")
-        short_form = "`OfflineFirstGroupRepository.kt:466-470`"
+        short_form = "`OfflineFirstGroupRepository.kt:466-478`"
         self.assertIn(short_form, text)
         self.write_rel(root, gate.DOC, text.replace(short_form, "`retireGroup` here", 1))
         findings = gate.findings(root)

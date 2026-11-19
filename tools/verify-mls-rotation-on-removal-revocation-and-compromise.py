@@ -141,7 +141,7 @@ PINS: dict[tuple[str, int, int], str] = {
     (SQL_HANDOFF, 59, 71): "set created_by = v_replacement",
     (GROUP_REPO, 401, 409): "remote.removeMember(conversationId.value, memberId.value)",
     (GROUP_REPO, 419, 424): "retireGroup(conversationId.value)",
-    (GROUP_REPO, 467, 467): "groupStateDeletion?.deleteConversationGroup(conversationId)",
+    (GROUP_REPO, 473, 473): "val retired = groupStateDeletion?.deleteConversationGroup(conversationId)",
     (CONV_REPO, 347, 347): "groupStateDeletion?.deleteConversationGroup(id.value)",
     (CONV_REPO, 513, 513): "if (wasGroup) groupStateDeletion?.deleteConversationGroup(conversationId.value)",
     (DELETION, 82, 83): "conversationIdToGroupId(conversationId)?.let { registerGroup(it) }",

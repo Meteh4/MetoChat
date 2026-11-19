@@ -80,8 +80,8 @@ MEASURED_KEYS = (
 
 PINS: dict[tuple[str, int, int], str] = {
     (KT_REPO, 419, 424): r"override suspend fun leaveGroup",
-    (KT_REPO, 466, 470): r"groupStateDeletion\?\.deleteConversationGroup\(conversationId\)",
-    (KT_REPO, 472, 482): r"outbox\.deleteConversation\(conversationId\)",
+    (KT_REPO, 466, 478): r"val retired = groupStateDeletion\?\.deleteConversationGroup\(conversationId\)",
+    (KT_REPO, 480, 492): r"outbox\.deleteConversation\(conversationId\)",
     (KT_REPO, 88, 88): r"private val groupStateDeletion: MlsGroupStateDeletionCoordinator\? = null,",
     (KT_DELETION, 151, 151): r"conversationIdToGroupId\(conversationId\)\?\.let \{ deleteGroupState\(it\) \} \?: false",
     (KT_DELETION, 108, 148): r"tombstoneWritten && nativeDeleted && isCurrentOwner\(ownerSnapshot\)",
@@ -209,8 +209,16 @@ def measured(root: Path) -> dict[str, int]:
         re.findall(r"MlsGroupStateDeletionCoordinator\?\s*=\s*null", repo)
     )
 
-    # 5. Boolean retirement results discarded.
-    discarded = len(re.findall(r"groupStateDeletion\?\.deleteConversationGroup\(conversationId\)\s*\n", repo))
+    # 5. Boolean retirement results discarded. The old pattern was `...\)\s*\n`, which matches whether the result
+    # is bound or not - the call ends the line either way - so it counted 1 both before and after the fix. It was
+    # measuring the call, not the discard. A discard is a call whose result nothing consumes: no `val x =`, no
+    # comparison, no `check`/`require`, no log. Anything that reads the value counts as a reader.
+    consumed = re.compile(r"(?:val\s+\w+\s*=|==\s*|!=\s*|check\(|require\(|log\.\w\()\s*$")
+    discarded = 0
+    for m in re.finditer(r"groupStateDeletion\?\.deleteConversationGroup\(conversationId\)", repo):
+        before = repo[: m.start()].split("\n")[-1]
+        if not consumed.search(before):
+            discarded += 1
 
     # 6. Server leave RPCs reaching an MLS table.
     mls_leave = 0

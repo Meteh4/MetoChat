@@ -13,11 +13,16 @@ MEASURED: production native Leave proposals constructed = 0;
 client leave paths that retire local group state = 1;
 native group-state deletions reachable from the client = 1;
 nullable coordinator parameters defaulting to null = 1;
-Boolean retirement results discarded by the caller = 1;
+Boolean retirement results discarded by the caller = 0;
 server leave RPCs that touch mls_devices or mls_conversation_groups = 0;
 cached stores cleared inside the retirement transaction = 6;
 past MLS epochs retained after a leave for delayed messages = 5;
 groups whose deletion tombstone a late callback still meets = 5
+
+The discarded-result figure reads **0** because this session fixed it: `retireGroup` used to call the
+coordinator without binding the result, and now binds it and logs the failure. Before the fix the figure
+was **1**. The nullable-coordinator figure stays **1** - the parameter is still nullable and still defaults
+to `null` - but the call site that ignored it no longer does.
 
 ## 1. This box is the mirror image of P04-016
 
@@ -63,14 +68,23 @@ handles that: `OfflineFirstGroupRepository.kt:190`, `OfflineFirstGroupRepository
 and behave sensibly when it
 is missing.
 
-`retireGroup` does not. `OfflineFirstGroupRepository.kt:467` is a bare safe call — if the repository
-was built without a coordinator, the native group state survives the leave and nothing reports it.
+`retireGroup` used not to, and that is now fixed. It was a bare safe call
+(`OfflineFirstGroupRepository.kt:473`); a repository built without a coordinator skipped the
+retirement silently. `retireGroup` now binds the result and logs a failure
+(`OfflineFirstGroupRepository.kt:466-478`), so an absent coordinator behaves like every other call site:
+counted as a failure rather than swallowed.
 
-**The result is computed and then dropped.** `deleteConversationGroup` returns a `Boolean`
-(`MlsGroupStateDeletion.kt:151`) that is the conjunction described in §2. `retireGroup` discards it.
-So the one place in the codebase that knows whether the retirement actually succeeded is the one place
-that does not look. A tombstone that could not be written, a native delete that failed, an owner
-transition that voided the result — all three leave the same trace to the caller: none.
+**The result is computed and now read.** `deleteConversationGroup` returns a `Boolean`
+(`MlsGroupStateDeletion.kt:151`) that is the conjunction described in §2. `retireGroup` discarded it;
+it now binds it to `retired` and logs when it is `false`
+(`OfflineFirstGroupRepository.kt:473-475`). A tombstone that could not be written, a native delete that
+failed, an owner transition that voided the result — the first two now produce a log line where
+previously all three produced nothing.
+
+The limit that remains is honest: this is diagnostic, not corrective. The leave RPC has already
+succeeded by the time `retireGroup` runs, so a `false` here cannot undo the departure; it records that
+the local group state outlived it. Turning that into a retry is `P04-017`'s remaining work, and it is
+why the box stays open.
 
 Neither of these is a hole in the cryptographic sense. Together they mean the acceptance's second
 clause holds on the happy path and is unobservable off it, which is exactly the kind of claim this
@@ -113,8 +127,8 @@ between turns either into a roster change.
 
 - `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/group/OfflineFirstGroupRepository.kt:88`
 - `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/group/OfflineFirstGroupRepository.kt:419-424`
-- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/group/OfflineFirstGroupRepository.kt:466-470`
-- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/group/OfflineFirstGroupRepository.kt:472-482`
+- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/group/OfflineFirstGroupRepository.kt:466-478`
+- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/group/OfflineFirstGroupRepository.kt:480-492`
 - `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsGroupStateDeletion.kt:151`
 - `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsGroupStateDeletion.kt:108-148`
 - `native/mls-core/src/receive.rs:270`

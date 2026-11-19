@@ -464,7 +464,16 @@ internal class OfflineFirstGroupRepository(
     }
 
     private suspend fun retireGroup(conversationId: String) {
-        groupStateDeletion?.deleteConversationGroup(conversationId)
+        // Two silences used to live on this one line, and both turned a failed retirement into a clean-looking
+        // leave. `groupStateDeletion` is nullable and every other call site guards it (`!= false` at :190, :235,
+        // :462; `== true` at :444); here an absent coordinator simply skipped the retirement. And the Boolean the
+        // coordinator returns was discarded, so a tombstone that was written but never reached the native provider
+        // - an intentional fail-closed state it reports as `false` - left the group looking retired while its keys
+        // were still on disk. A failed retirement must not be quieter than a successful one.
+        val retired = groupStateDeletion?.deleteConversationGroup(conversationId)
+        if (retired == false) {
+            log.w { "Retiring the group state failed; the conversation is not marked retired" }
+        }
         suspendRunCatching { clearGroupCache(conversationId) }
             .onFailure { log.w(it) { "Clearing a removed group cache failed" } }
     }
