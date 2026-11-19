@@ -1508,11 +1508,11 @@ def check_f7(root: Path, text: str, aux: dict[str, int]) -> list[str]:
     if (tools_count, scripts_count, total_entrypoints) != (72, 5, 78):
         findings.append(f"F7: filesystem verifier entry points drifted: tools={tools_count}, scripts={scripts_count}, total={total_entrypoints}")
     unit_row = re.search(r"(?m)^\| `python3 -m unittest discover -s tools -p 'test_\*\.py'` \| 0 \| \*\*(\d+) tests\*\*", baseline)
-    if not unit_row or int(unit_row.group(1)) != 1989 or "1253" not in baseline:
-        findings.append("F7: baseline tools unittest row must record 1989 and preserve the 1253 history")
+    if not unit_row or int(unit_row.group(1)) != 1994 or "1253" not in baseline:
+        findings.append("F7: baseline tools unittest row must record 1994 and preserve the 1253 history")
     doc_total = re.search(r"`Ran (\d+) tests`, OK", sec7)
-    if not doc_total or int(doc_total.group(1)) != 1989:
-        findings.append("F7: §7 unit-test verdict must peg the recorded baseline at Ran 1989 tests, OK")
+    if not doc_total or int(doc_total.group(1)) != 1994:
+        findings.append("F7: §7 unit-test verdict must peg the recorded baseline at Ran 1994 tests, OK")
     case_count = aux.get("mutation_case_count", -1)
     if f"**{case_count}** mutation" not in sec7 or case_count != 64:
         findings.append(f"F7: §7 must report the live 64-case mutation suite; source count={case_count}")
@@ -1537,7 +1537,7 @@ def check_f7(root: Path, text: str, aux: dict[str, int]) -> list[str]:
     if f"**Next box:** P04-027 (`{ROADMAP}:1474`)" not in read(root, HANDOVER):
         findings.append(f"F7: {HANDOVER} must advance its next-box pin to P04-027 at {ROADMAP}:1474")
     handover_flat = re.sub(r"\s+", " ", read(root, HANDOVER))
-    for token in ("78 total", "72 `tools/verify-*.py`", "1989", AUDIT, "P04-014"):
+    for token in ("78 total", "72 `tools/verify-*.py`", "1994", AUDIT, "P04-014"):
         if token not in handover_flat:
             findings.append(f"F7: {HANDOVER} missing current series state {token!r}")
     if not re.search(r"P04-014[^\n]{0,180}(?:deliberately|purpose|open)", handover_flat, re.I):

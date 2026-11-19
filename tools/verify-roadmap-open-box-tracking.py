@@ -35,7 +35,16 @@ SECTION = "### P04-N — What each open box is waiting for"
 TIERS = ("2-D", "2-C", "3")
 
 BOX_RE = re.compile(r"^- \[([ x])\] \*\*(P04-\d{3})(?: \[([A-Z]+)\])?\*\*", re.M)
-ROW_RE = re.compile(r"^\| `(P04-\d{3})` \| \*\*(.+?)\*\* \| (.*?) \|$", re.M)
+# Four columns: Box | Tier | Waiting for | Blocked by. The earlier three-column regex swallowed the
+# "Blocked by" cell into "Waiting for", which meant the gate checked the wrong cell and could never see a
+# blocker - the column a reader actually uses to find out what to do next.
+# Two row shapes are in use: a single box, and a range (`P04-040` … `P04-054`) for a run of boxes that all wait on
+# the same thing. The range is not a shortcut to avoid writing rows - it is the honest shape when one paragraph is
+# true of fourteen boxes - so the gate expands it rather than refusing it.
+# The trailing cell is `[^|]*`, not `.*?`, so a row with an extra column does not match at all. That matters: a
+# five-cell row would otherwise parse by letting the fourth cell swallow the fifth, and a malformed row that parses
+# is worse than one that fails - it covers a box with text nobody wrote for it.
+ROW_RE = re.compile(r"^\| `(P04-\d{3})`(?:\s*…\s*`(P04-\d{3})`)? \| \*\*(.+?)\*\* \| ([^|]*?) \| ([^|]*?) \|$", re.M)
 
 # A cell that only looks like it says something. Compared case-insensitively after stripping markup.
 EMPTY_CELLS = {
@@ -80,8 +89,26 @@ def table_rows(roadmap: str) -> list[tuple[str, str, str, int]]:
     rows: list[tuple[str, str, str, int]] = []
     for match in ROW_RE.finditer(roadmap[start:]):
         line = roadmap[: start + match.start()].count("\n") + 1
-        rows.append((match.group(1), match.group(2), match.group(3), line))
+        # Attach the blocker to the waiting-on cell so both are inspected: a cell may read as complete while the
+        # blocker column names the box that gates it, and the reader needs both facts in one place.
+        cell = match.group(4).strip()
+        blocked = match.group(5).strip()
+        if blocked.lower() not in {"", "-", "—", "none", "nothing"}:
+            cell = f"{cell} Blocked by {blocked}"
+        first, last = match.group(1), match.group(2)
+        for box in expand_range(first, last):
+            rows.append((box, match.group(3), cell, line))
     return rows
+
+
+def expand_range(first: str, last: str | None) -> list[str]:
+    """`P04-040` … `P04-054` becomes every box in between, so a range row covers what it claims to."""
+    if not last:
+        return [first]
+    lo, hi = int(first.split("-")[1]), int(last.split("-")[1])
+    if hi < lo:
+        lo, hi = hi, lo
+    return [f"P04-{n:03d}" for n in range(lo, hi + 1)]
 
 
 def findings(root: Path) -> list[str]:

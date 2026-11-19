@@ -224,7 +224,7 @@ re-run. The last dated owner result was `36 passed; 0 failed` across **36** `#[t
 native/mls-core/src. The local PGlite command `node mls-group-lifecycle.test.mjs` passed, but is not
 live database or OpenMLS evidence. The Kotlin source class `MlsDeviceLifecycleCoordinatorCatchUpTest`
 (**4** tests) and `MlsRemoteRejectionTest` (**5** tests) are counted but have not compiled or run.
-The recorded whole-suite baseline is `Ran 1989 tests`, OK (measured 2026-11-17 after P04-018 added
+The recorded whole-suite baseline is `Ran 1994 tests`, OK (measured 2026-11-17 after P04-018 added
 46 cases, P04-019 added 41, P04-021 added 48, and P04-022 through P04-026 added 49 each; the `1317`
 reading that preceded this series was the AUDIT-407 one). The current
 tree is **not green**: an earlier run reported 1,317 tests with 83 failures, and the next run reported
