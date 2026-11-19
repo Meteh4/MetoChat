@@ -652,20 +652,20 @@ class P04014VerifierMutationTests(unittest.TestCase):
 
     def test_62_f7_rechecks_baseline_verifier_entry_point_counts(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.BASELINE, "**66 separate verifier entry points**", "**60 separate verifier entry points**")
-        self.assert_fails_with(root, "baseline entry-point figures must be 66 total and 60 tools verifiers")
+        self.replace_once(root, gate.BASELINE, "**67 separate verifier entry points**", "**61 separate verifier entry points**")
+        self.assert_fails_with(root, "baseline entry-point figures must be 67 total and 61 tools verifiers")
 
     def test_63_f7_requires_current_unittest_counts_in_baseline_and_page(self) -> None:
         variants = (
             (
                 gate.BASELINE,
-                "**1555 tests**",
+                "**1603 tests**",
                 "**1316 tests**",
-                "baseline tools unittest row must record 1555",
+                "baseline tools unittest row must record 1603",
             ),
             (
                 gate.DOC,
-                "`Ran 1555 tests`, OK",
+                "`Ran 1603 tests`, OK",
                 "`Ran 1316 tests`, OK",
                 "§7 unit-test verdict must peg the recorded baseline",
             ),
@@ -686,9 +686,9 @@ class P04014VerifierMutationTests(unittest.TestCase):
             ),
             (
                 gate.HANDOVER,
-                "**Next box:** P04-021 (`MetoChat_E2EE_Remediation_Roadmap.md:1462`)",
-                "**Next box:** P04-022 (`MetoChat_E2EE_Remediation_Roadmap.md:1463`)",
-                "must advance its next-box pin to P04-021",
+                "**Next box:** P04-022 (`MetoChat_E2EE_Remediation_Roadmap.md:1464`)",
+                "**Next box:** P04-023 (`MetoChat_E2EE_Remediation_Roadmap.md:1465`)",
+                "must advance its next-box pin to P04-022",
             ),
         )
         for rel, old, new, finding in variants:
