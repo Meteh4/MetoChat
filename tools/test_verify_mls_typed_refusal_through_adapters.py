@@ -237,24 +237,28 @@ class P04021VerifierMutationTests(unittest.TestCase):
     def test_23_f3_requires_the_measured_sub_bullet(self) -> None:
         root = self.stage_tree()
         lines = (root / gate.ROADMAP).read_text(encoding="utf-8").split("\n")
-        idx = next(i for i, line in enumerate(lines) if line.startswith("  * **MEASURED 2026-11-17 (left OPEN"))
+        idx = next(i for i, line in enumerate(lines) if line.startswith("  * **MEASURED") and "P04-021:" in line)
         del lines[idx]
         self.write_rel(root, gate.ROADMAP, "\n".join(lines))
         self.assert_fails_with(root, "missing MEASURED sub-bullet")
 
     def test_24_f3_sub_bullet_must_name_the_page_and_the_gate(self) -> None:
         root = self.stage_tree()
-        self.replace_once(
-            root,
-            gate.ROADMAP,
+        lines = (root / gate.ROADMAP).read_text(encoding="utf-8").split("\n")
+        idx = next(i for i, line in enumerate(lines) if line.startswith("  * **MEASURED") and "P04-021:" in line)
+        lines[idx] = lines[idx].replace(
             "gate `tools/verify-mls-typed-refusal-through-adapters.py`",
             "gate `tools/verify-something-else.py`",
         )
+        self.write_rel(root, gate.ROADMAP, "\n".join(lines))
         self.assert_fails_with(root, "MEASURED sub-bullet is missing")
 
     def test_25_f3_sub_bullet_must_say_open_on_purpose(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.ROADMAP, "(left OPEN on purpose)", "(documented)")
+        lines = (root / gate.ROADMAP).read_text(encoding="utf-8").split("\n")
+        idx = next(i for i, line in enumerate(lines) if line.startswith("  * **MEASURED") and "P04-021:" in line)
+        lines[idx] = lines[idx].replace("(left OPEN on purpose)", "(documented)")
+        self.write_rel(root, gate.ROADMAP, "\n".join(lines))
         self.assert_fails_with(root, "left OPEN on purpose")
 
     def test_26_f3_rejects_a_closed_companion(self) -> None:
