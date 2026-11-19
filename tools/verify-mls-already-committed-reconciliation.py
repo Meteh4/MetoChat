@@ -390,8 +390,12 @@ def findings(root: Path, *, verbose: bool = False) -> list[str]:
     )
     for pattern in overreach:
         for match in pattern.finditer(doc):
-            context = doc[max(0, match.start() - 60) : match.end() + 20]
-            if re.search(r"\b(?:not|never|no|cannot)\b", context, re.I):
+            # Negation is exempt only inside the same sentence: the pages negate constantly, and a
+            # fixed character window let a real overclaim hide behind an unrelated "not".
+            start = max(doc.rfind(". ", 0, match.start()), doc.rfind("\n\n", 0, match.start()))
+            end = doc.find(". ", match.end())
+            sentence = doc[start + 1 : (end + 1 if end >= 0 else len(doc))]
+            if re.search(r"\b(?:not|never|no|cannot)\b", sentence, re.I):
                 continue
             out.append(f"F6: {DOC} claims work the tree does not do: {match.group(0)!r}")
             break
