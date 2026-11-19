@@ -262,12 +262,13 @@ class P04022VerifierMutationTests(unittest.TestCase):
 
     def test_25_f3_sub_bullet_must_name_the_page_and_the_gate(self) -> None:
         root = self.stage_tree()
-        self.replace_once(
-            root,
-            gate.ROADMAP,
+        lines = (root / gate.ROADMAP).read_text(encoding="utf-8").split("\n")
+        idx = next(i for i, line in enumerate(lines) if line.startswith("  * **MEASURED") and "P04-022:" in line)
+        lines[idx] = lines[idx].replace(
             "gate `tools/verify-mls-refusal-class-ui-mapping.py`",
             "gate `tools/verify-something-else.py`",
         )
+        self.write_rel(root, gate.ROADMAP, "\n".join(lines))
         self.assert_fails_with(root, "MEASURED sub-bullet is missing")
 
     def test_26_f3_sub_bullet_must_say_open_on_purpose(self) -> None:
