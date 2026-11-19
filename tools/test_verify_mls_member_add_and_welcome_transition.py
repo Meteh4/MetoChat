@@ -289,12 +289,12 @@ class P04015VerifierMutationTests(unittest.TestCase):
 
     def test_27_f3_rejects_a_drifted_census(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.ROADMAP, "| P04 | 67 | 14 | 53 |", "| P04 | 67 | 14 | 54 |")
+        self.replace_once(root, gate.ROADMAP, "| P04 | 67 | 15 | 52 |", "| P04 | 67 | 14 | 54 |")
         self.assert_fails_with(root, "P04 census drifted")
 
     def test_28_f3_rejects_a_missing_census_row(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.ROADMAP, "| P04 | 67 | 14 | 53 |", "| P04 | many | few | none |")
+        self.replace_once(root, gate.ROADMAP, "| P04 | 67 | 15 | 52 |", "| P04 | many | few | none |")
         self.assert_fails_with(root, "census row is missing")
 
     def test_29_f3_accepts_a_tick_once_every_zero_closes(self) -> None:

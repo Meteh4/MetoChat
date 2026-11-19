@@ -259,8 +259,8 @@ def findings(root: Path, *, verbose: bool = False) -> list[str]:
         census = None  # already reported above; do not repeat
     if census is None:
         out.append("F3: no P04 census row in the roadmap")
-    elif (int(census.group(1)), int(census.group(2)), int(census.group(3))) != (67, 14, 53):
-        out.append("F3: P04 census drifted from 67 total / 14 completed / 53 remaining")
+    elif (int(census.group(1)), int(census.group(2)), int(census.group(3))) != (67, 15, 52):
+        out.append("F3: P04 census drifted from 67 total / 15 completed / 52 remaining")
 
     # The page must name a closing condition, and the condition must be an enumerated list *inside
     # that section* — a numbered step anywhere else on the page is not a closing condition.

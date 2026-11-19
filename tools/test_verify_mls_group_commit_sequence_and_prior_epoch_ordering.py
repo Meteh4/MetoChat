@@ -378,8 +378,8 @@ class P04014VerifierMutationTests(unittest.TestCase):
 
     def test_30_f3_checks_both_roadmap_census_rows(self) -> None:
         mutations = (
-            ("| P04 | 67 | 14 | 53 |", "| P04 | 67 | 13 | 54 |", "P04 census differs"),
-            ("| **Total** | **819** | 301 | 517 |", "| **Total** | **819** | 300 | 518 |", "Total census differs"),
+            ("| P04 | 67 | 15 | 52 |", "| P04 | 67 | 13 | 54 |", "P04 census differs"),
+            ("| **Total** | **819** | 302 | 516 |", "| **Total** | **819** | 300 | 518 |", "Total census differs"),
         )
         for old, new, finding in mutations:
             with self.subTest(finding=finding):
@@ -652,20 +652,20 @@ class P04014VerifierMutationTests(unittest.TestCase):
 
     def test_62_f7_rechecks_baseline_verifier_entry_point_counts(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.BASELINE, "**72 separate verifier entry points**", "**66 separate verifier entry points**")
-        self.assert_fails_with(root, "baseline entry-point figures must be 72 total and 66 tools verifiers")
+        self.replace_once(root, gate.BASELINE, "**73 separate verifier entry points**", "**66 separate verifier entry points**")
+        self.assert_fails_with(root, "baseline entry-point figures must be 73 total and 67 tools verifiers")
 
     def test_63_f7_requires_current_unittest_counts_in_baseline_and_page(self) -> None:
         variants = (
             (
                 gate.BASELINE,
-                "**1848 tests**",
+                "**1870 tests**",
                 "**1316 tests**",
-                "baseline tools unittest row must record 1848",
+                "baseline tools unittest row must record 1870",
             ),
             (
                 gate.DOC,
-                "`Ran 1848 tests`, OK",
+                "`Ran 1870 tests`, OK",
                 "`Ran 1316 tests`, OK",
                 "§7 unit-test verdict must peg the recorded baseline",
             ),

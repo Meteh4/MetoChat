@@ -289,7 +289,7 @@ class P04024VerifierMutationTests(unittest.TestCase):
 
     def test_29_f3_rejects_a_drifted_census(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.ROADMAP, "| P04 | 67 | 14 | 53 |", "| P04 | 67 | 13 | 54 |")
+        self.replace_once(root, gate.ROADMAP, "| P04 | 67 | 15 | 52 |", "| P04 | 67 | 13 | 54 |")
         self.assert_fails_with(root, "P04 census drifted")
 
     def test_30_f3_rewriting_the_heading_is_not_a_closing_condition(self) -> None:

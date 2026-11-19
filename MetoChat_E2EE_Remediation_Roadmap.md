@@ -81,7 +81,7 @@ pattern it used, because two plausible patterns here differ by exactly the gate 
 | P01 | 60 | 40 | 20 |
 | P02 | 63 | 40 | 23 |
 | P03 | 107 | 53 | 54 |
-| P04 | 67 | 14 | 53 |
+| P04 | 67 | 15 | 52 |
 | P05 | 49 | 0 | 49 |
 | P06 | 70 | 47 | 23 |
 | P07 | 47 | 1 | 46 |
@@ -90,7 +90,7 @@ pattern it used, because two plausible patterns here differ by exactly the gate 
 | P10 | 34 | 0 | 34 |
 | P11 | 12 | 0 | 12 |
 | M00–M10 gates | 11 | 1 | 10 |
-| **Total** | **819** | 301 | 517 |
+| **Total** | **819** | 302 | 516 |
 
 Recounted from the task lines on **2026-11-15**, same rule, because the table had drifted again: it still read `P03 | 96 | 33 | 63` while the task lines said `97 / 38 / 59`. Four boxes closed since that date (P03-011, P03-015, P03-017, P03-019) and one was adopted and closed the same day (P03-093, whose `20270118130400` migration is now applied and verified live): 33 + 5 = 38 and 96 + 1 = 97, so the arithmetic and the task lines agree. My first draft of this note also named P03-013 and P03-014 as closed; `git log -S'[x] **P03-013'` returns nothing, because neither was ever ticked — P03-013 carries a *blocked behind P03-014* measurement and P03-014 a *PART LANDED* one. Corrected against the commit history rather than against recollection, which is the same failure mode this protocol is meant to remove. Recounted again on **2026-11-16** for seven boxes: `P09-013`, `P09-012`, `P09-024`, `P09-030` closed with a document and a gate (P09 → `105 / 7 / 98`), and `P04-032` closed as a definition-plus-comparison (P04 → `66 / 1 / 65`), and `P04-012` closed as a definition read from the RPC body plus a derived grant replay (P04 → `66 / 2 / 64`), and `P04-030` closed by pinning the ceiling's four statements and the refusal-before-claim order (P04 → `66 / 3 / 63`), so the total is `818 / 290 / 527` (the remaining column is the phase rows' sum, not 818 − 284: P00 carries one `126 / 98 / 27` row whose 126th box is not applicable, which is why the counter compares rows rather than subtracting); every other phase reproduced byte-exactly, which is the check that the edit moved only what it should. Calibration before trusting the counter: 11 of 12 P-phases reproduced the old numbers byte-exactly, so the only movement is real work — and the M-gate rows needed their own pattern, since gates are written `**M00 [OWNER]**` with no `-NNN` suffix and a phase-shaped regex counted them 0/0/0 while claiming to count every task line.
 **2026-11-09 P03-027 update:** the owner’s concrete rerun returned **BUILD SUCCESSFUL** for the targeted data tests (30 actionable tasks), the database migration test (11 actionable tasks), and Room KSP (5 tasks up-to-date); generated `23.json` was reviewed and tracked, and both current-schema and migration/schema cross-checks passed. P03-027 is now closed on the local atomic boundary evidence. Recount: P03 **96/14/82**, total **805/225/580**. The full Room history verifier remains blocked only by the pre-existing missing `15.json`; this is not a claim of a full-suite pass.
@@ -1507,7 +1507,8 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 ### P04-N — Fork detection and recovery
 
 - [ ] **P04-054 [OWNER]** Manually verify removed-member Realtime hint/cache behavior after the documented token/policy lifetime. **Acceptance:** future epoch secrets are unavailable and residual metadata/hint exposure is recorded as a limit.
-- [ ] **P04-055 [IMPL]** Document the exact OpenMLS version, license, maintenance, advisory, and audit status used for groups. **Acceptance:** the group protocol is traceable to a reviewed artifact rather than an unnamed adapter.
+- [x] **P04-055 [IMPL]** Document the exact OpenMLS version, license, maintenance, advisory, and audit status used for groups. **Acceptance:** the group protocol is traceable to a reviewed artifact rather than an unnamed adapter.
+  * **MEASURED 2026-11-17 — CLOSED for its acceptance text.** The acceptance asks for traceability to a reviewed artifact, and every clause is now measured from the tree rather than quoted: `native/mls-core/Cargo.toml:19` pins the core crate with an exact `=` version (`0.9.2`, not a caret range) and `:20-22` pin the three companion crates the same way; `native/mls-core/Cargo.lock` resolves `openmls 0.9.2` and `6` openmls-family crates in total (`2` of them transitive — `openmls_memory_storage`, `openmls_serialization_helpers` — and therefore recorded as a figure rather than treated as declared). The version, the MIT licence, `3` GHSA identifiers tied to the patch level that retires them (`GHSA-gc79-23g3-8g52`, `GHSA-94v4-rg25-x625`, `GHSA-p276-g3f3-wwgh`; patched `0.9.1` and `0.9.2` for the 0.9 line), the `2026-11-05` maintenance observation and the audit caveat all live in `docs/security/dependency-license-inventory.md:188`. **Scope limit written down, not hidden:** that sentence also records that upstream's Android/iOS CI coverage is *not* mobile acceptance, and the box is closed for its own acceptance — a named, reviewed artifact — not for a device result. Gate `tools/verify-openmls-dependency-status.py` re-derives all `6` figures on every run, refuses a tick if the pin moves to a version whose advisory state nobody re-read, and refuses the *open* state if the record is complete, which is the direction that fired here. Layer status: `cargo` was not run for this measurement, `device` untouched, `probe` not run — this box is a documentation claim and the measurement is of files. The companion crate version lines differ by design (core `0.9.x`, companions `0.6.x`), so the gate checks each declared crate against its own pin instead of assuming one line.
 - [ ] **P04-056 [OWNER]** Manually verify that a failed commit or missing Welcome cannot fall back to legacy static-epoch ciphertext. **Acceptance:** the message remains blocked/pending with a typed reason.
 - [ ] **P04-057 [OWNER]** Manually review M04 for MC-003, MC-007, MC-018, and MC-024. **Acceptance:** the owner records the exact protocol properties and remaining group-history limits.
 - [ ] **P04-058 [IMPL]** Implement fork detection by comparing local epoch/confirmation state with the DS commit log. **Acceptance:** divergence is detected and surfaced rather than producing silent undecryptable messages.
@@ -1522,6 +1523,79 @@ Run applicable procedures on each supported platform separately. Use synthetic d
 - [ ] **P04-066 [OWNER]** Manually post a commit that the DS orders but every client rejects, in a controlled environment. **Acceptance:** the group recovers through the supersede path rather than becoming permanently stuck, and the evidence records the recovery steps.
 - [ ] **P04-067 [OWNER]** Manually serve a rolled-back or corrupted GroupInfo during an external rejoin attempt. **Acceptance:** the client refuses the rollback rather than rejoining a state that could contain a compromised leaf.
 - [ ] **P04-068 [IMPL]** Implement the self-update round trip that ADR 0078 §3 already promises: stage an OpenMLS Update proposal, bind it into a commit the DS will order, and merge it, on a cadence of at least every **7 days** while the device is active and immediately after a last-resort join or a suspected compromise. **Acceptance:** a group whose member rotates its leaf ends up in an epoch that member's *previous* key material cannot derive, verified by two devices observing the same `epoch_authenticator` change; `MlsProposalIntent.SelfUpdate` gains a real caller on both the native and the Kotlin side, and `docs/security/group-fs-pcs-limits.md`'s `MEASURED:` line (update call sites = 0, native `propose` = 0) is re-derived to non-zero before any PCS claim is made. **Opened 2026-11-17 by P04-039's measurement:** `native/mls-core/src/` contains no `propose`, `self_update` or `remove_member`; the only key-schedule-changing call is `add_members`, and an Add does not evict a leaf. ADR 0078 is deliberately **not** edited to match the code.
+
+### P04-N — What each open box is waiting for
+
+The MEASURED notes above say *why* a box is open. They do not say *what would close it*, which makes a
+measured-and-left-open box indistinguishable from one nobody has looked at. This table fixes that: every row
+names the tier that decides the box, and — for the two tiers an agent can act on — the exact artifact that is
+still missing. It is a status table, not a task list: the `TASK` census regex does not count it, and no box
+here is ticked by this table.
+
+**Tier 0 (closed).** Every `[x]` box satisfies its acceptance text as shipped; where a scope limit was written
+down it is named in that box's own note.
+
+**Tier 1 — waiting on a document only.** Nothing in the tree contradicts the acceptance; the evidence page or
+inventory entry it needs has simply not been written yet. *0 boxes remain in Tier 1.*
+
+**Tier 2 — waiting on code.** The acceptance needs a reviewed, committed change. Two sub-kinds, and the
+distinction matters for planning: **2-D** is documentation or schema plus a measurement where the underlying
+behaviour is already believed to hold, and **2-C** is production code that does not exist yet.
+*6 boxes in 2-D, 26 in 2-C.*
+
+**Tier 3 — waiting on the owner.** The acceptance is a manual run on real devices, or a decision only the
+owner can make. No amount of reading moves it. *21 boxes.*
+
+| Box | Tier | Waiting for | Blocked by |
+| --- | --- | --- | --- |
+| `P04-027` | **2-D** | A page and a gate for the credential-change review path; the `checkpoint.hasCredentialReview()` seat exists, the measurement does not. | `P04-021` (typed refusal) |
+| `P04-028` | **2-C** | A per-device Welcome pointer in the schema. `0` exist today, so an invitee finds its Welcome only by paging the log from `commit_seq = 1`. | `P04-015` |
+| `P04-029` | **2-D** | Measurement of whether the surviving `UNIQUE (conversation_id, group_id, commit_hash)` key already refuses a conflicting commit's overwrite, plus the page that says so. | nothing |
+| `P04-031` | **2-D** | A page on the gap-versus-latest-roster choice; `2` client catch-up entry points exist and the blocked state may already be there. | `P04-014` |
+| `P04-033` | **2-D** | A page reconciling the 5-epoch retention policy with the wording of "permanent history loss". | `P04-032` (closed) |
+| `P04-034` | **2-C** | Leaf credential pins keyed by group/leaf/credential fingerprint; the key-history table pins a device, not a group-scoped leaf. | `P04-013` |
+| `P04-035` | **2-C** | Authenticity evidence for a sender who has already left; the current-roster shortcut is the thing the acceptance forbids. | `P04-034` |
+| `P04-036` | **2-C** | A client-side distinction between future epochs, transferred history, and unavailable old epochs. | `P04-033`, `P04-038` |
+| `P04-037` | **2-D** | Confirmation that the legacy decoder path cannot rewrite legacy epoch ciphertext, and the page that says so. | nothing |
+| `P04-038` | **2-C** | A UI state for deleted past-epoch secrets that does not fabricate plaintext. | `P04-033` |
+| `P04-058` | **2-C** | A local-versus-server commit-log comparison; fork detection has no comparison site today. | `P04-014` |
+| `P04-059` | **2-C** | The `readd`/`reboot` recovery procedure from ADR 0078 §2, with its bounded-loop guarantee. | `P04-058`, `P04-064` |
+| `P04-060` | **2-C** | A blocked/labelled state for messages arriving while a fork is unresolved, instead of silent drop. | `P04-058` |
+| `P04-063` | **2-C** | A Welcome bound to the winning commit hash rather than an epoch number (RFC 9750 §5.2.3). | `P04-014`, `P04-029` |
+| `P04-065` | **2-C** | A ban on automatic external rejoin on invalid-commit or undecryptable-message events; GroupInfo must be checked against local pins. | `P04-059` |
+| `P04-068` | **2-C** | The staged-Update round trip ADR 0078 §3 promises; no production `Update` proposal site exists (`0`), which is also what keeps `P04-010`'s first half at zero. | `P04-010` |
+| `P04-004` | **2-C** | A decision, not a field: import the draft `extensions-draft` extension surface — which `native/mls-core/validate.sh` currently forbids — or sign an app-level policy structure inside the group's own messages. The DS can neither interpret nor veto the second option. | `ADR 0078` |
+| `P04-007` | **2-C** | One bridge entering `writeWithinTransaction` for the whole dirty-key loop instead of one primitive call; `0` durable transactions currently wrap the flush. | nothing |
+| `P04-010` | **2-C** | A production native `Remove` or `Update` commit site. Both count `0`; the second half of the acceptance already holds. | `P04-068` (for `Update`) |
+| `P04-013` | **2-D** | The page exists with **64** mutation tests; what is missing is the credential fingerprint equality check on the server (`checks=0`). | `P04-021` |
+| `P04-014` | **2-C** | An authorized supersede path, a Welcome bound to the winning hash, no automatic rejoin, and one controlled invalid-commit run — i.e. the four boxes `P04-063` through `P04-066`. | `P04-063`, `P04-064`, `P04-065`, `P04-066` |
+| `P04-015` | **2-C** | The same per-device Welcome pointer `P04-028` names; the join half has landed. | `P04-028` |
+| `P04-016` | **2-C** | A production native `Remove` site, which `native/mls-core` does not have. | `P04-010` |
+| `P04-017` | **2-C** | The nullable retirement parameter at `MlsGroupStateDeletion.kt:88` guarded like its siblings, and the discarded `Boolean` at `:151` honoured, so a failed retirement stops being silent. | nothing |
+| `P04-018` | **2-C** | The DS asking whether the submitting device may still authorize a membership change under the recorded policy; `0` server commit-acceptance paths filter by role today. | `P04-004` (policy carrier) |
+| `P04-021` | **2-C** | The six refusal names becoming one sealed type, and the adapter getting a production caller. Today the boundary returns a non-null `Message`, so the acceptance holds vacuously. | nothing |
+| `P04-022` | **2-C** | `Refused` carrying a reason, and `MessageError` gaining a transient seat — `27` members today, none for a transient epoch race. | `P04-021` |
+| `P04-023` | **2-C** | A retry of a stale-epoch refusal after re-resolving the epoch, before any ciphertext becomes durable. `0` epoch-refresh functions exist. | `P04-022` |
+| `P04-024` | **2-C** | A decision first: may an unconfirmed message be edited at all, and if so which of the two rows is authoritative at which epoch. The durable-outbox half already holds. | a decision, then `P04-023` |
+| `P04-025` | **2-C** | An authoritative epoch on the group row that the RPC checks under its existing lock, plus a receipt that survives process death. | `P04-014` |
+| `P04-026` | **2-C** | Mapping the send path's four refusals as permanent and checking device lifecycle the way `accept_mls_group_commit` already does (`2` checks against `0`). | `P04-021` |
+| `P04-064` | **2-C** | An authorized supersede path; the migration records the *intent* and explicitly refuses to infer a client-side confirmation. | `P04-014`, `P04-063` |
+| `P04-040` … `P04-054` | **3** | A manual run on real devices: synthetic group, message sequence, out-of-order delivery, racing add, remove/revoke, non-admin commit, replay, offline catch-up, retention overflow, departed sender, linked device, 150-leaf ceiling, Realtime hint expiry. `device` is currently blocked in this environment. | shipped code beneath each |
+| `P04-056` | **3** | A manual check that a failed commit or missing Welcome cannot silently fall back to legacy ciphertext. | `P04-015` |
+| `P04-057` | **3** | The owner's review of M04 for MC-003, MC-007, MC-018 and MC-024. | nothing |
+| `P04-061` | **3** | A controlled two-device conflicting-commit merge. | `P04-058`, `P04-059` |
+| `P04-062` | **3** | A DS attempt to show different commit histories to different leaves. | `P04-058` |
+| `P04-066` | **3** | Posting a commit the DS orders and every client rejects, then recording the recovery. | `P04-064` |
+| `P04-067` | **3** | Serving a rolled-back or corrupted GroupInfo during an external rejoin. | `P04-065` |
+
+**How to read the thread count.** The **21** Tier-3 rows are the only ones that need the owner. The remaining
+**32** rows are agent work, split **6 / 26**: six are **2-D** — a page plus a measurement, where the behaviour is
+already believed to hold — and twenty-six are **2-C**, production code that does not exist yet. The shortest
+honest path to a visible number is the **2-D** six first, because a measurement can close a box outright, the way
+`P04-055` closed on its own record. After that, **2-C** in dependency order, then the owner sweep. The rows are
+not equal work: `P04-029` and `P04-037` are reading, while `P04-004` and `P04-024` each need a decision before a
+line is written — and a decision is the owner's even though the row is not Tier 3.
+
 
 ## P05 — Encrypted actions, search, typing, and auxiliary privacy
 
@@ -2539,6 +2613,7 @@ This roadmap is complete for the chosen release only when all applicable impleme
 | 2026-11-17 | P04-024 | The first box in this series whose guard is not missing but misaimed. The durable MLS envelope is written at exactly three sites and cleared at none, so the acceptance cannot rot: a retry hands the sender an empty plaintext (`OfflineFirstMessageRepository.kt:1904`), takes the `existing != null` branch instead of preparing (`MlsOutgoingMessageSender.kt:357`), and the atomic commit refuses any disagreeing envelope (`MlsAtomicCommit.kt:352`, `MlsAtomicCommit.kt:698`). The demand is not satisfied for the message: `editGroupEncrypted` re-seals the same logical message at whatever epoch is live when the user saves (`OfflineFirstMessageRepository.kt:941`), and nothing states which row wins afterwards. | The box stays `[ ]`: a reader checking the demand's wording alone would tick it, because the outbox genuinely is immune. That immunity is why the page has to draw the line between the row and the message, and why closing needs a decision rather than one more guard. | Page `docs/security/mls-reecryption-after-durable-ciphertext.md`; gate `tools/verify-mls-reecryption-after-durable-ciphertext.py` (8 figures, 12 pins, 49 mutation cases); 70 verifier entry points (64 `tools/verify-*.py`); suite `Ran 1750 tests`, OK. |
 | 2026-11-17 | P04-025 | The box names a string this tree does not contain: **0** occurrences of `AlreadyCommitted` across 1435 production Kotlin and SQL files. What does exist is a dedupe that works on bytes — the RPC looks the commit up by its recomputed hash and returns the existing receipt instead of inserting (`20270118131700_mls_group_commit_sequence.sql:175`, `:190`), with a unique constraint underneath. So duplicate publication of the same commit creates no second ledger row. But `mls_conversation_groups` stores no epoch at all, and the RPC only checks that the claimed epoch is adjacent to the claimed prior one (`:128`), so the acceptance's second clause has no server state to hold it. | The box stays `[ ]`: the first clause holds for the bytes the client resends, and fails for the bytes it rebuilds. A restarted process makes a new native group, sends a different hash, and nothing notices. | Page `docs/security/mls-already-committed-reconciliation.md`; gate `tools/verify-mls-already-committed-reconciliation.py` (8 figures, 12 pins, 49 mutation cases); 71 verifier entry points (65 `tools/verify-*.py`); suite `Ran 1799 tests`, OK. |
 | 2026-11-17 | P04-026 | The guard is genuinely missing on the path the box names, and the reason it is easy to miss is that the adjacent RPC has it. `accept_mls_group_commit` checks the sender's device against `mls_devices` and raises `EE025` (`20270118131700_mls_group_commit_sequence.sql:150`), and re-checks every recipient inside the claim loop (`:236`). `commit_mls_message` checks only that the account participates (`:435`) — **0** device-lifecycle checks in 363 lines. And the client maps **none** of the send RPC's four SQLSTATEs (`EE007`, `EM015`, `EM027`, `EM401`) to it, so every refusal falls to `Unclassified`, which declares `retryable = true`. | The box stays `[ ]`: a removed member is refused by the server and retried forever by the client, while a revoked device whose account still participates is accepted outright. | Page `docs/security/mls-send-blocked-after-removal.md`; gate `tools/verify-mls-send-blocked-after-removal.py` (7 figures, 11 pins, 49 mutation cases); 72 verifier entry points (66 `tools/verify-*.py`); suite `Ran 1848 tests`, OK. |
+| 2026-11-17 | P04-055 | The box asks for a reviewed artifact, and the artifact turned out to be complete: `native/mls-core/Cargo.toml:19-22` pin `=0.9.2` and three `=0.6.0` companion crates, `native/mls-core/Cargo.lock` resolves `openmls 0.9.2` plus `2` transitive members, and `docs/security/dependency-license-inventory.md:188` records MIT, `3` GHSA identifiers each with the patch level that retires it, the `2026-11-05` maintenance observation, and the statement that upstream's Android/iOS CI is not mobile acceptance. | Closed. The gate caught its own premise twice before it passed: it first undercounted the manifest (the core crate is a table, the companions are bare strings) and then assumed one version line across a set that tracks `0.9.x` and `0.6.x` by design. | Page none (the inventory is the artifact); gate `tools/verify-openmls-dependency-status.py` (6 figures, 22 mutation cases); roadmap gains the P04-N waiting-for table covering all 52 open boxes. |
 
 ### P03-033 — owner-validated implementation closure (2026-11-09)
 
