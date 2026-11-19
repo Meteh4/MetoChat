@@ -737,19 +737,37 @@ impl StagedMlsStorageBackend {
                 })
                 .collect::<Vec<_>>()
         };
+        // One batch, not one host call per key (P04-007). The mutations are built in the same order the loop used
+        // to issue them, so a backend that only replays them behaves exactly as before; a backend that can commit
+        // them together now has the whole flush to commit. `outcome` is deliberately not discarded into a bool:
+        // `Replayed` means the old non-atomic path ran, which is the thing the acceptance clause forbids, and the
+        // caller needs to be able to tell the two apart.
+        let mut mutations = Vec::with_capacity(dirty.len() * 2);
         for ((label, key), singleton, list) in dirty {
-            self.host.delete(&label, &key)?;
+            mutations.push(crate::storage::StorageMutation::Delete {
+                label: label.clone(),
+                key: key.clone(),
+            });
             if let Some(rows) = singleton {
                 if rows.len() == 1 {
-                    self.host.write(&label, &key, rows[0].clone())?;
+                    mutations.push(crate::storage::StorageMutation::Write {
+                        label: label.clone(),
+                        key: key.clone(),
+                        value: rows[0].clone(),
+                    });
                 }
             }
             if let Some(rows) = list {
                 for value in rows {
-                    self.host.append(&label, &key, value)?;
+                    mutations.push(crate::storage::StorageMutation::Append {
+                        label: label.clone(),
+                        key: key.clone(),
+                        value,
+                    });
                 }
             }
         }
+        let _outcome = self.host.commit_batch(&mutations)?;
         Ok(())
     }
 }

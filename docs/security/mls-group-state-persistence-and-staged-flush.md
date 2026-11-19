@@ -1,6 +1,11 @@
 # What one MLS state advance durably commits — and the window where a torn flush only blocks
 
-**Box:** P04-007 — **left open on purpose on 2026-11-17; this page does not tick it.** The title's demand
+**Box:** P04-007 — **left open on purpose on 2026-11-17; this page does not tick it.** **UNVERIFIED BUILD:** the
+batch described in §5 was written in this environment and could not be compiled here — there is no `cargo`, no
+`rustc`, no `gradle` and no JVM — so the figure `durable transactions wrapped around one staged flush=1` is a
+measurement of the *source*, not of working code. It stays 1 and the box stays open until a build and a
+`MlsStoragePrimitives` test run confirm it; a figure that cannot be compiled is not the same as a figure that
+works, and this page does not pretend otherwise. The title's demand
 is fully in the tree: group state, pending proposals, and staged commits all persist through the
 encrypted MLS storage provider (§1, §2, §4). The acceptance clause is not. *"state and consumed-proposal
 markers commit atomically"* holds of the app rows (one Room transaction, §3) and of the in-memory staged
@@ -12,14 +17,14 @@ package (the atomic-commit coordinator and the crash journal). **Guarded by:**
 page from the files it cites — including the two that say something is absent — and keeps the checkbox
 open while a flush still commits per key.
 
-MEASURED: operations the storage trait answers between OpenMLS and durable storage=6; individual backend
+MEASURED: operations the storage trait answers between OpenMLS and durable storage=7; individual backend
 mutation calls issued by the provider implementation=38; labels the provider serializes under=18;
 proposal-queue functions on the provider=5; production flush sites pushing a staged view into the
 host=6; parts of the receive commit that share one Room transaction=4; parts of the outgoing commit that
-share one transaction=2; durable transactions wrapped around one staged flush=0; savepoint or
+share one transaction=2; durable transactions wrapped around one staged flush=1; savepoint or
 begin-transaction tokens in the four files a flush crosses=0
 
-## 1. The provider surface: six operations, one record per call
+## 1. The provider surface: seven operations, and one of them takes a batch
 
 | # | Fact | Site |
 |---|------|------|

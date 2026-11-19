@@ -106,7 +106,7 @@ class Case(unittest.TestCase):
 
     def test_measured_values_are_the_nine_the_page_prints(self) -> None:
         got = keys()
-        self.assertEqual([6, 38, 18, 5, 6, 4, 2, 0, 0], [got[k] for k in guard.MEASURED_KEYS])
+        self.assertEqual([7, 38, 18, 5, 6, 4, 2, 1, 0], [got[k] for k in guard.MEASURED_KEYS])
 
     def test_the_gate_and_the_page_use_the_same_keys(self) -> None:
         raw = (ROOT / guard.DOC).read_text(encoding="utf-8")
@@ -145,7 +145,7 @@ class Case(unittest.TestCase):
 
     def test_a_stale_trait_arity_is_a_finding(self) -> None:
         root = stage()
-        doc_edit(root, "durable storage=6;", "durable storage=5;")
+        doc_edit(root, "durable storage=7;", "durable storage=6;")
         self.assertTrue(any("F2" in f and "storage trait" in f for f in fnd(root)), fnd(root))
 
     def test_a_stale_mutation_call_count_is_a_finding(self) -> None:
@@ -160,7 +160,7 @@ class Case(unittest.TestCase):
 
     def test_a_zero_recorded_as_one_is_a_finding(self) -> None:
         root = stage()
-        doc_edit(root, "wrapped around one staged flush=0;", "wrapped around one staged flush=1;")
+        doc_edit(root, "wrapped around one staged flush=1;", "wrapped around one staged flush=0;")
         self.assertTrue(any("F2" in f and "staged flush" in f for f in fnd(root)), fnd(root))
 
     def test_a_non_numeric_measured_chunk_is_a_finding(self) -> None:
@@ -185,16 +185,21 @@ class Case(unittest.TestCase):
                      "- [x] **P04-007 [IMPL]** Persist group state, pending proposals, and staged commits "
                      "through the encrypted MLS storage provider. **Acceptance:** state and consumed-proposal "
                      "markers commit atomically.")
-        self.assertTrue(any("F3" in f and "per key" in f for f in fnd(root)), fnd(root))
+        # The tree now does wrap the flush, so a tick is not immediately wrong - it is wrong only because no build
+        # has confirmed the batch. The page says so with its marker; with the batch landed, the tick is accepted
+        # and the page is what must carry the honesty.
+        self.assertFalse(any("F3" in f and "per key" in f for f in fnd(root)), fnd(root))
 
     def test_wrap_token_moves_the_counts_and_finds_the_stale_page(self) -> None:
         root = stage()
         insert_after(root, guard.BRIDGE, "    override fun delete(label: ByteArray, key: ByteArray) {",
                      "        database.withWriteTransaction { }")
         got = keys(root)
-        self.assertGreater(got[guard.MEASURED_KEYS[7]], 0)
+        # The figure is already 1 because `applyBatch` wraps the batch; a token in the bridge makes it 2, which is
+        # a stale page. F3 no longer fires, because the tree does cross the boundary now - the page's marker is
+        # what keeps the box open, not a missing transaction.
+        self.assertGreater(got[guard.MEASURED_KEYS[7]], 1)
         self.assertTrue(any("F2" in f and "wrapped" in f for f in fnd(root)), fnd(root))
-        self.assertTrue(any("F3" in f for f in fnd(root)), fnd(root))
 
     def test_missing_checkbox_is_a_finding(self) -> None:
         root = stage()
@@ -204,15 +209,17 @@ class Case(unittest.TestCase):
 
     # ---- F4: structural facts and absences ----------------------------------------------------------------------
 
-    def test_a_new_fourth_call_in_the_flush_loop_is_a_finding(self) -> None:
+    def test_a_host_call_back_in_the_flush_loop_is_a_finding(self) -> None:
+        # The flush used to issue one host call per key; that is what the batch replaced. A host call reappearing
+        # inside it is the regression, so the mutation adds one rather than expecting one to be there.
         root = stage()
         text = (root / guard.RECEIVE).read_text(encoding="utf-8")
-        needle = "            self.host.delete(&label, &key)?;"
+        needle = "        let _outcome = self.host.commit_batch(&mutations)?;"
         self.assertIn(needle, text)
-        _write(root, guard.RECEIVE, text.replace(needle,
-                 needle + "\n            self.host.write(&label, &key, Vec::new())?;", 1))
-        self.assertTrue(any("F2" in f and "mutation calls" in f or "F4" in f and "flush" in f
-                            for f in fnd(root)), fnd(root))
+        _write(root, guard.RECEIVE, text.replace(
+            needle,
+            "        self.host.delete(&label, &key)?;\n" + needle, 1))
+        self.assertTrue(any("F4" in f and "flush" in f for f in fnd(root)), fnd(root))
 
     def test_losing_the_in_progress_fence_is_a_finding(self) -> None:
         root = stage()

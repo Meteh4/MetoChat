@@ -49,6 +49,69 @@ pub trait MlsStorageBackend {
 
     /// Authenticates the list and hard-deletes the first item equal to `value`.
     fn delete_list(&self, label: &[u8], key: &[u8], value: &[u8]) -> Result<(), Self::Error>;
+
+    /// Commits a whole staged flush as one unit, or not at all (P04-007).
+    ///
+    /// The six primitives above are one host round trip per record, and a staged flush touches many records: a
+    /// crash between a `delete` and the `write` that replaces it leaves the group half-advanced, and the only
+    /// thing meeting that today is recovery refusing to proceed (`ProviderStateDiverged`). That is fail-closed,
+    /// not atomic. This method exists so a host that can do better has somewhere to say so.
+    ///
+    /// The default implementation replays the mutations through the primitives, which is exactly the old
+    /// behaviour: a backend that cannot offer atomicity keeps working and keeps its documented weakness. A
+    /// backend that *can* wraps the batch in one transaction and returns [StorageBatchOutcome::Atomic]. The
+    /// caller must therefore treat `Replayed` as "not atomic" rather than "failed" - the mutations did land.
+    fn commit_batch(&self, mutations: &[StorageMutation]) -> Result<StorageBatchOutcome, Self::Error> {
+        for mutation in mutations {
+            match mutation {
+                StorageMutation::Write { label, key, value } => {
+                    self.write(label, key, value.clone())?;
+                }
+                StorageMutation::Append { label, key, value } => {
+                    self.append(label, key, value.clone())?;
+                }
+                StorageMutation::Delete { label, key } => {
+                    self.delete(label, key)?;
+                }
+                StorageMutation::DeleteItem { label, key, value } => {
+                    self.delete_list(label, key, value)?;
+                }
+            }
+        }
+        Ok(StorageBatchOutcome::Replayed)
+    }
+}
+
+/// One durable mutation inside a staged flush, in the order the staged view produced it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StorageMutation {
+    Write {
+        label: Vec<u8>,
+        key: Vec<u8>,
+        value: Vec<u8>,
+    },
+    Append {
+        label: Vec<u8>,
+        key: Vec<u8>,
+        value: Vec<u8>,
+    },
+    Delete {
+        label: Vec<u8>,
+        key: Vec<u8>,
+    },
+    DeleteItem {
+        label: Vec<u8>,
+        key: Vec<u8>,
+        value: Vec<u8>,
+    },
+}
+
+/// How a batch actually landed. `Atomic` means one transaction; `Replayed` means one host call per mutation,
+/// which is the pre-P04-007 path and is reported rather than hidden so no caller can mistake it for the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StorageBatchOutcome {
+    Atomic,
+    Replayed,
 }
 
 /// Payload-free errors returned by the mobile storage callback. The callback must not expose Room,
@@ -122,6 +185,35 @@ pub trait MlsStorageBackendBridge: Send + Sync + fmt::Debug {
         key: Vec<u8>,
         value: Vec<u8>,
     ) -> Result<(), MlsStorageBridgeError>;
+
+    /// Commits a whole staged flush in one host transaction (P04-007).
+    ///
+    /// The six callbacks above are one suspend Kotlin call per record, and the Android bridge opens a Room
+    /// transaction per primitive. A staged flush touches many records, so replaying it through those callbacks
+    /// leaves the group half-advanced if the process dies mid-loop. This callback is the host's chance to wrap
+    /// the batch instead: the Kotlin side runs the mutations inside one `transactions.write` and returns
+    /// `Atomic`.
+    ///
+    /// The default replays the batch through the six callbacks, which is the pre-P04-007 behaviour, so an
+    /// implementation that has not been updated still works and still reports what it did. Returning `Atomic`
+    /// without actually using one transaction is the one thing a host must not do: the return value is the only
+    /// evidence the caller has, and this crate does not re-verify it.
+    fn commit_batch(
+        &self,
+        mutations: Vec<StorageMutation>,
+    ) -> Result<StorageBatchOutcome, MlsStorageBridgeError> {
+        for mutation in mutations {
+            match mutation {
+                StorageMutation::Write { label, key, value } => self.write(label, key, value)?,
+                StorageMutation::Append { label, key, value } => self.append(label, key, value)?,
+                StorageMutation::Delete { label, key } => self.delete(label, key)?,
+                StorageMutation::DeleteItem { label, key, value } => {
+                    self.delete_list(label, key, value)?;
+                }
+            }
+        }
+        Ok(StorageBatchOutcome::Replayed)
+    }
 }
 
 /// Adapts the UniFFI trait object to the generic OpenMLS provider backend.
@@ -138,6 +230,12 @@ impl ForeignMlsStorageBackend {
 
 impl MlsStorageBackend for ForeignMlsStorageBackend {
     type Error = MlsStorageBridgeError;
+
+    /// Forwarded rather than left to the trait's replay default: the whole point of the batch is that the host
+    /// gets one chance to wrap it, and the default would take that chance away by doing the loop here again.
+    fn commit_batch(&self, mutations: &[StorageMutation]) -> Result<StorageBatchOutcome, Self::Error> {
+        self.bridge.commit_batch(mutations.to_vec())
+    }
 
     fn read(&self, label: &[u8], key: &[u8]) -> Result<Option<Vec<u8>>, Self::Error> {
         self.bridge.read(label.to_vec(), key.to_vec())

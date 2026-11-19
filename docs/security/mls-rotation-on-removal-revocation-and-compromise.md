@@ -197,7 +197,7 @@ past-epoch cleanup:
     seven-day `PAST_EPOCH_CLEANUP_AGE` (`operational_policy.rs:16-22`), with `KeepAll` and `usize::MAX` rejected
     in `operational_policy.rs:78-86`; foreground entry and `afterCatchUp` (`MlsPastEpochSecretCleanup.kt:85` and
     `MlsPastEpochSecretCleanup.kt:136-139`) call `group.delete_past_epoch_secrets` (`receive.rs:392-394`, erasing
-    records via `storage.rs:793-798` and `storage.rs:832-843`), matching `MAX_RETAINED_PAST_EPOCHS: Long = 5L` in
+    records via `storage.rs:891-896` and `storage.rs:930-941`), matching `MAX_RETAINED_PAST_EPOCHS: Long = 5L` in
     `MlsLeafProcessingStore.kt:72`. Keeping up to five past epochs opens late inbound ciphertext only — outgoing
     `create_message` always uses the current epoch and the next sender generation, while the forward-secrecy
     window for already-sent messages remains governed by `docs/security/group-fs-pcs-limits.md`.
