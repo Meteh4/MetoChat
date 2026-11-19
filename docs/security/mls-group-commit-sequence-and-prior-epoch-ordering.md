@@ -188,8 +188,9 @@ changes are necessary but do not complete the acceptance criteria.
 
 The P04-014 checkbox at `MetoChat_E2EE_Remediation_Roadmap.md:1446` therefore remains open.
 Dependencies P04-063, P04-064, P04-065, and P04-066 remain unchecked.
-The roadmap range for these boxes is `MetoChat_E2EE_Remediation_Roadmap.md:1516-1520`, with single-line
-pins at `MetoChat_E2EE_Remediation_Roadmap.md:1517` and `MetoChat_E2EE_Remediation_Roadmap.md:1520`.
+The roadmap range for these boxes is `MetoChat_E2EE_Remediation_Roadmap.md:1517-1521`. The three
+single-line pins are the roadmap lines at `MetoChat_E2EE_Remediation_Roadmap.md:1517`, at the
+P04-065 entry `MetoChat_E2EE_Remediation_Roadmap.md:1520`, and at `MetoChat_E2EE_Remediation_Roadmap.md:1521`.
 P04-015 remains open at `MetoChat_E2EE_Remediation_Roadmap.md:1448`.
 
 ## 6. Last read-only corroboration against the deployed Supabase catalog
@@ -223,9 +224,9 @@ re-run. The last dated owner result was `36 passed; 0 failed` across **36** `#[t
 native/mls-core/src. The local PGlite command `node mls-group-lifecycle.test.mjs` passed, but is not
 live database or OpenMLS evidence. The Kotlin source class `MlsDeviceLifecycleCoordinatorCatchUpTest`
 (**4** tests) and `MlsRemoteRejectionTest` (**5** tests) are counted but have not compiled or run.
-The recorded whole-suite baseline is `Ran 1750 tests`, OK (measured 2026-11-17 after P04-018 added
-46 cases, P04-019 added 41, P04-021 added 48, P04-022 added 49, P04-023 added 49 and P04-024
-added 49; the `1317` reading that preceded this series was the AUDIT-407 one). The current
+The recorded whole-suite baseline is `Ran 1799 tests`, OK (measured 2026-11-17 after P04-018 added
+46 cases, P04-019 added 41, P04-021 added 48, P04-022 added 49, P04-023 added 49, P04-024 added 49
+and P04-025 added 49; the `1317` reading that preceded this series was the AUDIT-407 one). The current
 tree is **not green**: an earlier run reported 1,317 tests with 83 failures, and the next run reported
 77 failures. Both runs predate the latest guard edits, and the remaining failures are pinned-line and
 census drift left by this migration; a fresh full-suite result is still required. The sequence guard's
