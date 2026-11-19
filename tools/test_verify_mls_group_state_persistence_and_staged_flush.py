@@ -143,6 +143,26 @@ class Case(unittest.TestCase):
 
     # ---- F2: stale figures -------------------------------------------------------------------------------------
 
+    def test_a_batch_the_binding_cannot_reach_is_a_finding(self) -> None:
+        # The seam that a green gate hid once already: Rust hands the flush to `commit_batch`, the generated Kotlin
+        # binding has no `commitBatch`, so UniFFI replays it and the flush still commits per record. The page's
+        # marker is the only thing that turns that from a finding into a recorded defect.
+        root = stage()
+        doc = root / guard.DOC
+        text = doc.read_text(encoding="utf-8")
+        self.assertIn(guard.BINDING_MISSING_MARK, text)
+        _write(root, guard.DOC, text.replace(guard.BINDING_MISSING_MARK, "a stale binding"))
+        self.assertTrue(any("F4" in f and "commitBatch" in f for f in fnd(root)), fnd(root))
+
+    def test_the_live_binding_is_checked_not_assumed(self) -> None:
+        # If the binding is ever regenerated the gate must say so, because the page's claim would then be stale.
+        binding = (ROOT / guard.BINDING).read_text(encoding="utf-8")
+        degraded = guard.BINDING_READY not in binding
+        marker_on_page = guard.BINDING_MISSING_MARK in " ".join(
+            (ROOT / guard.DOC).read_text(encoding="utf-8").split()
+        )
+        self.assertEqual(degraded, marker_on_page, "the page and the generated binding disagree")
+
     def test_a_stale_trait_arity_is_a_finding(self) -> None:
         root = stage()
         doc_edit(root, "durable storage=7;", "durable storage=6;")

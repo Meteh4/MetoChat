@@ -78,6 +78,13 @@ DIRECT_CONSTRUCTION = re.compile(r"MlsStorageProvider::new\(\s*(?:host|ForeignMl
 # page as a marker so it cannot be added casually: it is a claim about what was *not* done.
 UNVERIFIED_MARK = "UNVERIFIED BUILD"
 
+# The generated Kotlin binding is a build artifact, not source. Look for the method name the generator emits.
+BINDING = "native/mls-core/bindings/kotlin/uniffi/metochat_mls_core/metochat_mls_core.kt"
+BINDING_READY = "commitBatch"
+# The sentence that admits the binding is stale. Same shape as UNVERIFIED_MARK: it is a claim about what was not
+# done, so it cannot be added without saying it plainly.
+BINDING_MISSING_MARK = "generated Kotlin binding has no `commitBatch`"
+
 TX_WRAP = re.compile(r"withWriteTransaction|transactions\.write|withTransaction|inTransaction|beginTransaction")
 SAVEPOINT = re.compile(r"savepoint|BEGIN IMMEDIATE|BEGIN EXCLUSIVE", re.I)
 RECEIVE_FN = "commitInsideAdmission"
@@ -422,6 +429,23 @@ def check(root: Path) -> tuple[list[str], list[str]]:
     if flush_slice(receive_prod) and TX_WRAP.search(flush_slice(receive_prod)):
         findings.append("F4: something transaction-shaped appeared inside the flush loop itself; the measured "
                         "absence §5 rests on is now a presence — rewrite the page before the tick")
+    # The batch is only real if the host can reach it. Rust hands `commit_batch` to the UniFFI bridge, but the
+    # generated Kotlin binding is a build artifact: until `uniffi-bindgen` runs again it has no `StorageMutation`
+    # type and no callback for the new method, so UniFFI falls back to the trait's replay default and the whole
+    # flush quietly takes the pre-P04-007 path. Two halves have to line up, and this checks the seam.
+    binding = read(root / BINDING)
+    if "commit_batch" not in read(root / STORAGE) or "commit_batch" not in receive_prod:
+        pass  # F4 above already owns a missing Rust entry point
+    elif BINDING_READY not in binding and BINDING_MISSING_MARK not in flat:
+        # A real defect, but a *recorded* one: the page says in as many words that the binding is unregenerated and
+        # the flush still commits per record. The marker is what separates "we know and wrote it down" from "the
+        # gate never looked". Without it this is a finding; with it, the box stays open for the stated reason.
+        findings.append(
+            "F4: Rust hands the flush to `commit_batch`, but the generated Kotlin binding has no "
+            f"{BINDING_READY!r} - so UniFFI replays the batch through the six callbacks and the flush still "
+            f"commits per record. Regenerate with `uniffi-bindgen`, or record it on the page as "
+            f"{BINDING_MISSING_MARK!r}"
+        )
     if SAVEPOINT.search(read(root / BRIDGE)):
         findings.append("F4: the Android bridge grew a savepoint or begin token; §5's 0 is stale")
     queue_body = fn_body(storage_prod, "remove_proposal")

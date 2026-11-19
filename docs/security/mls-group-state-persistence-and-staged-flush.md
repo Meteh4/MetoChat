@@ -1,11 +1,26 @@
 # What one MLS state advance durably commits — and the window where a torn flush only blocks
 
-**Box:** P04-007 — **left open on purpose on 2026-11-17; this page does not tick it.** **UNVERIFIED BUILD:** the
-batch described in §5 was written in this environment and could not be compiled here — there is no `cargo`, no
-`rustc`, no `gradle` and no JVM — so the figure `durable transactions wrapped around one staged flush=1` is a
-measurement of the *source*, not of working code. It stays 1 and the box stays open until a build and a
-`MlsStoragePrimitives` test run confirm it; a figure that cannot be compiled is not the same as a figure that
-works, and this page does not pretend otherwise. The title's demand
+**Box:** P04-007 — **left open on purpose on 2026-11-17; this page does not tick it.** **UNVERIFIED BUILD, and not yet wired end to end.** The
+batch described in §5 is written in Rust and could not be compiled here — there is no `cargo`, no `rustc`, no
+`gradle` and no JVM — so the figure `durable transactions wrapped around one staged flush=1` measures the *Rust*
+half only.
+
+The other half is missing and the gate names it: `flush()` calls `commit_batch` on the UniFFI bridge, but the
+**generated Kotlin binding has no `commitBatch` callback**, because regenerating it needs `uniffi-bindgen` and a
+Rust toolchain. UniFFI therefore takes the trait's replay default, and the six host callbacks still run one
+committed transaction per record. `MlsStoragePrimitives.applyBatch` — the method that opens the single
+`transactions.write` — is defined and **called from nowhere**.
+
+So the honest statement of this box is: the Rust side is batched, the Kotlin side is written and unreachable, and
+the flush still commits per key at runtime. That is why the figure is 1 and the box is open, and neither is a
+formality.
+
+**What ends this state.** Three commands, in order, on a machine with the toolchain:
+`cargo build -p metochat-mls-core`, `uniffi-bindgen generate --library target/…/libmetochat_mls_core.so --language
+kotlin`, then `./gradlew :core:data:testDebugUnitTest --tests '*MlsStoragePrimitives*'`. After that this page's
+two markers come out, `applyBatch` has a caller, and the gate's `commitBatch` seam check passes for the right
+reason. Until then both markers are load-bearing: neither may be deleted to make a run green, and the gate treats
+their absence as a finding rather than a tidy-up. The title's demand
 is fully in the tree: group state, pending proposals, and staged commits all persist through the
 encrypted MLS storage provider (§1, §2, §4). The acceptance clause is not. *"state and consumed-proposal
 markers commit atomically"* holds of the app rows (one Room transaction, §3) and of the in-memory staged
