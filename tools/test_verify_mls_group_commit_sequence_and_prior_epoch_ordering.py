@@ -652,20 +652,20 @@ class P04014VerifierMutationTests(unittest.TestCase):
 
     def test_62_f7_rechecks_baseline_verifier_entry_point_counts(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.BASELINE, "**77 separate verifier entry points**", "**76 separate verifier entry points**")
-        self.assert_fails_with(root, "baseline entry-point figures must be 77 total and 71 tools verifiers")
+        self.replace_once(root, gate.BASELINE, "**78 separate verifier entry points**", "**77 separate verifier entry points**")
+        self.assert_fails_with(root, "baseline entry-point figures must be 78 total and 72 tools verifiers")
 
     def test_63_f7_requires_current_unittest_counts_in_baseline_and_page(self) -> None:
         variants = (
             (
                 gate.BASELINE,
-                "**1975 tests**",
+                "**1989 tests**",
                 "**1316 tests**",
-                "baseline tools unittest row must record 1975",
+                "baseline tools unittest row must record 1989",
             ),
             (
                 gate.DOC,
-                "`Ran 1975 tests`, OK",
+                "`Ran 1989 tests`, OK",
                 "`Ran 1316 tests`, OK",
                 "§7 unit-test verdict must peg the recorded baseline",
             ),

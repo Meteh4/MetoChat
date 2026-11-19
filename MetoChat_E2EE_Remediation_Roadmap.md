@@ -1536,6 +1536,13 @@ names the tier that decides the box, and — for the two tiers an agent can act 
 still missing. It is a status table, not a task list: the `TASK` census regex does not count it, and no box
 here is ticked by this table.
 
+The table is **enforced**, not maintained by good intentions: `tools/verify-roadmap-open-box-tracking.py`
+refuses a run in which an open box has no row (F1), a closed box still has one (F2), a box has two (F3), a tier
+is not one of the three below (F4), or a "waiting on" cell is empty, says only `nothing`/`TBD`/`-` (F5), or names
+no box, figure, file or decision that a reader could check (F6). F5 is the one that matters: `nothing` is a legal
+answer only when the box no longer waits — and then it should be closed — so the gate refuses it and asks for the
+remaining work instead.
+
 **Tier 0 (closed).** Every `[x]` box satisfies its acceptance text as shipped; where a scope limit was written
 down it is named in that box's own note.
 
@@ -1585,6 +1592,20 @@ owner can make. No amount of reading moves it. *21 boxes.*
 | `P04-026` | **2-C** | Mapping the send path's four refusals as permanent and checking device lifecycle the way `accept_mls_group_commit` already does (`2` checks against `0`). | `P04-021` |
 | `P04-064` | **2-C** | An authorized supersede path; the migration records the *intent* and explicitly refuses to infer a client-side confirmation. | `P04-014`, `P04-063` |
 | `P04-040` … `P04-054` | **3** | A manual run on real devices: synthetic group, message sequence, out-of-order delivery, racing add, remove/revoke, non-admin commit, replay, offline catch-up, retention overflow, departed sender, linked device, 150-leaf ceiling, Realtime hint expiry. `device` is currently blocked in this environment. | shipped code beneath each |
+| `P04-040` | **3** | A multi-device test environment: two accounts each with two or more installs, and a build that can join the same group from all four. The synthetic-group path it exercises is the one `P04-013` leaves unverified on the recipient side. |
+| `P04-041` | **3** | The same multi-device environment, plus a capture of the server-side ciphertext rows to show no static key reuse. Depends on `P04-040` producing a group at all. |
+| `P04-042` | **3** | A transport that can delay and duplicate a commit on demand; the in-tree `probe` layer is not run here, so the ordering it checks is otherwise untested end to end. |
+| `P04-043` | **3** | Two devices racing on purpose against one group, which needs the `P04-040` environment and a way to hold one device's send until the other's Add lands. |
+| `P04-044` | **3** | A member that can be removed while a second device stays, and a later send; the removal half is covered by `tools/verify-mls-rotation-on-removal-revocation-and-compromise.py` **statically**, the live refusal is not. |
+| `P04-045` | **3** | Per-device revocation against one account, which the shipped device-lifecycle RPCs support but no in-tree test drives; `P04-026` found `commit_mls_message` runs **0** device-lifecycle checks, so this is the first place that path would be exercised. |
+| `P04-046` | **3** | A controlled non-admin submitter and a build that lets the commit reach the server; server authorization is proven by `tools/verify-mls-staged-commit-credential-and-roster-verification.py` **statically**, and the client-side credential refusal it does **not** cover is the same gap `P04-013` measures at **0** peer signature-key-to-fingerprint checks. |
+| `P04-047` | **3** | A way to capture a real commit or Welcome and re-submit it into another epoch; `P04-031` measured **0** committed-`claimedPriorEpoch` comparisons that reject a gap, so this test is the only thing that would notice. |
+| `P04-048` | **3** | A device left offline across several epochs, and the catch-up window that authorizes it; `P04-031` records **3** `GroupCommitCatchUpStalled` codes and no gap-naming code. |
+| `P04-049` | **3** | More than the 5 retained epochs of history plus ciphertext still in the table; `P04-033` proves the policy prunes **keys and never rows**, so this is the test that would falsify it. |
+| `P04-050` | **3** | A sender who leaves after sending, and history kept under the documented pin policy; `P04-033` records that one string serves both never-joined and epoch-copy-expired, which this test would separate. |
+| `P04-051` | **3** | A second install linked to one account, which the self-update round trip in `P04-068` does not yet deliver. |
+| `P04-052` | **3** | 150 leaves' worth of accounts and devices, which no sandbox here can produce; the commit-size ceiling is measured statically instead. |
+| `P04-054` | **3** | A token/policy lifetime to elapse after a removal, which needs a live Realtime session and the `P04-044` environment. |
 | `P04-056` | **3** | A manual check that a failed commit or missing Welcome cannot silently fall back to legacy ciphertext. | `P04-015` |
 | `P04-057` | **3** | The owner's review of M04 for MC-003, MC-007, MC-018 and MC-024. | nothing |
 | `P04-061` | **3** | A controlled two-device conflicting-commit merge. | `P04-058`, `P04-059` |
