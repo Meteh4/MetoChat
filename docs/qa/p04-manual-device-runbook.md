@@ -377,6 +377,37 @@ Recording either as "tested" or "blocked on hardware" would both be wrong. They 
 wearing an `[OWNER]` label**: someone must build the path before a person can exercise it. Closing
 them needs the feature first, then this runbook section promoted to a scenario.
 
+### Two `[IMPL]` boxes are in the same state, and the label hides it
+
+`P04-062` and `P04-067` are visible as unbuildable because they also carry `[OWNER]`. Two code
+boxes are **equally unbuilt** and look like ordinary work:
+
+| box | what is missing | measured |
+|---|---|---|
+| `P04-058` | **NOT BUILT** — fork detection: compare local epoch/confirmation state to the DS commit log | `epoch_authenticator` **0** sites, divergence-surfacing symbols **0** |
+| `P04-059` | **NOT BUILT** — bounded recovery: `readd` for a small known divergent set, `reboot` otherwise, stop after 2 attempts | `readd`/`reboot` calls **0**, attempt bound **0** |
+
+The trap here is subtle and worth stating exactly, because the tree looks like it has the
+ingredient. `get_mls_group_commit_events` **is** a real RPC and `loadGroupCommitEventPage` **does**
+call it — that is `P03-049`'s catch-up path, reading the log to apply what was missed. And
+`MlsDeviceLifecycleCoordinator.kt:920` **does** compare an event's claimed prior epoch against the
+local one — but it is a staleness skip inside that loop, stepping over a later event in the same page
+that claims an epoch behind local so the cursor can advance. Its own comment says *"advancing this DS
+cursor does not advance MLS"*. **Neither reads the log to notice a disagreement.**
+
+`epoch_authenticator` is the tell. ADR 0077 says members echo the commit hash they merged and compare
+`epoch_authenticator` out of band; ADR 0078 §2 builds the recovery table on top of that. That value
+appears **0** times outside the vendored crate. `accepted_commit_hash`, which appears 14 times, is a
+different thing: the SHA-256 of the incoming commit, checked to prove the bytes you were handed are
+the bytes you were told about. It cannot detect that two devices merged *different* commits at the
+same epoch — which is the definition of a fork.
+
+The `fork-resolution` feature **is** enabled (`native/mls-core/Cargo.toml:19`), so the OpenMLS
+capability is available and simply unused. That is what makes this worth writing down: nothing blocks
+the work except doing it.
+
+`tools/verify-p04-fork-detection-not-built.py` re-derives every figure above.
+
 ## P04-057 needs no device
 
 It asks the owner to record what M04 says about MC-003, MC-007, MC-018 and MC-024. That is reading
