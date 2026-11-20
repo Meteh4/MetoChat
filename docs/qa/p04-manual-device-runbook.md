@@ -249,3 +249,90 @@ stays out of Git.
 
 If a scenario was not run, say so. **An unrun scenario recorded as passing is the one error this
 runbook cannot survive** — it would close a box on nothing.
+
+---
+
+# The seven other `[OWNER]` boxes
+
+Thirteen boxes cover `P04-040`…`P04-052`. **Seven more** carry the same label and are **not** the
+same kind of unrun. Sorting them is the difference between "we need hardware" and "there is nothing
+to test yet", and those two must not be recorded as the same state.
+
+| box | class | why |
+|---|---|---|
+| `P04-054` | **runnable** | Realtime hint/cache after a removal — the token and policy path exists |
+| `P04-056` | **runnable** | no legacy static-epoch fallback — the refusal paths exist |
+| `P04-061` | **runnable** | forced fork merge — `merge_pending_commit` is called at **3** sites |
+| `P04-066` | **runnable** | DS-ordered commit every client rejects — the supersede column exists |
+| `P04-062` | **NOT BUILT** | split-view detection — **0** detectors in the tree |
+| `P04-067` | **NOT BUILT** | external rejoin — **0** external-commit, reinit or join-by-external paths |
+| `P04-057` | **reading** | an M04 review — no device needed at all |
+
+`tools/verify-p04-owner-box-classification.py` re-derives this split on every run.
+
+## Run only the four
+
+### P04-054 — removed member's Realtime hint after the token lifetime
+
+**Prediction:** future epoch secrets are unavailable; residual hint exposure is recorded as a limit.
+
+1. Remove device **C**. 2. Wait past the documented token/policy lifetime.
+3. On **C**, watch for Realtime hints or cached group metadata. 4. Try to open a new message.
+
+**Pass:** C cannot derive the new epoch; any hint it still receives is written down as a limit rather
+than denied. **Record:** elapsed wait, what C received, what it could not open.
+
+### P04-056 — a failed commit must not fall back to legacy ciphertext
+
+**Prediction:** the message stays blocked/pending with a typed reason.
+
+1. Force a commit failure (take the network down mid-commit, or revoke a KeyPackage first).
+2. Observe the outbox entry. 3. Confirm no ciphertext reaches the server.
+
+**Pass:** the message is pending or blocked with a **typed** reason, and the server received nothing.
+**Fail:** anything appears as legacy group ciphertext on the wire.
+**Source basis:** `MlsOutgoingMessageSender.kt:172` states no legacy fallback is exposed; this scenario
+tests that claim rather than trusting it.
+
+### P04-061 — force two devices to merge conflicting commits
+
+**Prediction:** the fork is detected, reported, and recovered through the documented procedure.
+
+1. Take two devices offline. 2. Have each commit a membership change from the same epoch.
+3. Bring both online in sequence.
+
+**Pass:** the second commit is refused or resolved by the supersede path, the group continues, and
+every device ends at one epoch. **Record:** the recovery steps actually taken, in order — this box's
+acceptance says the evidence must record them.
+
+### P04-066 — a commit the DS orders but every client rejects
+
+**Prediction:** the group recovers through the supersede path rather than getting stuck.
+
+1. Post a commit that is ordered by the DS but invalid to clients.
+2. Confirm every client rejects it. 3. Send a legitimate commit afterwards.
+
+**Pass:** the next legitimate commit supersedes the rejected one and the group proceeds.
+**Record:** the supersede sequence numbers. **If the group gets stuck, that is the finding** — the
+acceptance is about recovery, not about the rejection.
+
+## Do not run these two — nothing is built
+
+`P04-062` and `P04-067` are **`[OWNER]` boxes whose subject does not exist in this tree**:
+
+- **P04-062** asks that a DS showing different commit histories to different leaves be *detected*.
+  Nothing in `core/` or `native/` compares what one leaf was told with what another was told —
+  **0** split-view detectors. There is no observation to make.
+- **P04-067** asks that a rolled-back GroupInfo during an **external rejoin** be refused. This build
+  has no external-commit, reinit, or join-by-external path at all — **0** of each. A device cannot
+  attempt a rejoin that the client cannot perform.
+
+Recording either as "tested" or "blocked on hardware" would both be wrong. They are **`[IMPL]` work
+wearing an `[OWNER]` label**: someone must build the path before a person can exercise it. Closing
+them needs the feature first, then this runbook section promoted to a scenario.
+
+## P04-057 needs no device
+
+It asks the owner to record what M04 says about MC-003, MC-007, MC-018 and MC-024. That is reading
+and writing, not testing. It can be done at a desk, and it is the only one of the seven that could
+close today.
