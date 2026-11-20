@@ -138,10 +138,10 @@ SHORT_FILE_MAP = {
 PINS: tuple[tuple[str, int, int, str], ...] = (
     (ROADMAP, 1446, 1446, r"\[ \] \*\*P04-014 \[IMPL\]\*\*"),
     (ROADMAP, 1448, 1448, r"\[ \] \*\*P04-015 \[IMPL\]\*\*"),
-    (ROADMAP, 1526, 1526, r"\[ \] \*\*P04-063 \[IMPL\]\*\*"),
-    (ROADMAP, 1527, 1527, r"\[ \] \*\*P04-064 \[IMPL\]\*\*"),
-    (ROADMAP, 1529, 1529, r"\[ \] \*\*P04-065 \[IMPL\]\*\*"),
-    (ROADMAP, 1530, 1530, r"\[ \] \*\*P04-066 \[OWNER\]\*\*"),
+    (ROADMAP, 1527, 1527, r"\[ \] \*\*P04-063 \[IMPL\]\*\*"),
+    (ROADMAP, 1528, 1528, r"\[ \] \*\*P04-064 \[IMPL\]\*\*"),
+    (ROADMAP, 1530, 1530, r"\[ \] \*\*P04-065 \[IMPL\]\*\*"),
+    (ROADMAP, 1531, 1531, r"\[ \] \*\*P04-066 \[OWNER\]\*\*"),
     (ADR_0077, 20, 20, r"DS-assigned sequence number is not the MLS epoch"),
     (ADR_0077, 72, 75, r"claimed\*\* `prior_epoch` as separate values"),
     (ADR_0064, 125, 130, r"PURE_CIPHERTEXT_WIRE_FORMAT_POLICY"),
@@ -1500,12 +1500,12 @@ def check_f7(root: Path, text: str, aux: dict[str, int]) -> list[str]:
         findings.append(f"F7: {BASELINE} is missing the P04-014 gate row")
     if f"{GATE}` | 0 | **P04-014 (open on purpose)**" not in baseline:
         findings.append("F7: baseline row must register P04-014 as open on purpose")
-    if "**88 separate verifier entry points**" not in baseline_flat or "82 `tools/verify-*.py`" not in baseline_flat:
-        findings.append("F7: baseline entry-point figures must be 88 total and 82 tools verifiers")
+    if "**89 separate verifier entry points**" not in baseline_flat or "83 `tools/verify-*.py`" not in baseline_flat:
+        findings.append("F7: baseline entry-point figures must be 89 total and 83 tools verifiers")
     tools_count = len(list((root / "tools").glob("verify-*.py"))) if (root / "tools").is_dir() else -1
     scripts_count = len([p for p in (root / "scripts").glob("verify-*") if p.is_file()]) if (root / "scripts").is_dir() else -1
     total_entrypoints = tools_count + scripts_count + int((root / "tools/design-system-reuse-check.py").is_file())
-    if (tools_count, scripts_count, total_entrypoints) != (82, 5, 88):
+    if (tools_count, scripts_count, total_entrypoints) != (83, 5, 89):
         findings.append(f"F7: filesystem verifier entry points drifted: tools={tools_count}, scripts={scripts_count}, total={total_entrypoints}")
     unit_row = re.search(r"(?m)^\| `python3 -m unittest discover -s tools -p 'test_\*\.py'` \| 0 \| \*\*(\d+) tests\*\*", baseline)
     if not unit_row or int(unit_row.group(1)) != 1994 or "1253" not in baseline:
