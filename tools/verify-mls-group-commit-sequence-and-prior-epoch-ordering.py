@@ -1500,12 +1500,12 @@ def check_f7(root: Path, text: str, aux: dict[str, int]) -> list[str]:
         findings.append(f"F7: {BASELINE} is missing the P04-014 gate row")
     if f"{GATE}` | 0 | **P04-014 (open on purpose)**" not in baseline:
         findings.append("F7: baseline row must register P04-014 as open on purpose")
-    if "**80 separate verifier entry points**" not in baseline_flat or "74 `tools/verify-*.py`" not in baseline_flat:
+    if "**81 separate verifier entry points**" not in baseline_flat or "75 `tools/verify-*.py`" not in baseline_flat:
         findings.append("F7: baseline entry-point figures must be 78 total and 72 tools verifiers")
     tools_count = len(list((root / "tools").glob("verify-*.py"))) if (root / "tools").is_dir() else -1
     scripts_count = len([p for p in (root / "scripts").glob("verify-*") if p.is_file()]) if (root / "scripts").is_dir() else -1
     total_entrypoints = tools_count + scripts_count + int((root / "tools/design-system-reuse-check.py").is_file())
-    if (tools_count, scripts_count, total_entrypoints) != (74, 5, 80):
+    if (tools_count, scripts_count, total_entrypoints) != (75, 5, 81):
         findings.append(f"F7: filesystem verifier entry points drifted: tools={tools_count}, scripts={scripts_count}, total={total_entrypoints}")
     unit_row = re.search(r"(?m)^\| `python3 -m unittest discover -s tools -p 'test_\*\.py'` \| 0 \| \*\*(\d+) tests\*\*", baseline)
     if not unit_row or int(unit_row.group(1)) != 1994 or "1253" not in baseline:
@@ -1537,7 +1537,7 @@ def check_f7(root: Path, text: str, aux: dict[str, int]) -> list[str]:
     if f"**Next box:** P04-027 (`{ROADMAP}:1474`)" not in read(root, HANDOVER):
         findings.append(f"F7: {HANDOVER} must advance its next-box pin to P04-027 at {ROADMAP}:1474")
     handover_flat = re.sub(r"\s+", " ", read(root, HANDOVER))
-    for token in ("80 total", "74 `tools/verify-*.py`", "1994", AUDIT, "P04-014"):
+    for token in ("81 total", "75 `tools/verify-*.py`", "1994", AUDIT, "P04-014"):
         if token not in handover_flat:
             findings.append(f"F7: {HANDOVER} missing current series state {token!r}")
     if not re.search(r"P04-014[^\n]{0,180}(?:deliberately|purpose|open)", handover_flat, re.I):
