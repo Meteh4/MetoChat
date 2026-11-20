@@ -2657,3 +2657,20 @@ Owner validation on macOS:
 - `ktlint` was unavailable, so generated-binding formatting is not claimed.
 
 This closes P03-033 implementation validation only. It does not claim complete OpenMLS create/join/send/receive operations, P03-039 outbox integration, multi-process locking, physical SQLite erasure, connected-device deletion evidence, or M03 approval. No Supabase command, migration, deployment, destructive operation, synthetic owner, `pm clear`, plaintext/file fallback, or production Koin/session bypass was used for this validation.
+
+## P04 section progress — where the 52 open boxes sit
+
+Derived from the checkbox lines above by `tools/verify-p04-section-progress.py` on every run. The
+count alone hides that the four sections are not equally blocked: two wait almost entirely on a build
+or a device, and two wait on code.
+
+| section | closed | open `[IMPL]` | open `[OWNER]` | what is actually in the way |
+|---|---|---|---|---|
+| **P04-A** group lifecycle | 7 | 3 | 0 | code — the 8 adapter methods have no native exports (`P04-021`) |
+| **P04-B** DS ordering | 4 | 6 | 0 | code — ordering is careful; the transitions it orders are missing |
+| **P04-C** typed refusals | 1 | 9 | 0 | code — the information exists and is discarded (`P04-022`) |
+| **P04-D** catch-up, forks, history | 3 | 14 | 20 | **20 of the 34** need a person; the rest need a fork detector |
+
+An open `[IMPL]` box is not "unstarted": most are measured, have a page under `docs/security/`, and
+wait on the specific thing their tracking row names — not on effort.
+
