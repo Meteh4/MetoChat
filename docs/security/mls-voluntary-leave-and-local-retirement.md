@@ -17,12 +17,23 @@ Boolean retirement results discarded by the caller = 0;
 server leave RPCs that touch mls_devices or mls_conversation_groups = 0;
 cached stores cleared inside the retirement transaction = 6;
 past MLS epochs retained after a leave for delayed messages = 5;
-groups whose deletion tombstone a late callback still meets = 5
+groups whose deletion tombstone a late callback still meets = 5;
+repair paths for a retirement that reports failure = 0
 
 The discarded-result figure reads **0** because this session fixed it: `retireGroup` used to call the
 coordinator without binding the result, and now binds it and logs the failure. Before the fix the figure
 was **1**. The nullable-coordinator figure stays **1** - the parameter is still nullable and still defaults
 to `null` - but the call site that ignored it no longer does.
+
+The **repair-path** figure reads **0**, and that is the honest remainder of the box. Binding the result
+stopped the failure being invisible; it did not give it anywhere to go. `deleteGroupState` returns
+`tombstoneWritten && nativeDeleted && isCurrentOwner`, so `false` can mean the native provider never
+confirmed the deletion - the group's keys may still be on disk. In that case `retireGroup` writes a log
+line and then clears the cache anyway (`clearGroupCache`, **6** stores) unconditionally, which is exactly
+the state the code comment says must not happen: a group that looks retired while its keys remain.
+Nothing retries, and nothing records that a retirement is owed. A `false` here needs a durable obligation -
+a pending-retirement row the next session retries before the group is treated as gone - and that does not
+exist.
 
 ## 1. This box is the mirror image of P04-016
 

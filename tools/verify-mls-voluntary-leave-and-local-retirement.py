@@ -76,6 +76,7 @@ MEASURED_KEYS = (
     "cached stores cleared inside the retirement transaction",
     "past MLS epochs retained after a leave for delayed messages",
     "groups whose deletion tombstone a late callback still meets",
+    "repair paths for a retirement that reports failure",
 )
 
 PINS: dict[tuple[str, int, int], str] = {
@@ -241,6 +242,22 @@ def measured(root: Path) -> dict[str, int]:
         re.findall(r"conversationIdToGroupId\(", deletion)
     )
 
+    # 10. Repair paths for a retirement that reports failure. A log line is not a
+    # repair: it records the failure and lets the cache be cleared anyway, so the
+    # group still looks retired while its keys may still be on disk. Count only
+    # blocks that do something other than log after `retired == false`.
+    repair = 0
+    retire_body = kotlin_body(repo, "private suspend fun retireGroup(")
+    m_retire = re.search(r"if \(retired == false\) \{(.*?)\n\s{8}\}", retire_body, re.S)
+    if m_retire:
+        for line in m_retire.group(1).splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("//"):
+                continue
+            if re.match(r"log\.[a-z]", stripped):
+                continue
+            repair += 1
+
     values = (
         leave_sites,
         retire_calls,
@@ -251,6 +268,7 @@ def measured(root: Path) -> dict[str, int]:
         stores,
         max_epochs,
         tombstones,
+        repair,
     )
     return dict(zip(MEASURED_KEYS, values))
 
