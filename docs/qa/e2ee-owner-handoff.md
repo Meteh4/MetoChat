@@ -16727,7 +16727,7 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
   cümlesini ve `accept_mls_group_commit`'teki `if p_key_packages is not null then` korumasını bire bir doğruladı.
 - **Kapı tekniği:** Kapının ilk koşusu taslaktaki `KeyChangeClass.FirstSeen` / `KeyHistoryChangeKind.FirstSeen` isim
   farkını, `MlsKeyPackageEntry.accountId` / `.userId` alan adını, üç adet 1 satır kaymış alıntıyı (`ADR 0077:26-33`,
-  `MlsCommittedLeafSet.kt:127`, `KeyHistoryLedger.kt:69-74`) ve §1.3 tablosundaki `N/A` + M-kapısı aritmetiğini
+  `MlsCommittedLeafSet.kt:127`, `DeviceKeyHistory.kt:41-56` (classification) and `KeyHistoryLedger.kt:142` (ledger check)) ve §1.3 tablosundaki `N/A` + M-kapısı aritmetiğini
   yakaladı. F3 çift yönlüdür (`[x]` erken işaretlenirse veya beş kapanış sıfırı + `64/150` yaprak sınırı çözülüp sayfa
   açık bırakılırsa ya da açık kardeşler `P02-056`/`P02-059`/`P04-004`/`P04-010`/`P04-027` kapanırsa kırmızı verir).
 - **Yeşiller:** `python3 tools/verify-mls-staged-commit-credential-and-roster-verification.py --report` → `0` (10 ölçüm,

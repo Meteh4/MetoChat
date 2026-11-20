@@ -32,6 +32,7 @@ COPY_FILES = (
     gate.KT_OUT,
     gate.KT_DIR,
     gate.KT_LEDGER,
+    f"{gate.KT_DEV}/DeviceKeyHistory.kt",
     gate.KT_IN,
     gate.KT_LEAF_TEST,
     gate.KT_CATCH_TEST,

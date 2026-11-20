@@ -154,9 +154,14 @@ that recipient B has already pinned in `KeyHistoryLedger` (`KeyHistoryLedger.kt:
 where `hasUnapprovedChange` returns `false` at `KeyHistoryLedger.kt:142`) commits the Add, the DS accepts it, and
 recipient B **merges and durably flushes the unapproved credential into its ratchet tree** during catch-up —
 discovering the violation only if and when B later tries to send (`MlsOutgoingMessageSender.kt:352-362`,
-`CredentialChangeBlocked`). For a brand-new
-ghost `device_id` fabricated by a malicious DS under an existing participant's account, `KeyChangeClass.FirstSeen`
-TOFU (`KeyHistoryLedger.kt:69-74, 142`) lets both A and B accept and encrypt to it with no warning (P02-056, P02-063).
+`CredentialChangeBlocked`). For a brand-new ghost `device_id` fabricated by a malicious DS under an
+existing participant's account, `KeyChangeClass.FirstSeen`
+TOFU. The classification lives in
+`core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/device/DeviceKeyHistory.kt:41` with its decision
+entry point further down that file at
+`core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/device/DeviceKeyHistory.kt:81`; the ledger side is
+`KeyHistoryLedger.kt:142`. Neither refuses a
+fabricated `device_id`, so both A and B accept and encrypt to it with no warning (P02-056, P02-063).
 4. **Committer credential checks stop at `(account_id, device_id)`.** As the KDoc at
 `MlsDeviceLifecycleCoordinator.kt:1197-1201` states directly, `binding_matches_sender` (`lifecycle.rs:1043-1048`) and
 `bindingMatchesSender` (`MlsDeviceLifecycleCoordinator.kt:1201-1246`) compare only **2** fields (`account_id`,
