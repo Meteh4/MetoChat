@@ -291,7 +291,7 @@ A green gate is **not** compile-proof: it grades text. Say "the gate passes", ne
 - **Next box:** P04-027 (`MetoChat_E2EE_Remediation_Roadmap.md:1474`) — require credential-change review before committing an Add/Update for a changed member identity; the P04-026 box before it stays open on purpose in `docs/security/mls-send-blocked-after-removal.md`, which measured the send RPC checking account membership but never device lifecycle, and the client mapping none of its four refusal codes.
 
   commit-hardening and replay migrations, ADR 0077, plus the Kotlin catch-up coordinator.
-- **Current static-verification state:** 89 total verifier entry points, 83 `tools/verify-*.py`, and
+- **Current static-verification state:** 90 total verifier entry points, 84 `tools/verify-*.py`, and
   1317 tools tests (1253 prior plus the new 64-case P04-014 suite); the full suite was rerun after the
   AUDIT-408 sender edit and passed under AUDIT-409. AUDIT-407 remains the P04-014 evidence record; AUDIT-408
   records the sender-warning cleanup and pending owner Gradle rerun; AUDIT-409 records this full suite and the
