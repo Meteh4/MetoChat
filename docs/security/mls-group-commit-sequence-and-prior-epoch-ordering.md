@@ -34,9 +34,9 @@ It does not turn source inspection or PGlite into acceptance evidence for a nati
 - `docs/security/mls-staged-commit-credential-and-roster-verification.md` (P04-013, open).
 
 Companion open boxes include `P04-015` (`MetoChat_E2EE_Remediation_Roadmap.md:1448`). Their
-other references are `P04-063` (`MetoChat_E2EE_Remediation_Roadmap.md:1528`), `P04-064`
-(`MetoChat_E2EE_Remediation_Roadmap.md:1530`), `P04-065` (`MetoChat_E2EE_Remediation_Roadmap.md:1532`),
-and `P04-066` (`MetoChat_E2EE_Remediation_Roadmap.md:1534`).
+other references are `P04-063` (`MetoChat_E2EE_Remediation_Roadmap.md:1533`), `P04-064`
+(`MetoChat_E2EE_Remediation_Roadmap.md:1535`), `P04-065` (`MetoChat_E2EE_Remediation_Roadmap.md:1537`),
+and `P04-066` (`MetoChat_E2EE_Remediation_Roadmap.md:1539`).
 
 MEASURED: winning SQL functions locking mls_conversation_groups for update=4;
   winning SQL inserts into mls_group_commit_events=1;
@@ -139,7 +139,7 @@ retry or rejoin, no separate administrator or quorum, and the original ordered e
 The migration records a supersede pointer but cannot establish that a UI confirmation happened; the
 client-confirmed initiation flow and its tests remain open under P04-064. The owner policy is pinned
 in `docs/adr/0077-mls-as-ds-split-and-commit-ordering.md:72-75`.
-The roadmap pin for P04-064 is `MetoChat_E2EE_Remediation_Roadmap.md:1530`.
+The roadmap pin for P04-064 is `MetoChat_E2EE_Remediation_Roadmap.md:1535`.
 
 ## 4. Remaining adjacent protocol discrepancies
 
@@ -188,9 +188,9 @@ changes are necessary but do not complete the acceptance criteria.
 
 The P04-014 checkbox at `MetoChat_E2EE_Remediation_Roadmap.md:1446` therefore remains open.
 Dependencies P04-063, P04-064, P04-065, and P04-066 remain unchecked.
-The roadmap range for these boxes is `MetoChat_E2EE_Remediation_Roadmap.md:1528-1534`. The three
-single-line pins are the roadmap lines at `MetoChat_E2EE_Remediation_Roadmap.md:1528`, at the
-P04-065 entry `MetoChat_E2EE_Remediation_Roadmap.md:1532`, and at `MetoChat_E2EE_Remediation_Roadmap.md:1534`.
+The roadmap range for these boxes is `MetoChat_E2EE_Remediation_Roadmap.md:1533-1539`. The three
+single-line pins are the roadmap lines at `MetoChat_E2EE_Remediation_Roadmap.md:1533`, at the
+P04-065 entry `MetoChat_E2EE_Remediation_Roadmap.md:1537`, and at `MetoChat_E2EE_Remediation_Roadmap.md:1534`.
 P04-015 remains open at `MetoChat_E2EE_Remediation_Roadmap.md:1448`.
 
 ## 6. Last read-only corroboration against the deployed Supabase catalog
