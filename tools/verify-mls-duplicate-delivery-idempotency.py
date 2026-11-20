@@ -124,7 +124,7 @@ HOPS = (
 
 # F5 — the line cites the page leans hardest on, each with what must be found inside the cited range.
 PINS = {
-    (REPO, 1290, 1298): r"messages\.get\(row\.id\)",
+    (REPO, 1304, 1312): r"messages\.get\(row\.id\)",
     (PROC, 165, 172): r"canonicalId = row\.id",
     (PROC, 161, 162): r"var observation: MlsLeafProcessingEvent\? = null",
     (PROC, 225, 225): r"is MlsIncomingReceiveResult\.Replayed -> keepSealed",

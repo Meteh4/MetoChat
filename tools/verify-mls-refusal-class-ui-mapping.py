@@ -75,7 +75,7 @@ PINS: dict[tuple[str, int, int], str] = {
     (KT_SENDER, 475, 482): r"candidate\.epoch != conversation\.checkpoint\.epoch",
     (KT_SENDER, 503, 509): r"committed leaf checkpoint changed before atomic write",
     (KT_SENDER, 463, 473): r"native candidate failed post-fence validation",
-    (KT_REPO, 1986, 1987): r"MlsOutgoingCommitResult\.Refused -> \{\s*\n\s*fail\(store, clientId, MessageError\.EncryptionFailed\)",
+    (KT_REPO, 2004, 2005): r"MlsOutgoingCommitResult\.Refused -> \{\s*\n\s*fail\(store, clientId, MessageError\.EncryptionFailed\)",
     (KT_ERROR, 116, 118): r"the content could not be encrypted, so nothing was sent",
     (KT_REJECTION, 265, 265): r"is Rejection -> !rejection\.retryable",
     (KT_REJECTION, 287, 296): r"internal data class MlsKeyPackageTopUp",

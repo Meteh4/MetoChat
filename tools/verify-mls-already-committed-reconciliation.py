@@ -293,8 +293,8 @@ def findings(root: Path, *, verbose: bool = False) -> list[str]:
     if census is None:
         if lines:
             out.append("F3: no P04 census row in the roadmap")
-    elif (int(census.group(1)), int(census.group(2)), int(census.group(3))) != (67, 15, 52):
-        out.append("F3: P04 census drifted from 67 total / 15 completed / 52 remaining")
+    elif (int(census.group(1)), int(census.group(2)), int(census.group(3))) != (67, 17, 50):
+        out.append("F3: P04 census drifted from 67 total / 17 completed / 50 remaining")
 
     # The closing condition must be an enumerated list inside its own section.
     closing = re.search(r"(?mis)^##\s*\d+\.[^\n]*clos[^\n]*\n(.*?)(?=^##\s|\Z)", doc)

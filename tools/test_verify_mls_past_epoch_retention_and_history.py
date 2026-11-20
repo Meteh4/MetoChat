@@ -48,6 +48,18 @@ class StagedTree:
             target = self.root / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / rel, target)
+        # The gate reads ADR 0085 to tell a recorded option-B decision from an unexplained tick,
+        # so the fixture must carry it or every "passes" case reports a missing decision.
+        adr = "docs/adr/0085-one-sentence-two-reasons-for-unopened-history.md"
+        (self.root / adr).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / adr, self.root / adr)
+
+    def replace_all(self, rel: str, old: str, new: str) -> None:
+        path = self.root / rel
+        text = path.read_text(encoding="utf-8")
+        if old not in text:
+            raise AssertionError(f"expected {old!r} in {rel}")
+        path.write_text(text.replace(old, new), encoding="utf-8")
 
     def replace_once(self, rel: str, old: str, new: str) -> None:
         path = self.root / rel
@@ -183,22 +195,30 @@ class StringTests(Base):
 
 
 class DirectionTests(Base):
-    def test_40_tick_while_one_string_serves_two_causes_fails(self) -> None:
-        self.tree.replace_once(gate.ROADMAP, "- [ ] **P04-033 [IMPL]**", "- [x] **P04-033 [IMPL]**")
-        self.assert_fails_with("the single history string explains only the join case")
+    # P04-033 closed on 2026-11-17 (ADR 0085 option B), so the box is `[x]` in the real tree.
+    # These two directions are still worth pinning: they describe what the gate must do about a
+    # ticked box, and they are the reason the recorded option-B decision is load-bearing. Each one
+    # removes that decision first, then asserts the gate notices.
 
-    def test_41_tick_after_recording_the_split_passes(self) -> None:
+    def test_40_a_ticked_box_without_a_recorded_decision_fails(self) -> None:
+        adr = "docs/adr/0085-one-sentence-two-reasons-for-unopened-history.md"
+        self.tree.replace_all(adr, "flatters us", "a direction")
+        self.assert_fails_with("neither the string nor ADR 0085 records what that costs")
+
+    def test_41_tick_after_splitting_the_string_passes(self) -> None:
+        """The alternative resolution: make the string name both causes."""
         self.tree.replace_once(
             gate.STRINGS,
             "This message was sent before this device joined the group, so it cannot be opened here.",
             "This message was sent before this device joined the group, or this device's expired epoch copy "
             "predates the retained window, so it cannot be opened here.",
         )
-        self.tree.replace_once(gate.ROADMAP, "- [ ] **P04-033 [IMPL]**", "- [x] **P04-033 [IMPL]**")
+        adr = "docs/adr/0085-one-sentence-two-reasons-for-unopened-history.md"
+        self.tree.replace_all(adr, "flatters us", "a direction")
         self.assert_passes()
 
     def test_42_missing_box_line_fails(self) -> None:
-        self.tree.replace_once(gate.ROADMAP, "- [ ] **P04-033 [IMPL]**", "- [ ] **P04-933 [IMPL]**")
+        self.tree.replace_once(gate.ROADMAP, "- [x] **P04-033 [IMPL]**", "- [ ] **P04-933 [IMPL]**")
         self.assert_fails_with("has no P04-033 box line")
 
 

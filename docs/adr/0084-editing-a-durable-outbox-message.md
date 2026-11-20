@@ -1,6 +1,6 @@
 # ADR 0084 — Editing a message whose ciphertext is already durable
 
-- **Status:** **Proposed** — decision not made.
+- **Status:** **Accepted** — option A, decided 2026-11-17.
 - **Date:** 2026-11-17
 - **Boxes affected:** P04-024 (closes on this decision, not on code)
 - **Evidence:** `docs/security/mls-reecryption-after-durable-ciphertext.md`,
@@ -28,9 +28,13 @@ not covered by any of it:
 | `OfflineFirstMessageRepository.kt:951` | takes the epoch that is current **at save time** |
 
 So: A sends a message at epoch 12. It becomes durable. The network is gone, so delivery is unknown.
-The user edits it. The device is now at epoch 15. The edit is sealed at epoch 15 and written as a
-**second row** — while the epoch-12 row still exists and is still being retried. The tree states no
-rule for that situation.
+The user edits it. The device is now at epoch 15.
+
+**Corrected while implementing this:** the edit does *not* write a second row.
+`editGroupEncrypted` calls `remote.editGroupEncryptedMessage(messageId = ...)`, so the same message
+keeps one row. What it does do is **re-seal**: the envelope the outbox is holding is replaced by one
+sealed at epoch 15, while `OutboxWriter` still holds the epoch-12 envelope for retry. Two envelopes
+for one row, and the retry path no longer sends the bytes it sealed.
 
 This is not a leak. It is an unanswered question about which of two rows is the message.
 
@@ -88,4 +92,18 @@ is allowed to do — a different code path that the box's acceptance never cover
 
 ## Decision
 
-**Not made.** P04-024 stays `[ ]` until this is chosen.
+**Option A — taken 2026-11-17.**
+
+An unconfirmed message may not be edited. `OfflineFirstMessageRepository.editMessage` refuses a
+sealed row whose client id is still in the durable outbox and returns `MessageError.ActionNotAllowed`.
+
+The choice over B: B needs a client-side ordering rule that does not exist (the recipient may get the
+original and the edit in either order) and it puts one logical message in two epochs, which is the
+thing P04-024 exists to prevent. A costs a disabled edit control on an unconfirmed message and closes
+the hole with no new reconciliation state.
+
+**Un-compiled.** This environment has no JDK and no Kotlin toolchain, so neither the change nor its
+two tests were compiled or run. The changed code is `OfflineFirstMessageRepository.kt` around `:832`
+(the refusal) and `:1481` (`isAwaitingDurableDelivery`). Risk: the two existing edit tests
+(`editingUpdatesTheStoredMessage`, the reply/edit test at `:1651`) run with an empty outbox and are
+expected to be unaffected; that expectation is unverified here.

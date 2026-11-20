@@ -824,6 +824,14 @@ internal class OfflineFirstMessageRepository(
             val stored = storedMessage(messageId)
             val content = stored?.content
             if (stored != null && content is MessageContent.Encrypted) {
+                // ADR 0084 option A: a message whose exact ciphertext is still in the durable outbox
+                // may not be edited. Re-sealing would produce a second envelope at the current epoch
+                // while the original is still being retried, and the retry path is the one P04-024
+                // protects — it must keep retrying the bytes it already sealed. Refusing here keeps
+                // one row, one envelope, one epoch, and states the reason to the caller.
+                if (isAwaitingDurableDelivery(stored)) {
+                    throw MessagePreparationException(MessageError.ActionNotAllowed)
+                }
                 // A sealed row has no body the server could write into (ADR 0048 §2.3): the edit is
                 // applied inside the ciphertext, here, and only the new ciphertext is sent.
                 editEncrypted(stored, content, text)
@@ -1462,6 +1470,16 @@ internal class OfflineFirstMessageRepository(
             }
         }
     }
+
+    /**
+     * True when this message's ciphertext has entered the durable outbox and has not been confirmed.
+     *
+     * The outbox keeps the exact sealed envelope so a resend sends the same bytes (P04-024). Editing
+     * such a message would seal a different envelope at the current epoch while the original stays
+     * queued, so the recipient could receive both. ADR 0084 option A refuses the edit instead.
+     */
+    private suspend fun isAwaitingDurableDelivery(message: Message): Boolean =
+        outbox.readAll().any { it.message.clientId == message.clientId }
 
     /** Shows and resumes the messages a previous app run left unconfirmed, oldest first. */
     private suspend fun resumeOutbox(userId: String) {

@@ -1,6 +1,6 @@
 # ADR 0086 — Which identities the server enforces for a commit
 
-- **Status:** **Proposed** — decision not made.
+- **Status:** **Accepted** — option A, decided 2026-11-17.
 - **Date:** 2026-11-17
 - **Boxes affected:** P04-029 (closes on this decision, not on code); relates to P04-014
 - **Evidence:** `docs/security/mls-server-side-commit-uniqueness.md`,
@@ -74,4 +74,12 @@ the problem; the demand's noun list is.
 
 ## Decision
 
-**Not made.** P04-029 stays `[ ]` until this is chosen.
+**Option A — taken 2026-11-17.** The demand is amended to *group/commit/sequence*, which is what the
+server enforces. No schema change: B would restore `unique (conversation_id, group_id, epoch)` and
+re-open the multiple-candidate deadlock P04-014 removed, to satisfy a sentence.
+
+**Recorded with the amendment, as this ADR required:** epoch is not an enforced identity because
+`20270118131700_mls_group_commit_sequence.sql:40` dropped `unique (conversation_id, group_id, epoch)`
+so more than one candidate can claim the same prior epoch — which is what the supersede path
+(`P04-064`…`P04-066`) needs. `commit_seq` uniqueness replaced it. Anyone reading the amended demand
+must not "restore" the epoch constraint without re-opening P04-014.

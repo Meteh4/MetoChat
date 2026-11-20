@@ -1783,6 +1783,56 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
+    /**
+     * ADR 0084 option A, UN-COMPILED in this environment (no JDK/toolchain here).
+     *
+     * A message whose exact ciphertext is still in the durable outbox must not be edited:
+     * re-sealing would queue a second envelope at the current epoch while the original is
+     * still retried, and P04-024 protects precisely the "retry the same bytes" path.
+     */
+    @Test
+    fun editingIsRefusedWhileTheCiphertextIsStillInTheDurableOutbox() = runTest {
+        verifyDirectChat()
+        val repository = repository()
+        observe(repository)
+        network.isOnline.value = false
+        runCurrent()
+
+        repository.sendMessage(conversationId, MessageDraft.Text("Original"))
+        runCurrent()
+        val id = latest.messages.single().id
+        assertEquals(setOf("client-1"), outboxDao.rows.value.keys, "ciphertext is durable and unconfirmed")
+
+        val result = repository.editMessage(id, "Changed")
+        runCurrent()
+
+        assertEquals(AppResult.Failure(MessageError.ActionNotAllowed), result)
+        assertEquals(listOf("Original"), latest.texts(), "the durable envelope was not re-sealed")
+    }
+
+    @Test
+    fun editingWorksOnceTheDurableOutboxRowIsGone() = runTest {
+        verifyDirectChat()
+        val repository = repository()
+        observe(repository)
+        network.isOnline.value = false
+        runCurrent()
+
+        repository.sendMessage(conversationId, MessageDraft.Text("Original"))
+        runCurrent()
+        val id = latest.messages.single().id
+
+        network.isOnline.value = true
+        runCurrent()
+        assertTrue(outboxDao.rows.value.isEmpty(), "confirmed, nothing left to protect")
+
+        val result = repository.editMessage(id, "Changed")
+        runCurrent()
+
+        assertEquals(AppResult.Success(Unit), result)
+        assertEquals(listOf("Changed"), latest.texts())
+    }
+
     fun editingUpdatesTheStoredMessage() = runTest {
         verifyDirectChat()
         val repository = repository()

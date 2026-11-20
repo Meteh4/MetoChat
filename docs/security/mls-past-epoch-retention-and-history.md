@@ -8,6 +8,32 @@ does not destroy history, because the ciphertext is never removed by that policy
 secrets are pruned is a still-stored message the device can no longer open *by itself* — recoverable through the
 documented route, not gone.
 
+## 0. Decision recorded: one sentence for two causes (ADR 0085 option B, 2026-11-17)
+
+This box closes on a **wording decision**, not on code, and the decision is **option B** in
+`docs/adr/0085-one-sentence-two-reasons-for-unopened-history.md`: the single recovery sentence at
+`strings.xml:658` is kept for both causes.
+
+The wrong impression that decision accepts, in its own words:
+
+> **The sentence implies the device was never a member. For the aged-out case that is false in the
+> direction that flatters us: the user is told they were absent rather than told we deleted a key
+> they held.**
+
+What makes B acceptable here rather than merely convenient: for a device whose **expired-epoch copy**
+is the reason it cannot open a message, the consequence and the available action are identical to the
+join case — the message cannot be opened on this device, and an explicit history transfer is the route
+forward. The two causes are `outlived-window` (this device was in the group and its epoch copy was
+pruned on schedule) and `joined-later` (this device was never a member of that epoch). Same outcome,
+same next step, different past.
+
+B was chosen over A because A needs a per-message UI predicate — *did this device hold a leaf at that
+epoch* — and that predicate cannot be verified in an environment with no Kotlin toolchain. A written
+decision with a named cost is checkable; an un-run code path is not.
+
+**Re-open trigger:** if a device is ever observed telling a present-at-the-time user that they "joined
+later", the accepted impression has become a user-visible falsehood and option A should be taken then.
+
 ## 1. The policy being applied
 
 `native/mls-core/src/operational_policy.rs:16` fixes `MAX_PAST_EPOCHS = 5`, and `:61-64` documents the ADR 0078

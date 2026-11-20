@@ -28,11 +28,11 @@ There is nothing to renew, because nothing is retained.
 
 ## 2. A bounded retry exists, and it is scoped correctly
 
-`OfflineFirstMessageRepository.kt:1582` runs `repeat(MAX_COMMIT_ATTEMPTS)` around the upload and the
-commit. The constant is `MAX_COMMIT_ATTEMPTS = 2` at `OfflineFirstMessageRepository.kt:2463`. The loop
-is bounded, and it stops on the last attempt at `OfflineFirstMessageRepository.kt:1606`. It also sits
+`OfflineFirstMessageRepository.kt:1600` runs `repeat(MAX_COMMIT_ATTEMPTS)` around the upload and the
+commit. The constant is `MAX_COMMIT_ATTEMPTS = 2` at `OfflineFirstMessageRepository.kt:2481`. The loop
+is bounded, and it stops on the last attempt at `OfflineFirstMessageRepository.kt:1624`. It also sits
 in exactly the window the demand names: the durable write happens *before* the loop at
-`OfflineFirstMessageRepository.kt:1570`, and what the loop retries is producing the ciphertext that
+`OfflineFirstMessageRepository.kt:1588`, and what the loop retries is producing the ciphertext that
 will be written, not the row that already exists.
 
 So the demand's "only before a message has been durably serialized" clause holds — for the loop that
@@ -41,7 +41,7 @@ exists.
 ## 3. But the retry is triggered by a missing attachment
 
 The one condition that keeps the loop going is `error.isAttachmentMissing()` at
-`OfflineFirstMessageRepository.kt:1606`. Nothing about an epoch reaches it:
+`OfflineFirstMessageRepository.kt:1624`. Nothing about an epoch reaches it:
 
 - A stale epoch inside the sender returns `MlsOutgoingCommitResult.Refused`
   (`MlsOutgoingMessageSender.kt:475-483`) on the first detection. There is no second attempt, and no

@@ -42,7 +42,7 @@ it knows, and then hands the caller a value that says nothing.
 
 ## 3. What the caller does with it
 
-`core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/message/OfflineFirstMessageRepository.kt:1986-1987`
+`core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/message/OfflineFirstMessageRepository.kt:2004-2005`
 is the whole mapping:
 
 ```kotlin

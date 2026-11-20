@@ -48,7 +48,7 @@ at the cited line does.
 
 | # | hop | site | on a duplicate |
 | --- | --- | --- | --- |
-| 1 | local row supplied to the route | `OfflineFirstMessageRepository.kt:1290-1298` | `messages.get(row.id)` reads the already-released copy first, so a replay cannot overwrite it with the server's sealed copy |
+| 1 | local row supplied to the route | `OfflineFirstMessageRepository.kt:1304-1312` | `messages.get(row.id)` reads the already-released copy first, so a replay cannot overwrite it with the server's sealed copy |
 | 2 | single entry into native processing | `MlsIncomingMessageProcessor.kt:165-172` | `canonicalId = row.id` and `eventKind = row.kind` are the dedupe identity; the tree holds **1** production caller of `processNativeApplication` |
 | 3 | maintenance registration | `MlsReceiveRecoveryStartup.kt:301-308` | refuses `GroupState / Unavailable` if the group cannot be claimed |
 | 4 | recovery authorization | `MlsReceiveRecoveryStartup.kt:310-316` | refuses `Journal / Unavailable` with no `crashRecovery`; no native call is made |

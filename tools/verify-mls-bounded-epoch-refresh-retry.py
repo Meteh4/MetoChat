@@ -75,10 +75,10 @@ MEASURED_KEYS = (
 )
 
 PINS: dict[tuple[str, int, int], str] = {
-    (KT_REPO, 1570, 1570): r"if \(!persistDurably\(store, clientId\)\)",
-    (KT_REPO, 1582, 1582): r"repeat\(MAX_COMMIT_ATTEMPTS\) \{ attempt ->",
-    (KT_REPO, 1606, 1606): r"!error\.isAttachmentMissing\(\)",
-    (KT_REPO, 2463, 2463): r"private const val MAX_COMMIT_ATTEMPTS = 2",
+    (KT_REPO, 1588, 1588): r"if \(!persistDurably\(store, clientId\)\)",
+    (KT_REPO, 1600, 1600): r"repeat\(MAX_COMMIT_ATTEMPTS\) \{ attempt ->",
+    (KT_REPO, 1624, 1624): r"!error\.isAttachmentMissing\(\)",
+    (KT_REPO, 2481, 2481): r"private const val MAX_COMMIT_ATTEMPTS = 2",
     (KT_SENDER, 317, 317): r"lifecycle\.ensureConversation\(conversationId\)",
     (KT_SENDER, 352, 352): r"MlsOutgoingCommitResult\.CredentialChangeBlocked",
     (KT_SENDER, 475, 483): r"candidate\.epoch != conversation\.checkpoint\.epoch",

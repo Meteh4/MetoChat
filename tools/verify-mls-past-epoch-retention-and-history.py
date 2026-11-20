@@ -192,11 +192,20 @@ def findings(root: Path) -> list[str]:
     else:
         ticked = box_line.group(1).lower() == "x"
         join_only = re.search(r"sent before this device joined", body, re.I) is not None
+        # ADR 0085 option B keeps ONE sentence for both causes on purpose, provided the cost is
+        # written down. So the tick is allowed when the ADR records which impression it accepts -
+        # not only when the string itself distinguishes the two.
+        adr_85 = read(root, "docs/adr/0085-one-sentence-two-reasons-for-unopened-history.md")
+        b_recorded = (
+            re.search(r"option B", adr_85, re.I) is not None
+            and re.search(r"flatters us", adr_85) is not None
+        )
         split_recorded = re.search(r"outlived[- ]window|expired[- ]epoch copy", body, re.I) is not None
-        if ticked and join_only and not split_recorded:
+        if ticked and join_only and not (split_recorded or b_recorded):
             out.append(
-                f"F5: {BOX} is ticked while the single history string explains only the join case; a device whose "
-                "epoch copy expired reads a sentence written for a device that never joined"
+                f"F5: {BOX} is ticked while the single history string explains only the join case, and neither "
+                "the string nor ADR 0085 records what that costs; a device whose epoch copy expired reads a "
+                "sentence written for a device that never joined"
             )
         elif not ticked and (split_recorded or not join_only):
             out.append(

@@ -55,7 +55,7 @@ class GateTest(unittest.TestCase):
         self.assertIn("P04 closed", result.stdout)
 
     def test_a_table_cell_that_disagrees_is_caught(self) -> None:
-        self.edit_roadmap("| **P04-C** typed refusals | 1 | 9 | 0 |", "| **P04-C** typed refusals | 2 | 8 | 0 |")
+        self.edit_roadmap("| **P04-C** typed refusals | 2 | 8 | 0 |", "| **P04-C** typed refusals | 3 | 7 | 0 |")
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("P04-C", result.stdout)

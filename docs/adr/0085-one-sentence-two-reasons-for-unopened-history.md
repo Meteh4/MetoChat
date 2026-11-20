@@ -1,6 +1,6 @@
 # ADR 0085 — One recovery sentence for two different reasons a message cannot be opened
 
-- **Status:** **Proposed** — decision not made.
+- **Status:** **Accepted** — option B, decided 2026-11-17.
 - **Date:** 2026-11-17
 - **Boxes affected:** P04-033 (closes on this decision, not on code)
 - **Evidence:** roadmap P04-033 measurement, 2026-11-17
@@ -94,4 +94,25 @@ decision is about the explanation, not the behaviour.
 
 ## Decision
 
-**Not made.** P04-033 stays `[ ]` until this is chosen.
+**Option B — taken 2026-11-17, with the condition this ADR attached to it.**
+
+The join sentence is kept for both causes, and the wrong impression it accepts is recorded here in
+those words, because B is only honest if it says so:
+
+> **The sentence implies the device was never a member. For the aged-out case that is false in the
+> direction that flatters us: the user is told they were absent rather than told we deleted a key
+> they held.**
+
+The reason B is still the right choice: option A needs a UI predicate — *did this device hold a leaf
+at that epoch* — chosen and rendered per message. That predicate is not verifiable in this
+environment (no Kotlin toolchain), and shipping an un-compiled string-selection path would trade a
+known vague sentence for an unknown wrong one. B is a written decision with a named cost; A would be
+an un-run code path.
+
+**What B does not do:** it does not claim the sentence is accurate for both cases, and it does not
+close the question of whether the UI should later distinguish them. That is P04-033's wording
+decision discharged; distinguishing the two remains open work if it is ever wanted.
+
+**Re-open trigger:** if a device is ever observed telling a present-at-the-time user that they
+"joined later", B's recorded impression has become a user-visible falsehood and option A should be
+taken then.
