@@ -1500,12 +1500,12 @@ def check_f7(root: Path, text: str, aux: dict[str, int]) -> list[str]:
         findings.append(f"F7: {BASELINE} is missing the P04-014 gate row")
     if f"{GATE}` | 0 | **P04-014 (open on purpose)**" not in baseline:
         findings.append("F7: baseline row must register P04-014 as open on purpose")
-    if "**87 separate verifier entry points**" not in baseline_flat or "81 `tools/verify-*.py`" not in baseline_flat:
-        findings.append("F7: baseline entry-point figures must be 78 total and 72 tools verifiers")
+    if "**88 separate verifier entry points**" not in baseline_flat or "82 `tools/verify-*.py`" not in baseline_flat:
+        findings.append("F7: baseline entry-point figures must be 88 total and 82 tools verifiers")
     tools_count = len(list((root / "tools").glob("verify-*.py"))) if (root / "tools").is_dir() else -1
     scripts_count = len([p for p in (root / "scripts").glob("verify-*") if p.is_file()]) if (root / "scripts").is_dir() else -1
     total_entrypoints = tools_count + scripts_count + int((root / "tools/design-system-reuse-check.py").is_file())
-    if (tools_count, scripts_count, total_entrypoints) != (81, 5, 87):
+    if (tools_count, scripts_count, total_entrypoints) != (82, 5, 88):
         findings.append(f"F7: filesystem verifier entry points drifted: tools={tools_count}, scripts={scripts_count}, total={total_entrypoints}")
     unit_row = re.search(r"(?m)^\| `python3 -m unittest discover -s tools -p 'test_\*\.py'` \| 0 \| \*\*(\d+) tests\*\*", baseline)
     if not unit_row or int(unit_row.group(1)) != 1994 or "1253" not in baseline:

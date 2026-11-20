@@ -19,6 +19,12 @@ import shutil
 import sys
 import tempfile
 import unittest
+
+UNAMENDED_DEMAND = "Add server-side uniqueness for group/epoch/commit identity."
+AMENDED_DEMAND = (
+    "Add server-side uniqueness for group/commit/sequence identity (amended by ADR 0086: "
+    "epoch is deliberately not an enforced identity — see P04-014)."
+)
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -200,28 +206,20 @@ class DemandWordingTests(Base):
         self.assert_fails_with("is not recorded as dropped")
 
     def test_21_tick_without_amending_the_demand_fails(self) -> None:
-        self.tree.replace_once(gate.ROADMAP, "- [ ] **P04-029 [IMPL]**", "- [x] **P04-029 [IMPL]**")
+        # The tree already carries the amendment; revert it to rebuild the un-amended state.
+        self.tree.replace_once(gate.ROADMAP, AMENDED_DEMAND, UNAMENDED_DEMAND)
         self.assert_fails_with("is ticked while its demand still says")
 
     def test_22_amended_demand_plus_tick_passes(self) -> None:
-        self.tree.replace_once(
-            gate.ROADMAP,
-            "Add server-side uniqueness for group/epoch/commit identity.",
-            "Add server-side uniqueness for group/commit/sequence identity.",
-        )
-        self.tree.replace_once(gate.ROADMAP, "- [ ] **P04-029 [IMPL]**", "- [x] **P04-029 [IMPL]**")
+        # The shipped tree IS this state since ADR 0086 option A was taken.
         self.assert_passes()
 
     def test_23_amended_demand_but_still_open_fails(self) -> None:
-        self.tree.replace_once(
-            gate.ROADMAP,
-            "Add server-side uniqueness for group/epoch/commit identity.",
-            "Add server-side uniqueness for group/commit/sequence identity.",
-        )
+        self.tree.replace_once(gate.ROADMAP, "- [x] **P04-029 [IMPL]**", "- [ ] **P04-029 [IMPL]**")
         self.assert_fails_with("the gate cannot find a reason to refuse the tick")
 
     def test_24_missing_box_line_fails(self) -> None:
-        self.tree.replace_once(gate.ROADMAP, "- [ ] **P04-029 [IMPL]**", "- [ ] **P04-929 [IMPL]**")
+        self.tree.replace_once(gate.ROADMAP, "- [x] **P04-029 [IMPL]**", "- [ ] **P04-929 [IMPL]**")
         self.assert_fails_with("has no P04-029 box line")
 
 

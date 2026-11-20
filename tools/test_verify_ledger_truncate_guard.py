@@ -23,12 +23,22 @@ MIGRATIONS = ROOT / "supabase" / "migrations"
 GUARD_FILE = "20270118131000_ledger_truncate_guard.sql"
 JOURNAL_FILE = "20270118122900_journal_append_only.sql"
 recorded: list[str] = []
-_original_fail = guard.fail
 
 
 def _record(message: str) -> None:
+    """Collect the gate's refusals instead of letting them reach stdout.
+
+    The original `fail` both appends to the module's `failures` list and *prints*
+    `FAIL: ...`. Every fixture in this file deliberately builds a tree that must be
+    refused, so that print is expected output - but a red `FAIL:` line on stdout is
+    indistinguishable from a real unittest failure to anything reading the tail of a
+    discover run. Eleven of twelve cases looked red for exactly that reason while all
+    twelve were passing.
+
+    Not calling `_original_fail` is the fix: the message is still collected in
+    `recorded`, which is what the assertions read.
+    """
     recorded.append(message)
-    _original_fail(message)
 
 
 guard.fail = _record
