@@ -276,27 +276,65 @@ to test yet", and those two must not be recorded as the same state.
 
 **Prediction:** future epoch secrets are unavailable; residual hint exposure is recorded as a limit.
 
-1. Remove device **C**. 2. Wait past the documented token/policy lifetime.
-3. On **C**, watch for Realtime hints or cached group metadata. 4. Try to open a new message.
+**The wait is one hour, and it is not a guess.** `docs/security/revocation-latency.md` measured the
+access token live on 2026-11-16: `jwt_exp` of **one hour**, rotation enabled. Nothing in this
+repository closes a socket, so a device removed at T keeps its subscription — and whatever hints it
+receives — until the token it opened with expires at T+1h. `realtime-authorization-cache-limits.md`
+§1 cites this box for exactly that number and says its cache lifetime is "read from the channel code
+rather than observed on a wire" until this scenario runs.
 
-**Pass:** C cannot derive the new epoch; any hint it still receives is written down as a limit rather
-than denied. **Record:** elapsed wait, what C received, what it could not open.
+1. Remove device **C** at a recorded time **T**.
+2. Leave **C** online and sending nothing. Do **not** close the app — closing it may drop the socket
+   and destroy the observation.
+3. From **A**, send messages at T+5m, T+30m and T+70m.
+4. On **C**, at each of those times, record whether any hint arrived and whether the message opened.
+
+**Pass:** C cannot derive any new epoch at any point, and the hint window closes at or before T+1h.
+Any hint received after the removal is written down as a limit, not denied.
+**Record:** T, the three observation times, what C received at each, and the time the last hint
+arrived. If hints stop before T+1h, record when — that is a better number than the token bound and
+this box exists to produce it.
+**Note:** if the app is backgrounded and the OS kills the socket, the observation is lost rather than
+passed. Say so and re-run.
 
 ### P04-056 — a failed commit must not fall back to legacy ciphertext
 
 **Prediction:** the message stays blocked/pending with a typed reason.
 
-1. Force a commit failure (take the network down mid-commit, or revoke a KeyPackage first).
-2. Observe the outbox entry. 3. Confirm no ciphertext reaches the server.
+**What a typed reason looks like here.** `MlsOutgoingCommitResult` has **5** outcomes and only one of
+them is success, so "blocked with a reason" is checkable rather than vague:
 
-**Pass:** the message is pending or blocked with a **typed** reason, and the server received nothing.
-**Fail:** anything appears as legacy group ciphertext on the wire.
-**Source basis:** `MlsOutgoingMessageSender.kt:172` states no legacy fallback is exposed; this scenario
-tests that claim rather than trusting it.
+| outcome | what it means | what you should see |
+|---|---|---|
+| `Committed` | the only success | message goes out |
+| `ProviderPending` | native accepted, transport not done | pending, will retry |
+| `Refused` | **fieldless** — see P04-022 | blocked, but the reason is lost |
+| `GroupUnresolved` | no GroupId/checkpoint to prepare against | blocked with its own reason |
+| `CredentialChangeBlocked` | an unapproved credential change | blocked, review needed |
+
+A `Refused` here is a **partial** pass: the message did not leak, but the reason was thrown away one
+line after it was logged. Record which of the five you got.
+
+1. Force a commit failure — take the network down mid-commit, or revoke the sender's KeyPackage first.
+2. Observe the outbox entry: which of the five outcomes it is, and whether it retries.
+3. Confirm no ciphertext reached the server.
+4. Repeat with the group unresolvable (delete the local GroupId) and with an unapproved credential.
+
+**Pass:** a typed outcome other than `Committed`, no ciphertext on the wire, and the message still
+recoverable — not silently dropped.
+**Fail:** anything appears as legacy group ciphertext on the wire, **or** the message disappears from
+the outbox with no outcome at all.
+**Source basis:** `MlsOutgoingMessageSender.kt:172` states no legacy fallback is exposed, and `:226`
+says an unresolved group "blocks the message with its own reason instead of degrading to the legacy
+group cipher". Both are claims this scenario tests rather than trusts.
 
 ### P04-061 — force two devices to merge conflicting commits
 
 **Prediction:** the fork is detected, reported, and recovered through the documented procedure.
+
+`merge_pending_commit` is called at **3** sites (`lifecycle.rs:392`, `send.rs:1148`,
+`transport_aad.rs:165`), so the mechanism that would resolve a conflict exists. What this scenario
+adds is whether it is reached when two devices actually race.
 
 1. Take two devices offline. 2. Have each commit a membership change from the same epoch.
 3. Bring both online in sequence.
@@ -309,11 +347,19 @@ acceptance says the evidence must record them.
 
 **Prediction:** the group recovers through the supersede path rather than getting stuck.
 
+**The supersede reference is recorded but not confirmed — that is what this scenario probes.**
+`20270118131700_mls_group_commit_sequence.sql:6` says the migration "records the supersede reference
+but does not infer that a client-side confirmation occurred", and `:11` adds `supersedes_seq` with a
+same-group FK at `:45-50`. So the server can express "this commit replaces that one" without knowing
+any client accepted it. Whether the group actually recovers is a client-side fact, and only a run
+produces it.
+
 1. Post a commit that is ordered by the DS but invalid to clients.
 2. Confirm every client rejects it. 3. Send a legitimate commit afterwards.
 
 **Pass:** the next legitimate commit supersedes the rejected one and the group proceeds.
-**Record:** the supersede sequence numbers. **If the group gets stuck, that is the finding** — the
+**Record:** the `supersedes_seq` of the recovery commit against the rejected one's `commit_seq`, and
+whether every device ends at the same epoch. **If the group gets stuck, that is the finding** — the
 acceptance is about recovery, not about the rejection.
 
 ## Do not run these two — nothing is built

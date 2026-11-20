@@ -130,6 +130,28 @@ class GateTest(unittest.TestCase):
 
     # --- a closed box must not stay in the classification ------------------
 
+    def test_runbook_losing_the_token_lifetime_is_caught(self) -> None:
+        """P04-054 asks the owner to wait past the lifetime; the runbook must say how long."""
+        self.edit(
+            "docs/qa/p04-manual-device-runbook.md",
+            "`jwt_exp` of **one hour**, rotation enabled",
+            "a token lifetime",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("one-hour", result.stdout)
+
+    def test_a_sixth_commit_outcome_is_noticed(self) -> None:
+        """P04-056 tells the owner to name which outcome they got; the count must stay true."""
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt",
+            "    data object GroupUnresolved : MlsOutgoingCommitResult",
+            "    data object GroupUnresolved : MlsOutgoingCommitResult\n    data object Forked : MlsOutgoingCommitResult",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("MlsOutgoingCommitResult", result.stdout)
+
     def test_closing_a_box_is_caught(self) -> None:
         self.edit(
             "MetoChat_E2EE_Remediation_Roadmap.md",

@@ -22,6 +22,8 @@ Figures pinned here (verified against the tree):
   SPLIT_VIEW_DETECTORS   0  - nothing compares what the DS told one leaf with what it told another
   FORK_MERGE_SITES       3  - merge_pending_commit call sites
   SUPERSEDE_SQL          1  - migration carrying the supersede column
+  COMMIT_OUTCOMES        5  - MlsOutgoingCommitResult members (one is success)
+  TOKEN_LIFETIME_CITED   1  - the runbook must name the measured one-hour bound
 """
 
 from __future__ import annotations
@@ -46,6 +48,8 @@ EXTERNAL_REJOIN_PATHS = 0
 SPLIT_VIEW_DETECTORS = 0
 FORK_MERGE_SITES = 3
 SUPERSEDE_SQL = 1
+COMMIT_OUTCOMES = 5
+TOKEN_LIFETIME_CITED = 1
 
 RUNNABLE_IDS = {"P04-054", "P04-056", "P04-061", "P04-066"}
 NOT_BUILT_IDS = {"P04-062", "P04-067"}
@@ -145,6 +149,20 @@ if supersede != SUPERSEDE_SQL:
     failures.append(f"migrations carrying the supersede column: measured {supersede}, pins {SUPERSEDE_SQL}")
 
 
+# --- 3b. the four runnable scenarios carry their source basis --------------
+
+COMMIT_SRC = ROOT / "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt"
+if COMMIT_SRC.is_file():
+    commit_src = COMMIT_SRC.read_text(encoding="utf-8", errors="ignore")
+    block = re.search(r"internal sealed interface MlsOutgoingCommitResult.*?\n\}", commit_src, re.S)
+    outcomes = len(re.findall(r"data (?:class|object) \w+", block.group(0))) if block else -1
+    if outcomes != COMMIT_OUTCOMES:
+        failures.append(
+            f"MlsOutgoingCommitResult members: measured {outcomes}, pins {COMMIT_OUTCOMES}. "
+            "P04-056's step 2 asks the owner to name which of them they got."
+        )
+
+
 # --- 4. the runbook must classify them, not just list them -----------------
 
 if runbook:
@@ -156,6 +174,15 @@ if runbook:
     for box in sorted(READING_IDS):
         if box not in runbook:
             failures.append(f"runbook never mentions {box}, which needs no device at all")
+
+    # P04-054 says "wait past the documented lifetime". A runbook that does not say
+    # how long that is leaves the owner guessing, and the guess is the whole measurement.
+    cited = len(re.findall(r"jwt_exp[^.]{0,40}one hour|one hour[^.]{0,40}rotation enabled", runbook))
+    if cited < TOKEN_LIFETIME_CITED:
+        failures.append(
+            "runbook does not state the measured one-hour token lifetime for P04-054; "
+            "without it the scenario has no waiting time"
+        )
 
 
 if failures:
