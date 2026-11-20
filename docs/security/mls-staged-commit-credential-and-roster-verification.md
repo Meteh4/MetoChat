@@ -35,7 +35,7 @@ is updated in the same commit. **Related authorities (cited, not re-proved):**
 `docs/security/mls-group-commit-log-and-welcome-tables.md` (P04-011), and
 `docs/qa/p04-012-admin-sql-authority.md` (P04-012). Companion open boxes: `P02-056`
 (`MetoChat_E2EE_Remediation_Roadmap.md:922`), `P02-059` (`MetoChat_E2EE_Remediation_Roadmap.md:925`), and `P04-027`
-(`MetoChat_E2EE_Remediation_Roadmap.md:1474`).
+(`MetoChat_E2EE_Remediation_Roadmap.md:1475`).
 
 MEASURED: client commit and Welcome sender-binding checks=4; structural predicates in
   parse_device_binding=10; sender identity fields compared by binding_matches_sender=2;
