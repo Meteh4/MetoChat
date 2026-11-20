@@ -10,7 +10,7 @@ remain open.
 
 ## 1. Why this document exists
 
-The repository has **90 separate verifier entry points** and no aggregate runner — 84 `tools/verify-*.py`,
+The repository has **91 separate verifier entry points** and no aggregate runner — 85 `tools/verify-*.py`,
 5 `scripts/verify-*`, and `tools/design-system-reuse-check.py`, counted on 2026-11-17 rather than copied
 forward (nine at the time of the original P00-105 sweep; `verify-migration-schemas.py` was added under
 P00-109; `verify-mls-revoke-claims.py` under P03-098; `verify-realtime-hints-only.py` and

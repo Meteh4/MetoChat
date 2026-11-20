@@ -35,6 +35,13 @@ class GateTest(unittest.TestCase):
         shutil.copy2(GATE, self.tmp / "tools" / GATE.name)
         for rel in TOUCHED:
             self.copy(rel)
+        # Every client root must exist or the gate now reports it as an
+        # incomplete measurement (it used to skip them silently).
+        for root in ("core", "feature", "shared", "androidApp", "desktopApp", "iosApp"):
+            (self.tmp / root).mkdir(exist_ok=True)
+            (self.tmp / root / "Placeholder.kt").write_text(
+                "package placeholder\n", encoding="utf-8"
+            )
 
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -56,6 +63,22 @@ class GateTest(unittest.TestCase):
         text = p.read_text(encoding="utf-8")
         self.assertIn(old, text, f"fixture drifted: {rel}")
         p.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+    def test_a_recovery_helper_in_a_previously_unscanned_root_is_caught(self) -> None:
+        """shared/ was outside CLIENT_ROOTS until the root list was corrected."""
+        (self.tmp / "shared" / "Probe.kt").write_text(
+            "package probe\n\ninternal class Probe {\n    fun go() { native.readd(g) }\n}\n",
+            encoding="utf-8",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("readd", result.stdout)
+
+    def test_a_missing_client_root_is_an_error_not_a_skip(self) -> None:
+        shutil.rmtree(self.tmp / "iosApp")
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("incomplete", result.stdout)
 
     def test_gate_passes_on_the_real_tree(self) -> None:
         result = self.run_gate()

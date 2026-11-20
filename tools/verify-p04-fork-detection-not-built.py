@@ -50,7 +50,11 @@ DIVERGENCE_SURFACED = 0
 RETRY_BOUND = 0
 FORK_FEATURE_ENABLED = 1
 
-CLIENT_ROOTS = ("core", "app", "feature")
+# `app/` does not exist in this tree. It was in this tuple from the start, which meant
+# the scan skipped shared/, androidApp/, desktopApp/ and iosApp/ - four roots holding
+# real UI code - and every "0" below rested on a partial read. Root list now matches
+# the tree; a missing root is an error, not a silent skip.
+CLIENT_ROOTS = ("core", "feature", "shared", "androidApp", "desktopApp", "iosApp")
 APP_SUFFIXES = (".kt", ".java")
 DOC_COMMENT = re.compile(r"^\s*(?:\*|//|/\*)")
 
@@ -62,6 +66,7 @@ def client_files() -> list[pathlib.Path]:
     for name in CLIENT_ROOTS:
         base = ROOT / name
         if not base.is_dir():
+            failures.append(f"client root {name!r} is missing; the measurement is incomplete")
             continue
         for p in base.rglob("*"):
             if p.is_file() and p.suffix in APP_SUFFIXES:

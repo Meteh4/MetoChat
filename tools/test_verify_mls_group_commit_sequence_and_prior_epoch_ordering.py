@@ -652,8 +652,8 @@ class P04014VerifierMutationTests(unittest.TestCase):
 
     def test_62_f7_rechecks_baseline_verifier_entry_point_counts(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.BASELINE, "**90 separate verifier entry points**", "**86 separate verifier entry points**")
-        self.assert_fails_with(root, "baseline entry-point figures must be 90 total and 84 tools verifiers")
+        self.replace_once(root, gate.BASELINE, "**91 separate verifier entry points**", "**86 separate verifier entry points**")
+        self.assert_fails_with(root, "baseline entry-point figures must be 91 total and 85 tools verifiers")
 
     def test_63_f7_requires_current_unittest_counts_in_baseline_and_page(self) -> None:
         variants = (

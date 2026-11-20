@@ -36,7 +36,7 @@ It does not turn source inspection or PGlite into acceptance evidence for a nati
 Companion open boxes include `P04-015` (`MetoChat_E2EE_Remediation_Roadmap.md:1448`). Their
 other references are `P04-063` (`MetoChat_E2EE_Remediation_Roadmap.md:1527`), `P04-064`
 (`MetoChat_E2EE_Remediation_Roadmap.md:1529`), `P04-065` (`MetoChat_E2EE_Remediation_Roadmap.md:1531`),
-and `P04-066` (`MetoChat_E2EE_Remediation_Roadmap.md:1532`).
+and `P04-066` (`MetoChat_E2EE_Remediation_Roadmap.md:1533`).
 
 MEASURED: winning SQL functions locking mls_conversation_groups for update=4;
   winning SQL inserts into mls_group_commit_events=1;
@@ -188,9 +188,9 @@ changes are necessary but do not complete the acceptance criteria.
 
 The P04-014 checkbox at `MetoChat_E2EE_Remediation_Roadmap.md:1446` therefore remains open.
 Dependencies P04-063, P04-064, P04-065, and P04-066 remain unchecked.
-The roadmap range for these boxes is `MetoChat_E2EE_Remediation_Roadmap.md:1527-1532`. The three
+The roadmap range for these boxes is `MetoChat_E2EE_Remediation_Roadmap.md:1527-1533`. The three
 single-line pins are the roadmap lines at `MetoChat_E2EE_Remediation_Roadmap.md:1527`, at the
-P04-065 entry `MetoChat_E2EE_Remediation_Roadmap.md:1531`, and at `MetoChat_E2EE_Remediation_Roadmap.md:1532`.
+P04-065 entry `MetoChat_E2EE_Remediation_Roadmap.md:1531`, and at `MetoChat_E2EE_Remediation_Roadmap.md:1533`.
 P04-015 remains open at `MetoChat_E2EE_Remediation_Roadmap.md:1448`.
 
 ## 6. Last read-only corroboration against the deployed Supabase catalog
