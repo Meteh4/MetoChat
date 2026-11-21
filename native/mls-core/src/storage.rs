@@ -186,34 +186,6 @@ pub trait MlsStorageBackendBridge: Send + Sync + fmt::Debug {
         value: Vec<u8>,
     ) -> Result<(), MlsStorageBridgeError>;
 
-    /// Commits a whole staged flush in one host transaction (P04-007).
-    ///
-    /// The six callbacks above are one suspend Kotlin call per record, and the Android bridge opens a Room
-    /// transaction per primitive. A staged flush touches many records, so replaying it through those callbacks
-    /// leaves the group half-advanced if the process dies mid-loop. This callback is the host's chance to wrap
-    /// the batch instead: the Kotlin side runs the mutations inside one `transactions.write` and returns
-    /// `Atomic`.
-    ///
-    /// The default replays the batch through the six callbacks, which is the pre-P04-007 behaviour, so an
-    /// implementation that has not been updated still works and still reports what it did. Returning `Atomic`
-    /// without actually using one transaction is the one thing a host must not do: the return value is the only
-    /// evidence the caller has, and this crate does not re-verify it.
-    fn commit_batch(
-        &self,
-        mutations: Vec<StorageMutation>,
-    ) -> Result<StorageBatchOutcome, MlsStorageBridgeError> {
-        for mutation in mutations {
-            match mutation {
-                StorageMutation::Write { label, key, value } => self.write(label, key, value)?,
-                StorageMutation::Append { label, key, value } => self.append(label, key, value)?,
-                StorageMutation::Delete { label, key } => self.delete(label, key)?,
-                StorageMutation::DeleteItem { label, key, value } => {
-                    self.delete_list(label, key, value)?;
-                }
-            }
-        }
-        Ok(StorageBatchOutcome::Replayed)
-    }
 }
 
 /// Adapts the UniFFI trait object to the generic OpenMLS provider backend.
@@ -231,12 +203,9 @@ impl ForeignMlsStorageBackend {
 impl MlsStorageBackend for ForeignMlsStorageBackend {
     type Error = MlsStorageBridgeError;
 
-    /// Forwarded rather than left to the trait's replay default: the whole point of the batch is that the host
-    /// gets one chance to wrap it, and the default would take that chance away by doing the loop here again.
-    fn commit_batch(&self, mutations: &[StorageMutation]) -> Result<StorageBatchOutcome, Self::Error> {
-        self.bridge.commit_batch(mutations.to_vec())
-    }
-
+    // Intentionally inherit MlsStorageBackend's replay default. UniFFI foreign callback traits
+    // cannot define default method bodies, and this generated callback surface only has the six
+    // primitive methods above; claiming an Atomic result here would be false.
     fn read(&self, label: &[u8], key: &[u8]) -> Result<Option<Vec<u8>>, Self::Error> {
         self.bridge.read(label.to_vec(), key.to_vec())
     }

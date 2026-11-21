@@ -84,6 +84,10 @@ BINDING_READY = "commitBatch"
 # The sentence that admits the binding is stale. Same shape as UNVERIFIED_MARK: it is a claim about what was not
 # done, so it cannot be added without saying it plainly.
 BINDING_MISSING_MARK = "generated Kotlin binding has no `commitBatch`"
+FOREIGN_BRIDGE = re.compile(
+    r"#\[uniffi::export\(rust,\s*foreign\)\]\s*pub trait MlsStorageBackendBridge(?:\s*:\s*[^\{]+)?\s*\{([\s\S]*?)\n\}",
+    re.M,
+)
 
 TX_WRAP = re.compile(r"withWriteTransaction|transactions\.write|withTransaction|inTransaction|beginTransaction")
 SAVEPOINT = re.compile(r"savepoint|BEGIN IMMEDIATE|BEGIN EXCLUSIVE", re.I)
@@ -100,6 +104,9 @@ CLAUSES = {
     "the staged view is described as one in-memory transaction, no more": (
         "StagedMlsStorageBackend", "all writes are retained until `flush()`",
         "behaves like a transaction *while it is in memory*"),
+    "the foreign callback surface is six primitives and inherits the replay default": (
+        "foreign callback interface remains the six", "inherits the generic Rust",
+        "replay default", "called from nowhere"),
     "the flush is measured per key, individually committed": ("two host calls per dirty key", "committed on its own"),
     "the fence is quoted as a substitute for rollback, not a rollback": (
         "in-progress fence", "anything else remains blocked", "not the same thing as atomic"),
@@ -125,8 +132,9 @@ STATUS_MARKER = "**Layer status.**"
 LAYERS = ("gradle", "cargo", "unit-test", "device", "probe")
 _UNRUN = re.compile(r"\bno\b|\bnot\b|\bnone\b|\bnever\b|unobserved|unrun|\bnot run\b", re.I)
 _RAN = re.compile(r"\b(?:run|ran|executed|passed|verified)\b", re.I)
+_FAILED = re.compile(r"\b(?:failed|failure|errors?)\b", re.I)
 _DATED = re.compile(r"\d{4}-\d{2}-\d{2}")
-_COUNT = re.compile(r"\d+ (?:passed|tests|tasks|failed|classes)|TOTAL \d+ tests")
+_COUNT = re.compile(r"\d+ (?:passed|tests|tasks|failed|classes|errors?)|TOTAL \d+ tests")
 NEGATOR = re.compile(r"\b(?:not|never|no|none|cannot|does not|isn't|absent)\b", re.I)
 
 OVERREACH = (
@@ -283,16 +291,27 @@ def status_findings(flat: str) -> list[str]:
     for n, (pos, lay) in enumerate(found):
         stop = found[n + 1][0] if n + 1 < len(found) else min(len(tail), pos + 640)
         text = tail[pos + len(f"`{lay}`:"):stop].strip(" -,.;")
-        ran_at, unrun_at = _RAN.search(text), _UNRUN.search(text)
-        if unrun_at and (not ran_at or unrun_at.start() <= ran_at.start()):
+        events = []
+        for kind, pattern in (("unrun", _UNRUN), ("failed", _FAILED), ("ran", _RAN)):
+            match = pattern.search(text)
+            if match:
+                events.append((match.start(), kind, match))
+        if not events:
+            out.append(f"{DOC}: the `{lay}` verdict (\"{text[:80]}\") is neither an admission of no result nor a dated "
+                       f"run")
             continue
-        if ran_at:
-            if not (_DATED.search(text) and _COUNT.search(text)):
+        _position, kind, match = min(events, key=lambda event: event[0])
+        if kind == "unrun":
+            continue
+        # Validate the date and count near the first outcome, not against an unrelated older run later in the paragraph.
+        window = text[max(0, match.start() - 80):match.end() + 200]
+        if not (_DATED.search(window) and _COUNT.search(window)):
+            if kind == "failed":
+                out.append(f"{DOC}: the `{lay}` failure is not dated and counted "
+                           f"(text: \"{window[:80]}\")")
+            else:
                 out.append(f"{DOC}: the `{lay}` verdict reads as a run but cites no date and no reported count "
-                           f"(text: \"{text[:80]}\")")
-            continue
-        out.append(f"{DOC}: the `{lay}` verdict (\"{text[:80]}\") is neither an admission of no result nor a dated "
-                   f"run")
+                           f"(text: \"{window[:80]}\")")
     for lay in LAYERS:
         if not any(lay == l for _, l in found):
             out.append(f"{DOC}: `{STATUS_MARKER}` carries no verdict for `{lay}`")
@@ -362,11 +381,24 @@ def check(root: Path) -> tuple[list[str], list[str]]:
                             f"this gate misread (the page must carry {UNVERIFIED_MARK!r} to claim the third case)")
 
     # F4 — the structural facts, and the absences that must stay absent.
-    storage_prod = production(read(root / STORAGE))
+    storage_raw = read(root / STORAGE)
+    storage_prod = production(storage_raw)
     receive_prod = production(read(root / RECEIVE))
     lifecycle_prod = production(read(root / LIFECYCLE))
     atomic = read(root / ATOMIC)
     prim = read(root / PRIMITIVES)
+    foreign_bridge = FOREIGN_BRIDGE.search(storage_raw)
+    if foreign_bridge is None:
+        findings.append("F4: the UniFFI foreign storage callback trait is missing; the six-method boundary must be "
+                        "measured explicitly")
+    else:
+        foreign_body = foreign_bridge.group(1)
+        foreign_methods = re.findall(r"^\s*fn\s+([a-z_]+)\s*\(", foreign_body, re.M)
+        expected_methods = ["read", "read_list", "write", "append", "delete", "delete_list"]
+        if foreign_methods != expected_methods or "{" in foreign_body:
+            findings.append("F4: the UniFFI foreign callback surface must remain exactly six declarations with no "
+                            "default bodies; batch must use a UniFFI-compatible required callback, not a default "
+                            "implementation")
     # The flush used to issue one host call per key. It now builds a batch and hands it over once, so the three
     # per-key call shapes must be *absent* and the single batch call must be present. Pinning the old shapes was
     # the right thing while they existed; pinning their absence is the right thing now, because a flush that
@@ -429,22 +461,18 @@ def check(root: Path) -> tuple[list[str], list[str]]:
     if flush_slice(receive_prod) and TX_WRAP.search(flush_slice(receive_prod)):
         findings.append("F4: something transaction-shaped appeared inside the flush loop itself; the measured "
                         "absence §5 rests on is now a presence — rewrite the page before the tick")
-    # The batch is only real if the host can reach it. Rust hands `commit_batch` to the UniFFI bridge, but the
-    # generated Kotlin binding is a build artifact: until `uniffi-bindgen` runs again it has no `StorageMutation`
-    # type and no callback for the new method, so UniFFI falls back to the trait's replay default and the whole
-    # flush quietly takes the pre-P04-007 path. Two halves have to line up, and this checks the seam.
+    # The batch is only atomic if the host can reach it. The foreign callback trait has six primitives and cannot
+    # contain a default method body; ForeignMlsStorageBackend therefore inherits the generic Rust replay default.
+    # The generated Kotlin binding is a build artifact and has no batch callback. Require the page to record this
+    # known seam rather than treating a Rust-side batch as an end-to-end transaction.
     binding = read(root / BINDING)
-    if "commit_batch" not in read(root / STORAGE) or "commit_batch" not in receive_prod:
+    if "commit_batch" not in storage_raw or "commit_batch" not in receive_prod:
         pass  # F4 above already owns a missing Rust entry point
     elif BINDING_READY not in binding and BINDING_MISSING_MARK not in flat:
-        # A real defect, but a *recorded* one: the page says in as many words that the binding is unregenerated and
-        # the flush still commits per record. The marker is what separates "we know and wrote it down" from "the
-        # gate never looked". Without it this is a finding; with it, the box stays open for the stated reason.
         findings.append(
-            "F4: Rust hands the flush to `commit_batch`, but the generated Kotlin binding has no "
-            f"{BINDING_READY!r} - so UniFFI replays the batch through the six callbacks and the flush still "
-            f"commits per record. Regenerate with `uniffi-bindgen`, or record it on the page as "
-            f"{BINDING_MISSING_MARK!r}"
+            "F4: the generic Rust flush batches mutations, but the six-method UniFFI callback surface and generated "
+            f"Kotlin binding provide no {BINDING_READY!r}; ForeignMlsStorageBackend replays per primitive. Record "
+            f"the seam on the page as {BINDING_MISSING_MARK!r}"
         )
     if SAVEPOINT.search(read(root / BRIDGE)):
         findings.append("F4: the Android bridge grew a savepoint or begin token; §5's 0 is stale")

@@ -144,15 +144,32 @@ class Case(unittest.TestCase):
     # ---- F2: stale figures -------------------------------------------------------------------------------------
 
     def test_a_batch_the_binding_cannot_reach_is_a_finding(self) -> None:
-        # The seam that a green gate hid once already: Rust hands the flush to `commit_batch`, the generated Kotlin
-        # binding has no `commitBatch`, so UniFFI replays it and the flush still commits per record. The page's
-        # marker is the only thing that turns that from a finding into a recorded defect.
+        # The seam that a green gate hid once already: Rust hands the flush to the generic `commit_batch`; the
+        # foreign callback trait and generated Kotlin binding have no batch method, so the adapter inherits the
+        # replay default and the flush still commits per record. The page's marker records that known defect.
         root = stage()
         doc = root / guard.DOC
         text = doc.read_text(encoding="utf-8")
         self.assertIn(guard.BINDING_MISSING_MARK, text)
         _write(root, guard.DOC, text.replace(guard.BINDING_MISSING_MARK, "a stale binding"))
         self.assertTrue(any("F4" in f and "commitBatch" in f for f in fnd(root)), fnd(root))
+
+    def test_foreign_uniffi_trait_cannot_gain_a_default_batch_body(self) -> None:
+        root = stage()
+        path = root / guard.STORAGE
+        text = path.read_text(encoding="utf-8")
+        marker = "\n}\n\n/// Adapts the UniFFI trait object to the generic OpenMLS provider backend."
+        self.assertIn(marker, text)
+        invalid_method = (
+            "\n    fn commit_batch(\n"
+            "        &self,\n"
+            "        _mutations: Vec<StorageMutation>,\n"
+            "    ) -> Result<StorageBatchOutcome, MlsStorageBridgeError> {\n"
+            "        Ok(StorageBatchOutcome::Replayed)\n"
+            "    }\n"
+        )
+        _write(root, guard.STORAGE, text.replace(marker, invalid_method + marker, 1))
+        self.assertTrue(any("foreign callback surface" in f and "default bodies" in f for f in fnd(root)), fnd(root))
 
     def test_the_live_binding_is_checked_not_assumed(self) -> None:
         # If the binding is ever regenerated the gate must say so, because the page's claim would then be stale.
@@ -332,8 +349,8 @@ class Case(unittest.TestCase):
 
     def test_giving_the_bridge_a_wrapping_claim_is_a_finding(self) -> None:
         root = stage()
-        doc_edit(root, "(`:205`, `:389`) into one primitives call,\nwith no ambient transaction around the caller's sequence.",
-                 "(`:205`, `:389`) into one primitives call.\nThe bridge wraps the sequence in a transaction.")
+        doc_edit(root, "with no ambient transaction around the caller's sequence.",
+                 "The bridge wraps the sequence in a transaction.")
         self.assertTrue(any("F5" in f and "bridge" in f for f in fnd(root)), fnd(root))
 
     def test_claiming_a_rollback_for_a_torn_flush_is_a_finding(self) -> None:
@@ -388,11 +405,10 @@ class Case(unittest.TestCase):
         doc_edit(root, "`probe`: present, not run — ", "`probeX`: present, not run — ")
         self.assertTrue(any("F7" in f and "probe" in f for f in fnd(root)), fnd(root))
 
-    def test_a_cargo_ran_line_without_a_date_is_a_finding(self) -> None:
+    def test_a_cargo_failure_without_a_date_or_count_is_a_finding(self) -> None:
         root = stage()
-        doc_edit(root, "`cargo`: the last recorded run (2026-11-17) of `native/mls-core/validate.sh` is",
-                 "`cargo`: the recorded run of `native/mls-core/validate.sh` is")
-        self.assertTrue(any("F7" in f and "cargo" in f and "date" in f for f in fnd(root)), fnd(root))
+        doc_edit(root, "FAILED 2026-11-17 (1 error)", "FAILED")
+        self.assertTrue(any("F7" in f and "failure is not dated and counted" in f for f in fnd(root)), fnd(root))
 
     def test_a_moved_test_census_moves_the_page_or_fails(self) -> None:
         root = stage()

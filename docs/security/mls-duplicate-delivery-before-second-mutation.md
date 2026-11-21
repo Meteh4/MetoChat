@@ -168,9 +168,9 @@ mutating state twice, because no proposal reaches state at all.
 What the tree does have is the shape a future wiring would inherit. The provider's queue lives in `storage.rs`:
 `queue_proposal` writes the payload under the key `(group_id, proposal_ref)` — so re-queueing the same proposal
 overwrites the same value — and then `append`s the ref to the `ProposalQueueRefs` list for the group
-(`storage.rs:450-470`). The append has no membership test, `queued_proposals` maps over the list without
-de-duplicating (`storage.rs:558-580`), and the only cleanup is `clear_proposal_queue`, which deletes every ref
-(`storage.rs:943-956`). A ref queued twice therefore reads twice, and `MissingRequiredValue` (`storage.rs:576`) is
+(`storage.rs:434-439`). The append has no membership test, `queued_proposals` maps over the list without
+de-duplicating (`storage.rs:527-549`), and the only cleanup is `clear_proposal_queue`, which deletes every ref
+(`storage.rs:912-926`). A ref queued twice therefore reads twice, and `MissingRequiredValue` (`storage.rs:543-546`) is
 what a half-cleared queue already returns. If proposals ever become an ingested class, "before a second state
 mutation" will need a key; today the queue has an identity for the payload and none for the list.
 

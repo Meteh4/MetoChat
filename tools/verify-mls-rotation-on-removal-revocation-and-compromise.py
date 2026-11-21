@@ -189,8 +189,8 @@ PINS: dict[tuple[str, int, int], str] = {
     (SEND, 724, 729): "if pre_digest == post_digest",
     (OP_POLICY, 16, 22): "const MAX_PAST_EPOCHS: usize = 5;",
     (OP_POLICY, 78, 86): "PastEpochDeletionPolicy::KeepAll",
-    (STORAGE, 891, 896): "fn delete_group_epoch_secrets",
-    (STORAGE, 930, 941): "fn delete_encryption_epoch_key_pairs",
+    (STORAGE, 860, 865): "fn delete_group_epoch_secrets",
+    (STORAGE, 899, 910): "fn delete_encryption_epoch_key_pairs",
     (LEAF_STORE, 72, 72): "MAX_RETAINED_PAST_EPOCHS: Long = 5L",
     (REJECT, 173, 173): 'CommitEpochConflict("commit_mls_message", "EM020"',
 }
