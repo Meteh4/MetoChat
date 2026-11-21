@@ -10,6 +10,12 @@ public data class MlsSelfUpdateProbeSnapshot(
     public val epochAuthenticatorFingerprint: String,
 )
 
+/** Payload-free status for a debug probe snapshot; refusal codes contain no identifiers. */
+public sealed interface MlsSelfUpdateProbeResult {
+    public data class Ready(public val snapshot: MlsSelfUpdateProbeSnapshot) : MlsSelfUpdateProbeResult
+    public data class Refused(public val code: String) : MlsSelfUpdateProbeResult
+}
+
 /**
  * Narrow test access to the existing owner-bound lifecycle. Android exposes this only through a
  * debug source-set Activity; production UI has no caller. The methods never return MLS key material.
@@ -17,6 +23,9 @@ public data class MlsSelfUpdateProbeSnapshot(
 public interface MlsSelfUpdateProbe {
     /** Reads the committed epoch, accepted-update count, and one-way authenticator fingerprint. */
     public suspend fun snapshot(conversationId: String): MlsSelfUpdateProbeSnapshot?
+
+    /** Same read with a fixed, payload-free refusal code for debug diagnostics. */
+    public suspend fun inspectSnapshot(conversationId: String): MlsSelfUpdateProbeResult
 
     /** Runs the exact DS-receipt-gated self-update lifecycle, then reads its committed snapshot. */
     public suspend fun performSelfUpdate(conversationId: String): MlsSelfUpdateProbeSnapshot?

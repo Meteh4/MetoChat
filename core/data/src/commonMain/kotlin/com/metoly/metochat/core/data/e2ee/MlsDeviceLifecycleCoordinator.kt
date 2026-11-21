@@ -806,51 +806,65 @@ internal class MlsDeviceLifecycleCoordinator(
         }
 
     override suspend fun snapshot(conversationId: String): MlsSelfUpdateProbeSnapshot? =
+        (inspectSnapshot(conversationId) as? MlsSelfUpdateProbeResult.Ready)?.snapshot
+
+    override suspend fun inspectSnapshot(conversationId: String): MlsSelfUpdateProbeResult =
         withContext(ioDispatcher) {
             withLifecycleLock {
                 val accountId = owner.userId.value?.takeIf { it.isNotBlank() }
-                    ?: return@withLifecycleLock null
+                    ?: return@withLifecycleLock MlsSelfUpdateProbeResult.Refused("owner_unavailable")
                 val deviceId = runCatching { identity.deviceInfo().deviceId }
                     .getOrNull()
                     ?.takeIf { it.isNotBlank() }
-                    ?: return@withLifecycleLock null
+                    ?: return@withLifecycleLock MlsSelfUpdateProbeResult.Refused("device_identity_unavailable")
                 val groupIdText = when (val result = source.loadOrCreateGroupId(conversationId)) {
                     is AppResult.Success -> result.data
-                    is AppResult.Failure -> return@withLifecycleLock null
+                    is AppResult.Failure -> return@withLifecycleLock MlsSelfUpdateProbeResult.Refused("group_lookup_failed")
                 }
                 val groupId = try {
                     groupIdBase64.decode(groupIdText)
                 } catch (_: IllegalArgumentException) {
-                    return@withLifecycleLock null
+                    return@withLifecycleLock MlsSelfUpdateProbeResult.Refused("group_id_invalid")
                 }
                 try {
                     val epoch = when (val state = native.currentGroupEpoch(accountId, deviceId, groupId.copyOf())) {
                         is MlsNativeGroupEpoch.Present -> state.value
-                        MlsNativeGroupEpoch.Missing, MlsNativeGroupEpoch.Unavailable -> return@withLifecycleLock null
+                        MlsNativeGroupEpoch.Missing ->
+                            return@withLifecycleLock MlsSelfUpdateProbeResult.Refused("native_group_missing")
+                        MlsNativeGroupEpoch.Unavailable ->
+                            return@withLifecycleLock MlsSelfUpdateProbeResult.Refused("native_epoch_unavailable")
                     }
                     val fingerprint = native.currentEpochAuthenticatorFingerprint(
                         accountId,
                         deviceId,
                         groupId.copyOf(),
-                    ) ?: return@withLifecycleLock null
+                    ) ?: return@withLifecycleLock MlsSelfUpdateProbeResult.Refused("authenticator_unavailable")
                     try {
-                        if (fingerprint.size != 32) return@withLifecycleLock null
+                        if (fingerprint.size != 32) {
+                            return@withLifecycleLock MlsSelfUpdateProbeResult.Refused("fingerprint_invalid")
+                        }
                         val acceptedCount = native.selfUpdateCount(accountId, deviceId, groupId.copyOf())
-                            ?: return@withLifecycleLock null
+                            ?: return@withLifecycleLock MlsSelfUpdateProbeResult.Refused("accepted_count_unavailable")
                         // The epoch and authenticator are separate UniFFI reads. Reject a raced
                         // snapshot if another operation advanced the group between those reads.
                         val confirmedEpoch = when (
                             val state = native.currentGroupEpoch(accountId, deviceId, groupId.copyOf())
                         ) {
                             is MlsNativeGroupEpoch.Present -> state.value
-                            MlsNativeGroupEpoch.Missing, MlsNativeGroupEpoch.Unavailable ->
-                                return@withLifecycleLock null
+                            MlsNativeGroupEpoch.Missing ->
+                                return@withLifecycleLock MlsSelfUpdateProbeResult.Refused("native_group_missing")
+                            MlsNativeGroupEpoch.Unavailable ->
+                                return@withLifecycleLock MlsSelfUpdateProbeResult.Refused("native_epoch_unavailable")
                         }
-                        if (confirmedEpoch != epoch) return@withLifecycleLock null
-                        MlsSelfUpdateProbeSnapshot(
-                            epoch = epoch,
-                            acceptedUpdateCount = acceptedCount,
-                            epochAuthenticatorFingerprint = fingerprint.toLowerHex(),
+                        if (confirmedEpoch != epoch) {
+                            return@withLifecycleLock MlsSelfUpdateProbeResult.Refused("epoch_changed_during_read")
+                        }
+                        MlsSelfUpdateProbeResult.Ready(
+                            MlsSelfUpdateProbeSnapshot(
+                                epoch = epoch,
+                                acceptedUpdateCount = acceptedCount,
+                                epochAuthenticatorFingerprint = fingerprint.toLowerHex(),
+                            ),
                         )
                     } finally {
                         fingerprint.fill(0)

@@ -158,6 +158,19 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
     }
 
     @Test
+    fun probeSnapshotReportsOnlyAFixedCodeWhenTheNativeGroupIsMissing() = runTest {
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Missing,
+        ) { _, _ -> emptyList() }
+
+        assertEquals(
+            MlsSelfUpdateProbeResult.Refused("native_group_missing"),
+            h.coordinator.inspectSnapshot(conversationId),
+        )
+    }
+
+    @Test
     fun selfUpdateUsesWelcomelessDsReceiptAndAdvancesCadenceOnlyAfterNativeCommit() = runTest {
         val h = harness(
             dispatcher = UnconfinedTestDispatcher(testScheduler),

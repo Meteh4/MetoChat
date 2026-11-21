@@ -14,11 +14,17 @@ Gradle completed `BUILD SUCCESSFUL`, including `:androidApp:assembleDebug`; a la
 `:core:data:testAndroidHostTest` run also succeeded with all 83 actionable tasks executed (no test
 count printed). However, launching the probe on-device failed with `Activity class ...
 MlsSelfUpdateProbeActivity does not exist`. The debug manifest names the activity but the installed
-APK did not resolve it, so the debug Kotlin source directory is now explicitly added to the Android
-debug source set and the manifest uses the fully qualified class name. These integration fixes still
-need a debug rebuild and device-side launch check. P04-068 remains **OPEN**: seven-day/last-resort
-scheduling is not wired, the generic intent caller is absent, and the required two-device run has not
-happened. No PCS claim follows from the source change alone.
+APK did not resolve it, so the debug Kotlin source directory was explicitly added to the Android
+debug source set and the manifest now uses the fully qualified class name. The owner rebuilt and
+reinstalled successfully; the Activity now launches, but two baseline snapshots both return the
+generic `lifecycle_unavailable_or_receipt_rejected` refusal. The owner confirms the app/group/network
+preconditions are met; the earlier `monkey` network-stat line is not enough to diagnose connectivity.
+The probe now exposes fixed, payload-free refusal codes (`owner_unavailable`,
+`device_identity_unavailable`, `group_lookup_failed`, `native_group_missing`, and related states) to
+identify which boundary is refusing. These new codes still need an owner rebuild and snapshot rerun.
+P04-068 remains **OPEN**: seven-day/last-resort scheduling is not wired, the generic intent caller is
+absent, and the required two-device run has not happened. No PCS claim follows from the source change
+alone.
 
 ## Implemented path
 
@@ -109,7 +115,7 @@ prove cadence policy or host-side atomic batch acceptance.
 | acceptance term | state |
 |---|---|
 | ungated `commit_builder().force_self_update(true)` path | **implemented; native build and Rust tests passed** |
-| pending commit + exact DS epoch/hash receipt + staged flush | **wired; 37 Rust tests and forced Android host task passed; debug Activity launch failed because the installed APK did not resolve the class; explicit source-set/manifest fix awaits rebuild** |
+| pending commit + exact DS epoch/hash receipt + staged flush | **wired; 37 Rust tests and forced Android host task passed; Activity launches; both baseline snapshots refused generically; fixed refusal-code diagnostics await rebuild** |
 | cadence state | **durable accepted-update counter implemented** |
 | cadence policy: at most 7 days while active, immediate after last-resort join/suspected compromise | **not wired** |
 | `MlsProposalIntent.SelfUpdate` caller in the generic crypto adapter | **not wired**; production lifecycle currently calls the native outgoing adapter directly |
@@ -120,21 +126,22 @@ prove cadence policy or host-side atomic batch acceptance.
 
 The named `MlsGroup::self_update` and `MlsGroup::propose` methods can be cfg-limited in OpenMLS
 0.9.2; the implementation intentionally uses the public `commit_builder().force_self_update`
-path instead. The user first supplied `cargo check --all-targets` passing in **0.46s**, with zero errors and four `dead_code` warnings (not failures); that output predated the local test run. The user reports the focused Rust test **passing** (1 passed, 0 failed), then `./validate.sh` completed successfully: Rust formatting passed; **37/37 Rust tests passed**; default-feature build passed with four `dead_code` warnings; both default and bindgen feature graphs passed the forbidden-feature audit; UniFFI Kotlin binding generation completed. Optional ktlint formatting was unavailable, a non-fatal warning. The user then reports `./native/mls-core/build-android.sh` passed for `arm64-v8a` and `x86_64`, with both LOAD-segment alignment audits at least 16 KiB. A combined Gradle invocation completed **BUILD SUCCESSFUL** (`458 actionable tasks`); the subsequent forced `:core:data:testAndroidHostTest` run also succeeded (`83/83` actionable tasks, no test count printed). The installed APK then refused the probe launch with Activity-not-found. The source set and debug manifest have been made explicit in this working tree; owner rebuild and device-side relaunch remain required. Two-device `epoch_authenticator` proof remains pending; P04-068 stays open.
+path instead. The user first supplied `cargo check --all-targets` passing in **0.46s**, with zero errors and four `dead_code` warnings (not failures); that output predated the local test run. The user reports the focused Rust test **passing** (1 passed, 0 failed), then `./validate.sh` completed successfully: Rust formatting passed; **37/37 Rust tests passed**; default-feature build passed with four `dead_code` warnings; both default and bindgen feature graphs passed the forbidden-feature audit; UniFFI Kotlin binding generation completed. Optional ktlint formatting was unavailable, a non-fatal warning. The user then reports `./native/mls-core/build-android.sh` passed for `arm64-v8a` and `x86_64`, with both LOAD-segment alignment audits at least 16 KiB. A combined Gradle invocation completed **BUILD SUCCESSFUL** (`458 actionable tasks`); the subsequent forced `:core:data:testAndroidHostTest` run also succeeded (`83/83` actionable tasks, no test count printed). The first installed APK returned Activity-not-found; after the source-set/manifest fix, the owner rebuilt and the Activity launched. Both baseline snapshots then refused with the same generic code. The owner confirms connectivity and chat preconditions; use the new fixed refusal code to isolate the boundary rather than infer from `monkey` network stats. Two-device `epoch_authenticator` proof remains pending; P04-068 stays open.
 
 ## Required next verification
 
-The native build and forced host-test rerun are owner-validated, but the debug manifest/source-set
-correction above needs one more APK build before the device procedure can run. First execute:
+The owner has validated the native build and forced host-test task, and the debug Activity now
+launches. The new payload-free refusal codes still need compilation. Run:
 
 ```sh
-./gradlew :androidApp:assembleDebug --rerun-tasks --console=plain
+./gradlew :core:data:testAndroidHostTest :androidApp:assembleDebug --rerun-tasks --console=plain
 ```
 
-Then reinstall the APK on both phones with `adb install -r`, relaunch `MlsSelfUpdateProbeActivity`, and
-continue with the two-device procedure above. Until the probe launch succeeds and both devices show
-the same changed authenticator fingerprint—and cadence scheduling is implemented—keep P04-068 open
-and keep the PCS claim gate in `docs/security/group-fs-pcs-limits.md` unchanged.
+Then reinstall the APK on both phones with `adb install -r` and run the two baseline snapshot calls
+again. Share only their output lines: `owner_unavailable`, `group_lookup_failed`, `native_group_missing`,
+and the other fixed codes contain no IDs or payloads. Do not trigger `update` until both baselines
+return matching `SNAPSHOT`s. Until the two-device proof and cadence scheduling are complete, keep
+P04-068 open and the PCS claim gate in `docs/security/group-fs-pcs-limits.md` unchanged.
 
 ## Related
 

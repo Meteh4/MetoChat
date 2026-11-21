@@ -6,6 +6,8 @@ import android.app.Activity
 import android.os.Bundle
 import android.util.Log
 import com.metoly.metochat.core.data.e2ee.MlsSelfUpdateProbe
+import com.metoly.metochat.core.data.e2ee.MlsSelfUpdateProbeResult
+import com.metoly.metochat.core.data.e2ee.MlsSelfUpdateProbeSnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,21 +40,19 @@ class MlsSelfUpdateProbeActivity : Activity(), KoinComponent {
 
         scope.launch {
             val result = try {
-                val snapshot = when (action) {
-                    ACTION_SNAPSHOT -> probe.snapshot(conversationId)
-                    ACTION_UPDATE -> probe.performSelfUpdate(conversationId)
-                    ACTION_SYNC -> probe.synchronizeAndSnapshot(conversationId)
-                    else -> null
-                }
-                snapshot?.let {
-                    val prefix = when (action) {
-                        ACTION_UPDATE -> "UPDATED"
-                        ACTION_SYNC -> "SYNCED"
-                        else -> "SNAPSHOT"
+                when (action) {
+                    ACTION_SNAPSHOT -> when (val inspected = probe.inspectSnapshot(conversationId)) {
+                        is MlsSelfUpdateProbeResult.Ready -> formatSnapshot("SNAPSHOT", inspected.snapshot)
+                        is MlsSelfUpdateProbeResult.Refused -> "REFUSED;code=${inspected.code}"
                     }
-                    "$prefix;epoch=${it.epoch};accepted_updates=${it.acceptedUpdateCount};" +
-                        "epoch_authenticator_sha256=${it.epochAuthenticatorFingerprint}"
-                } ?: "REFUSED;code=lifecycle_unavailable_or_receipt_rejected"
+                    ACTION_UPDATE -> probe.performSelfUpdate(conversationId)?.let {
+                        formatSnapshot("UPDATED", it)
+                    } ?: "REFUSED;code=self_update_or_receipt_rejected"
+                    ACTION_SYNC -> probe.synchronizeAndSnapshot(conversationId)?.let {
+                        formatSnapshot("SYNCED", it)
+                    } ?: "REFUSED;code=sync_or_commit_rejected"
+                    else -> "ERROR;code=invalid_action"
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
@@ -67,6 +67,10 @@ class MlsSelfUpdateProbeActivity : Activity(), KoinComponent {
         scope.cancel()
         super.onDestroy()
     }
+
+    private fun formatSnapshot(prefix: String, snapshot: MlsSelfUpdateProbeSnapshot): String =
+        "$prefix;epoch=${snapshot.epoch};accepted_updates=${snapshot.acceptedUpdateCount};" +
+            "epoch_authenticator_sha256=${snapshot.epochAuthenticatorFingerprint}"
 
     private fun report(runId: String, result: String) {
         // Never include account, device, conversation, raw authenticator, or commit bytes in logs.
