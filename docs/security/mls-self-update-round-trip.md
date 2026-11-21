@@ -44,8 +44,8 @@ for membership changes. A native counter query is also exposed to the cadence sc
 
 | acceptance term | state |
 |---|---|
-| ungated `commit_builder().force_self_update(true)` path | **implemented; build not rerun after this edit** |
-| pending commit + exact DS epoch/hash receipt + staged flush | **wired in Rust and Android lifecycle; unverified build** |
+| ungated `commit_builder().force_self_update(true)` path | **implemented; native build and Rust tests passed** |
+| pending commit + exact DS epoch/hash receipt + staged flush | **wired in Rust and Android lifecycle; Rust path validated, Android/Kotlin tests pending** |
 | cadence state | **durable accepted-update counter implemented** |
 | cadence policy: at most 7 days while active, immediate after last-resort join/suspected compromise | **not wired** |
 | `MlsProposalIntent.SelfUpdate` caller in the generic crypto adapter | **not wired**; production lifecycle currently calls the native outgoing adapter directly |
@@ -56,7 +56,7 @@ for membership changes. A native counter query is also exposed to the cadence sc
 
 The named `MlsGroup::self_update` and `MlsGroup::propose` methods can be cfg-limited in OpenMLS
 0.9.2; the implementation intentionally uses the public `commit_builder().force_self_update`
-path instead. The user first supplied `cargo check --all-targets` passing in **0.46s**, with zero errors and four `dead_code` warnings (not failures); that output predated the local test run. After the test adjustment, the user reported the focused Rust test **passing** (1 passed, 0 failed). `./validate.sh` then stopped at `cargo fmt -- --check` on the two newly wrapped `bridge.read` calls; their formatting has now been corrected in this branch, pending another validate run. The full native suite has not yet completed successfully. In this workspace, Cargo and Java are unavailable; the user's required `:core:data:test` result remains pending.
+path instead. The user first supplied `cargo check --all-targets` passing in **0.46s**, with zero errors and four `dead_code` warnings (not failures); that output predated the local test run. The user reports the focused Rust test **passing** (1 passed, 0 failed), then `./validate.sh` completed successfully: Rust formatting passed; **37/37 Rust tests passed**; default-feature build passed with four `dead_code` warnings; both default and bindgen feature graphs passed the forbidden-feature audit; UniFFI Kotlin binding generation completed. The binding generator could not run optional ktlint formatting because ktlint was not installed; this was a warning, not a validation failure. `:core:data:test` and the two-device `epoch_authenticator` run remain pending, so P04-068 stays open.
 
 ## Required next verification
 
