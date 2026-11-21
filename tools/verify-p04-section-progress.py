@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """The P04 section-progress table at the end of the roadmap must match the checkboxes.
 
-The roadmap says 52 boxes are open. That number is true and nearly useless: it does not
-say whether the remaining work is code, a build, or a person with three phones. The
-table at the end of the roadmap splits the 52 by section and by kind, so a reader can
-see that P04-D is mostly a device problem while P04-C is entirely a code problem.
+The roadmap's progress section reports the number of open P04 boxes and splits them
+by section and kind, so a reader can distinguish code from owner-run work. The heading
+is checked against the measured checkbox total as well as the table cells.
 
 A table like that rots the moment a box moves. This gate re-derives every cell from the
 checkbox lines, so the table cannot say something the tree no longer means.
@@ -92,6 +91,14 @@ if HEADING not in roadmap:
     failures.append(f"the roadmap has no `{HEADING}` section, so the split is not readable anywhere")
 else:
     tail = roadmap[roadmap.index(HEADING):]
+    open_total = totals["open_impl"] + totals["open_owner"]
+    heading_match = re.search(r"where the (\d+) open boxes sit", roadmap[roadmap.index(HEADING):].splitlines()[0])
+    if heading_match is None:
+        failures.append("the progress heading does not state the number of open boxes")
+    elif int(heading_match.group(1)) != open_total:
+        failures.append(
+            f"progress heading says {heading_match.group(1)} open boxes, checkboxes measure {open_total}"
+        )
     for section_id, counts in sorted(rows.items()):
         m = re.search(
             rf"\|\s*\*\*{re.escape(section_id)}\*\*[^|]*\|([^|]*)\|([^|]*)\|([^|]*)\|",

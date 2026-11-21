@@ -2676,7 +2676,7 @@ Owner validation on macOS:
 
 This closes P03-033 implementation validation only. It does not claim complete OpenMLS create/join/send/receive operations, P03-039 outbox integration, multi-process locking, physical SQLite erasure, connected-device deletion evidence, or M03 approval. No Supabase command, migration, deployment, destructive operation, synthetic owner, `pm clear`, plaintext/file fallback, or production Koin/session bypass was used for this validation.
 
-## P04 section progress — where the 52 open boxes sit
+## P04 section progress — where the 50 open boxes sit
 
 Derived from the checkbox lines above by `tools/verify-p04-section-progress.py` on every run. The
 count alone hides that the four sections are not equally blocked: two wait almost entirely on a build
@@ -2691,4 +2691,3 @@ or a device, and two wait on code.
 
 An open `[IMPL]` box is not "unstarted": most are measured, have a page under `docs/security/`, and
 wait on the specific thing their tracking row names — not on effort.
-
