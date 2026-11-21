@@ -28,12 +28,12 @@ and JNA dispatch itself loads. An initial focused smoke test on the SM-S911B exp
 UniFFI symbol: the generated Kotlin binding requested
 `uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_group_epoch_authenticator_fingerprint`,
 which was absent from the packaged `.so`. After rebuilding/restaging the Android native libraries,
-the owner reran the focused test on SM-S911B and reports `BUILD SUCCESSFUL`; the test completed its
-raw loader, UniFFI initialization, direct bootstrap/ABI assertion, and production runtime `Ready`
-assertion. Gradle also printed the `androidx.test.services` appops warning, but the test passed. The
-stale native/binding mismatch is resolved on this device; the same targeted smoke test is still
-required on the other device. Unrelated `libpenguin.so`, Chromium, and TensorFlow Lite messages are
-not evidence of the earlier symbol failure. P04-068 remains **OPEN**: seven-day/last-resort scheduling is not
+the owner reran the focused test on SM-S911B, then SM-A736B; both reports show one test finished and
+`BUILD SUCCESSFUL`. Each test covers raw library loading, UniFFI initialization, direct bootstrap/ABI
+assertion, and the production runtime `Ready` assertion. Gradle printed an `androidx.test.services`
+appops warning on one run, but that run still passed. The stale native/binding mismatch is resolved
+on both physical devices. Unrelated `libpenguin.so`, Chromium, and TensorFlow Lite messages are not
+evidence of the earlier symbol failure. P04-068 remains **OPEN**: seven-day/last-resort scheduling is not
 wired, the generic intent caller is absent, and the required two-device run has not happened. No PCS
 claim follows from the source change alone.
 
@@ -126,7 +126,7 @@ prove cadence policy or host-side atomic batch acceptance.
 | acceptance term | state |
 |---|---|
 | ungated `commit_builder().force_self_update(true)` path | **implemented; native build and Rust tests passed** |
-| pending commit + exact DS epoch/hash receipt + staged flush | **wired; 37 Rust tests and forced Android host task passed; Activity launches; focused native smoke test now passes on SM-S911B after native library rebuild; fresh two-device baseline/update proof still pending** |
+| pending commit + exact DS epoch/hash receipt + staged flush | **wired; 37 Rust tests and forced Android host task passed; Activity launches; focused native smoke test passes on both physical devices after native library rebuild; fresh two-device baseline/update proof still pending** |
 | cadence state | **durable accepted-update counter implemented** |
 | cadence policy: at most 7 days while active, immediate after last-resort join/suspected compromise | **not wired** |
 | `MlsProposalIntent.SelfUpdate` caller in the generic crypto adapter | **not wired**; production lifecycle currently calls the native outgoing adapter directly |
@@ -141,18 +141,28 @@ path instead. The user first supplied `cargo check --all-targets` passing in **0
 
 ## Required next verification
 
-The native smoke test now passes on SM-S911B after the owner rebuilt/restaged the Rust libraries.
-Run the same narrow test on the remaining device (no native rebuild or `--rerun-tasks` is needed):
+The native smoke test now passes on both physical devices. The next check is two matching
+pre-update snapshots; do not trigger `update` yet. In one terminal block, use the conversation ID
+locally (do not paste it into chat) and a fresh safe run label:
 
 ```sh
-ANDROID_SERIAL=R58M754DK4A ./gradlew :androidApp:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.metoly.metochat.MlsCoreNativeSmokeTest --console=plain
+PKG=com.metoly.metochat
+CONVERSATION_ID='your-conversation-id'
+RUN_ID=pcs-baseline-01
+adb -s R58M754DK4A logcat -c
+adb -s adb-RFCW70148EJ-AURzbG._adb-tls-connect._tcp logcat -c
+adb -s R58M754DK4A shell am start -n "$PKG/.MlsSelfUpdateProbeActivity"  --es mls_self_update_action snapshot --es mls_self_update_conversation_id "$CONVERSATION_ID" --es mls_self_update_run_id "$RUN_ID-a-before"
+adb -s adb-RFCW70148EJ-AURzbG._adb-tls-connect._tcp shell am start -n "$PKG/.MlsSelfUpdateProbeActivity"  --es mls_self_update_action snapshot --es mls_self_update_conversation_id "$CONVERSATION_ID" --es mls_self_update_run_id "$RUN_ID-b-before"
+adb -s R58M754DK4A logcat -d -s MlsSelfUpdateProbe:I '*:S'
+adb -s adb-RFCW70148EJ-AURzbG._adb-tls-connect._tcp logcat -d -s MlsSelfUpdateProbe:I '*:S'
 ```
 
-Share the targeted test result only; omit conversation/MLS payload data. Once both devices report
-`Ready(abiVersion=1)`, rerun matching baseline snapshots with the debug probe. Proceed with the
-DS-receipt self-update/sync/fingerprint runbook only after the two baselines match. Do not trigger
-`update` before then. Until the two-device authenticator proof and cadence scheduling are complete,
-keep P04-068 open and the PCS claim gate in `docs/security/group-fs-pcs-limits.md` unchanged.
+Share only the two `SNAPSHOT` lines (or fixed `REFUSED;code=...` results); omit the conversation
+ID. Both epoch and fingerprint must match before proceeding. If either Activity has not logged yet,
+repeat only the relevant `logcat -d` command after it finishes. After matching baselines, continue the
+DS-receipt update/sync/fingerprint runbook above. Until the changed fingerprint is verified on both
+devices and cadence scheduling is implemented, keep P04-068 open and the PCS claim gate in
+`docs/security/group-fs-pcs-limits.md` unchanged.
 
 ## Related
 
