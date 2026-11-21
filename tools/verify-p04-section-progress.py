@@ -7,13 +7,6 @@ is checked against the measured checkbox total as well as the table cells.
 
 A table like that rots the moment a box moves. This gate re-derives every cell from the
 checkbox lines, so the table cannot say something the tree no longer means.
-
-Figures pinned here:
-  SECTIONS        4  - P04-A .. P04-D
-  P04_TOTAL      67
-  P04_CLOSED     15
-  P04_OPEN       52
-  OWNER_IN_D     20  - the section that needs people, not code
 """
 
 from __future__ import annotations
