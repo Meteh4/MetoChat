@@ -375,18 +375,24 @@ impl MlsNativeOutgoingProcessor {
             }
             let provider = NativeOpenMlsProvider {
                 crypto: openmls_rust_crypto::RustCrypto::default(),
-                storage: MlsStorageProvider::new(backend.clone()),
+                storage: MlsStorageProvider::new(backend),
             };
-            MlsGroup::load(provider.storage(), &openmls::prelude::GroupId::from_slice(&group_id))
-                .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?
-                .ok_or(MlsNativeOutgoingError::GroupStateMissing)?;
-            let value = backend
+            MlsGroup::load(
+                provider.storage(),
+                &openmls::prelude::GroupId::from_slice(&group_id),
+            )
+            .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?
+            .ok_or(MlsNativeOutgoingError::GroupStateMissing)?;
+            let value = provider
+                .storage()
+                .backend()
                 .read(crate::lifecycle::SELF_UPDATE_CADENCE_LABEL, &group_id)
                 .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?;
             match value {
                 None => Ok(0),
                 Some(bytes) if bytes.len() == 8 => {
-                    let count = u64::from_be_bytes(bytes.try_into().expect("checked counter length"));
+                    let count =
+                        u64::from_be_bytes(bytes.try_into().expect("checked counter length"));
                     i64::try_from(count).map_err(|_| MlsNativeOutgoingError::InvalidInput)
                 }
                 Some(_) => Err(MlsNativeOutgoingError::ProviderUnavailable),
@@ -1491,7 +1497,9 @@ mod tests {
         let mut offset = 10;
         let mut take_frame = || {
             let length = u32::from_be_bytes(
-                encoded[offset..offset + 4].try_into().expect("frame length"),
+                encoded[offset..offset + 4]
+                    .try_into()
+                    .expect("frame length"),
             ) as usize;
             offset += 4;
             let value = encoded[offset..offset + length].to_vec();
@@ -1503,7 +1511,12 @@ mod tests {
         let commit_hash = take_frame();
         assert!(!commit.is_empty());
         assert_eq!(32, commit_hash.len());
-        assert_eq!(0, processor.group_epoch(account_id.clone(), device_id.clone(), group_id.clone()).expect("durable epoch unchanged"));
+        assert_eq!(
+            0,
+            processor
+                .group_epoch(account_id.clone(), device_id.clone(), group_id.clone())
+                .expect("durable epoch unchanged")
+        );
         assert_eq!(
             0,
             processor
@@ -1523,7 +1536,12 @@ mod tests {
         processor
             .commit_group(operation_id, epoch as i64, commit_hash)
             .expect("exact DS receipt flushes the staged update");
-        assert_eq!(1, processor.group_epoch(account_id.clone(), device_id.clone(), group_id.clone()).expect("updated durable epoch"));
+        assert_eq!(
+            1,
+            processor
+                .group_epoch(account_id.clone(), device_id.clone(), group_id.clone())
+                .expect("updated durable epoch")
+        );
         assert_eq!(
             1,
             processor

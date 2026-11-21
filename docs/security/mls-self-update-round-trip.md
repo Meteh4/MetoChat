@@ -55,8 +55,8 @@ for membership changes. A native counter query is also exposed to the cadence sc
 ## OpenMLS feature-gate clarification
 
 The named `MlsGroup::self_update` and `MlsGroup::propose` methods can be cfg-limited in OpenMLS
-0.9.2; the new implementation intentionally uses the public `commit_builder().force_self_update`
-path instead. The user supplied a fresh `cargo check --all-targets` result: it **passed in 0.46s**, with zero errors and four `dead_code` warnings (not failures). However, the following filtered test command reported **0 tests run; 36 filtered out**, so it did not execute `self_update_is_staged_and_cadence_advances_only_after_exact_ds_receipt` (the current source contains that test; the output therefore does not establish that the tested checkout included these edits). `./validate.sh` stopped at `cargo fmt -- --check` with formatting diffs in `storage.rs`; that formatting has now been corrected in the Arena working tree, but the script has not been rerun. In this workspace, Cargo and Java are unavailable; the user's required `:core:data:test` result remains pending.
+0.9.2; the implementation intentionally uses the public `commit_builder().force_self_update`
+path instead. The user first supplied `cargo check --all-targets` passing in **0.46s**, with zero errors and four `dead_code` warnings (not failures); that output predated the local test run. The next test attempt reached compilation but failed with `E0599`: `ForeignMlsStorageBackend` is not `Clone`. The cadence query now reads through `MlsStorageProvider::backend()` instead of cloning it. The same run's `./validate.sh` stopped at `cargo fmt -- --check`; the reported formatting hunks in `storage.rs`, `lifecycle.rs`, and `send.rs` have been corrected in this branch. These fixes await a rerun; no self-update unit test has passed yet. In this workspace, Cargo and Java are unavailable; the user's required `:core:data:test` result remains pending.
 
 ## Required next verification
 

@@ -461,7 +461,11 @@ pub(crate) fn prepare_self_update(
             .as_u64();
         let committed_leaf_set = encode_committed_leaf_set(&group)?;
         staged
-            .write(SELF_UPDATE_CADENCE_LABEL, group_id, counter.to_be_bytes().to_vec())
+            .write(
+                SELF_UPDATE_CADENCE_LABEL,
+                group_id,
+                counter.to_be_bytes().to_vec(),
+            )
             .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?;
         let pending = PendingGroupCommit {
             group,
