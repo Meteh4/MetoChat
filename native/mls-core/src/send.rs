@@ -1520,7 +1520,10 @@ mod tests {
         assert_eq!(
             None,
             bridge
-                .read(crate::lifecycle::SELF_UPDATE_CADENCE_LABEL.to_vec(), group_id.clone())
+                .read(
+                    crate::lifecycle::SELF_UPDATE_CADENCE_LABEL.to_vec(),
+                    group_id.clone()
+                )
                 .expect("unaccepted cadence row remains absent")
         );
         assert!(matches!(
@@ -1530,7 +1533,10 @@ mod tests {
         assert_eq!(
             None,
             bridge
-                .read(crate::lifecycle::SELF_UPDATE_CADENCE_LABEL.to_vec(), group_id.clone())
+                .read(
+                    crate::lifecycle::SELF_UPDATE_CADENCE_LABEL.to_vec(),
+                    group_id.clone()
+                )
                 .expect("wrong receipt leaves cadence row absent")
         );
         processor
