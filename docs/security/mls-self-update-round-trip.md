@@ -141,14 +141,21 @@ path instead. The user first supplied `cargo check --all-targets` passing in **0
 
 ## Required next verification
 
-The native smoke test now passes on both physical devices. The next check is two matching
-pre-update snapshots; do not trigger `update` yet. In one terminal block, use the conversation ID
-locally (do not paste it into chat) and a fresh safe run label:
+The native smoke test now passes on both physical devices. The subsequent `Error type 3` means
+Android cannot resolve the debug probe Activity in the app currently installed on those devices; it
+does not invalidate the native smoke-test result. Rebuild and reinstall the debug app (the
+instrumentation test does not itself prove the probe Activity is available afterward), then capture
+two matching pre-update snapshots. Do not trigger `update` yet. In one terminal block, use the
+conversation ID locally (do not paste it into chat) and a fresh safe run label:
 
 ```sh
+./gradlew :androidApp:assembleDebug --console=plain
 PKG=com.metoly.metochat
+APK=androidApp/build/outputs/apk/debug/androidApp-debug.apk
 CONVERSATION_ID='your-conversation-id'
 RUN_ID=pcs-baseline-01
+adb -s R58M754DK4A install -r "$APK"
+adb -s adb-RFCW70148EJ-AURzbG._adb-tls-connect._tcp install -r "$APK"
 adb -s R58M754DK4A logcat -c
 adb -s adb-RFCW70148EJ-AURzbG._adb-tls-connect._tcp logcat -c
 adb -s R58M754DK4A shell am start -n "$PKG/.MlsSelfUpdateProbeActivity"  --es mls_self_update_action snapshot --es mls_self_update_conversation_id "$CONVERSATION_ID" --es mls_self_update_run_id "$RUN_ID-a-before"
