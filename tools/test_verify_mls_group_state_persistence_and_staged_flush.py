@@ -106,7 +106,7 @@ class Case(unittest.TestCase):
 
     def test_measured_values_are_the_nine_the_page_prints(self) -> None:
         got = keys()
-        self.assertEqual([7, 38, 18, 5, 6, 4, 2, 1, 0], [got[k] for k in guard.MEASURED_KEYS])
+        self.assertEqual([7, 38, 18, 5, 6, 4, 2, 0, 0], [got[k] for k in guard.MEASURED_KEYS])
 
     def test_the_gate_and_the_page_use_the_same_keys(self) -> None:
         raw = (ROOT / guard.DOC).read_text(encoding="utf-8")
@@ -197,7 +197,7 @@ class Case(unittest.TestCase):
 
     def test_a_zero_recorded_as_one_is_a_finding(self) -> None:
         root = stage()
-        doc_edit(root, "wrapped around one staged flush=1;", "wrapped around one staged flush=0;")
+        doc_edit(root, "wrapped around one staged flush=0;", "wrapped around one staged flush=1;")
         self.assertTrue(any("F2" in f and "staged flush" in f for f in fnd(root)), fnd(root))
 
     def test_a_non_numeric_measured_chunk_is_a_finding(self) -> None:
@@ -222,20 +222,19 @@ class Case(unittest.TestCase):
                      "- [x] **P04-007 [IMPL]** Persist group state, pending proposals, and staged commits "
                      "through the encrypted MLS storage provider. **Acceptance:** state and consumed-proposal "
                      "markers commit atomically.")
-        # The tree now does wrap the flush, so a tick is not immediately wrong - it is wrong only because no build
-        # has confirmed the batch. The page says so with its marker; with the batch landed, the tick is accepted
-        # and the page is what must carry the honesty.
-        self.assertFalse(any("F3" in f and "per key" in f for f in fnd(root)), fnd(root))
+        # The Kotlin `applyBatch` definition is not reachable from the current six-callback UniFFI bridge.
+        # A checked-in function body is not atomic host acceptance, so ticking P04-007 must fail.
+        self.assertTrue(any("F3" in f and "per key" in f for f in fnd(root)), fnd(root))
 
     def test_wrap_token_moves_the_counts_and_finds_the_stale_page(self) -> None:
         root = stage()
         insert_after(root, guard.BRIDGE, "    override fun delete(label: ByteArray, key: ByteArray) {",
                      "        database.withWriteTransaction { }")
         got = keys(root)
-        # The figure is already 1 because `applyBatch` wraps the batch; a token in the bridge makes it 2, which is
-        # a stale page. F3 no longer fires, because the tree does cross the boundary now - the page's marker is
-        # what keeps the box open, not a missing transaction.
-        self.assertGreater(got[guard.MEASURED_KEYS[7]], 1)
+        # The reachable bridge transaction changes the measured count from 0 to 1; the page must not be able to
+        # retain its old zero. A transaction in the bridge is a meaningful boundary only if an actual batch
+        # callback can reach it, which the separate F4 binding checks continue to enforce.
+        self.assertEqual(1, got[guard.MEASURED_KEYS[7]])
         self.assertTrue(any("F2" in f and "wrapped" in f for f in fnd(root)), fnd(root))
 
     def test_missing_checkbox_is_a_finding(self) -> None:

@@ -11,6 +11,7 @@ import com.metoly.metochat.core.data.device.KeyHistoryRepository
 import com.metoly.metochat.core.data.device.KeyHistoryStorage
 import com.metoly.metochat.core.data.device.MlsDeviceDirectorySource
 import com.metoly.metochat.core.data.device.MlsGroupCommitEvent
+import com.metoly.metochat.core.data.device.MlsGroupCommitReceipt
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.user.DeviceIdentity
 import com.metoly.metochat.core.model.user.DevicePlatform
@@ -155,6 +156,21 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         assertEquals(listOf(held to 0L), h.directory.requestedCursors)
     }
 
+    @Test
+    fun selfUpdateUsesWelcomelessDsReceiptAndAdvancesCadenceOnlyAfterNativeCommit() = runTest {
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+        ) { _, _ -> emptyList() }
+
+        assertTrue(h.coordinator.selfUpdateConversation(conversationId))
+        assertEquals("", h.directory.selfUpdateWelcome)
+        assertEquals(emptyList(), h.directory.selfUpdateKeyPackages)
+        assertEquals(6L, h.directory.lastAcceptedReceipt?.epoch)
+        assertEquals(1L, h.coordinator.selfUpdateCountConversation(conversationId))
+        assertEquals(1, h.native.groupCommitAttempts)
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Fakes
     // ---------------------------------------------------------------------------------------------
@@ -186,6 +202,35 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         private val pageFor: (Long, Long) -> List<MlsGroupCommitEvent>,
     ) : MlsDeviceDirectorySource {
         val requestedCursors = mutableListOf<Pair<Long, Long>>()
+        var selfUpdateWelcome: String? = null
+        var selfUpdateKeyPackages: List<String>? = null
+        var lastAcceptedReceipt: MlsGroupCommitReceipt? = null
+
+        override suspend fun acceptGroupCommit(
+            conversationId: String,
+            groupId: String,
+            epoch: Long,
+            commit: String,
+            commitHash: String,
+            welcome: String,
+            senderDeviceId: String,
+            keyPackages: List<String>,
+            claimedPriorEpoch: Long,
+            supersedesSeq: Long?,
+        ): AppResult<MlsGroupCommitReceipt, String> {
+            selfUpdateWelcome = welcome
+            selfUpdateKeyPackages = keyPackages
+            return MlsGroupCommitReceipt(
+                receiptId = "self-update-receipt",
+                groupId = groupId,
+                epoch = epoch,
+                commitSeq = 1L,
+                claimedPriorEpoch = claimedPriorEpoch,
+                supersedesSeq = supersedesSeq,
+                commitHash = commitHash,
+                acceptedAt = "2026-11-17T00:00:00Z",
+            ).also { lastAcceptedReceipt = it }.let { AppResult.Success(it) }
+        }
 
         override suspend fun loadDirectory(accountId: String): AppResult<List<DeviceDirectoryEntry>, String> =
             AppResult.Failure("not read by catch-up")
@@ -217,6 +262,10 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
             private set
         var currentEpoch: Long? = initialEpoch
             private set
+        var groupCommitAttempts: Int = 0
+            private set
+        private var acceptedSelfUpdateCount: Long = 0
+        private val selfUpdateHash = ByteArray(32) { 0xab.toByte() }
 
         override val enabled: Boolean get() = true
 
@@ -229,6 +278,57 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
             groupId.fill(0)
             return currentEpoch?.let(MlsNativeGroupEpoch::Present) ?: MlsNativeGroupEpoch.Missing
         }
+
+        override suspend fun ensureGroup(
+            accountId: String,
+            deviceId: String,
+            groupId: ByteArray,
+            memberKeyPackages: List<ByteArray>,
+        ): MlsNativeGroupLifecycle = MlsNativeGroupLifecycle(
+            kind = MlsNativeGroupLifecycle.Kind.AlreadyPresent,
+            epoch = currentEpoch ?: 0L,
+            operationId = "",
+            commit = ByteArray(0),
+            commitHash = ByteArray(0),
+            welcomes = emptyList(),
+            committedLeafSet = byteArrayOf(1),
+        )
+
+        override suspend fun selfUpdateGroup(
+            accountId: String,
+            deviceId: String,
+            groupId: ByteArray,
+        ): MlsNativeGroupLifecycle = MlsNativeGroupLifecycle(
+            kind = MlsNativeGroupLifecycle.Kind.SelfUpdated,
+            epoch = (currentEpoch ?: 0L) + 1,
+            operationId = "pending-self-update",
+            commit = "serialized self-update commit".encodeToByteArray(),
+            commitHash = selfUpdateHash,
+            welcomes = emptyList(),
+            committedLeafSet = byteArrayOf(1),
+        )
+
+        override suspend fun selfUpdateCount(
+            accountId: String,
+            deviceId: String,
+            groupId: ByteArray,
+        ): Long = acceptedSelfUpdateCount
+
+        override suspend fun commitGroup(
+            operationId: String,
+            acceptedEpoch: Long,
+            acceptedCommitHash: ByteArray,
+        ): Boolean {
+            groupCommitAttempts++
+            if (operationId != "pending-self-update" ||
+                !acceptedCommitHash.contentEquals(selfUpdateHash) || acceptedEpoch != (currentEpoch ?: 0L) + 1
+            ) return false
+            currentEpoch = acceptedEpoch
+            acceptedSelfUpdateCount++
+            return true
+        }
+
+        override suspend fun discardGroup(operationId: String): Boolean = true
 
         override suspend fun processExistingGroupCommit(
             accountId: String,

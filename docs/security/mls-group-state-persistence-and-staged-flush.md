@@ -1,9 +1,7 @@
 # What one MLS state advance durably commits — and the window where a torn flush only blocks
 
-**Box:** P04-007 — **left open on purpose on 2026-11-17; this page does not tick it.** **UNVERIFIED BUILD, and not yet wired end to end.** The
-batch described in §5 is written in Rust and could not be compiled here — there is no `cargo`, no `rustc`, no
-`gradle` and no JVM — so the figure `durable transactions wrapped around one staged flush=1` measures the *Rust*
-half only.
+**Box:** P04-007 — **left open on purpose on 2026-11-17; this page does not tick it.** The Rust callback correction was checked successfully; the atomic host batch is still not wired end to end. The
+batch described in §5 exists in Rust; user-supplied `cargo check --all-targets` runs completed successfully in **2.37s** and **0.46s**, each with zero errors and four `dead_code` warnings. Those warnings are not failures. That verifies compilation of the callback correction at those points, not atomic host acceptance: the figure `durable transactions wrapped around one staged flush=0` reflects that the only Kotlin `applyBatch` implementation is still unreachable.
 
 The other half is missing and the gate names it: the UniFFI foreign callback interface remains the six
 primitive methods; the generated Kotlin binding has no `commitBatch` callback. A foreign callback trait cannot
@@ -12,11 +10,12 @@ define a default method body. `ForeignMlsStorageBackend` therefore inherits the 
 opens a transaction per primitive. `MlsStoragePrimitives.applyBatch` — the method that opens the single
 `transactions.write` — is defined and **called from nowhere**.
 
-The owner's `cargo check --all-targets` exposed why the attempted callback was not viable: UniFFI rejected the
+The owner's earlier `cargo check --all-targets` exposed why the attempted callback was not viable: UniFFI rejected the
 default method implementation at `storage.rs:204`. That method was removed from the foreign interface rather
-than weakening the boundary or pretending it was atomic. This fixes the reported source-level cause, but the Rust
-change is **uncompiled** until the owner reruns the check. The box remains open: the current Rust side can stage a
-batch but its foreign adapter replays it per key; the Kotlin atomic method is still unreachable.
+than weakening the boundary or pretending it was atomic. The owner subsequently reported a successful check in
+**2.37s**, with four `dead_code` warnings and zero errors; the warnings are not failures. The box remains open: the
+current Rust side can stage a batch but its foreign adapter replays it per key; the Kotlin atomic method is still
+unreachable.
 
 **What ends this state.** Provide a UniFFI-supported batch callback with exported mutation/result types (without a
 default body), regenerate the Kotlin binding, and implement the host callback so it applies every mutation plus
@@ -39,7 +38,7 @@ MEASURED: operations the storage trait answers between OpenMLS and durable stora
 mutation calls issued by the provider implementation=38; labels the provider serializes under=18;
 proposal-queue functions on the provider=5; production flush sites pushing a staged view into the
 host=6; parts of the receive commit that share one Room transaction=4; parts of the outgoing commit that
-share one transaction=2; durable transactions wrapped around one staged flush=1; savepoint or
+share one transaction=2; durable transactions wrapped around one staged flush=0; savepoint or
 begin-transaction tokens in the four files a flush crosses=0
 
 ## 1. The provider surface: seven operations, and one of them takes a batch
@@ -180,12 +179,14 @@ this box, same batch, all `0 failed`: `MlsAtomicCommitTest 30`, `RoomMlsAtomicCo
 `RoomMlsCommitJournalStoreTest 4`, `MlsStoragePrimitivesTest 12`, `MlsGroupStateDeletionTest 11`;
 `MlsCommitJournalTest` adds the 7 recovery cases §5 quotes. **None of them executes a real partial flush
 under process death** — the divergent-state case is a faked digest, and the probe that could make it
-real is unrun. `cargo`: **FAILED 2026-11-17 (1 error)** — the owner-reported `cargo check --all-targets` was rejected because
-UniFFI does not allow a default implementation on the foreign callback trait (`storage.rs:204`). That attempted
-callback was removed; `ForeignMlsStorageBackend` now inherits the generic trait's replay default, and the
-correction is **uncompiled pending the owner's rerun**. The earlier `native/mls-core/validate.sh` result in the
-handoff (`test result: ok. 36 passed; 0 failed`) predates that check; 36 remains the gate's `#[test]` census across
-the crate, not evidence that this correction compiles. Of `storage.rs`'s 4 unit tests exactly **1** names the queue
+real is unrun. `cargo`: **initial check FAILED 2026-11-17 (1 error)** because UniFFI does not allow a default implementation
+on the foreign callback trait (`storage.rs:204`). The attempted callback was removed; `ForeignMlsStorageBackend`
+now inherits the generic trait's replay default. The user then reported successful `cargo check --all-targets` runs on
+2026-11-17 in **2.37s** and **0.46s**, each with zero errors and four `dead_code` warnings. The warnings are not failures. This verifies
+the correction at those points; it does not verify atomic host batching, nor the later P04-068 self-update edits. The earlier `native/mls-core/validate.sh` result in the
+handoff (`test result: ok. 36 passed; 0 failed`) predates the self-update regression test added later; the current
+Rust source census is **37** `#[test]` functions, but that new total is not a test-run result. Neither the historical
+36 nor the current census is evidence of atomic host acceptance. Of `storage.rs`'s 4 unit tests exactly **1** names the queue
 (`proposal_queue_uses_authenticated_item_deletion_and_hard_deletes_proposal`) and pins the call sequence, not durable
 atomicity; of `receive.rs`'s 5 exactly **1** (`restart_fence_rejects_in_progress_and_unknown_markers`) touches §5's
 fence. So `36 passed` does not certify the flush boundary. `unit-test`: ran on 2026-11-17 —

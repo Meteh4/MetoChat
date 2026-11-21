@@ -891,6 +891,10 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_ensure_group(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,`memberKeyPackages`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_self_update_group(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_self_update_count(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Long
     external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_group_epoch(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
     external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_join_group(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,`welcome`: RustBuffer.ByValue,`ratchetTree`: RustBuffer.ByValue,`acceptedEpoch`: Long,`acceptedCommit`: RustBuffer.ByValue,`acceptedCommitHash`: RustBuffer.ByValue,`expectedSenderAccountId`: RustBuffer.ByValue,`expectedSenderDeviceId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1893,6 +1897,12 @@ public interface MlsNativeOutgoingProcessorInterface {
      */
     fun `ensureGroup`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray, `memberKeyPackages`: kotlin.ByteArray): kotlin.ByteArray
     
+    /** Stages a forced self-update until the exact DS receipt is supplied. */
+    fun `selfUpdateGroup`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray): kotlin.ByteArray
+
+    /** Returns the durable count of DS-accepted self-updates for this group. */
+    fun `selfUpdateCount`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray): kotlin.Long
+
     /**
      * Reads the current durable OpenMLS epoch for lifecycle catch-up. A missing group is returned
      * as a typed refusal so the caller can try only Welcome events that target this device.
@@ -2171,9 +2181,39 @@ open class MlsNativeOutgoingProcessor: Disposable, AutoCloseable, MlsNativeOutgo
     }
     )
     }
-    
 
-    
+
+    /** Stages a forced self-update without flushing provider state. */
+    @Throws(MlsNativeOutgoingException::class)override fun `selfUpdateGroup`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray): kotlin.ByteArray {
+        return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(MlsNativeOutgoingException) { _status ->
+    UniffiLib.uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_self_update_group(
+        it,
+        FfiConverterString.lower(`accountId`),
+        FfiConverterString.lower(`deviceId`),
+        FfiConverterByteArray.lower(`groupId`),_status)
+}
+    }
+    )
+    }
+
+    /** Reads the durable count of DS-accepted self-updates for this group. */
+    @Throws(MlsNativeOutgoingException::class)override fun `selfUpdateCount`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray): kotlin.Long {
+        return FfiConverterLong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(MlsNativeOutgoingException) { _status ->
+    UniffiLib.uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_self_update_count(
+        it,
+        FfiConverterString.lower(`accountId`),
+        FfiConverterString.lower(`deviceId`),
+        FfiConverterByteArray.lower(`groupId`),_status)
+}
+    }
+    )
+    }
+
+
     /**
      * Reads the current durable OpenMLS epoch for lifecycle catch-up. A missing group is returned
      * as a typed refusal so the caller can try only Welcome events that target this device.

@@ -125,6 +125,20 @@ internal interface MlsNativeOutgoingAdapter {
         memberKeyPackages: List<ByteArray>,
     ): MlsNativeGroupLifecycle? = null
 
+    /** Stages a forced self-update; its provider state and cadence count stay pending until receipt. */
+    suspend fun selfUpdateGroup(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+    ): MlsNativeGroupLifecycle? = null
+
+    /** Number of DS-accepted self-updates recorded for this protected group. */
+    suspend fun selfUpdateCount(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+    ): Long? = null
+
     /** Commits a pending membership mutation only after the exact DS receipt was persisted. */
     suspend fun commitGroup(
         operationId: String,
@@ -258,6 +272,14 @@ internal class MlsOutgoingMessageSender(
     private val lifecycle: MlsOutgoingLifecycle = UnavailableMlsOutgoingLifecycle,
 ) {
     val enabled: Boolean get() = native.enabled
+
+    /** Called by the cadence scheduler; no provider merge occurs without an exact DS receipt. */
+    suspend fun selfUpdateConversation(conversationId: String): Boolean =
+        lifecycle.selfUpdateConversation(conversationId)
+
+    /** Cadence schedulers read only the native, protected accepted-update counter. */
+    suspend fun selfUpdateCountConversation(conversationId: String): Long? =
+        lifecycle.selfUpdateCountConversation(conversationId)
 
     private val mutex = Mutex()
     private val pending = mutableMapOf<String, PendingProviderCommit>()

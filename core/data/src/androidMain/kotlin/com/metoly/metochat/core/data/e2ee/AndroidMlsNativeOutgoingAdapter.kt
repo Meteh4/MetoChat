@@ -232,6 +232,68 @@ internal class AndroidMlsNativeOutgoingAdapter(
         }
     }
 
+    override suspend fun selfUpdateGroup(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+    ): MlsNativeGroupLifecycle? = withContext(ioDispatcher) {
+        operationMutex.withLock {
+            val ownerId = owner.userId.value ?: return@withLock null
+            if (ownerId != accountId || deviceId.isBlank()) return@withLock null
+            val bound = processorFor(ownerId, deviceId) ?: return@withLock null
+            if (!isCurrentBinding(bound)) return@withLock null
+            val nativeGroupId = groupId.copyOf()
+            var nativeResult: ByteArray? = null
+            try {
+                val result = bound.processor
+                    .selfUpdateGroup(accountId, deviceId, nativeGroupId)
+                    .also { nativeResult = it }
+                val parsed = MlsNativeLifecycleCodec.parseGroupLifecycle(result)
+                    ?.takeIf { it.kind == MlsNativeGroupLifecycle.Kind.SelfUpdated }
+                if (parsed != null && parsed.operationId.isNotBlank()) {
+                    lifecycleOperations[parsed.operationId] = bound
+                }
+                parsed
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                log.e {
+                    "[MLS-DIAG] native self-update preparation failed code=${error.androidMlsFailureCode().value}"
+                }
+                null
+            } finally {
+                nativeResult?.fill(0)
+                nativeGroupId.fill(0)
+            }
+        }
+    }
+
+    override suspend fun selfUpdateCount(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+    ): Long? = withContext(ioDispatcher) {
+        operationMutex.withLock {
+            val ownerId = owner.userId.value ?: return@withLock null
+            if (ownerId != accountId || deviceId.isBlank()) return@withLock null
+            val bound = processorFor(ownerId, deviceId) ?: return@withLock null
+            if (!isCurrentBinding(bound)) return@withLock null
+            val nativeGroupId = groupId.copyOf()
+            try {
+                bound.processor.selfUpdateCount(accountId, deviceId, nativeGroupId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                log.e {
+                    "[MLS-DIAG] native self-update cadence read failed code=${error.androidMlsFailureCode().value}"
+                }
+                null
+            } finally {
+                nativeGroupId.fill(0)
+            }
+        }
+    }
+
     override suspend fun commitGroup(
         operationId: String,
         acceptedEpoch: Long,

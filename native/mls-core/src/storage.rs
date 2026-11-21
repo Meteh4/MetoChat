@@ -61,7 +61,10 @@ pub trait MlsStorageBackend {
     /// behaviour: a backend that cannot offer atomicity keeps working and keeps its documented weakness. A
     /// backend that *can* wraps the batch in one transaction and returns [StorageBatchOutcome::Atomic]. The
     /// caller must therefore treat `Replayed` as "not atomic" rather than "failed" - the mutations did land.
-    fn commit_batch(&self, mutations: &[StorageMutation]) -> Result<StorageBatchOutcome, Self::Error> {
+    fn commit_batch(
+        &self,
+        mutations: &[StorageMutation],
+    ) -> Result<StorageBatchOutcome, Self::Error> {
         for mutation in mutations {
             match mutation {
                 StorageMutation::Write { label, key, value } => {
@@ -185,7 +188,6 @@ pub trait MlsStorageBackendBridge: Send + Sync + fmt::Debug {
         key: Vec<u8>,
         value: Vec<u8>,
     ) -> Result<(), MlsStorageBridgeError>;
-
 }
 
 /// Adapts the UniFFI trait object to the generic OpenMLS provider backend.

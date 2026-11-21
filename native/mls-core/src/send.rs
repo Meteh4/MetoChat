@@ -271,6 +271,129 @@ impl MlsNativeOutgoingProcessor {
         result
     }
 
+    /// Prepares a forced leaf self-update without flushing provider state. The exact commit remains
+    /// pending until `commit_group` receives the matching DS-accepted epoch and SHA-256 hash.
+    pub fn self_update_group(
+        &self,
+        account_id: String,
+        device_id: String,
+        group_id: Vec<u8>,
+    ) -> Result<Vec<u8>, MlsNativeOutgoingError> {
+        let mut claimed_group = false;
+        let result = outgoing_boundary(|| {
+            if !valid_identifier(&self.bound_device_id)
+                || !valid_identifier(&account_id)
+                || !valid_identifier(&device_id)
+                || self.bound_device_id != device_id
+                || group_id.is_empty()
+                || group_id.len() > MAX_GROUP_ID_BYTES
+            {
+                return Err(MlsNativeOutgoingError::InvalidInput);
+            }
+            {
+                let mut active = self
+                    .active_groups
+                    .lock()
+                    .map_err(|_| MlsNativeOutgoingError::InternalFailure)?;
+                if active.iter().any(|active_group| active_group == &group_id) {
+                    return Err(MlsNativeOutgoingError::OperationUnavailable);
+                }
+                active.push(group_id.clone());
+                claimed_group = true;
+            }
+            let mut prepared = crate::lifecycle::prepare_self_update(
+                self.backend.clone(),
+                &self.bound_device_id,
+                &account_id,
+                &device_id,
+                &group_id,
+            )?;
+            let operation_id = format!(
+                "{}-{}",
+                self.bound_device_id,
+                self.next_operation.fetch_add(1, Ordering::Relaxed)
+            );
+            let encoded = crate::lifecycle::encode_group_result(
+                prepared.kind,
+                prepared.epoch,
+                &operation_id,
+                &prepared.commit,
+                &prepared.commit_hash,
+                &prepared.welcomes,
+                &[],
+                &prepared.selected_key_packages,
+                &prepared.committed_leaf_set,
+            )?;
+            let pending = prepared
+                .pending
+                .take()
+                .ok_or(MlsNativeOutgoingError::ProviderUnavailable)?;
+            self.pending_group_commits
+                .lock()
+                .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
+                .insert(operation_id, pending);
+            Ok(encoded)
+        });
+        if result.is_err() && claimed_group {
+            self.release_group(&group_id);
+        }
+        result
+    }
+
+    /// Returns how many self-update commits this protected group has accepted. A rejected,
+    /// discarded, or merely prepared commit never advances this counter.
+    pub fn self_update_count(
+        &self,
+        account_id: String,
+        device_id: String,
+        group_id: Vec<u8>,
+    ) -> Result<i64, MlsNativeOutgoingError> {
+        outgoing_boundary(|| {
+            if !valid_identifier(&self.bound_device_id)
+                || !valid_identifier(&account_id)
+                || !valid_identifier(&device_id)
+                || self.bound_device_id != device_id
+                || group_id.is_empty()
+                || group_id.len() > MAX_GROUP_ID_BYTES
+            {
+                return Err(MlsNativeOutgoingError::InvalidInput);
+            }
+            if self
+                .active_groups
+                .lock()
+                .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
+                .iter()
+                .any(|active_group| active_group == &group_id)
+            {
+                return Err(MlsNativeOutgoingError::OperationUnavailable);
+            }
+            let backend = ForeignMlsStorageBackend::new(self.backend.clone());
+            if group_is_deleted(&backend, &group_deletion_tombstone_key(&group_id))
+                .map_err(map_receive_error)?
+            {
+                return Err(MlsNativeOutgoingError::GroupDeleted);
+            }
+            let provider = NativeOpenMlsProvider {
+                crypto: openmls_rust_crypto::RustCrypto::default(),
+                storage: MlsStorageProvider::new(backend.clone()),
+            };
+            MlsGroup::load(provider.storage(), &openmls::prelude::GroupId::from_slice(&group_id))
+                .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?
+                .ok_or(MlsNativeOutgoingError::GroupStateMissing)?;
+            let value = backend
+                .read(crate::lifecycle::SELF_UPDATE_CADENCE_LABEL, &group_id)
+                .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?;
+            match value {
+                None => Ok(0),
+                Some(bytes) if bytes.len() == 8 => {
+                    let count = u64::from_be_bytes(bytes.try_into().expect("checked counter length"));
+                    i64::try_from(count).map_err(|_| MlsNativeOutgoingError::InvalidInput)
+                }
+                Some(_) => Err(MlsNativeOutgoingError::ProviderUnavailable),
+            }
+        })
+    }
+
     /// Commits one membership mutation only after the caller has checked the DS's exact receipt.
     pub fn commit_group(
         &self,
@@ -1327,6 +1450,86 @@ mod tests {
         assert!(processor
             .confirm_application_message(group_id, post_marker)
             .expect("confirm committed candidate"));
+    }
+
+    #[test]
+    fn self_update_is_staged_and_cadence_advances_only_after_exact_ds_receipt() {
+        let bridge = Arc::new(MemoryBridge::default());
+        let processor = MlsNativeOutgoingProcessor::new(bridge, "device-a".to_owned())
+            .expect("valid processor");
+        let account_id = "account-a".to_owned();
+        let device_id = "device-a".to_owned();
+        let group_id = vec![7; 16];
+        processor
+            .provision_device(
+                account_id.clone(),
+                device_id.clone(),
+                1,
+                "self-update-test-challenge".to_owned(),
+            )
+            .expect("provision the owner credential");
+        processor
+            .ensure_group(
+                account_id.clone(),
+                device_id.clone(),
+                group_id.clone(),
+                vec![0, 0, 0, 0],
+            )
+            .expect("persist owner-only bootstrap");
+        assert_eq!(
+            0,
+            processor
+                .self_update_count(account_id.clone(), device_id.clone(), group_id.clone())
+                .expect("read initial cadence count")
+        );
+
+        let encoded = processor
+            .self_update_group(account_id.clone(), device_id.clone(), group_id.clone())
+            .expect("stage forced self-update");
+        assert_eq!(4, encoded[1], "wire kind identifies a self-update");
+        let epoch = u64::from_be_bytes(encoded[2..10].try_into().expect("epoch bytes"));
+        let mut offset = 10;
+        let mut take_frame = || {
+            let length = u32::from_be_bytes(
+                encoded[offset..offset + 4].try_into().expect("frame length"),
+            ) as usize;
+            offset += 4;
+            let value = encoded[offset..offset + length].to_vec();
+            offset += length;
+            value
+        };
+        let operation_id = String::from_utf8(take_frame()).expect("operation id");
+        let commit = take_frame();
+        let commit_hash = take_frame();
+        assert!(!commit.is_empty());
+        assert_eq!(32, commit_hash.len());
+        assert_eq!(0, processor.group_epoch(account_id.clone(), device_id.clone(), group_id.clone()).expect("durable epoch unchanged"));
+        assert_eq!(
+            0,
+            processor
+                .self_update_count(account_id.clone(), device_id.clone(), group_id.clone())
+                .expect("unaccepted self-update does not advance cadence")
+        );
+        assert!(matches!(
+            processor.commit_group(operation_id.clone(), epoch as i64, vec![0; 32]),
+            Err(MlsNativeOutgoingError::WrongGroup)
+        ));
+        assert_eq!(
+            0,
+            processor
+                .self_update_count(account_id.clone(), device_id.clone(), group_id.clone())
+                .expect("wrong receipt leaves cadence unchanged")
+        );
+        processor
+            .commit_group(operation_id, epoch as i64, commit_hash)
+            .expect("exact DS receipt flushes the staged update");
+        assert_eq!(1, processor.group_epoch(account_id.clone(), device_id.clone(), group_id.clone()).expect("updated durable epoch"));
+        assert_eq!(
+            1,
+            processor
+                .self_update_count(account_id, device_id, group_id)
+                .expect("accepted update advances cadence exactly once")
+        );
     }
 
     #[test]

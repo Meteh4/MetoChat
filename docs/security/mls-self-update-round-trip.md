@@ -1,141 +1,78 @@
-# P04-068 — the self-update round trip is not built, and building it means solving a feature gate first
+# P04-068 — staged self-update exists; cadence scheduling and two-device proof remain open
 
 **Box:** `P04-068 [IMPL]` — *Implement the self-update round trip that ADR 0078 §3 promises.*
 **Acceptance:** *a group whose member rotates its leaf ends up in an epoch that member's previous key
 material cannot derive, verified by two devices observing the same `epoch_authenticator` change;
 `MlsProposalIntent.SelfUpdate` gains a real caller on both the native and the Kotlin side.*
 
-Measured 2026-11-17 against the shipped tree, **no build**. Every figure below is pinned by
-`tools/verify-mls-self-update-round-trip.py`.
+Measured 2026-11-17 against the working tree. The native and Android lifecycle paths are now written,
+but P04-068 remains **OPEN**: the implementation added in this change has not been built, the
+seven-day/last-resort scheduling policy is not wired, and the required two-device
+`epoch_authenticator` run has not happened. No PCS claim follows from the source change alone.
 
-## The short answer
+## Implemented path
 
-Nothing is built. `native/mls-core/src/` contains no `self_update`, no `propose`, no
-`remove_members`, and no cadence state. `MlsProposalIntent.SelfUpdate` is declared and never
-constructed. `epoch_authenticator` appears once in the tree, in a manual spike, never in `src/`.
-
-The interesting part is **why it is not a small addition**, and it is not the API — it is a feature
-flag the crate does not enable.
-
-## What OpenMLS 0.9.2 actually offers
-
-The crate pins `openmls = "=0.9.2"` with `default-features = false, features = ["fork-resolution"]`
-(`Cargo.toml:19`). `test-utils` is **not** enabled, and there are no `dev-dependencies`.
-
-Reading the 0.9.2 API docs, three facts matter and one of them is uncomfortable:
-
-| API | feature gate | usable here |
-|---|---|---|
-| `MlsGroup::self_update` | `test-utils` **or** `virtual-clients-draft` | **no** |
-| `MlsGroup::propose_self_update` | `test-utils` **or** `virtual-clients-draft` | **no** |
-| `MlsGroup::add_members` | `test-utils` **or** `virtual-clients-draft` | **no** |
-| `MlsGroup::remove_members` | `test-utils` **or** `virtual-clients-draft` | **no** |
-| `MlsGroup::leave_group` | *(no gate)* | yes |
-| `Propose::Update(LeafNodeParameters)` | *(no gate)* | yes |
-| `MlsGroup::commit_builder` | *(no gate)* | yes |
-
-### The uncomfortable row
-
-`lifecycle.rs:337` calls `add_members` **in production code**, and `:392` calls
-`merge_pending_commit`:
+`native/mls-core/src/lifecycle.rs::prepare_self_update` uses the ungated OpenMLS 0.9.2 API:
 
 ```rust
-let (commit, welcome, _group_info) = group
-    .add_members(&staged_provider, &signing_key, &new_packages)
+group.commit_builder()
+    .consume_proposal_store(false)
+    .force_self_update(true)
+    .load_psks(staged_provider.storage())?
+    .build(staged_provider.rand(), staged_provider.crypto(), &signing_key, |_| true)?
+    .stage_commit(&staged_provider)?
 ```
 
-`add_members` sits inside `prepare_group`, above the `#[cfg(test)]` boundary at `:1318`. It is not a
-test helper call. Measured: **1** production `add_members`, **1** production `merge_pending_commit`,
-and the only other `add_members` in the crate is inside `send.rs`'s `mod tests` at `:1145`.
+This emits one self-update Commit and no Welcome. The operation stays in the same staged provider
+view as Add membership changes. `MlsNativeOutgoingProcessor::self_update_group` retains the pending
+commit; `commit_group` flushes it only after the caller supplies its exact epoch and SHA-256 hash.
+The native framed lifecycle codec identifies this result as kind `4` (`SelfUpdated`).
 
-On the 0.9.2 docs, that call should not compile without `test-utils`. Either the docs.rs feature
-annotation is inaccurate for this release, or the crate is currently relying on something the
-manifest does not name.
+A per-GroupId counter is staged under `MetoChatMlsSelfUpdateCadence` in the same provider batch as
+the pending MLS commit. It is incremented in the staged view, and becomes durable only when that
+exact DS receipt authorizes the flush. Discarded, mismatched, or merely prepared operations do not
+advance it. `self_update_count` exposes the durable accepted-update count for cadence policy code.
+This is a counter, not a wall-clock scheduler and not evidence that an update occurred every seven
+days.
 
-**This page does not resolve that, because it cannot.** The resolution is one command, and it is
-listed at the end. Until it runs, any statement about "what OpenMLS will let this crate do" is a
-reading of documentation, not a measurement of a build.
+The Android native adapter and `MlsDeviceLifecycleCoordinator.selfUpdateConversation` connect the
+operation to `accept_mls_group_commit` with an empty Welcome and no KeyPackages, validate the exact
+receipt fields and commit hash, and then call the same `native.commitGroup` pending-commit path used
+for membership changes. A native counter query is also exposed to the cadence scheduler.
 
-## What is missing, measured
+## Open questions and measured status
 
 | acceptance term | state |
 |---|---|
-| native `self_update` | **0** |
-| native `propose` (any intent) | **0** |
-| native `remove_members` | **0** |
-| cadence state (7-day timer, last-update timestamp) | **0** |
-| `MlsProposalIntent.SelfUpdate` constructed | **0** — declared at `MlsConversationAdapter.kt:141` |
-| `epoch_authenticator` in `src/` | **0** (1 hit total, in `docs/qa/manual-spikes/`) |
+| ungated `commit_builder().force_self_update(true)` path | **implemented; build not rerun after this edit** |
+| pending commit + exact DS epoch/hash receipt + staged flush | **wired in Rust and Android lifecycle; unverified build** |
+| cadence state | **durable accepted-update counter implemented** |
+| cadence policy: at most 7 days while active, immediate after last-resort join/suspected compromise | **not wired** |
+| `MlsProposalIntent.SelfUpdate` caller in the generic crypto adapter | **not wired**; production lifecycle currently calls the native outgoing adapter directly |
+| two devices observe matching `epoch_authenticator` change | **not run** |
+| PCS / post-compromise recovery claim | **not established** |
 
-`MlsProposalIntent` is a well-shaped port — `AddDevice`, `RemoveDevice`, `SelfUpdate`, and it says
-in its own doc comment that *"no OpenMLS proposal or credential type crosses the port"*. `SelfUpdate`
-is a `data object`, which makes it the cheapest of the three to wire and the one with no producer.
+## OpenMLS feature-gate clarification
 
-## Why the acceptance is not closable by adding a method
+The named `MlsGroup::self_update` and `MlsGroup::propose` methods can be cfg-limited in OpenMLS
+0.9.2; the new implementation intentionally uses the public `commit_builder().force_self_update`
+path instead. The user supplied a fresh `cargo check --all-targets` result: it **passed in 0.46s**, with zero errors and four `dead_code` warnings (not failures). However, the following filtered test command reported **0 tests run; 36 filtered out**, so it did not execute `self_update_is_staged_and_cadence_advances_only_after_exact_ds_receipt` (the current source contains that test; the output therefore does not establish that the tested checkout included these edits). `./validate.sh` stopped at `cargo fmt -- --check` with formatting diffs in `storage.rs`; that formatting has now been corrected in the Arena working tree, but the script has not been rerun. In this workspace, Cargo and Java are unavailable; the user's required `:core:data:test` result remains pending.
 
-The acceptance's verification clause is the part that decides this, and it is unusually strict:
+## Required next verification
 
-> *verified by two devices observing the same `epoch_authenticator` change*
-
-That needs (1) a self-update that lands, (2) both devices able to export an authenticator, and (3) a
-run on two devices. `epoch_authenticator` is exported by OpenMLS (`&EpochAuthenticator`, no feature
-gate) but this crate does not expose it and no test harness here can run two MLS clients against a
-shared DS. So even with `self_update` written, the box stays open until a device run happens — which
-is what `P04-061` records for the fork case.
-
-## What would be written, and what it depends on
-
-The shape is already fixed by `prepare_group`:
-
-1. `propose_self_update_commit(backend, bound_device_id, account_id, device_id, group_id)` in
-   `lifecycle.rs`, returning `PreparedGroupLifecycle` with `kind: 3`, an empty `welcomes`
-   vector, and a `PendingGroupCommit` — the same staged-storage discipline, so an unaccepted
-   self-update never reaches the protected store.
-2. `MlsProposalIntent.SelfUpdate` → that function, in the Kotlin adapter.
-3. Cadence state: a timestamp per `(group, leaf)` and a due predicate. Nothing like it exists.
-
-Step 1 needs `Propose::Update` + `commit_builder` (no feature gate), **not** `self_update`
-(`test-utils`). Writing it against `self_update` would be the version that looks right and cannot
-build — which is exactly what this page is recording rather than shipping.
-
-## What must not be recorded
-
-- **Not** "self-update is a small addition." It is three pieces, and the first one has to pick the
-  ungated API path rather than the obvious method name.
-- **Not** "the crate builds today." Unverified in both directions — see the feature-gate row above.
-- **Not** "PCS is achieved." `docs/security/group-fs-pcs-limits.md`'s `MEASURED:` line (update call
-  sites = 0) is still 0, and the box says it must be re-derived before any PCS claim.
-
-## The one command that settles the open question
-
-```
-cd native/mls-core && cargo check --all-targets 2>&1 | tail -40
+```sh
+cd native/mls-core && cargo check --all-targets
+cd native/mls-core && cargo test self_update_is_staged_and_cadence_advances_only_after_exact_ds_receipt
+./gradlew :core:data:test
 ```
 
-If it **passes**, the docs.rs feature annotation does not match this release, the `add_members` call
-is fine, and item 1 above can be written against `Propose::Update` with no manifest change.
-
-If it **fails** on `add_members` being behind `test-utils`, then the production Add path has never
-compiled, every "measured" figure in the MLS series that assumes a built crate is suspect, and the
-fix is a manifest decision — enable `test-utils` (a test-only feature in production is its own
-problem) or move the Add path onto `commit_builder`.
-
-Either answer changes what several pages may claim. That is why this box stopped here rather than
-guessing.
-
-## Layer status
-
-| layer | state |
-|---|---|
-| Rust source | read and measured |
-| Kotlin source | read and measured |
-| Rust build | **not run** |
-| Kotlin build | **not run** |
-| device | not exercised |
+The two-device test must also verify both clients observe the same post-update
+`epoch_authenticator`. Until those checks pass and cadence scheduling is implemented, keep P04-068
+open and keep the PCS claim gate in `docs/security/group-fs-pcs-limits.md` unchanged.
 
 ## Related
 
-- `P04-039` — the FS/PCS limits page whose `MEASURED:` line this box must move.
-- `P04-021` — the adapter surface a Kotlin caller would attach to.
-- `P04-061` — the two-device fork run that the same harness problem blocks.
-- ADR 0078 §3 — the promise this box exists to keep.
+- `P04-039` — FS/PCS limits; still no post-compromise security claim.
+- `P04-061` — the two-device/fork test harness gap.
+- `P04-007` — the Rust staged flush currently does not establish atomic host-side batch acceptance.
+- ADR 0078 §3 — seven-day and immediate post-last-resort/suspected-compromise update promises.

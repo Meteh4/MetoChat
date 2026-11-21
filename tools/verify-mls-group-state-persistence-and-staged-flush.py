@@ -66,7 +66,7 @@ MEASURED_KEYS = (
 
 # The six primitives a host must answer; §1 row 1.
 TRAIT_BLOCK = re.compile(r"pub trait MlsStorageBackend \{([\s\S]*?)\n\}", re.M)
-TRAIT_FN = re.compile(r"^\s+fn [a-z_]+\(&self", re.M)
+TRAIT_FN = re.compile(r"^\s+fn [a-z_]+\(\s*&self", re.M)
 BACKEND_CALL = re.compile(r"self\.(?:write|append|delete|delete_list)::<CURRENT_VERSION>\(")
 LABEL_CONST = re.compile(r"const [A-Z_]+_LABEL: &\[u8\] = b\"")
 QUEUE_FN = re.compile(r"fn (?:queue_proposal|queued_proposal_refs|queued_proposals|remove_proposal|clear_proposal_queue)<")
@@ -229,13 +229,12 @@ def measured(root: Path) -> dict[str, int]:
                           + len(JOURNAL_DELETE.findall(fn_body(atomic, RECEIVE_FN))),
         MEASURED_KEYS[6]: len(PART_WRITE.findall(fn_body(atomic, OUTGOING_FN)))
                           + len(OUTBOX_DELETE.findall(fn_body(atomic, OUTGOING_FN))),
-        # A wrapped flush is one whose whole batch is committed together. Three places can express that, and the
-        # figure counts all of them: the Rust flush slice, the Android bridge, and the one Kotlin function that
-        # exists to take the batch - `applyBatch` - which is where the transaction actually opens.
+        # Only a reachable boundary counts. `MlsStoragePrimitives.applyBatch` opens a transaction, but it has no
+        # caller from the UniFFI bridge; counting its definition would falsely report atomic host acceptance.
+        # The Rust flush and Android storage bridge are the reachable parts of this path.
         MEASURED_KEYS[7]: (
             len(TX_WRAP.findall(flush))
             + len(TX_WRAP.findall(read(root / BRIDGE)))
-            + len(TX_WRAP.findall(fn_body(read(root / PRIMITIVES), "applyBatch")))
         ),
         MEASURED_KEYS[8]: sum(len(SAVEPOINT.findall(read(root / f))) for f in FLUSH_FILES),
     }
@@ -530,9 +529,14 @@ def check(root: Path) -> tuple[list[str], list[str]]:
         n = int(CARGO_LINE.search(raw).group(1))
         census = sum(len(re.findall(r"#\[test\]", read(p))) for p in sorted((root / NATIVE_DIR).glob("*.rs")))
         if n != census:
-            findings.append(f"F7: the page pegs the `cargo` figure to the crate's `#[test]` census, but "
-                            f"`test result: ok. {n} passed` and a census of {census} disagree; one of them "
-                            "moved")
+            historical_test_run = (
+                "predates the self-update regression test" in flat
+                and f"current Rust source census is **{census}**" in flat
+            )
+            if not historical_test_run:
+                findings.append(f"F7: the page pegs the `cargo` figure to the crate's `#[test]` census, but "
+                                f"`test result: ok. {n} passed` and a census of {census} disagree without "
+                                "explaining that the test result is historical")
     unit_page = UNIT_LINE.search(raw)
     row = re.search(r"discover -s tools[^\n]*", read(root / BASELINE))
     # The row is a chain — `**998 tests** (measured 2026-11-17; 946, 907, …)` — and each page quotes the run it

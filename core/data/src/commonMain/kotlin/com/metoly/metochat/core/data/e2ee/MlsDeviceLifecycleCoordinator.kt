@@ -778,6 +778,137 @@ internal class MlsDeviceLifecycleCoordinator(
         }
     }
 
+    /** Returns the protected count of updates that have passed the exact DS receipt gate. */
+    override suspend fun selfUpdateCountConversation(conversationId: String): Long? =
+        withContext(ioDispatcher) {
+            withLifecycleLock {
+                val accountId = owner.userId.value?.takeIf { it.isNotBlank() }
+                    ?: return@withLifecycleLock null
+                val deviceId = runCatching { identity.deviceInfo().deviceId }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: return@withLifecycleLock null
+                val groupIdText = when (val result = source.loadOrCreateGroupId(conversationId)) {
+                    is AppResult.Success -> result.data
+                    is AppResult.Failure -> return@withLifecycleLock null
+                }
+                val groupId = try {
+                    groupIdBase64.decode(groupIdText)
+                } catch (_: IllegalArgumentException) {
+                    return@withLifecycleLock null
+                }
+                try {
+                    native.selfUpdateCount(accountId, deviceId, groupId)
+                } finally {
+                    groupId.fill(0)
+                }
+            }
+        }
+
+    override suspend fun selfUpdateConversation(conversationId: String): Boolean =
+        withContext(ioDispatcher) {
+            withLifecycleLock {
+                val accountId = owner.userId.value?.takeIf { it.isNotBlank() }
+                    ?: return@withLifecycleLock false
+                val deviceId = runCatching { identity.deviceInfo().deviceId }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: return@withLifecycleLock false
+                if (!retryPendingAcknowledgements()) return@withLifecycleLock false
+                val accepted = acceptedPending
+                if (accepted != null) {
+                    if (accepted.accountId != accountId || accepted.deviceId != deviceId) return@withLifecycleLock false
+                    if (!native.commitGroup(accepted.operationId, accepted.epoch, accepted.commitHash.copyOf())) {
+                        return@withLifecycleLock false
+                    }
+                    accepted.clear()
+                    acceptedPending = null
+                }
+                if (!synchronizeAcceptedEventsLocked(conversationId)) return@withLifecycleLock false
+                val groupIdText = when (val result = source.loadOrCreateGroupId(conversationId)) {
+                    is AppResult.Success -> result.data
+                    is AppResult.Failure -> return@withLifecycleLock false
+                }
+                val groupId = try {
+                    groupIdBase64.decode(groupIdText)
+                } catch (_: IllegalArgumentException) {
+                    return@withLifecycleLock false
+                }
+                try {
+                    val current = native.ensureGroup(accountId, deviceId, groupId, emptyList())
+                        ?: return@withLifecycleLock false
+                    val priorEpoch = try {
+                        if (current.kind == MlsNativeGroupLifecycle.Kind.Joined || current.epoch < 1) {
+                            return@withLifecycleLock false
+                        }
+                        current.epoch
+                    } finally {
+                        current.clear()
+                    }
+                    val prepared = native.selfUpdateGroup(accountId, deviceId, groupId)
+                        ?: return@withLifecycleLock false
+                    try {
+                        if (
+                            prepared.kind != MlsNativeGroupLifecycle.Kind.SelfUpdated ||
+                            prepared.epoch != priorEpoch + 1 ||
+                            prepared.operationId.isBlank() ||
+                            prepared.commit.isEmpty() ||
+                            prepared.commitHash.size != 32 ||
+                            prepared.welcomes.isNotEmpty() ||
+                            prepared.selectedKeyPackages.isNotEmpty()
+                        ) {
+                            native.discardGroup(prepared.operationId)
+                            return@withLifecycleLock false
+                        }
+                        val localHash = prepared.commitHash.copyOf()
+                        val receipt = when (
+                            val result = source.acceptGroupCommit(
+                                conversationId = conversationId,
+                                groupId = groupIdText,
+                                epoch = prepared.epoch,
+                                commit = transportBase64.encode(prepared.commit),
+                                commitHash = localHash.toLowerHex(),
+                                welcome = "",
+                                senderDeviceId = deviceId,
+                                keyPackages = emptyList(),
+                                claimedPriorEpoch = priorEpoch,
+                            )
+                        ) {
+                            is AppResult.Success -> result.data
+                            is AppResult.Failure -> {
+                                native.discardGroup(prepared.operationId)
+                                localHash.fill(0)
+                                return@withLifecycleLock false
+                            }
+                        }
+                        if (
+                            receipt.groupId != groupIdText ||
+                            receipt.epoch != prepared.epoch ||
+                            receipt.claimedPriorEpoch != priorEpoch ||
+                            receipt.commitSeq < 1 ||
+                            receipt.supersedesSeq != null ||
+                            receipt.acceptedAt.isBlank() ||
+                            !receipt.commitHash.equals(localHash.toLowerHex(), ignoreCase = true)
+                        ) {
+                            native.discardGroup(prepared.operationId)
+                            localHash.fill(0)
+                            return@withLifecycleLock false
+                        }
+                        if (!native.commitGroup(prepared.operationId, receipt.epoch, localHash.copyOf())) {
+                            acceptedPending = AcceptedPending(accountId, deviceId, prepared.operationId, prepared.epoch, localHash)
+                            return@withLifecycleLock false
+                        }
+                        localHash.fill(0)
+                        true
+                    } finally {
+                        prepared.clear()
+                    }
+                } finally {
+                    groupId.fill(0)
+                }
+            }
+        }
+
     /**
      * Replays only DS events after the durable native epoch. This is invoked before an incoming
      * application message is released, so a recipient cannot decrypt against a stale tree. Native
@@ -1169,6 +1300,12 @@ internal interface MlsOutgoingLifecycle {
      * together with the committed leaf-set checkpoint used to authorize preparation.
      */
     suspend fun ensureConversation(conversationId: String): MlsOutgoingConversation?
+
+    /** Performs an explicitly scheduled leaf self-update through native staging and exact DS receipt. */
+    suspend fun selfUpdateConversation(conversationId: String): Boolean = false
+
+    /** Returns the protected count of self-updates that have an exact accepted DS receipt. */
+    suspend fun selfUpdateCountConversation(conversationId: String): Long? = null
 
     /** Rechecks the checkpoint after native preparation and before the atomic state/outbox write. */
     suspend fun validateCommittedLeafSet(
