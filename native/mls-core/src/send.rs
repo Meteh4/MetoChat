@@ -1461,7 +1461,7 @@ mod tests {
     #[test]
     fn self_update_is_staged_and_cadence_advances_only_after_exact_ds_receipt() {
         let bridge = Arc::new(MemoryBridge::default());
-        let processor = MlsNativeOutgoingProcessor::new(bridge, "device-a".to_owned())
+        let processor = MlsNativeOutgoingProcessor::new(bridge.clone(), "device-a".to_owned())
             .expect("valid processor");
         let account_id = "account-a".to_owned();
         let device_id = "device-a".to_owned();
@@ -1518,20 +1518,20 @@ mod tests {
                 .expect("durable epoch unchanged")
         );
         assert_eq!(
-            0,
-            processor
-                .self_update_count(account_id.clone(), device_id.clone(), group_id.clone())
-                .expect("unaccepted self-update does not advance cadence")
+            None,
+            bridge
+                .read(crate::lifecycle::SELF_UPDATE_CADENCE_LABEL.to_vec(), group_id.clone())
+                .expect("unaccepted cadence row remains absent")
         );
         assert!(matches!(
             processor.commit_group(operation_id.clone(), epoch as i64, vec![0; 32]),
             Err(MlsNativeOutgoingError::WrongGroup)
         ));
         assert_eq!(
-            0,
-            processor
-                .self_update_count(account_id.clone(), device_id.clone(), group_id.clone())
-                .expect("wrong receipt leaves cadence unchanged")
+            None,
+            bridge
+                .read(crate::lifecycle::SELF_UPDATE_CADENCE_LABEL.to_vec(), group_id.clone())
+                .expect("wrong receipt leaves cadence row absent")
         );
         processor
             .commit_group(operation_id, epoch as i64, commit_hash)
