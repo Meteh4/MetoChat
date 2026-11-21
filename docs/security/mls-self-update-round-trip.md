@@ -21,10 +21,20 @@ generic `lifecycle_unavailable_or_receipt_rejected` refusal. The owner confirms 
 preconditions are met; the earlier `monkey` network-stat line is not enough to diagnose connectivity.
 The probe now exposes fixed, payload-free refusal codes (`owner_unavailable`,
 `device_identity_unavailable`, `group_lookup_failed`, `native_group_missing`, and related states) to
-identify which boundary is refusing. These new codes still need an owner rebuild and snapshot rerun.
-P04-068 remains **OPEN**: seven-day/last-resort scheduling is not wired, the generic intent caller is
-absent, and the required two-device run has not happened. No PCS claim follows from the source change
-alone.
+identify which boundary is refusing. Both devices later returned `native_epoch_unavailable`; their
+`MlsProviderFactory` logs report `native_library_unavailable`, followed by `provider_unavailable`.
+The owner confirmed the APK contains both ARM64 `libjnidispatch.so` and `libmetochat_mls_core.so`,
+and JNA dispatch itself loads. The latest focused smoke test on the SM-S911B completed the raw
+`System.loadLibrary("metochat_mls_core")` and `uniffiEnsureInitialized()` calls, then still failed
+with `NativeLibraryUnavailable` in the runtime bootstrap/ABI path. This narrows the failure beyond
+basic APK loading and the UniFFI checksum checks; the exact failing native call/error is still
+unknown. Unrelated `libpenguin.so`, Chromium, and TensorFlow Lite messages are not evidence of its
+cause. The runtime explicitly loads the packaged library before UniFFI/JNA initialization, and the
+instrumentation test now calls `MlsCoreBootstrap.initialize(1u).abiVersion()` directly as well, so
+any failure there will surface as its raw test exception. This added check still needs to be built
+and exercised by the owner on-device. P04-068 remains **OPEN**: seven-day/last-resort scheduling is not
+wired, the generic intent caller is absent, and the required two-device run has not happened. No PCS
+claim follows from the source change alone.
 
 ## Implemented path
 
@@ -130,18 +140,24 @@ path instead. The user first supplied `cargo check --all-targets` passing in **0
 
 ## Required next verification
 
-The owner has validated the native build and forced host-test task, and the debug Activity now
-launches. The new payload-free refusal codes still need compilation. Run:
+The immediately required check is the narrow instrumentation smoke test. Basic `System.loadLibrary`
+and UniFFI checksum initialization completed on SM-S911B, but the runtime still returned
+`NativeLibraryUnavailable` during its bootstrap/ABI path. The test now invokes bootstrap and ABI
+version directly before the typed runtime gate. Run it separately on each physical device so any raw
+native exception is included in the failure output instead of only the app's fixed refusal code:
 
 ```sh
-./gradlew :core:data:testAndroidHostTest :androidApp:assembleDebug --rerun-tasks --console=plain
+TEST_CLASS=com.metoly.metochat.MlsCoreNativeSmokeTest
+ANDROID_SERIAL=R58M754DK4A ./gradlew :androidApp:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class="$TEST_CLASS" --console=plain
+ANDROID_SERIAL=adb-RFCW70148EJ-AURzbG._adb-tls-connect._tcp ./gradlew :androidApp:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class="$TEST_CLASS" --console=plain
 ```
 
-Then reinstall the APK on both phones with `adb install -r` and run the two baseline snapshot calls
-again. Share only their output lines: `owner_unavailable`, `group_lookup_failed`, `native_group_missing`,
-and the other fixed codes contain no IDs or payloads. Do not trigger `update` until both baselines
-return matching `SNAPSHOT`s. Until the two-device proof and cadence scheduling are complete, keep
-P04-068 open and the PCS claim gate in `docs/security/group-fs-pcs-limits.md` unchanged.
+Share only the targeted test result and any linker symbol/dependency error text; omit device IDs and
+all conversation or MLS payload data. Do not repeat the broad connected test yet. Once both devices
+report `Ready(abiVersion=1)`, rebuild/install the latest debug APK, rerun snapshots, and continue the
+receipt/update/sync/fingerprint runbook above. Do not trigger `update` until both baselines return
+matching `SNAPSHOT`s. Until the two-device proof and cadence scheduling are complete, keep P04-068
+open and the PCS claim gate in `docs/security/group-fs-pcs-limits.md` unchanged.
 
 ## Related
 
