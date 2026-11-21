@@ -1,0 +1,87 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat
+
+import android.app.Activity
+import android.os.Bundle
+import android.util.Log
+import com.metoly.metochat.core.data.e2ee.MlsSelfUpdateProbe
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.inject
+
+/** Debug-only ADB entry point for the P04-068 two-device self-update verification. */
+class MlsSelfUpdateProbeActivity : Activity(), KoinComponent {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val probe: MlsSelfUpdateProbe by inject()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val action = intent.getStringExtra(EXTRA_ACTION)
+        val conversationId = intent.getStringExtra(EXTRA_CONVERSATION_ID)
+        val runId = intent.getStringExtra(EXTRA_RUN_ID)
+        if (
+            action !in setOf(ACTION_SNAPSHOT, ACTION_UPDATE, ACTION_SYNC) ||
+            conversationId == null || !SAFE_CONVERSATION_ID.matches(conversationId) ||
+            runId == null || !SAFE_RUN_ID.matches(runId)
+        ) {
+            report(runId?.takeIf(SAFE_RUN_ID::matches) ?: "invalid", "ERROR;code=invalid_arguments")
+            finish()
+            return
+        }
+
+        scope.launch {
+            val result = try {
+                val snapshot = when (action) {
+                    ACTION_SNAPSHOT -> probe.snapshot(conversationId)
+                    ACTION_UPDATE -> probe.performSelfUpdate(conversationId)
+                    ACTION_SYNC -> probe.synchronizeAndSnapshot(conversationId)
+                    else -> null
+                }
+                snapshot?.let {
+                    val prefix = when (action) {
+                        ACTION_UPDATE -> "UPDATED"
+                        ACTION_SYNC -> "SYNCED"
+                        else -> "SNAPSHOT"
+                    }
+                    "$prefix;epoch=${it.epoch};accepted_updates=${it.acceptedUpdateCount};" +
+                        "epoch_authenticator_sha256=${it.epochAuthenticatorFingerprint}"
+                } ?: "REFUSED;code=lifecycle_unavailable_or_receipt_rejected"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                "ERROR;code=probe_failed"
+            }
+            report(runId, result)
+            finish()
+        }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private fun report(runId: String, result: String) {
+        // Never include account, device, conversation, raw authenticator, or commit bytes in logs.
+        Log.i(LOG_TAG, "run=$runId result=$result")
+    }
+
+    private companion object {
+        const val LOG_TAG = "MlsSelfUpdateProbe"
+        const val EXTRA_ACTION = "mls_self_update_action"
+        const val EXTRA_CONVERSATION_ID = "mls_self_update_conversation_id"
+        const val EXTRA_RUN_ID = "mls_self_update_run_id"
+        const val ACTION_SNAPSHOT = "snapshot"
+        const val ACTION_UPDATE = "update"
+        const val ACTION_SYNC = "sync"
+        val SAFE_CONVERSATION_ID = Regex("[A-Za-z0-9_-]{1,128}")
+        val SAFE_RUN_ID = Regex("[A-Za-z0-9_-]{1,64}")
+    }
+}

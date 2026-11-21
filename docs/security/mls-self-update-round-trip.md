@@ -5,10 +5,20 @@
 material cannot derive, verified by two devices observing the same `epoch_authenticator` change;
 `MlsProposalIntent.SelfUpdate` gains a real caller on both the native and the Kotlin side.*
 
-Measured 2026-11-17 against the working tree. The native and Android lifecycle paths are now written,
-but P04-068 remains **OPEN**: the implementation added in this change has not been built, the
-seven-day/last-resort scheduling policy is not wired, and the required two-device
-`epoch_authenticator` run has not happened. No PCS claim follows from the source change alone.
+Measured 2026-11-17 against the working tree. The native staged path and Android lifecycle are written,
+and a debug-only two-device probe now exposes snapshot/update/synchronize actions plus only a SHA-256
+fingerprint of the epoch authenticator. The owner reports `./native/mls-core/validate.sh` passed
+formatting, all 37 Rust tests, builds, feature audits, and UniFFI Kotlin binding generation;
+`./native/mls-core/build-android.sh` built both supported ABIs with the 16 KiB alignment audit passing.
+Gradle completed `BUILD SUCCESSFUL`, including `:androidApp:assembleDebug`; a later forced
+`:core:data:testAndroidHostTest` run also succeeded with all 83 actionable tasks executed (no test
+count printed). However, launching the probe on-device failed with `Activity class ...
+MlsSelfUpdateProbeActivity does not exist`. The debug manifest names the activity but the installed
+APK did not resolve it, so the debug Kotlin source directory is now explicitly added to the Android
+debug source set and the manifest uses the fully qualified class name. These integration fixes still
+need a debug rebuild and device-side launch check. P04-068 remains **OPEN**: seven-day/last-resort
+scheduling is not wired, the generic intent caller is absent, and the required two-device run has not
+happened. No PCS claim follows from the source change alone.
 
 ## Implemented path
 
@@ -40,12 +50,66 @@ operation to `accept_mls_group_commit` with an empty Welcome and no KeyPackages,
 receipt fields and commit hash, and then call the same `native.commitGroup` pending-commit path used
 for membership changes. A native counter query is also exposed to the cadence scheduler.
 
+For owner testing, `androidApp/src/debug` now has an exported, debug-only ADB activity. It can
+read a snapshot, trigger the existing DS-receipt-gated self-update, or replay accepted Commit events
+before reading the snapshot. It reports epoch, accepted-update count, and a SHA-256 fingerprint of
+the epoch authenticator; it never reports the raw authenticator, GroupId, account/device IDs, commit,
+or Welcome. This is a test hook only, not the missing production `MlsProposalIntent.SelfUpdate`
+caller or cadence scheduler. After native binding generation, Android native-library staging, and a
+debug APK build succeed, use two logged-in, ABI-supported devices that already hold the same group.
+The package/activity and extra names are fixed as below; replace `CONVERSATION_ID` with the app's
+conversation ID (only letters, digits, `_`, and `-` are accepted) and choose a shared run label.
+Capture each command's `MlsSelfUpdateProbe` log line.
+
+```sh
+PKG=com.metoly.metochat
+CONVERSATION_ID=your-conversation-id
+RUN_ID=pcs-check-01
+APK=androidApp/build/outputs/apk/debug/androidApp-debug.apk
+adb -s DEVICE_A install -r "$APK"
+adb -s DEVICE_B install -r "$APK"
+
+# On both devices: capture initial state (must already be at the same epoch/fingerprint).
+adb -s DEVICE_A shell am start -n "$PKG/.MlsSelfUpdateProbeActivity" \
+  --es mls_self_update_action snapshot --es mls_self_update_conversation_id "$CONVERSATION_ID" \
+  --es mls_self_update_run_id "$RUN_ID-a-before"
+adb -s DEVICE_B shell am start -n "$PKG/.MlsSelfUpdateProbeActivity" \
+  --es mls_self_update_action snapshot --es mls_self_update_conversation_id "$CONVERSATION_ID" \
+  --es mls_self_update_run_id "$RUN_ID-b-before"
+
+# Trigger the exact DS-receipt-gated self-update on A.
+adb -s DEVICE_A shell am start -n "$PKG/.MlsSelfUpdateProbeActivity" \
+  --es mls_self_update_action update --es mls_self_update_conversation_id "$CONVERSATION_ID" \
+  --es mls_self_update_run_id "$RUN_ID-a-update"
+
+# Replay the accepted Commit on B, then read A and B again.
+adb -s DEVICE_B shell am start -n "$PKG/.MlsSelfUpdateProbeActivity" \
+  --es mls_self_update_action sync --es mls_self_update_conversation_id "$CONVERSATION_ID" \
+  --es mls_self_update_run_id "$RUN_ID-b-sync"
+adb -s DEVICE_A shell am start -n "$PKG/.MlsSelfUpdateProbeActivity" \
+  --es mls_self_update_action snapshot --es mls_self_update_conversation_id "$CONVERSATION_ID" \
+  --es mls_self_update_run_id "$RUN_ID-a-after"
+adb -s DEVICE_B shell am start -n "$PKG/.MlsSelfUpdateProbeActivity" \
+  --es mls_self_update_action snapshot --es mls_self_update_conversation_id "$CONVERSATION_ID" \
+  --es mls_self_update_run_id "$RUN_ID-b-after"
+
+adb -s DEVICE_A logcat -d -s MlsSelfUpdateProbe:I '*:S'
+adb -s DEVICE_B logcat -d -s MlsSelfUpdateProbe:I '*:S'
+```
+
+A valid observation requires both before snapshots to match, A's update to report success, B's sync
+to report success, both after snapshots to agree on the new epoch and fingerprint, and that fingerprint
+to differ from the before value. A refusal or missing log line is not a pass. Keep device IDs,
+conversation IDs, group IDs, Welcome/Commit bytes, and raw authenticator material out of the shared
+evidence; redact shell variables and attach only the probe output lines. This run still does not
+prove cadence policy or host-side atomic batch acceptance.
+
 ## Open questions and measured status
 
 | acceptance term | state |
 |---|---|
 | ungated `commit_builder().force_self_update(true)` path | **implemented; native build and Rust tests passed** |
-| pending commit + exact DS epoch/hash receipt + staged flush | **wired in Rust and Android lifecycle; Rust path validated, Android/Kotlin tests pending** |
+| pending commit + exact DS epoch/hash receipt + staged flush | **wired; 37 Rust tests and forced Android host task passed; debug Activity launch failed because the installed APK did not resolve the class; explicit source-set/manifest fix awaits rebuild** |
 | cadence state | **durable accepted-update counter implemented** |
 | cadence policy: at most 7 days while active, immediate after last-resort join/suspected compromise | **not wired** |
 | `MlsProposalIntent.SelfUpdate` caller in the generic crypto adapter | **not wired**; production lifecycle currently calls the native outgoing adapter directly |
@@ -56,19 +120,21 @@ for membership changes. A native counter query is also exposed to the cadence sc
 
 The named `MlsGroup::self_update` and `MlsGroup::propose` methods can be cfg-limited in OpenMLS
 0.9.2; the implementation intentionally uses the public `commit_builder().force_self_update`
-path instead. The user first supplied `cargo check --all-targets` passing in **0.46s**, with zero errors and four `dead_code` warnings (not failures); that output predated the local test run. The user reports the focused Rust test **passing** (1 passed, 0 failed), then `./validate.sh` completed successfully: Rust formatting passed; **37/37 Rust tests passed**; default-feature build passed with four `dead_code` warnings; both default and bindgen feature graphs passed the forbidden-feature audit; UniFFI Kotlin binding generation completed. The binding generator could not run optional ktlint formatting because ktlint was not installed; this was a warning, not a validation failure. The first explicit Kotlin check, `./gradlew :core:data:testAndroidHostTest`, failed during `compileAndroidMain` in `MlsStoragePrimitives.kt`: `applyBatch` converted binary labels/keys to canonical Strings but retained a ByteArray-typed mutation record, and its delete checkpoint flag was scoped inside the transaction lambda. The implementation now uses a separate canonical String-address record and derives the checkpoint condition from the batch; this workspace has no Java runtime, so the fix awaits the user's rerun. Two-device `epoch_authenticator` proof also remains pending; P04-068 stays open.
+path instead. The user first supplied `cargo check --all-targets` passing in **0.46s**, with zero errors and four `dead_code` warnings (not failures); that output predated the local test run. The user reports the focused Rust test **passing** (1 passed, 0 failed), then `./validate.sh` completed successfully: Rust formatting passed; **37/37 Rust tests passed**; default-feature build passed with four `dead_code` warnings; both default and bindgen feature graphs passed the forbidden-feature audit; UniFFI Kotlin binding generation completed. Optional ktlint formatting was unavailable, a non-fatal warning. The user then reports `./native/mls-core/build-android.sh` passed for `arm64-v8a` and `x86_64`, with both LOAD-segment alignment audits at least 16 KiB. A combined Gradle invocation completed **BUILD SUCCESSFUL** (`458 actionable tasks`); the subsequent forced `:core:data:testAndroidHostTest` run also succeeded (`83/83` actionable tasks, no test count printed). The installed APK then refused the probe launch with Activity-not-found. The source set and debug manifest have been made explicit in this working tree; owner rebuild and device-side relaunch remain required. Two-device `epoch_authenticator` proof remains pending; P04-068 stays open.
 
 ## Required next verification
 
+The native build and forced host-test rerun are owner-validated, but the debug manifest/source-set
+correction above needs one more APK build before the device procedure can run. First execute:
+
 ```sh
-cd native/mls-core && cargo check --all-targets
-cd native/mls-core && cargo test self_update_is_staged_and_cadence_advances_only_after_exact_ds_receipt
-./gradlew :core:data:testAndroidHostTest
+./gradlew :androidApp:assembleDebug --rerun-tasks --console=plain
 ```
 
-The two-device test must also verify both clients observe the same post-update
-`epoch_authenticator`. Until those checks pass and cadence scheduling is implemented, keep P04-068
-open and keep the PCS claim gate in `docs/security/group-fs-pcs-limits.md` unchanged.
+Then reinstall the APK on both phones with `adb install -r`, relaunch `MlsSelfUpdateProbeActivity`, and
+continue with the two-device procedure above. Until the probe launch succeeds and both devices show
+the same changed authenticator fingerprint—and cadence scheduling is implemented—keep P04-068 open
+and keep the PCS claim gate in `docs/security/group-fs-pcs-limits.md` unchanged.
 
 ## Related
 

@@ -371,6 +371,40 @@ internal class AndroidMlsNativeOutgoingAdapter(
         }
     }
 
+    override suspend fun currentEpochAuthenticatorFingerprint(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+    ): ByteArray? = withContext(ioDispatcher) {
+        operationMutex.withLock {
+            val ownerId = owner.userId.value ?: return@withLock null
+            if (ownerId != accountId || deviceId.isBlank()) return@withLock null
+            val bound = processorFor(ownerId, deviceId)
+                ?: return@withLock null
+            if (!isCurrentBinding(bound)) return@withLock null
+            val nativeGroupId = groupId.copyOf()
+            var nativeFingerprint: ByteArray? = null
+            try {
+                val fingerprint = bound.processor
+                    .groupEpochAuthenticatorFingerprint(accountId, deviceId, nativeGroupId)
+                    .also { nativeFingerprint = it }
+                fingerprint.takeIf { it.size == 32 }?.copyOf()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                log.w {
+                    "[MLS-DIAG] epoch authenticator fingerprint unavailable " +
+                        "code=${error.androidMlsFailureCode().value}"
+                }
+                null
+            } finally {
+                nativeFingerprint?.fill(0)
+                nativeGroupId.fill(0)
+                groupId.fill(0)
+            }
+        }
+    }
+
     override suspend fun processExistingGroupCommit(
         accountId: String,
         deviceId: String,

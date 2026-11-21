@@ -895,6 +895,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_self_update_count(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Long
+    external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_group_epoch_authenticator_fingerprint(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
     external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_group_epoch(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
     external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_join_group(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,`welcome`: RustBuffer.ByValue,`ratchetTree`: RustBuffer.ByValue,`acceptedEpoch`: Long,`acceptedCommit`: RustBuffer.ByValue,`acceptedCommitHash`: RustBuffer.ByValue,`expectedSenderAccountId`: RustBuffer.ByValue,`expectedSenderDeviceId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1903,6 +1905,9 @@ public interface MlsNativeOutgoingProcessorInterface {
     /** Returns the durable count of DS-accepted self-updates for this group. */
     fun `selfUpdateCount`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray): kotlin.Long
 
+    /** Returns a one-way SHA-256 fingerprint of the current epoch authenticator. */
+    fun `groupEpochAuthenticatorFingerprint`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray): kotlin.ByteArray
+
     /**
      * Reads the current durable OpenMLS epoch for lifecycle catch-up. A missing group is returned
      * as a typed refusal so the caller can try only Welcome events that target this device.
@@ -2213,6 +2218,20 @@ open class MlsNativeOutgoingProcessor: Disposable, AutoCloseable, MlsNativeOutgo
     )
     }
 
+    /** Returns a one-way SHA-256 fingerprint of the current epoch authenticator. */
+    @Throws(MlsNativeOutgoingException::class)override fun `groupEpochAuthenticatorFingerprint`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray): kotlin.ByteArray {
+        return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(MlsNativeOutgoingException) { _status ->
+    UniffiLib.uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_group_epoch_authenticator_fingerprint(
+        it,
+        FfiConverterString.lower(`accountId`),
+        FfiConverterString.lower(`deviceId`),
+        FfiConverterByteArray.lower(`groupId`),_status)
+}
+    }
+    )
+    }
 
     /**
      * Reads the current durable OpenMLS epoch for lifecycle catch-up. A missing group is returned

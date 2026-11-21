@@ -125,6 +125,8 @@ binding_class_has_method MlsNativeOutgoingProcessor selfUpdateGroup \
   || fail "generated outgoing binding omitted selfUpdateGroup"
 binding_class_has_method MlsNativeOutgoingProcessor selfUpdateCount \
   || fail "generated outgoing binding omitted selfUpdateCount"
+binding_class_has_method MlsNativeOutgoingProcessor groupEpochAuthenticatorFingerprint \
+  || fail "generated outgoing binding omitted groupEpochAuthenticatorFingerprint"
 binding_class_has_method MlsNativeOutgoingProcessor groupEpoch \
   || fail "generated outgoing binding omitted groupEpoch"
 binding_class_has_method MlsNativeOutgoingProcessor processExistingGroupCommit \

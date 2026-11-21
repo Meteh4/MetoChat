@@ -45,6 +45,13 @@ android {
     namespace = "com.metoly.metochat"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
 
+    // Keep debug-only probe Activities in the Android variant's Kotlin compilation inputs.
+    sourceSets {
+        getByName("debug") {
+            java.srcDir("src/debug/kotlin")
+        }
+    }
+
     defaultConfig {
         applicationId = "com.metoly.metochat"
         minSdk = libs.versions.android.minSdk.get().toInt()

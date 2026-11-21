@@ -75,7 +75,7 @@ internal class MlsDeviceLifecycleCoordinator(
      * best-effort: a store that cannot write leaves the join itself unchanged.
      */
     private val leafProcessing: MlsLeafProcessingStore = UnavailableMlsLeafProcessingStore,
-) : MlsOutgoingLifecycle, MlsIncomingLifecycle {
+) : MlsOutgoingLifecycle, MlsIncomingLifecycle, MlsSelfUpdateProbe {
 
     private val log = Logger.withTag("MlsLifecycle")
     private val transportBase64 = Base64.Default
@@ -804,6 +804,72 @@ internal class MlsDeviceLifecycleCoordinator(
                 }
             }
         }
+
+    override suspend fun snapshot(conversationId: String): MlsSelfUpdateProbeSnapshot? =
+        withContext(ioDispatcher) {
+            withLifecycleLock {
+                val accountId = owner.userId.value?.takeIf { it.isNotBlank() }
+                    ?: return@withLifecycleLock null
+                val deviceId = runCatching { identity.deviceInfo().deviceId }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: return@withLifecycleLock null
+                val groupIdText = when (val result = source.loadOrCreateGroupId(conversationId)) {
+                    is AppResult.Success -> result.data
+                    is AppResult.Failure -> return@withLifecycleLock null
+                }
+                val groupId = try {
+                    groupIdBase64.decode(groupIdText)
+                } catch (_: IllegalArgumentException) {
+                    return@withLifecycleLock null
+                }
+                try {
+                    val epoch = when (val state = native.currentGroupEpoch(accountId, deviceId, groupId.copyOf())) {
+                        is MlsNativeGroupEpoch.Present -> state.value
+                        MlsNativeGroupEpoch.Missing, MlsNativeGroupEpoch.Unavailable -> return@withLifecycleLock null
+                    }
+                    val fingerprint = native.currentEpochAuthenticatorFingerprint(
+                        accountId,
+                        deviceId,
+                        groupId.copyOf(),
+                    ) ?: return@withLifecycleLock null
+                    try {
+                        if (fingerprint.size != 32) return@withLifecycleLock null
+                        val acceptedCount = native.selfUpdateCount(accountId, deviceId, groupId.copyOf())
+                            ?: return@withLifecycleLock null
+                        // The epoch and authenticator are separate UniFFI reads. Reject a raced
+                        // snapshot if another operation advanced the group between those reads.
+                        val confirmedEpoch = when (
+                            val state = native.currentGroupEpoch(accountId, deviceId, groupId.copyOf())
+                        ) {
+                            is MlsNativeGroupEpoch.Present -> state.value
+                            MlsNativeGroupEpoch.Missing, MlsNativeGroupEpoch.Unavailable ->
+                                return@withLifecycleLock null
+                        }
+                        if (confirmedEpoch != epoch) return@withLifecycleLock null
+                        MlsSelfUpdateProbeSnapshot(
+                            epoch = epoch,
+                            acceptedUpdateCount = acceptedCount,
+                            epochAuthenticatorFingerprint = fingerprint.toLowerHex(),
+                        )
+                    } finally {
+                        fingerprint.fill(0)
+                    }
+                } finally {
+                    groupId.fill(0)
+                }
+            }
+        }
+
+    override suspend fun performSelfUpdate(conversationId: String): MlsSelfUpdateProbeSnapshot? {
+        if (!selfUpdateConversation(conversationId)) return null
+        return snapshot(conversationId)
+    }
+
+    override suspend fun synchronizeAndSnapshot(conversationId: String): MlsSelfUpdateProbeSnapshot? {
+        if (!synchronizeAcceptedEvents(conversationId)) return null
+        return snapshot(conversationId)
+    }
 
     override suspend fun selfUpdateConversation(conversationId: String): Boolean =
         withContext(ioDispatcher) {

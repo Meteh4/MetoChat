@@ -20,6 +20,7 @@ import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -163,11 +164,18 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
             heldEpoch = MlsNativeGroupEpoch.Present(5L),
         ) { _, _ -> emptyList() }
 
-        assertTrue(h.coordinator.selfUpdateConversation(conversationId))
+        val before = assertNotNull(h.coordinator.snapshot(conversationId))
+        assertEquals(5L, before.epoch)
+        assertEquals(0L, before.acceptedUpdateCount)
+        assertEquals(64, before.epochAuthenticatorFingerprint.length)
+
+        val after = assertNotNull(h.coordinator.performSelfUpdate(conversationId))
         assertEquals("", h.directory.selfUpdateWelcome)
         assertEquals(emptyList(), h.directory.selfUpdateKeyPackages)
         assertEquals(6L, h.directory.lastAcceptedReceipt?.epoch)
-        assertEquals(1L, h.coordinator.selfUpdateCountConversation(conversationId))
+        assertEquals(6L, after.epoch)
+        assertEquals(1L, after.acceptedUpdateCount)
+        assertTrue(before.epochAuthenticatorFingerprint != after.epochAuthenticatorFingerprint)
         assertEquals(1, h.native.groupCommitAttempts)
     }
 
@@ -277,6 +285,16 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
             epochReads++
             groupId.fill(0)
             return currentEpoch?.let(MlsNativeGroupEpoch::Present) ?: MlsNativeGroupEpoch.Missing
+        }
+
+        override suspend fun currentEpochAuthenticatorFingerprint(
+            accountId: String,
+            deviceId: String,
+            groupId: ByteArray,
+        ): ByteArray? {
+            val fingerprint = currentEpoch?.let { epoch -> ByteArray(32) { epoch.toByte() } }
+            groupId.fill(0)
+            return fingerprint
         }
 
         override suspend fun ensureGroup(

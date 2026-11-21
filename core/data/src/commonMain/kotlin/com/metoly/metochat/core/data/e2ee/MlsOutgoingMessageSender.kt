@@ -156,6 +156,13 @@ internal interface MlsNativeOutgoingAdapter {
         groupId: ByteArray,
     ): MlsNativeGroupEpoch = MlsNativeGroupEpoch.Unavailable
 
+    /** Returns only a SHA-256 fingerprint of the current epoch authenticator, never the raw value. */
+    suspend fun currentEpochAuthenticatorFingerprint(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+    ): ByteArray? = null
+
     /** Processes an accepted Commit against an already-initialized local group. */
     suspend fun processExistingGroupCommit(
         accountId: String,

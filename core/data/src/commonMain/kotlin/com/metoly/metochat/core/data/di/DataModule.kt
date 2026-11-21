@@ -46,6 +46,7 @@ import com.metoly.metochat.core.data.e2ee.MlsNativeOutgoingAdapter
 import com.metoly.metochat.core.data.e2ee.MlsOutgoingMessageSender
 import com.metoly.metochat.core.data.e2ee.MlsOutgoingLifecycle
 import com.metoly.metochat.core.data.e2ee.MlsDeviceLifecycleCoordinator
+import com.metoly.metochat.core.data.e2ee.MlsSelfUpdateProbe
 import com.metoly.metochat.core.data.e2ee.MlsIncomingLifecycle
 import com.metoly.metochat.core.data.e2ee.MlsWelcomeAcknowledgementStore
 import com.metoly.metochat.core.data.e2ee.RoomMlsWelcomeAcknowledgementStore
@@ -272,6 +273,7 @@ public val dataModule: Module = module {
     }
     single<MlsOutgoingLifecycle> { get<MlsDeviceLifecycleCoordinator>() }
     single<MlsIncomingLifecycle> { get<MlsDeviceLifecycleCoordinator>() }
+    single<MlsSelfUpdateProbe> { get<MlsDeviceLifecycleCoordinator>() }
     single<MlsDeviceComparisonRepository> {
         val owner = get<LocalDataOwner>()
         val identity = get<DeviceIdentity>()

@@ -461,6 +461,53 @@ impl MlsNativeOutgoingProcessor {
         Ok(())
     }
 
+    /// Returns a one-way SHA-256 fingerprint of the current epoch authenticator for two-device
+    /// verification. The raw shared authenticator is never exposed over UniFFI.
+    pub fn group_epoch_authenticator_fingerprint(
+        &self,
+        account_id: String,
+        device_id: String,
+        group_id: Vec<u8>,
+    ) -> Result<Vec<u8>, MlsNativeOutgoingError> {
+        outgoing_boundary(|| {
+            if !valid_identifier(&self.bound_device_id)
+                || !valid_identifier(&account_id)
+                || !valid_identifier(&device_id)
+                || self.bound_device_id != device_id
+                || group_id.is_empty()
+                || group_id.len() > MAX_GROUP_ID_BYTES
+            {
+                return Err(MlsNativeOutgoingError::InvalidInput);
+            }
+            if self
+                .active_groups
+                .lock()
+                .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
+                .iter()
+                .any(|active_group| active_group == &group_id)
+            {
+                return Err(MlsNativeOutgoingError::OperationUnavailable);
+            }
+            let backend = ForeignMlsStorageBackend::new(self.backend.clone());
+            if group_is_deleted(&backend, &group_deletion_tombstone_key(&group_id))
+                .map_err(map_receive_error)?
+            {
+                return Err(MlsNativeOutgoingError::GroupDeleted);
+            }
+            let provider = NativeOpenMlsProvider {
+                crypto: openmls_rust_crypto::RustCrypto::default(),
+                storage: MlsStorageProvider::new(backend),
+            };
+            let group = MlsGroup::load(
+                provider.storage(),
+                &openmls::prelude::GroupId::from_slice(&group_id),
+            )
+            .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?
+            .ok_or(MlsNativeOutgoingError::GroupStateMissing)?;
+            Ok(Sha256::digest(group.epoch_authenticator().as_slice()).to_vec())
+        })
+    }
+
     /// Reads the current durable OpenMLS epoch for lifecycle catch-up. A missing group is returned
     /// as a typed refusal so the caller can try only Welcome events that target this device.
     pub fn group_epoch(
@@ -1488,6 +1535,14 @@ mod tests {
                 .self_update_count(account_id.clone(), device_id.clone(), group_id.clone())
                 .expect("read initial cadence count")
         );
+        let initial_authenticator_fingerprint = processor
+            .group_epoch_authenticator_fingerprint(
+                account_id.clone(),
+                device_id.clone(),
+                group_id.clone(),
+            )
+            .expect("read initial epoch authenticator fingerprint");
+        assert_eq!(32, initial_authenticator_fingerprint.len());
 
         let encoded = processor
             .self_update_group(account_id.clone(), device_id.clone(), group_id.clone())
@@ -1517,6 +1572,14 @@ mod tests {
                 .group_epoch(account_id.clone(), device_id.clone(), group_id.clone())
                 .expect("durable epoch unchanged")
         );
+        assert!(matches!(
+            processor.group_epoch_authenticator_fingerprint(
+                account_id.clone(),
+                device_id.clone(),
+                group_id.clone()
+            ),
+            Err(MlsNativeOutgoingError::OperationUnavailable)
+        ));
         assert_eq!(
             None,
             bridge
@@ -1547,6 +1610,19 @@ mod tests {
             processor
                 .group_epoch(account_id.clone(), device_id.clone(), group_id.clone())
                 .expect("updated durable epoch")
+        );
+        let updated_authenticator_fingerprint = processor
+            .group_epoch_authenticator_fingerprint(
+                account_id.clone(),
+                device_id.clone(),
+                group_id.clone(),
+            )
+            .expect("read updated epoch authenticator fingerprint");
+        assert_eq!(32, updated_authenticator_fingerprint.len());
+        assert_ne!(
+            initial_authenticator_fingerprint,
+            updated_authenticator_fingerprint,
+            "accepted self-update changes the epoch authenticator"
         );
         assert_eq!(
             1,
