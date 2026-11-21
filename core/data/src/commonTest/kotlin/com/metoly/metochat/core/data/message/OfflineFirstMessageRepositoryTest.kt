@@ -1794,19 +1794,27 @@ class OfflineFirstMessageRepositoryTest {
         verifyDirectChat()
         val repository = repository()
         observe(repository)
-        network.isOnline.value = false
-        runCurrent()
+        val sendGate = CompletableDeferred<Unit>()
+        remote.sendGate = sendGate
 
         repository.sendMessage(conversationId, MessageDraft.Text("Original"))
         runCurrent()
-        val id = latest.messages.single().id
-        assertEquals(setOf("client-1"), outboxDao.rows.value.keys, "ciphertext is durable and unconfirmed")
+        val durableOutboxRow = assertNotNull(outboxDao.rows.value["client-1"], "ciphertext is durable")
 
-        val result = repository.editMessage(id, "Changed")
+        // Model a server-confirmed message whose durable retry record has not yet been cleared.
+        // The edit policy must keep blocking until those exact bytes leave the outbox.
+        sendGate.complete(Unit)
+        runCurrent()
+        val stored = latest.messages.single()
+        remote.sendGate = null
+        outboxDao.upsert(durableOutboxRow)
+
+        val result = repository.editMessage(stored.id, "Changed")
         runCurrent()
 
         assertEquals(AppResult.Failure(MessageError.ActionNotAllowed), result)
         assertEquals(listOf("Original"), latest.texts(), "the durable envelope was not re-sealed")
+        assertEquals(setOf("client-1"), outboxDao.rows.value.keys, "the original retry row remains intact")
     }
 
     @Test
@@ -1814,18 +1822,13 @@ class OfflineFirstMessageRepositoryTest {
         verifyDirectChat()
         val repository = repository()
         observe(repository)
-        network.isOnline.value = false
-        runCurrent()
 
         repository.sendMessage(conversationId, MessageDraft.Text("Original"))
         runCurrent()
-        val id = latest.messages.single().id
-
-        network.isOnline.value = true
-        runCurrent()
+        val stored = latest.messages.single()
         assertTrue(outboxDao.rows.value.isEmpty(), "confirmed, nothing left to protect")
 
-        val result = repository.editMessage(id, "Changed")
+        val result = repository.editMessage(stored.id, "Changed")
         runCurrent()
 
         assertEquals(AppResult.Success(Unit), result)

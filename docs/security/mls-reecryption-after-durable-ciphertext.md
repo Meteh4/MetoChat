@@ -122,11 +122,12 @@ Until one of those is written, `[ ]` is the honest state. The gate enforces it.
 ## Layer status
 
 - `static`: run — every figure on this page re-derived from the files by the gate named above.
-- `gradle`: owner ran `./gradlew :core:data:testAndroidHostTest`; compilation reached
-  `compileAndroidHostTest` and failed because the test
-  `editingIsRefusedWhileTheCiphertextIsStillInTheDurableOutbox` had a duplicated,
-  non-repeatable `@Test` annotation. The duplicate was removed in the current branch.
-  Rerun is pending; no pass is claimed.
+- `gradle`: owner ran `./gradlew :core:data:testAndroidHostTest`; compilation succeeded, but
+  both new edit-policy tests failed with `NoSuchElementException`. Their offline-send setup
+  expected a server-backed message in `latest.messages`, although an unconfirmed offline send
+  exists only in the outgoing queue. The tests now create a confirmed encrypted message before
+  reintroducing its captured durable outbox row for the refusal case; the allow case edits after
+  a normal confirmed send. These test changes await rerun; no pass is claimed.
 - `cargo`: not run.
 - `device`: not run.
 - `probe`: not run / no live call — no Supabase request was made while measuring this box.
