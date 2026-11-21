@@ -104,6 +104,14 @@ internal data class MlsStorageBatchMutation(
 
 internal enum class MlsStorageBatchKind { Write, Append, Delete, DeleteItem }
 
+/** Batch addresses after binary-safe canonicalization for Room and protected-record context. */
+private data class CanonicalMlsStorageBatchMutation(
+    val kind: MlsStorageBatchKind,
+    val label: String,
+    val key: String,
+    val value: ByteArray,
+)
+
 internal class MlsStoragePrimitives(
     private val records: ProtectedRecordStore,
     private val dao: MlsStorageRecordDao,
@@ -292,16 +300,19 @@ internal class MlsStoragePrimitives(
     internal suspend fun applyBatch(mutations: List<MlsStorageBatchMutation>): MlsStorageMutation {
         val owner = currentOwner() ?: return MlsStorageMutation.Refused(MlsStorageRefusal.OwnerUnavailable)
         val canonical = mutations.map { mutation ->
-            MlsStorageBatchMutation(
+            CanonicalMlsStorageBatchMutation(
                 kind = mutation.kind,
                 label = canonicalMlsStorageComponent(mutation.label),
                 key = canonicalMlsStorageComponent(mutation.key),
                 value = mutation.value,
             )
         }
+        val containsDeletion = canonical.any { mutation ->
+            mutation.kind == MlsStorageBatchKind.Delete || mutation.kind == MlsStorageBatchKind.DeleteItem
+        }
         // Sealing happens before the transaction: the vault is not the database, and sealing inside would hold
         // the write lock across a key-store call.
-        val sealed = mutableListOf<Pair<MlsStorageBatchMutation, ByteArray?>>()
+        val sealed = mutableListOf<Pair<CanonicalMlsStorageBatchMutation, ByteArray?>>()
         for (mutation in canonical) {
             if (mutation.kind == MlsStorageBatchKind.Delete) {
                 sealed += mutation to null
@@ -318,12 +329,10 @@ internal class MlsStoragePrimitives(
         }
         return transactions.write {
             var refusal: MlsStorageMutation.Refused? = null
-            var deleted = false
             for ((mutation, envelope) in sealed) {
                 when (mutation.kind) {
                     MlsStorageBatchKind.Delete -> {
                         dao.delete(owner, mutation.label, mutation.key)
-                        deleted = true
                     }
                     MlsStorageBatchKind.Write -> {
                         dao.delete(owner, mutation.label, mutation.key)
@@ -357,7 +366,9 @@ internal class MlsStoragePrimitives(
             }
             refusal ?: MlsStorageMutation.Applied
         }.also { result ->
-            if (result is MlsStorageMutation.Applied && deleted) transactions.checkpointAfterProtectedDelete()
+            if (result is MlsStorageMutation.Applied && containsDeletion) {
+                transactions.checkpointAfterProtectedDelete()
+            }
         }
     }
 

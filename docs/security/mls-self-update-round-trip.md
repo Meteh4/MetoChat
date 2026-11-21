@@ -56,14 +56,14 @@ for membership changes. A native counter query is also exposed to the cadence sc
 
 The named `MlsGroup::self_update` and `MlsGroup::propose` methods can be cfg-limited in OpenMLS
 0.9.2; the implementation intentionally uses the public `commit_builder().force_self_update`
-path instead. The user first supplied `cargo check --all-targets` passing in **0.46s**, with zero errors and four `dead_code` warnings (not failures); that output predated the local test run. The user reports the focused Rust test **passing** (1 passed, 0 failed), then `./validate.sh` completed successfully: Rust formatting passed; **37/37 Rust tests passed**; default-feature build passed with four `dead_code` warnings; both default and bindgen feature graphs passed the forbidden-feature audit; UniFFI Kotlin binding generation completed. The binding generator could not run optional ktlint formatting because ktlint was not installed; this was a warning, not a validation failure. `:core:data:test` and the two-device `epoch_authenticator` run remain pending, so P04-068 stays open.
+path instead. The user first supplied `cargo check --all-targets` passing in **0.46s**, with zero errors and four `dead_code` warnings (not failures); that output predated the local test run. The user reports the focused Rust test **passing** (1 passed, 0 failed), then `./validate.sh` completed successfully: Rust formatting passed; **37/37 Rust tests passed**; default-feature build passed with four `dead_code` warnings; both default and bindgen feature graphs passed the forbidden-feature audit; UniFFI Kotlin binding generation completed. The binding generator could not run optional ktlint formatting because ktlint was not installed; this was a warning, not a validation failure. The first explicit Kotlin check, `./gradlew :core:data:testAndroidHostTest`, failed during `compileAndroidMain` in `MlsStoragePrimitives.kt`: `applyBatch` converted binary labels/keys to canonical Strings but retained a ByteArray-typed mutation record, and its delete checkpoint flag was scoped inside the transaction lambda. The implementation now uses a separate canonical String-address record and derives the checkpoint condition from the batch; this workspace has no Java runtime, so the fix awaits the user's rerun. Two-device `epoch_authenticator` proof also remains pending; P04-068 stays open.
 
 ## Required next verification
 
 ```sh
 cd native/mls-core && cargo check --all-targets
 cd native/mls-core && cargo test self_update_is_staged_and_cadence_advances_only_after_exact_ds_receipt
-./gradlew :core:data:test
+./gradlew :core:data:testAndroidHostTest
 ```
 
 The two-device test must also verify both clients observe the same post-update
