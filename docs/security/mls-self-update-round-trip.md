@@ -24,15 +24,16 @@ The probe now exposes fixed, payload-free refusal codes (`owner_unavailable`,
 identify which boundary is refusing. Both devices later returned `native_epoch_unavailable`; their
 `MlsProviderFactory` logs report `native_library_unavailable`, followed by `provider_unavailable`.
 The owner confirmed the APK contains both ARM64 `libjnidispatch.so` and `libmetochat_mls_core.so`,
-and JNA dispatch itself loads. The latest focused smoke test on the SM-S911B completed the raw
-`System.loadLibrary("metochat_mls_core")` and `uniffiEnsureInitialized()` calls, then still failed
-with `NativeLibraryUnavailable` in the runtime bootstrap/ABI path. This narrows the failure beyond
-basic APK loading and the UniFFI checksum checks; the exact failing native call/error is still
-unknown. Unrelated `libpenguin.so`, Chromium, and TensorFlow Lite messages are not evidence of its
-cause. The runtime explicitly loads the packaged library before UniFFI/JNA initialization, and the
-instrumentation test now calls `MlsCoreBootstrap.initialize(1u).abiVersion()` directly as well, so
-any failure there will surface as its raw test exception. This added check still needs to be built
-and exercised by the owner on-device. P04-068 remains **OPEN**: seven-day/last-resort scheduling is not
+and JNA dispatch itself loads. The latest focused smoke test on the SM-S911B completed
+`System.loadLibrary("metochat_mls_core")`, then failed during `uniffiEnsureInitialized()` with the
+raw error `undefined symbol: uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_group_epoch_authenticator_fingerprint`.
+The generated Kotlin binding requests this UniFFI export, while the `libmetochat_mls_core.so` inside
+the APK does not provide it: the device is loading a native library built from a different/stale
+revision than the generated bindings. This is now the leading concrete cause; rebuild and restage
+both Android Rust libraries from the current source before rerunning the targeted smoke test. The
+runtime explicitly loads the packaged library, and the test now calls the raw binding/bootstrap
+path so any remaining ABI mismatch appears directly. Unrelated `libpenguin.so`, Chromium, and
+TensorFlow Lite messages are not evidence of this failure. P04-068 remains **OPEN**: seven-day/last-resort scheduling is not
 wired, the generic intent caller is absent, and the required two-device run has not happened. No PCS
 claim follows from the source change alone.
 
@@ -140,24 +141,24 @@ path instead. The user first supplied `cargo check --all-targets` passing in **0
 
 ## Required next verification
 
-The immediately required check is the narrow instrumentation smoke test. Basic `System.loadLibrary`
-and UniFFI checksum initialization completed on SM-S911B, but the runtime still returned
-`NativeLibraryUnavailable` during its bootstrap/ABI path. The test now invokes bootstrap and ABI
-version directly before the typed runtime gate. Run it separately on each physical device so any raw
-native exception is included in the failure output instead of only the app's fixed refusal code:
+The immediately required step is to rebuild/restage the Android Rust libraries from the current
+checkout. The generated UniFFI Kotlin binding requires
+`uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_group_epoch_authenticator_fingerprint`,
+but the `.so` extracted from the installed APK lacks that export. From the repository root, run:
 
 ```sh
-TEST_CLASS=com.metoly.metochat.MlsCoreNativeSmokeTest
-ANDROID_SERIAL=R58M754DK4A ./gradlew :androidApp:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class="$TEST_CLASS" --console=plain
-ANDROID_SERIAL=adb-RFCW70148EJ-AURzbG._adb-tls-connect._tcp ./gradlew :androidApp:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class="$TEST_CLASS" --console=plain
+./native/mls-core/build-android.sh
+ANDROID_SERIAL=adb-RFCW70148EJ-AURzbG._adb-tls-connect._tcp ./gradlew :androidApp:connectedDebugAndroidTest --rerun-tasks -Pandroid.testInstrumentationRunnerArguments.class=com.metoly.metochat.MlsCoreNativeSmokeTest --console=plain
+ANDROID_SERIAL=R58M754DK4A ./gradlew :androidApp:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.metoly.metochat.MlsCoreNativeSmokeTest --console=plain
 ```
 
-Share only the targeted test result and any linker symbol/dependency error text; omit device IDs and
-all conversation or MLS payload data. Do not repeat the broad connected test yet. Once both devices
-report `Ready(abiVersion=1)`, rebuild/install the latest debug APK, rerun snapshots, and continue the
-receipt/update/sync/fingerprint runbook above. Do not trigger `update` until both baselines return
-matching `SNAPSHOT`s. Until the two-device proof and cadence scheduling are complete, keep P04-068
-open and the PCS claim gate in `docs/security/group-fs-pcs-limits.md` unchanged.
+`--rerun-tasks` on the first device forces Gradle to repackage the newly staged `.so`; the second
+command checks that same build on the other phone. Share each targeted test result, especially any
+remaining undefined-symbol error; omit conversation/MLS payload data. Do not repeat the broad
+connected test. Once both devices report `Ready(abiVersion=1)`, continue with matching baseline
+snapshots and the receipt/update/sync/fingerprint runbook above. Do not trigger `update` until both
+baselines return matching `SNAPSHOT`s. Until the two-device proof and cadence scheduling are complete,
+keep P04-068 open and the PCS claim gate in `docs/security/group-fs-pcs-limits.md` unchanged.
 
 ## Related
 
