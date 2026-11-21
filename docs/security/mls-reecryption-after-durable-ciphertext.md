@@ -122,7 +122,11 @@ Until one of those is written, `[ ]` is the honest state. The gate enforces it.
 ## Layer status
 
 - `static`: run — every figure on this page re-derived from the files by the gate named above.
-- `gradle`: not run — no build or test execution in this environment.
+- `gradle`: owner ran `./gradlew :core:data:testAndroidHostTest`; compilation reached
+  `compileAndroidHostTest` and failed because the test
+  `editingIsRefusedWhileTheCiphertextIsStillInTheDurableOutbox` had a duplicated,
+  non-repeatable `@Test` annotation. The duplicate was removed in the current branch.
+  Rerun is pending; no pass is claimed.
 - `cargo`: not run.
 - `device`: not run.
 - `probe`: not run / no live call — no Supabase request was made while measuring this box.

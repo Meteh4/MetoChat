@@ -1782,9 +1782,8 @@ class OfflineFirstMessageRepositoryTest {
         assertEquals(quote, latest.messages.first { it.id.value == sent.id }.replyTo)
     }
 
-    @Test
     /**
-     * ADR 0084 option A, UN-COMPILED in this environment (no JDK/toolchain here).
+     * ADR 0084 option A.
      *
      * A message whose exact ciphertext is still in the durable outbox must not be edited:
      * re-sealing would queue a second envelope at the current epoch while the original is
