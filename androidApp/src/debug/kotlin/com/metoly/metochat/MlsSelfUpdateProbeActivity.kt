@@ -29,7 +29,7 @@ class MlsSelfUpdateProbeActivity : Activity(), KoinComponent {
         val conversationId = intent.getStringExtra(EXTRA_CONVERSATION_ID)
         val runId = intent.getStringExtra(EXTRA_RUN_ID)
         val argumentRefusal = when {
-            action !in setOf(ACTION_SNAPSHOT, ACTION_UPDATE, ACTION_SYNC, ACTION_PREPARE) -> "invalid_action"
+            action !in setOf(ACTION_SNAPSHOT, ACTION_UPDATE, ACTION_SYNC, ACTION_PREPARE, ACTION_NEW_TEST_DEVICE) -> "invalid_action"
             conversationId == null -> "conversation_id_missing"
             !SAFE_CONVERSATION_ID.matches(conversationId) -> "conversation_id_invalid"
             runId == null -> "run_id_missing"
@@ -59,6 +59,7 @@ class MlsSelfUpdateProbeActivity : Activity(), KoinComponent {
                         formatSnapshot("SYNCED", it)
                     } ?: "REFUSED;code=sync_or_commit_rejected"
                     ACTION_PREPARE -> "PREPARE;conversation_ready=${probe.prepareConversation(validConversationId)}"
+                    ACTION_NEW_TEST_DEVICE -> "NEW_TEST_DEVICE;rotated=${probe.rotateTestInstallationIdentity()}"
                     else -> "ERROR;code=invalid_action"
                 }
             } catch (cancelled: CancellationException) {
@@ -94,6 +95,7 @@ class MlsSelfUpdateProbeActivity : Activity(), KoinComponent {
         const val ACTION_UPDATE = "update"
         const val ACTION_SYNC = "sync"
         const val ACTION_PREPARE = "prepare"
+        const val ACTION_NEW_TEST_DEVICE = "new_test_device"
         val SAFE_CONVERSATION_ID = Regex("[A-Za-z0-9_-]{1,128}")
         val SAFE_RUN_ID = Regex("[A-Za-z0-9_-]{1,64}")
     }

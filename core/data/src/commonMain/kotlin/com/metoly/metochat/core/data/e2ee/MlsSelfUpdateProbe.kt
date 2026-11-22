@@ -39,4 +39,11 @@ public interface MlsSelfUpdateProbe {
      * pending device; owner approval remains a separate requirement.
      */
     public suspend fun prepareConversation(conversationId: String): Boolean
+
+    /**
+     * Debug-only test escape hatch for a disposable installation whose local MLS credential no
+     * longer matches its directory row. Generates a fresh installation id; it never exports keys.
+     * The old server row must be retired separately before the new row is activated.
+     */
+    public suspend fun rotateTestInstallationIdentity(): Boolean
 }

@@ -77,7 +77,12 @@ run the ordinary outgoing lifecycle preparation (`prepare`), read a snapshot, tr
 DS-receipt-gated self-update, or replay accepted Commit events before reading the snapshot. The
 `prepare` action may register this installation as `pending_approval` and/or initialize MLS state
 when the directory already authorizes it; it **never activates** a pending device. It reports only
-whether the conversation became ready. Snapshot reports epoch, accepted-update count, and a SHA-256
+whether the conversation became ready. The `new_test_device` action rotates only the local
+installation ID in device preferences; it does not export keys or clear the app database, but old
+MLS state remains under the prior ID and is not reused by the new identity. It first retires the
+current directory row through the authenticated `revoke_mls_device` RPC. Use it only on an explicitly
+disposable test installation after owner approval; the replacement still registers as pending and
+requires the separately authorized test activation before it can send. Snapshot reports epoch, accepted-update count, and a SHA-256
 fingerprint of the epoch authenticator; it never reports the raw authenticator, GroupId,
 account/device IDs, commit, or Welcome. This is a test hook only, not the missing production
 `MlsProposalIntent.SelfUpdate` caller or cadence scheduler. After native binding generation, Android

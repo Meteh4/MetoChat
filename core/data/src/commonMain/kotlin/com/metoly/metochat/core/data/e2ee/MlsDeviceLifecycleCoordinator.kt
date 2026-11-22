@@ -889,6 +889,41 @@ internal class MlsDeviceLifecycleCoordinator(
     override suspend fun prepareConversation(conversationId: String): Boolean =
         ensureConversation(conversationId) != null
 
+    override suspend fun rotateTestInstallationIdentity(): Boolean = withContext(ioDispatcher) {
+        withLifecycleLock {
+            val accountId = owner.userId.value?.takeIf { it.isNotBlank() }
+                ?: return@withLifecycleLock false
+            val currentDeviceId = runCatching { identity.deviceInfo().deviceId }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: return@withLifecycleLock false
+            val entries = when (val result = source.loadDirectory(accountId)) {
+                is AppResult.Success -> result.data
+                is AppResult.Failure -> return@withLifecycleLock false
+            }
+            val own = entries
+                .filter { it.binding.deviceId == currentDeviceId }
+                .maxByOrNull { it.version }
+                ?: return@withLifecycleLock false
+            when (own.lifecycle) {
+                DeviceLifecycle.Active, DeviceLifecycle.PendingApproval -> {
+                    if (!source.revokeDeviceAttempt(currentDeviceId, own.version).accepted) {
+                        return@withLifecycleLock false
+                    }
+                }
+                DeviceLifecycle.Revoked, DeviceLifecycle.Replaced, DeviceLifecycle.LegacyOnly -> Unit
+            }
+            if (
+                identity.rotateInstallationIdForTest()
+                    ?.let { it.isNotBlank() && it != currentDeviceId } != true
+            ) return@withLifecycleLock false
+            acceptedPending?.clear()
+            acceptedPending = null
+            log.w { "[MLS-DIAG] disposable test identity replaced; prior local MLS state is not reused" }
+            true
+        }
+    }
+
     override suspend fun selfUpdateConversation(conversationId: String): Boolean =
         withContext(ioDispatcher) {
             withLifecycleLock {
