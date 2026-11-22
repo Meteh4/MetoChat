@@ -28,29 +28,37 @@ class MlsSelfUpdateProbeActivity : Activity(), KoinComponent {
         val action = intent.getStringExtra(EXTRA_ACTION)
         val conversationId = intent.getStringExtra(EXTRA_CONVERSATION_ID)
         val runId = intent.getStringExtra(EXTRA_RUN_ID)
-        if (
-            action !in setOf(ACTION_SNAPSHOT, ACTION_UPDATE, ACTION_SYNC) ||
-            conversationId == null || !SAFE_CONVERSATION_ID.matches(conversationId) ||
-            runId == null || !SAFE_RUN_ID.matches(runId)
-        ) {
-            report(runId?.takeIf(SAFE_RUN_ID::matches) ?: "invalid", "ERROR;code=invalid_arguments")
+        val argumentRefusal = when {
+            action !in setOf(ACTION_SNAPSHOT, ACTION_UPDATE, ACTION_SYNC, ACTION_PREPARE) -> "invalid_action"
+            conversationId == null -> "conversation_id_missing"
+            !SAFE_CONVERSATION_ID.matches(conversationId) -> "conversation_id_invalid"
+            runId == null -> "run_id_missing"
+            !SAFE_RUN_ID.matches(runId) -> "run_id_invalid"
+            else -> null
+        }
+        if (argumentRefusal != null) {
+            report(runId?.takeIf(SAFE_RUN_ID::matches) ?: "invalid", "ERROR;code=$argumentRefusal")
             finish()
             return
         }
+        val validAction = checkNotNull(action)
+        val validConversationId = checkNotNull(conversationId)
+        val validRunId = checkNotNull(runId)
 
         scope.launch {
             val result = try {
-                when (action) {
-                    ACTION_SNAPSHOT -> when (val inspected = probe.inspectSnapshot(conversationId)) {
+                when (validAction) {
+                    ACTION_SNAPSHOT -> when (val inspected = probe.inspectSnapshot(validConversationId)) {
                         is MlsSelfUpdateProbeResult.Ready -> formatSnapshot("SNAPSHOT", inspected.snapshot)
                         is MlsSelfUpdateProbeResult.Refused -> "REFUSED;code=${inspected.code}"
                     }
-                    ACTION_UPDATE -> probe.performSelfUpdate(conversationId)?.let {
+                    ACTION_UPDATE -> probe.performSelfUpdate(validConversationId)?.let {
                         formatSnapshot("UPDATED", it)
                     } ?: "REFUSED;code=self_update_or_receipt_rejected"
-                    ACTION_SYNC -> probe.synchronizeAndSnapshot(conversationId)?.let {
+                    ACTION_SYNC -> probe.synchronizeAndSnapshot(validConversationId)?.let {
                         formatSnapshot("SYNCED", it)
                     } ?: "REFUSED;code=sync_or_commit_rejected"
+                    ACTION_PREPARE -> "PREPARE;conversation_ready=${probe.prepareConversation(validConversationId)}"
                     else -> "ERROR;code=invalid_action"
                 }
             } catch (cancelled: CancellationException) {
@@ -58,7 +66,7 @@ class MlsSelfUpdateProbeActivity : Activity(), KoinComponent {
             } catch (_: Throwable) {
                 "ERROR;code=probe_failed"
             }
-            report(runId, result)
+            report(validRunId, result)
             finish()
         }
     }
@@ -85,6 +93,7 @@ class MlsSelfUpdateProbeActivity : Activity(), KoinComponent {
         const val ACTION_SNAPSHOT = "snapshot"
         const val ACTION_UPDATE = "update"
         const val ACTION_SYNC = "sync"
+        const val ACTION_PREPARE = "prepare"
         val SAFE_CONVERSATION_ID = Regex("[A-Za-z0-9_-]{1,128}")
         val SAFE_RUN_ID = Regex("[A-Za-z0-9_-]{1,64}")
     }

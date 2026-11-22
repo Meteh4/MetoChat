@@ -32,4 +32,11 @@ public interface MlsSelfUpdateProbe {
 
     /** Replays accepted DS Commit events for this device before reading its committed snapshot. */
     public suspend fun synchronizeAndSnapshot(conversationId: String): MlsSelfUpdateProbeSnapshot?
+
+    /**
+     * Explicit debug-test hook that invokes the ordinary outgoing lifecycle to register/provision
+     * this installation and initialize its conversation when eligible. It never activates a
+     * pending device; owner approval remains a separate requirement.
+     */
+    public suspend fun prepareConversation(conversationId: String): Boolean
 }

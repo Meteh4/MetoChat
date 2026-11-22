@@ -885,6 +885,9 @@ internal class MlsDeviceLifecycleCoordinator(
         return snapshot(conversationId)
     }
 
+    override suspend fun prepareConversation(conversationId: String): Boolean =
+        ensureConversation(conversationId) != null
+
     override suspend fun selfUpdateConversation(conversationId: String): Boolean =
         withContext(ioDispatcher) {
             withLifecycleLock {
