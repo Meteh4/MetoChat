@@ -67,7 +67,13 @@ for label, passed in checks:
 if "P04-068 remains **OPEN**" not in page:
     errors.append("evidence page must keep P04-068 open")
 if "two-device" not in page or "not wired" not in page:
-    errors.append("evidence page must disclose outstanding proof/scheduler requirements")
+    errors.append("evidence page must disclose outstanding cadence/caller requirements")
+if (
+    "UPDATED;epoch=2;accepted_updates=1" not in page
+    or "SYNCED;epoch=2;accepted_updates=0" not in page
+    or "4842d953afaed3c464472d021ed0da417db96e0bf5cb243911b45da34459e135" not in page
+):
+    errors.append("evidence page must retain the user-supplied two-device changed-authenticator result")
 if not re.search(r"^- \[ \] \*\*P04-068", roadmap, re.M):
     errors.append("roadmap must keep P04-068 unchecked")
 if not ("zero errors" in page or "no errors" in page) or "dead_code" not in page:
@@ -80,7 +86,6 @@ if errors:
     sys.exit(1)
 
 print(
-    "PASS: staged self-update source shape (commit_builder + force_self_update, pending exact-receipt "
-    "flush, protected accepted counter, Android lifecycle); P04-068 stays open for cadence scheduling, "
-    "generic intent caller, fresh build, and two-device epoch_authenticator proof"
+    "PASS: staged self-update and user-supplied two-device epoch-2 fingerprint proof recorded; "
+    "P04-068 stays open for cadence/recovery scheduling and a production generic-intent caller"
 )

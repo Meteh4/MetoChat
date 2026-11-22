@@ -1,46 +1,33 @@
-# P04-068 — staged self-update exists; cadence scheduling and two-device proof remain open
+# P04-068 — two-device self-update proof recorded; cadence scheduling remains open
 
 **Box:** `P04-068 [IMPL]` — *Implement the self-update round trip that ADR 0078 §3 promises.*
 **Acceptance:** *a group whose member rotates its leaf ends up in an epoch that member's previous key
 material cannot derive, verified by two devices observing the same `epoch_authenticator` change;
 `MlsProposalIntent.SelfUpdate` gains a real caller on both the native and the Kotlin side.*
 
-Measured 2026-11-17 against the working tree. The native staged path and Android lifecycle are written,
-and a debug-only two-device probe now exposes snapshot/update/synchronize actions plus only a SHA-256
-fingerprint of the epoch authenticator. The owner reports `./native/mls-core/validate.sh` passed
-formatting, all 37 Rust tests, builds, feature audits, and UniFFI Kotlin binding generation;
-`./native/mls-core/build-android.sh` built both supported ABIs with the 16 KiB alignment audit passing.
-Gradle completed `BUILD SUCCESSFUL`, including `:androidApp:assembleDebug`; a later forced
-`:core:data:testAndroidHostTest` run also succeeded with all 83 actionable tasks executed (no test
-count printed). However, launching the probe on-device failed with `Activity class ...
-MlsSelfUpdateProbeActivity does not exist`. The debug manifest names the activity but the installed
-APK did not resolve it, so the debug Kotlin source directory was explicitly added to the Android
-debug source set and the manifest now uses the fully qualified class name. The owner rebuilt and
-reinstalled successfully; the Activity now launches, but two baseline snapshots both return the
-generic `lifecycle_unavailable_or_receipt_rejected` refusal. The owner confirms the app/group/network
-preconditions are met; the earlier `monkey` network-stat line is not enough to diagnose connectivity.
-The probe now exposes fixed, payload-free refusal codes (`owner_unavailable`,
-`device_identity_unavailable`, `group_lookup_failed`, `native_group_missing`, and related states) to
-identify which boundary is refusing. Both devices later returned `native_epoch_unavailable`; their
-`MlsProviderFactory` logs report `native_library_unavailable`, followed by `provider_unavailable`.
-The owner confirmed the APK contains both ARM64 `libjnidispatch.so` and `libmetochat_mls_core.so`,
-and JNA dispatch itself loads. An initial focused smoke test on the SM-S911B exposed an undefined
-UniFFI symbol: the generated Kotlin binding requested
-`uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_group_epoch_authenticator_fingerprint`,
-which was absent from the packaged `.so`. After rebuilding/restaging the Android native libraries,
-the owner reran the focused test on SM-S911B, then SM-A736B; both reports show one test finished and
-`BUILD SUCCESSFUL`. Each test covers raw library loading, UniFFI initialization, direct bootstrap/ABI
-assertion, and the production runtime `Ready` assertion. Gradle printed an `androidx.test.services`
-appops warning on one run, but that run still passed. The stale native/binding mismatch is resolved
-on both physical devices. Unrelated `libpenguin.so`, Chromium, and TensorFlow Lite messages are not
-evidence of the earlier symbol failure. The first fresh probe snapshots after native recovery now
-return `REFUSED;code=native_group_missing` on both devices. The DS conversation-to-GroupId lookup
-succeeds, but neither device has an initialized native MLS group for that GroupId; the snapshot probe
-is read-only and will not create one. Use the normal outgoing-conversation path to initialize the
-MLS group, then wait for the accepted Welcome/Commit to reach the other device before taking new
-baselines. P04-068 remains **OPEN**: seven-day/last-resort scheduling is not wired, the generic intent
-caller is absent, and the required two-device update proof has not happened. No PCS claim follows
-from the source change alone.
+Measured 2026-11-17 against the working tree. The device logs report local timestamps on 2026-11-23,
+and Supabase reports `accepted_at=2026-11-22`; these future timestamps are recorded as returned but
+are not used to infer cadence timing. The native staged path, Android lifecycle, fresh APK, and the
+physical two-device epoch transition have now been exercised. Before the update, A's
+`snapshot` and B's `sync` both reported epoch 1, update count 0, and SHA-256
+`e6e841540efee600936de44210e342af0ffe69d06d7fcc0e42d9df89b8321471`. A then reported
+`UPDATED;epoch=2;accepted_updates=1` with authenticator fingerprint
+`4842d953afaed3c464472d021ed0da417db96e0bf5cb243911b45da34459e135`; B reported
+`SYNCED;epoch=2;accepted_updates=0` with the same fingerprint. Supabase recorded the exact epoch-2
+self-update receipt (`e828d947-2143-45d4-85b0-3f4e40e916b8`, `commit_seq=2`,
+`claimed_prior_epoch=1`, no KeyPackages, recipients, or Welcome). The A `UPDATED` result follows
+native receipt-gated flush; B's `SYNCED` result confirms it applied the accepted Commit and read the
+new epoch. The per-device counts differ as expected: only A initiated the update.
+
+The run first exposed that the connected Supabase project lacked the repository's group-commit
+sequence migration: the client sent the bounded event-page parameters, but the deployed RPC had the
+older signature and returned `unexpected_failure`. Applying the migration restored the current
+RPC signatures; A's later `PREPARE` succeeded, and the complete two-device round trip above then
+passed. The user supplied all device command results. This proves the staged DS-receipt/native-flush
+path and matching changed epoch-authenticator fingerprint on the two devices. P04-068 remains **OPEN**:
+seven-day and immediate-recovery scheduling remains unwired, as does a production caller
+through `MlsProposalIntent.SelfUpdate`. No post-compromise-security claim is made. The host-side
+atomic provider-batch acceptance item remains separately open under P04-007.
 
 ## Implemented path
 
@@ -156,43 +143,22 @@ prove cadence policy or host-side atomic batch acceptance.
 | acceptance term | state |
 |---|---|
 | ungated `commit_builder().force_self_update(true)` path | **implemented; native build and Rust tests passed** |
-| pending commit + exact DS epoch/hash receipt + staged flush | **wired; 37 Rust tests and forced Android host task passed; focused native smoke test passes on both physical devices; latest probe baselines return `native_group_missing` on both, so native group bootstrap and two-device update proof remain pending** |
-| cadence state | **durable accepted-update counter implemented** |
+| pending commit + exact DS epoch/hash receipt + staged flush | **physically exercised: A returned `UPDATED` at epoch 2 after the exact DS receipt; Supabase receipt `e828d947-2143-45d4-85b0-3f4e40e916b8`; B returned `SYNCED` at epoch 2** |
+| cadence state | **durable accepted-update counter implemented; A count advanced to 1 only after the receipt, B remains 0** |
 | cadence policy: at most 7 days while active, immediate after last-resort join/suspected compromise | **not wired** |
 | `MlsProposalIntent.SelfUpdate` caller in the generic crypto adapter | **not wired**; production lifecycle currently calls the native outgoing adapter directly |
-| two devices observe matching `epoch_authenticator` change | **not run** |
-| PCS / post-compromise recovery claim | **not established** |
+| two devices observe matching changed `epoch_authenticator` | **observed: both report epoch 2 and SHA-256 `4842d953afaed3c464472d021ed0da417db96e0bf5cb243911b45da34459e135`; the before value was different** |
+| PCS / post-compromise recovery claim | **not established; the two-device fingerprint test is evidence of a changed epoch authenticator, not proof that the prior leaf cannot derive new secrets** |
 
 ## OpenMLS feature-gate clarification
 
 The named `MlsGroup::self_update` and `MlsGroup::propose` methods can be cfg-limited in OpenMLS
 0.9.2; the implementation intentionally uses the public `commit_builder().force_self_update`
-path instead. The user first supplied `cargo check --all-targets` passing in **0.46s**, with zero errors and four `dead_code` warnings (not failures); that output predated the local test run. The user reports the focused Rust test **passing** (1 passed, 0 failed), then `./validate.sh` completed successfully: Rust formatting passed; **37/37 Rust tests passed**; default-feature build passed with four `dead_code` warnings; both default and bindgen feature graphs passed the forbidden-feature audit; UniFFI Kotlin binding generation completed. Optional ktlint formatting was unavailable, a non-fatal warning. The user then reports `./native/mls-core/build-android.sh` passed for `arm64-v8a` and `x86_64`, with both LOAD-segment alignment audits at least 16 KiB. A combined Gradle invocation completed **BUILD SUCCESSFUL** (`458 actionable tasks`); the subsequent forced `:core:data:testAndroidHostTest` run also succeeded (`83/83` actionable tasks, no test count printed). The first installed APK returned Activity-not-found; after the source-set/manifest fix, the owner rebuilt and the Activity launched. Both baseline snapshots then refused with the same generic code. The owner confirms connectivity and chat preconditions; use the new fixed refusal code to isolate the boundary rather than infer from `monkey` network stats. Two-device `epoch_authenticator` proof remains pending; P04-068 stays open.
+path instead. The user reports `cargo check --all-targets` passed in **0.46s**, with zero errors and four `dead_code` warnings (not failures); the focused Rust test passed (1 passed, 0 failed); `./native/mls-core/validate.sh` passed formatting, **37/37 Rust tests**, feature audits, and UniFFI Kotlin binding generation. `./native/mls-core/build-android.sh` passed for `arm64-v8a` and `x86_64` with both 16 KiB alignment audits. Gradle reported `BUILD SUCCESSFUL` for `:androidApp:assembleDebug` and `:core:data:testAndroidHostTest` (83/83 actionable tasks, no test count printed). The physical probe found a missing deployed group-commit-sequence RPC migration; after applying it, the normal DS event-page call and the two-device self-update round trip succeeded. P04-068 remains open only for cadence/recovery scheduling and the production generic-intent caller; host-side atomic provider-batch acceptance remains a separate P04-007 concern.
 
-## Required next verification
+## Recorded two-device run
 
-Both devices' native smoke tests now pass, but the latest fresh snapshots return
-`REFUSED;code=native_group_missing`. The probe successfully resolved the conversation's DS GroupId,
-but the local native provider has no MLS group for it; snapshot is read-only and cannot initialize
-membership. This is not a connectivity refusal. In the app, use a disposable test conversation that
-both active devices can access. Open it on A and use the normal outgoing-message flow to initialize
-its MLS group; then open it on B and wait for the accepted Commit/Welcome and test message to sync.
-Do not invoke the self-update probe to create the group, and do not use a production conversation if
-you do not intend to send a test message.
-
-Current ADB serials are `adb-R58M754DK4A-D4d5wy._adb-tls-connect._tcp` (SM-A736B) and
-`adb-RFCW70148EJ-AURzbG._adb-tls-connect._tcp` (SM-S911B). To open the app on both:
-
-```sh
-adb -s adb-R58M754DK4A-D4d5wy._adb-tls-connect._tcp shell am start -n com.metoly.metochat/.MainActivity
-adb -s adb-RFCW70148EJ-AURzbG._adb-tls-connect._tcp shell am start -n com.metoly.metochat/.MainActivity
-```
-
-After normal app flow has established and synchronized the MLS group, run the two snapshot commands
-from the runbook above with those current serials and the same conversation. Only proceed if both
-snapshots succeed and report matching epoch and authenticator fingerprint. Until then, do not call
-`update`. Keep P04-068 open; no cadence policy or two-device changed-fingerprint proof has been
-established. The PCS claim gate in `docs/security/group-fs-pcs-limits.md` remains unchanged.
+The exact run and evidence are at the top of this page. No further device action is required for that round trip. The event history contains Add at epoch/sequence 1, followed by A's welcomeless self-update at epoch/sequence 2 with prior epoch 1. B applied the accepted epoch-2 Commit and read the same authenticator fingerprint as A. Keep the box open: the current production tree still does not schedule the seven-day or immediate-recovery cadence and still has no production `MlsProposalIntent.SelfUpdate` caller. Do not claim PCS from the fingerprint change alone. The PCS claim gate in `docs/security/group-fs-pcs-limits.md` remains unchanged.
 
 ## Related
 

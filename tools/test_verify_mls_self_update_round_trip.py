@@ -98,6 +98,16 @@ class SelfUpdateGateTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("keep P04-068 open", result.stdout)
 
+    def test_missing_user_supplied_two_device_proof_is_caught(self) -> None:
+        self.edit(
+            "docs/security/mls-self-update-round-trip.md",
+            "UPDATED;epoch=2;accepted_updates=1",
+            "UPDATED;epoch=1;accepted_updates=0",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("user-supplied two-device", result.stdout)
+
     def test_omitting_build_warning_distinction_is_caught(self) -> None:
         page = self.tmp / "docs/security/mls-self-update-round-trip.md"
         text = page.read_text(encoding="utf-8")
