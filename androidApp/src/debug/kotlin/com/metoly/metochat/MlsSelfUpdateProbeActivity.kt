@@ -58,7 +58,21 @@ class MlsSelfUpdateProbeActivity : Activity(), KoinComponent {
                     ACTION_SYNC -> probe.synchronizeAndSnapshot(validConversationId)?.let {
                         formatSnapshot("SYNCED", it)
                     } ?: "REFUSED;code=sync_or_commit_rejected"
-                    ACTION_PREPARE -> "PREPARE;conversation_ready=${probe.prepareConversation(validConversationId)}"
+                    ACTION_PREPARE -> {
+                        val ready = probe.prepareConversation(validConversationId)
+                        if (ready) {
+                            "PREPARE;conversation_ready=true"
+                        } else {
+                            // The coordinator deliberately exposes a boolean preparation contract. On
+                            // refusal, inspect native group state so the device log distinguishes a
+                            // missing group from a present-but-unusable one without changing MLS state.
+                            val diagnostic = when (val inspected = probe.inspectSnapshot(validConversationId)) {
+                                is MlsSelfUpdateProbeResult.Ready -> "local_group_readable"
+                                is MlsSelfUpdateProbeResult.Refused -> inspected.code
+                            }
+                            "PREPARE;conversation_ready=false;diagnostic=$diagnostic"
+                        }
+                    }
                     ACTION_NEW_TEST_DEVICE -> "NEW_TEST_DEVICE;rotated=${probe.rotateTestInstallationIdentity()}"
                     else -> "ERROR;code=invalid_action"
                 }

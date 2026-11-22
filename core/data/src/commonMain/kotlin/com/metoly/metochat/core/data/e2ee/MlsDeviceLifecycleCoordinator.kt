@@ -107,16 +107,25 @@ internal class MlsDeviceLifecycleCoordinator(
 
     override suspend fun ensureConversation(conversationId: String): MlsOutgoingConversation? = withContext(ioDispatcher) {
         withLifecycleLock {
-        val accountId = owner.userId.value?.takeIf { it.isNotBlank() } ?: return@withLifecycleLock null
+        val accountId = owner.userId.value?.takeIf { it.isNotBlank() } ?: run {
+            log.w { "[MLS-DIAG] conversation preparation stopped stage=owner code=${MlsFailureCode.OwnerUnavailable.value}" }
+            return@withLifecycleLock null
+        }
         val deviceId = runCatching { identity.deviceInfo().deviceId }
             .getOrNull()
             ?.takeIf { it.isNotBlank() }
-            ?: return@withLifecycleLock null
+            ?: run {
+                log.w { "[MLS-DIAG] conversation preparation stopped stage=device_identity code=${MlsFailureCode.DeviceIdentityUnavailable.value}" }
+                return@withLifecycleLock null
+            }
 
         // A native join may already be durable while the previous process died before the DS ack
         // RPC returned. Retry that exact receipt before creating or advancing any new membership
         // state; never replay the Welcome to recover an acknowledgement.
-        if (!retryPendingAcknowledgements()) return@withLifecycleLock null
+        if (!retryPendingAcknowledgements()) {
+            log.w { "[MLS-DIAG] conversation preparation stopped stage=pending_acknowledgement code=${MlsFailureCode.ConfirmationUnknown.value}" }
+            return@withLifecycleLock null
+        }
 
         val accepted = acceptedPending
         if (accepted != null) {
@@ -125,6 +134,7 @@ internal class MlsDeviceLifecycleCoordinator(
                 // identity can no longer be committed and must not survive the transition.
                 accepted.clear()
                 acceptedPending = null
+                log.w { "[MLS-DIAG] conversation preparation stopped stage=stale_pending_group code=${MlsFailureCode.StaleBinding.value}" }
                 return@withLifecycleLock null
             }
             val committed = native.commitGroup(
@@ -132,7 +142,10 @@ internal class MlsDeviceLifecycleCoordinator(
                 acceptedEpoch = accepted.epoch,
                 acceptedCommitHash = accepted.commitHash.copyOf(),
             )
-            if (!committed) return@withLifecycleLock null
+            if (!committed) {
+                log.w { "[MLS-DIAG] conversation preparation stopped stage=pending_group_flush code=${MlsFailureCode.ProviderUnavailable.value}" }
+                return@withLifecycleLock null
+            }
             accepted.clear()
             acceptedPending = null
         }
@@ -161,11 +174,17 @@ internal class MlsDeviceLifecycleCoordinator(
             throw cancelled
         } catch (_: Throwable) {
             null
-        } ?: return@withLifecycleLock null
+        } ?: run {
+            log.w { "[MLS-DIAG] conversation preparation stopped stage=credential_provisioning code=${MlsFailureCode.ProviderUnavailable.value}" }
+            return@withLifecycleLock null
+        }
 
         try {
             val fingerprint = material.fingerprint.decodeToString().takeIf { it.isNotBlank() }
-                ?: return@withLifecycleLock null
+                ?: run {
+                    log.w { "[MLS-DIAG] conversation preparation stopped stage=credential_fingerprint code=${MlsFailureCode.CredentialUnavailable.value}" }
+                    return@withLifecycleLock null
+                }
             if (own != null && own.binding.signingKeyFingerprint != fingerprint) {
                 // A native vault reset or key mismatch is a new credential, not an opportunity to
                 // overwrite an approved row. Rotation needs a separate owner decision.
@@ -220,12 +239,18 @@ internal class MlsDeviceLifecycleCoordinator(
             // installation may be refused by the DS at this boundary; doing this first used to block
             // that installation before it could request a challenge or register. Once active, catch
             // up before any native group operation so sender and receiver share the durable event stream.
-            if (!synchronizeAcceptedEventsLocked(conversationId)) return@withLifecycleLock null
+            if (!synchronizeAcceptedEventsLocked(conversationId)) {
+                log.w { "[MLS-DIAG] conversation preparation stopped stage=accepted_event_sync code=${MlsFailureCode.ProviderUnavailable.value}" }
+                return@withLifecycleLock null
+            }
 
             val groupIdText = when (val result = source.loadOrCreateGroupId(conversationId)) {
                 is AppResult.Success -> result.data.takeIf { it.isNotBlank() }
                 is AppResult.Failure -> null
-            } ?: return@withLifecycleLock null
+            } ?: run {
+                log.w { "[MLS-DIAG] conversation preparation stopped stage=group_id code=${MlsFailureCode.RemoteRefused.value}" }
+                return@withLifecycleLock null
+            }
             val groupId = try {
                 groupIdBase64.decode(groupIdText)
             } catch (_: IllegalArgumentException) {
@@ -234,6 +259,7 @@ internal class MlsDeviceLifecycleCoordinator(
             }
             if (groupId.isEmpty() || groupId.size > 255) {
                 groupId.fill(0)
+                log.w { "[MLS-DIAG] conversation preparation stopped stage=group_id_validation code=${MlsFailureCode.InvalidInput.value}" }
                 return@withLifecycleLock null
             }
 
@@ -286,6 +312,7 @@ internal class MlsDeviceLifecycleCoordinator(
                 packageBytes.forEach { it.fill(0) }
             } ?: run {
                 groupId.fill(0)
+                log.w { "[MLS-DIAG] conversation preparation stopped stage=native_group_lifecycle code=${MlsFailureCode.ProviderUnavailable.value}" }
                 return@withLifecycleLock null
             }
 
@@ -300,6 +327,7 @@ internal class MlsDeviceLifecycleCoordinator(
                             groupId = groupId,
                         )
                     } else {
+                        log.w { "[MLS-DIAG] conversation preparation stopped stage=owner_group_shape code=${MlsFailureCode.InvalidInput.value}" }
                         null
                     }
                 }
@@ -311,6 +339,7 @@ internal class MlsDeviceLifecycleCoordinator(
                     group.selectedKeyPackages.size > 64
                 ) {
                     native.discardGroup(group.operationId)
+                    log.w { "[MLS-DIAG] conversation preparation stopped stage=membership_commit_shape code=${MlsFailureCode.InvalidInput.value}" }
                     return@withLifecycleLock null
                 }
                 val selectedPackageStrings = group.selectedKeyPackages.map { packageBytes ->
@@ -334,6 +363,7 @@ internal class MlsDeviceLifecycleCoordinator(
                     is AppResult.Failure -> {
                         native.discardGroup(group.operationId)
                         localHash.fill(0)
+                        log.w { "[MLS-DIAG] conversation preparation stopped stage=group_commit_acceptance code=${MlsFailureCode.RemoteRefused.value}" }
                         return@withLifecycleLock null
                     }
                 }
@@ -361,6 +391,7 @@ internal class MlsDeviceLifecycleCoordinator(
                 )
                 if (!committed) {
                     acceptedPending = AcceptedPending(accountId, deviceId, group.operationId, group.epoch, localHash)
+                    log.w { "[MLS-DIAG] conversation preparation stopped stage=accepted_commit_flush code=${MlsFailureCode.ProviderUnavailable.value}" }
                     return@withLifecycleLock null
                 }
                 localHash.fill(0)
