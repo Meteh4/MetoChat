@@ -137,11 +137,6 @@ internal class MlsDeviceLifecycleCoordinator(
             acceptedPending = null
         }
 
-        // Outbound preparation must catch up the same durable event stream as inbound decryption.
-        // Otherwise a different device's accepted membership Commit can leave this sender on an
-        // older tree even though its mailbox contains no new KeyPackages.
-        if (!synchronizeAcceptedEventsLocked(conversationId)) return@withLifecycleLock null
-
         val entries = when (val result = source.loadDirectory(accountId)) {
             is AppResult.Success -> result.data
             is AppResult.Failure -> {
@@ -220,6 +215,12 @@ internal class MlsDeviceLifecycleCoordinator(
                 log.i { "[MLS-DIAG] device is not active; MLS send remains blocked code=${MlsFailureCode.ProviderUnavailable.value}" }
                 return@withLifecycleLock null
             }
+
+            // Do not try to read accepted group events until this device is active. An unregistered
+            // installation may be refused by the DS at this boundary; doing this first used to block
+            // that installation before it could request a challenge or register. Once active, catch
+            // up before any native group operation so sender and receiver share the durable event stream.
+            if (!synchronizeAcceptedEventsLocked(conversationId)) return@withLifecycleLock null
 
             val groupIdText = when (val result = source.loadOrCreateGroupId(conversationId)) {
                 is AppResult.Success -> result.data.takeIf { it.isNotBlank() }
