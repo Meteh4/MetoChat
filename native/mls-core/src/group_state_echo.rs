@@ -134,8 +134,8 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<GroupStateEcho, MlsNativeOutgoingEr
     let device_id = std::str::from_utf8(fields[2])
         .map_err(|_| MlsNativeOutgoingError::InvalidInput)?
         .to_owned();
-    let epoch = u64::from_be_bytes(fields[3].as_slice().try_into().unwrap());
-    let commit_seq = u64::from_be_bytes(fields[4].as_slice().try_into().unwrap());
+    let epoch = u64::from_be_bytes(fields[3].try_into().unwrap());
+    let commit_seq = u64::from_be_bytes(fields[4].try_into().unwrap());
     validate_fields(
         &fields[0],
         &account_id,
@@ -273,7 +273,7 @@ fn take_frame<'a>(bytes: &'a [u8], offset: &mut usize) -> Result<&'a [u8], MlsNa
 mod tests {
     use super::{decode, encode, signed_payload, signing_key_fingerprint, verify, GroupStateEcho};
     use openmls_basic_credential::SignatureKeyPair;
-    use openmls_traits::{crypto::OpenMlsCrypto, signatures::Signer, types::SignatureScheme};
+    use openmls_traits::{signatures::Signer, types::SignatureScheme};
 
     #[test]
     fn signed_echo_round_trips_and_verifies_against_pinned_device_key() {
