@@ -12,18 +12,19 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 
 class MlsSelfUpdateCadenceTest {
     @Test
     fun acceptedTimestampPersistsAcrossStoreInstancesAndImmediateFlagClears() = runTest {
         val vault = CadenceFakeVault()
-        val first = ProtectedMlsSelfUpdateCadenceStore(vault) { "owner-a" }
+        val first = ProtectedMlsSelfUpdateCadenceStore(vault, ownerId = { "owner-a" })
         assertTrue(first.requestImmediate("device-a", "conversation-a"))
         assertEquals(true, first.schedule("device-a", "conversation-a")?.immediate)
         assertTrue(first.recordAccepted("device-a", "conversation-a", 100L))
 
-        val reopened = ProtectedMlsSelfUpdateCadenceStore(vault) { "owner-a" }
+        val reopened = ProtectedMlsSelfUpdateCadenceStore(vault, ownerId = { "owner-a" })
         assertEquals(
             MlsSelfUpdateSchedule("conversation-a", lastAcceptedAtMillis = 100L, immediate = false),
             reopened.schedule("device-a", "conversation-a"),
@@ -33,10 +34,10 @@ class MlsSelfUpdateCadenceTest {
     @Test
     fun metadataFromAnotherOwnerIsNeverOverwritten() = runTest {
         val vault = CadenceFakeVault()
-        val ownerA = ProtectedMlsSelfUpdateCadenceStore(vault) { "owner-a" }
+        val ownerA = ProtectedMlsSelfUpdateCadenceStore(vault, ownerId = { "owner-a" })
         assertTrue(ownerA.recordAccepted("device-a", "conversation-a", 50L))
         val before = vault.snapshot()
-        val ownerB = ProtectedMlsSelfUpdateCadenceStore(vault) { "owner-b" }
+        val ownerB = ProtectedMlsSelfUpdateCadenceStore(vault, ownerId = { "owner-b" })
         assertFalse(ownerB.requestImmediate("device-a", "conversation-a"))
         assertNull(ownerB.schedule("device-a", "conversation-a"))
         assertEquals(before, vault.snapshot())
@@ -44,7 +45,7 @@ class MlsSelfUpdateCadenceTest {
 
     @Test
     fun invalidIdentifiersAndNegativeTimestampsAreRefused() = runTest {
-        val store = ProtectedMlsSelfUpdateCadenceStore(CadenceFakeVault()) { "owner-a" }
+        val store = ProtectedMlsSelfUpdateCadenceStore(CadenceFakeVault(), ownerId = { "owner-a" })
         assertFalse(store.requestImmediate("device/a", "conversation-a"))
         assertFalse(store.recordAccepted("device-a", "", 1L))
         assertFalse(store.recordAccepted("device-a", "conversation-a", -1L))
@@ -52,7 +53,7 @@ class MlsSelfUpdateCadenceTest {
 
     @Test
     fun immediateScheduleSurvivesBoundedRetentionAheadOfScheduledEntries() = runTest {
-        val store = ProtectedMlsSelfUpdateCadenceStore(CadenceFakeVault()) { "owner-a" }
+        val store = ProtectedMlsSelfUpdateCadenceStore(CadenceFakeVault(), ownerId = { "owner-a" })
         repeat(256) { index ->
             assertTrue(store.recordAccepted("device-a", "scheduled-$index", index.toLong()))
         }
@@ -67,7 +68,7 @@ class MlsSelfUpdateCadenceTest {
 
     @Test
     fun immediateRequestIsRefusedIfTheBoundedStoreCannotRetainItsRetryMarker() = runTest {
-        val store = ProtectedMlsSelfUpdateCadenceStore(CadenceFakeVault()) { "owner-a" }
+        val store = ProtectedMlsSelfUpdateCadenceStore(CadenceFakeVault(), ownerId = { "owner-a" })
         repeat(256) { index ->
             assertTrue(store.requestImmediate("device-a", "incident-${index.toString().padStart(3, '0')}"))
         }
