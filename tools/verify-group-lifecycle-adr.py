@@ -22,8 +22,8 @@ the document's substance from `supabase/migrations/` every time they run:
   A5  the metadata half is conditional on the code it describes: the per-device Welcome redaction predicate must
       still be in the winning `get_mls_group_commit_events`, since §5 says the DS redacts rather than serves every
       member's invitation bytes to everybody.
-  A6  roadmap coupling: the box is checked with a closing note naming this page and this gate, and P04-068 stays
-      open while the tree produces no leaf-evicting commit.
+  A6  roadmap coupling: the box is checked with a closing note naming this page and this gate, and P04-010 stays
+      open while the tree produces no leaf-evicting commit; P04-068 is the separate self-update acceptance.
   A7  the scope admission is structural — one verdict per layer under `**Layer status.**`, and a verdict that reads
       as a run must cite a date and a reported count.
 
@@ -46,7 +46,7 @@ DOC = "docs/adr/0068-mls-group-lifecycle-and-admin-authority.md"
 MIG = "supabase/migrations"
 ROADMAP = "MetoChat_E2EE_Remediation_Roadmap.md"
 BOX = "P04-001"
-GAP_BOX = "P04-068"
+GAP_BOX = "P04-010"
 SIBLING_GATE = "tools/verify-realtime-authz-cache-limits-doc.py"
 
 BEGIN = "<!-- BEGIN GENERATED: group lifecycle (tools/verify-group-lifecycle-adr.py) -->"
@@ -496,7 +496,7 @@ def main(argv: list[str]) -> int:
         print(f"FAIL: ADR 0068 group-lifecycle record — {len(found)} finding(s)")
         return 1
     print(f"PASS: ADR 0068 — {DOC} keeps the lifecycle table equal to the migrations, states the acceptance's limit, "
-          f"claims no metadata confidentiality the Delivery Service cannot give, and leaves P04-068 open")
+          f"claims no metadata confidentiality the Delivery Service cannot give, and leaves P04-010 open")
     return 0
 
 

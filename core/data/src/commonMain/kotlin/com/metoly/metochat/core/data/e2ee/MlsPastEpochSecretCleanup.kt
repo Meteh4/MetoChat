@@ -66,6 +66,8 @@ internal class MlsPastEpochSecretCleanupCoordinator(
      * lambda defers that lookup to the moment a foreground event actually happens.
      */
     private val keyPackageTopUp: suspend () -> Unit = {},
+    /** ADR 0078 §2: run due leaf self-updates on foreground, after startup recovery is ready. */
+    private val selfUpdateDue: suspend () -> Unit = {},
 ) : MlsPastEpochSecretMaintenance {
 
     private val log = Logger.withTag("MlsLifecycle")
@@ -95,6 +97,16 @@ internal class MlsPastEpochSecretCleanupCoordinator(
                         } catch (_: Throwable) {
                             log.w {
                                 "KeyPackage foreground top-up failed; deferred " +
+                                    "code=${MlsFailureCode.ProviderUnavailable.value}"
+                            }
+                        }
+                        try {
+                            selfUpdateDue()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Throwable) {
+                            log.w {
+                                "Foreground self-update cadence pass failed; deferred " +
                                     "code=${MlsFailureCode.ProviderUnavailable.value}"
                             }
                         }

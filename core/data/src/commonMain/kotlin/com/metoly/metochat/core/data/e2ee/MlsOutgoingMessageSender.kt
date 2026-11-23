@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.data.e2ee
 
 import co.touchlab.kermit.Logger
+import com.metoly.metochat.core.crypto.MlsProposalIntent
 import com.metoly.metochat.core.crypto.MlsProtocolBytes
 import com.metoly.metochat.core.crypto.MlsTransportContext
 import com.metoly.metochat.core.crypto.MlsTransportEnvelope
@@ -282,7 +283,7 @@ internal class MlsOutgoingMessageSender(
 
     /** Called by the cadence scheduler; no provider merge occurs without an exact DS receipt. */
     suspend fun selfUpdateConversation(conversationId: String): Boolean =
-        lifecycle.selfUpdateConversation(conversationId)
+        lifecycle.propose(conversationId, MlsProposalIntent.SelfUpdate)
 
     /** Cadence schedulers read only the native, protected accepted-update counter. */
     suspend fun selfUpdateCountConversation(conversationId: String): Long? =

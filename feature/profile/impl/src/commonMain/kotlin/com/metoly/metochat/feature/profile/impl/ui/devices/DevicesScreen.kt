@@ -183,6 +183,8 @@ internal fun DevicesDestination(
     val othersSignOutFailed = stringResource(Res.string.profile_devices_sign_out_others_failed_toast)
     val sessionEnded = stringResource(Res.string.profile_devices_session_ended_toast)
     val keyRevoked = stringResource(Res.string.profile_devices_security_revoked_toast)
+    val selfUpdateQueued = stringResource(Res.string.profile_devices_security_self_update_queued)
+    val selfUpdateFailed = stringResource(Res.string.profile_devices_security_self_update_failed)
     val revokeNotEligible = stringResource(Res.string.profile_devices_security_revoke_not_eligible_toast)
     val revokeUnavailable = stringResource(Res.string.profile_devices_security_revoke_unavailable_toast)
     val revokeUnauthenticated = stringResource(Res.string.profile_devices_security_revoke_unauthenticated_toast)
@@ -219,6 +221,12 @@ internal fun DevicesDestination(
             // Each reason gets its own sentence, because they are different facts: "nothing matched", "no
             // session", and "no answer" must not collapse into one generic failure, and none of them may say
             // the device was removed from anything.
+            DevicesEffect.MlsSelfUpdateQueued -> scope.launch {
+                toastState.show(selfUpdateQueued, MetoToastKind.Success)
+            }
+            DevicesEffect.MlsSelfUpdateQueueFailed -> scope.launch {
+                toastState.show(selfUpdateFailed, MetoToastKind.Error)
+            }
             is DevicesEffect.RevokeUnchanged -> scope.launch {
                 val message = when (effect.reason) {
                     DeviceRevokeOutcome.NotEligible -> revokeNotEligible
@@ -442,6 +450,18 @@ private fun DeviceSecuritySection(state: DevicesUiState, onAction: (DevicesActio
             text = stringResource(Res.string.profile_devices_security_hint),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = stringResource(Res.string.profile_devices_security_self_update_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        MetoSecondaryButton(
+            text = stringResource(Res.string.profile_devices_security_self_update),
+            onClick = { onAction(DevicesAction.RequestImmediateMlsSelfUpdate) },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !state.isBusy,
+            loading = state.isRequestingMlsSelfUpdate,
         )
         if (state.securityLoadError != null) {
             Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs)) {

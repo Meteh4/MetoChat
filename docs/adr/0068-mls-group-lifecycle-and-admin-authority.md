@@ -98,7 +98,7 @@ by its own sequence and not adjudicated as valid MLS epochs. On the client the v
 `AddDevice`, `RemoveDevice` and `SelfUpdate` (`core/crypto/…/MlsConversationAdapter.kt:130-142`) — but how many of
 those a caller can actually act on is a measurement this record does not own: `docs/security/realtime-authorization-cache-limits.md`
 and `docs/security/group-fs-pcs-limits.md` count the producers, and both count zero for the leaf-evicting and
-self-update halves. That is **P04-068**.
+leaf-eviction half remains P04-010; the self-update half is now implemented and closed as **P04-068**.
 
 Consequences the project has accepted, stated plainly:
 
@@ -131,7 +131,7 @@ Consequences the project has accepted, stated plainly:
   (`leaf_count + coalesce(array_length(p_key_packages, 1), 0)`), one in each definition of the accept RPC. So the
   column is a high-water mark of *admissions*, not the current size of the tree, and the ceiling that
   `tools/verify-leaf-ceiling-and-size-bounds.py` pins across four layers is compared against that counter. When
-  P04-068 lands a real Remove path, that counter has to start decrementing in the same commit, or a group that once
+  P04-010 lands a real Remove path, that counter has to start decrementing in the same commit, or a group that once
   reached the ceiling can never admit an Add again no matter how many members it lost. This record states the
   direction, not the number, because the number has an owner.
 - Retention and catch-up ceilings (how many past epochs stay decryptable) are **ADR 0078 §2**, pinned by
@@ -165,7 +165,7 @@ Two things follow that a reader will otherwise get wrong:
    client-callable group ownership-transfer RPCs, and there is no transfer RPC to add one to. The distinction is
    `20261114173908`'s own, which records that `sender_user_id` is *not* rewriteable for the same reason: rewriting it
    would make a stored commit claim a false sender.
-2. A UI that presents "admin" as the thing that removes a member **from the group** is describing P04-068. Admin
+2. A UI that presents "admin" as the thing that removes a member **from the group** is describing P04-010. Admin
    status moves rows; only a merged Remove commit moves the key schedule, and today nothing produces one.
 
 ## 5. Membership authenticity is not metadata confidentiality
@@ -208,7 +208,7 @@ record exists so the *protocol* claim is never used to imply a *metadata* claim,
 | A migration defines a proposal parameter or table | §2's "no proposal lane" is dead, and §2's race-and-retry consequence has to be rewritten as aggregation semantics |
 | A membership write appears inside `accept_mls_group_commit` | §4's separation of the tracks is false; read P04-020's page too, whose §3 claim dies with it |
 | A role or admin check is added to an MLS-track body | §4's second paragraph is wrong, and ADR 0077's "the DS does not adjudicate" needs re-deciding, not editing |
-| `leaf_count` gains a decrement | §3's high-water-mark consequence is discharged — land it *with* P04-068, not before |
+| `leaf_count` gains a decrement | §3's high-water-mark consequence is discharged — land it *with* P04-010, not before |
 | The Welcome redaction predicate disappears | §5's last paragraph describes a DS that no longer redacts, and P03-049's page becomes the finding |
 
 ## Layer status

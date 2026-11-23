@@ -90,7 +90,7 @@ PINS: dict[tuple[str, int, int], str] = {
     (SQL_LEAVE, 482, 537): r"create or replace function public\.leave_group_conversation",
 }
 
-OPEN_SIBLINGS = ("P04-016", "P04-018", "P04-021", "P04-068")
+OPEN_SIBLINGS = ("P04-016", "P04-018", "P04-021")
 
 OVERREACH: tuple[tuple[re.Pattern[str], str], ...] = (
     (

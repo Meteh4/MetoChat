@@ -86,8 +86,8 @@ So the accurate sentence about a removed group member is: *the server stops serv
 schedule does not yet leave them behind.* Leaf eviction requires a Remove proposal bound into a commit, and the tree
 carries no path that produces one — `MlsProposalIntent.RemoveDevice` exists as a declaration
 (`MlsConversationAdapter.kt:139`) with **0** producers, and `native/mls-core/src/` contains no `remove_member`.
-That is **P04-068**, which P04-039's measurement opened for the same absence; until it lands, transport revocation
-is real and cryptographic eviction is not, and no document or marketing line may equate them.
+That member-eviction gap remains **P04-010**; P04-068's self-update work is closed but does not implement a Remove.
+The rule remains: transport revocation is real and cryptographic eviction is not. P04-068's self-update is not peer eviction or a Remove path; no document or marketing line may equate transport revocation with cryptographic eviction.
 
 The same distinction is why `revoke_mls_device` cannot be borrowed as an answer: it is honoured by every reader and
 stops new KeyPackages being served, but it does not touch the tree, so the leaf keeps deriving future epochs
@@ -102,7 +102,7 @@ page exists so they stay three.
 | A table-backed hint gains a payload (H1/H2 red) | §1's "stale authorization is a limit, not a leak" stops holding; the cache becomes the vulnerability |
 | `realtime.messages` or `public.messages` stops using `is_conversation_participant` | the shared-predicate argument in §1/§2 is void; each layer needs its own sentence |
 | A membership write appears inside `accept_mls_group_commit` | §3's separation of the two acts is false, and RLS starts meaning something about epochs |
-| P04-068 lands a real Remove path | §3's "does not yet leave them behind" must be replaced by the merged-commit behaviour, and the `MEASURED:` count above is no longer 0 |
+| P04-010 lands a real Remove path | §3's "does not yet leave them behind" must be replaced by the merged-commit behaviour, and the `MEASURED:` count above is no longer 0 |
 
 ## Layer status
 

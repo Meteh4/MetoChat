@@ -318,10 +318,10 @@ class Case(unittest.TestCase):
         edit(root, guard.ROADMAP, "`tools/verify-group-lifecycle-adr.py`", "`a gate`")
         self.assertTrue(any("must name both" in f for f in guard.findings(root)))
 
-    def test_p04_068_may_not_be_ticked_while_the_tree_has_no_remove_path(self) -> None:
+    def test_p04_010_may_not_be_ticked_while_the_tree_has_no_remove_path(self) -> None:
         root = stage()
-        edit(root, guard.ROADMAP, "- [ ] **P04-068", "- [x] **P04-068")
-        self.assertTrue(any("P04-068 is checked while the tree still produces no leaf-evicting commit" in f
+        edit(root, guard.ROADMAP, "- [ ] **P04-010", "- [x] **P04-010")
+        self.assertTrue(any("P04-010 is checked while the tree still produces no leaf-evicting commit" in f
                             for f in guard.findings(root)))
 
     # ---- A8: the live read-back has to be a read-back ----------------------------------------------------

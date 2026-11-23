@@ -301,12 +301,13 @@ impl MlsNativeOutgoingProcessor {
                 active.push(group_id.clone());
                 claimed_group = true;
             }
-            let mut prepared = crate::lifecycle::prepare_self_update(
+            let mut prepared = crate::lifecycle::propose_intent(
                 self.backend.clone(),
                 &self.bound_device_id,
                 &account_id,
                 &device_id,
                 &group_id,
+                crate::lifecycle::MlsProposalIntent::SelfUpdate,
             )?;
             let operation_id = format!(
                 "{}-{}",

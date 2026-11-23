@@ -289,6 +289,7 @@ create or replace function public.get_mls_group_commit_events(
     commit_seq bigint,
     claimed_prior_epoch bigint,
     supersedes_seq bigint,
+    superseded_by_seq bigint,
     commit text,
     commit_hash text,
     welcome text,
@@ -335,10 +336,15 @@ begin
 
     return query
     select o.id, o.group_id, o.epoch, o.commit_seq, o.claimed_prior_epoch, o.supersedes_seq,
-           o.commit, o.commit_hash, case when o.welcome_for_me then o.welcome end,
+           o.superseded_by_seq, o.commit, o.commit_hash, case when o.welcome_for_me then o.welcome end,
            o.sender_user_id, o.sender_device_id, o.recipient_device_ids, o.accepted_at
       from (
         select e.id, e.group_id, e.epoch, e.commit_seq, e.claimed_prior_epoch, e.supersedes_seq,
+               (select max(e2.commit_seq)
+                  from public.mls_group_commit_events e2
+                 where e2.conversation_id = e.conversation_id
+                   and e2.group_id = e.group_id
+                   and e2.supersedes_seq = e.commit_seq) as superseded_by_seq,
                e.commit, e.commit_hash, e.welcome, e.sender_user_id, e.sender_device_id,
                e.recipient_device_ids, e.accepted_at,
                (e.sender_user_id = me
@@ -363,7 +369,7 @@ end;
 $$;
 
 comment on function public.get_mls_group_commit_events(uuid, bigint, integer, bigint) is
-    'Bounded page ordered by DS-assigned commit_seq. p_after_epoch filters on the sender-claimed prior epoch, not server epoch truth; p_after_sequence is an independent DS cursor. Superseding candidates are returned only as Commit bytes for local OpenMLS verification; Welcome remains recipient-redacted. An empty page means no more rows match the supplied cursors, not that an unresolved rejected candidate was applied.';
+    'Bounded page ordered by DS-assigned commit_seq. p_after_epoch filters on the sender-claimed prior epoch, not server epoch truth; p_after_sequence is an independent DS cursor. superseded_by_seq marks a row named by a later supersede pointer; the client must discard that row before decoding its Welcome. Welcome remains recipient-redacted. An empty page means no more rows match the supplied cursors, not that an unresolved rejected candidate was applied.';
 revoke all on function public.get_mls_group_commit_events(uuid, bigint, integer, bigint) from public, anon, authenticated;
 grant execute on function public.get_mls_group_commit_events(uuid, bigint, integer, bigint) to authenticated;
 

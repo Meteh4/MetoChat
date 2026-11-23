@@ -15,7 +15,18 @@ FILES = (
     "native/mls-core/src/send.rs",
     "core/data/src/androidMain/kotlin/com/metoly/metochat/core/data/e2ee/AndroidMlsNativeOutgoingAdapter.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+    "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsSelfUpdateCadenceCoordinator.kt",
+    "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsSelfUpdateCadenceStore.kt",
+    "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsPastEpochSecretCleanup.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsNativeLifecycle.kt",
+    "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/di/DataModule.kt",
+    "core/data/src/commonTest/kotlin/com/metoly/metochat/core/data/e2ee/MlsSelfUpdateCadenceTest.kt",
+    "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/device/DefaultDeviceSecurityCenter.kt",
+    "feature/profile/impl/src/commonMain/kotlin/com/metoly/metochat/feature/profile/impl/ui/devices/DevicesViewModel.kt",
+    "feature/profile/impl/src/commonMain/kotlin/com/metoly/metochat/feature/profile/impl/ui/devices/DevicesScreen.kt",
+    "feature/profile/impl/src/commonMain/kotlin/com/metoly/metochat/feature/profile/impl/ui/devices/DevicesContract.kt",
+    "feature/profile/impl/src/commonTest/kotlin/com/metoly/metochat/feature/profile/impl/ui/devices/DevicesViewModelTest.kt",
+    "core/data/src/commonTest/kotlin/com/metoly/metochat/core/data/device/DefaultDeviceSecurityCenterTest.kt",
     "native/mls-core/bindings/kotlin/uniffi/metochat_mls_core/metochat_mls_core.kt",
     "core/data/src/commonTest/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinatorCatchUpTest.kt",
     "docs/security/mls-self-update-round-trip.md",
@@ -49,10 +60,10 @@ class SelfUpdateGateTest(unittest.TestCase):
         self.assertIn(old, text, f"fixture drifted: {old!r} not in {rel}")
         path.write_text(text.replace(old, new), encoding="utf-8")
 
-    def test_gate_accepts_staged_exact_receipt_implementation_but_leaves_box_open(self) -> None:
+    def test_gate_accepts_validated_implementation_and_closed_box(self) -> None:
         result = self.run_gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("stays open", result.stdout)
+        self.assertIn("P04-068 closed, PCS unclaimed", result.stdout)
 
     def test_removing_force_self_update_is_caught(self) -> None:
         self.edit("native/mls-core/src/lifecycle.rs", ".force_self_update(true)", ".force_self_update(false)")
@@ -90,13 +101,27 @@ class SelfUpdateGateTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("hash receipt", result.stdout)
 
-    def test_claiming_closure_is_caught(self) -> None:
-        page = self.tmp / "docs/security/mls-self-update-round-trip.md"
-        text = page.read_text(encoding="utf-8")
-        page.write_text(text.replace("OPEN", "CLOSED"), encoding="utf-8")
+    def test_removing_user_reported_compromise_action_is_caught(self) -> None:
+        self.edit(
+            "feature/profile/impl/src/commonMain/kotlin/com/metoly/metochat/feature/profile/impl/ui/devices/DevicesViewModel.kt",
+            "center.requestImmediateMlsSelfUpdateForJoinedGroups()",
+            "false",
+        )
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("keep P04-068 open", result.stdout)
+        self.assertIn("user-reported compromise action", result.stdout)
+
+    def test_closure_without_owner_supplied_host_test_evidence_is_caught(self) -> None:
+        self.edit("docs/security/mls-self-update-round-trip.md", "BUILD SUCCESSFUL in 50s", "BUILD FAILED in 50s")
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("owner-supplied Kotlin host-test result", result.stdout)
+
+    def test_reopening_the_validated_box_is_caught(self) -> None:
+        self.edit("docs/security/mls-self-update-round-trip.md", "P04-068 is **CLOSED**", "P04-068 remains **OPEN**")
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("record closure after acceptance", result.stdout)
 
     def test_missing_user_supplied_two_device_proof_is_caught(self) -> None:
         self.edit(

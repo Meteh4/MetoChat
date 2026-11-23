@@ -87,6 +87,23 @@ class DevicesViewModelTest {
     }
 
     @Test
+    fun `suspected compromise requests joined group self-updates and reports queued not completed`() = runTest {
+        val center = FakeSecurityCenter(DeviceRevokeOutcome.Retired)
+        val harness = Harness().apply { securityCenter = center }
+        val viewModel = harness.createViewModel()
+        val effects = mutableListOf<DevicesEffect>()
+        collectState(viewModel)
+        backgroundScope.launch { viewModel.effects.collect { effects += it } }
+
+        viewModel.onAction(DevicesAction.RequestImmediateMlsSelfUpdate)
+        advanceUntilIdle()
+
+        assertEquals(1, center.selfUpdateRequests)
+        assertEquals(listOf(DevicesEffect.MlsSelfUpdateQueued), effects)
+        assertFalse(viewModel.state.value.isRequestingMlsSelfUpdate)
+    }
+
+    @Test
     fun `this device is never offered for sign-out`() = runTest {
         val harness = Harness().apply { sessions.value = listOf(currentSession) }
         val viewModel = harness.createViewModel()
@@ -404,6 +421,12 @@ class DevicesViewModelTest {
         val loadCalls = mutableListOf<Unit>()
         val revokeCalls = mutableListOf<Pair<String, Int>>()
         var lastDeviceId: String = "other"
+        var selfUpdateRequests: Int = 0
+
+        override suspend fun requestImmediateMlsSelfUpdateForJoinedGroups(): Boolean {
+            selfUpdateRequests++
+            return true
+        }
 
         override suspend fun load(): DeviceSecuritySnapshot {
             loadCalls += Unit

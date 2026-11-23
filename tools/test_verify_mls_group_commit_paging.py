@@ -24,31 +24,49 @@ GUARD = REPO / "tools" / "verify-mls-group-commit-paging.py"
 MIGRATIONS = "supabase/migrations"
 LIFECYCLE = "20261114143610_mls_group_lifecycle.sql"
 PAGING = "20270118130700_mls_group_commit_event_paging.sql"
+SEQUENCE = "20270118131700_mls_group_commit_sequence.sql"
 SOURCE = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/device/MlsDeviceDirectorySource.kt"
 COORDINATOR = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt"
 REJECTION = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsRemoteRejection.kt"
 DIAGNOSTICS = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsFailureDiagnostics.kt"
-FILES = [f"{MIGRATIONS}/{LIFECYCLE}", f"{MIGRATIONS}/{PAGING}", SOURCE, COORDINATOR, REJECTION, DIAGNOSTICS]
+FILES = [
+    f"{MIGRATIONS}/{LIFECYCLE}",
+    f"{MIGRATIONS}/{PAGING}",
+    f"{MIGRATIONS}/{SEQUENCE}",
+    SOURCE,
+    COORDINATOR,
+    REJECTION,
+    DIAGNOSTICS,
+]
 
 # (file, old, new) — each `old` must occur exactly once in the shipped tree.
 EDITS: dict[str, tuple[str, str, str]] = {
-    "no_row_cap": (PAGING, "where o.page_row <= p_limit", "where true"),
-    "no_byte_cap": (PAGING, "and (o.running_bytes <= max_response_bytes or o.page_row = 1)", ""),
-    "no_first_row_exception": (PAGING, " or o.page_row = 1", ""),
-    "gate_lost": (PAGING, "and c.group_e2ee_enabled", "and 1 = 1"),
+    "no_row_cap": (SEQUENCE, "where o.page_row <= p_limit", "where true"),
+    "no_byte_cap": (SEQUENCE, "and (o.running_bytes <= max_response_bytes or o.page_row = 1)", ""),
+    "no_first_row_exception": (SEQUENCE, " or o.page_row = 1", ""),
+    "gate_lost": (SEQUENCE, "and c.group_e2ee_enabled", "and 1 = 1", 2),
     # P03-096: a rewrite that edits the inner select list and forgets the outer projection. plpgsql creates the
     # function happily; every call then fails 42703. This is the edit that bug class, and it is a real one.
     "projection_dropped": (
-        PAGING,
-        "\n               e.sender_user_id, e.sender_device_id, e.recipient_device_ids, e.accepted_at,",
+        SEQUENCE,
+        "o.superseded_by_seq, o.commit, o.commit_hash",
+        "o.commit, o.commit_hash",
+    ),
+    "superseded_marker_broken": (
+        SEQUENCE,
+        "and e2.supersedes_seq = e.commit_seq) as superseded_by_seq,",
+        "and e2.supersedes_seq = e.commit_seq) as successor_seq,",
+    ),
+    "not_definer": (SEQUENCE, "security definer\nset search_path = ''\n", "set search_path = ''\n", 3),
+    "drop_missing": (
+        SEQUENCE,
+        "drop function if exists public.get_mls_group_commit_events(uuid, bigint, integer);",
         "",
     ),
-    "not_definer": (PAGING, "security definer\nset search_path = ''\n", "set search_path = ''\n"),
-    "drop_missing": (PAGING, "drop function if exists public.get_mls_group_commit_events(uuid, bigint);", ""),
-    "clamped": (PAGING, "raise exception 'group_commit_page_invalid' using errcode = 'EE029';", "p_limit := 64;"),
-    "uncoded": (PAGING, " using errcode = 'EE029'", ""),
-    "literal_cap": (PAGING, "max_page constant integer := 64;", ""),
-    "literal_in_predicate": (PAGING, "o.page_row <= p_limit", "o.page_row <= 64"),
+    "clamped": (SEQUENCE, "raise exception 'group_commit_page_invalid' using errcode = 'EE029';", "p_limit := 64;"),
+    "uncoded": (SEQUENCE, " using errcode = 'EE029'", ""),
+    "literal_cap": (SEQUENCE, "max_page constant integer := 64;", ""),
+    "literal_in_predicate": (SEQUENCE, "o.page_row <= p_limit", "o.page_row <= 64"),
     # P04-014 replaced the single epoch-cursor loop with a DS sequence cursor plus a second bounded loop that
     # walks staged Welcome receipts. Both loops are the client's paging; the catch-up loop is the one F3 reads.
     "single_shot_read": (
@@ -228,7 +246,7 @@ def main() -> int:
         root = Path(raw) / "repo"
         stage(root, [])
         control = root / MIGRATIONS / "20279999000000_control.sql"
-        shipped = (root / MIGRATIONS / PAGING).read_text(encoding="utf-8")
+        shipped = (root / MIGRATIONS / SEQUENCE).read_text(encoding="utf-8")
         # Redefining the *same* signature is what `create or replace` exists for; R2 must not object.
         control.write_text(shipped.split("notify pgrst", 1)[0], encoding="utf-8")
         passed = run(root)
@@ -237,7 +255,7 @@ def main() -> int:
         print("  ok  same-signature redefinition is not an overload clash")
         control.unlink()
         # And the guard must refuse to certify a schema in which the RPC does not exist at all.
-        for relative in (LIFECYCLE, PAGING):
+        for relative in (LIFECYCLE, PAGING, SEQUENCE):
             (root / MIGRATIONS / relative).unlink()
         vacuous = run(root)
         if vacuous.returncode == 0 or "no object to read" not in vacuous.stderr:
@@ -246,7 +264,8 @@ def main() -> int:
 
     # R3 — a refusal that is coded, caps that are named
     # R7 — the projection must resolve against what the inner select produces
-    expect_fail("projection_dropped", "does not produce it")
+    expect_fail("projection_dropped", "omits it from the outer result projection")
+    expect_fail("superseded_marker_broken", "no longer derives superseded_by_seq")
 
     expect_fail("clamped", "clamps or ignores")
     expect_fail("uncoded", "not coded")

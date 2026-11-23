@@ -232,16 +232,16 @@ RULES += (
         "form is the required one.",
         negation_scope="sentence",
     ),
-    # P04-039: the group's post-compromise recovery is a property of an update/commit round trip, and the tree
-    # stages no update — `native/mls-core` has no `propose`/`self_update`/`remove_member`, and an `add_members`
-    # commit advances the key schedule without evicting a compromised leaf (P04-068 owns the path). A copy line
-    # saying groups "recover" from a compromised device is therefore a claim with no implementation behind it, and
-    # the negated form is the required one: it is what `docs/security/group-fs-pcs-limits.md` states.
+    # P04-039: the self-update/commit path exists and P04-068 is closed, but neither the self-update evidence nor
+    # the epoch fingerprint establishes PCS against a different compromised leaf. No leaf-evicting Remove path
+    # exists (P04-010), and a copy line saying groups "recover" from a compromised device would exceed the evidence.
+    # Keep requiring the negated form, as `docs/security/group-fs-pcs-limits.md` does.
     Rule(
         "group-pcs",
         r"\b(?:groups?|group chats?|chats?)\b[^.]{0,60}\b(?:post[- ]compromise\b|PCS\b)",
-        "ADR 0078 §3 + P04-039: no self-update round trip exists yet, so no copy may promise post-compromise "
-        "recovery for groups (P04-068, docs/security/group-fs-pcs-limits.md). The negated form is the required one.",
+        "P04-039 + P04-010: the P04-068 self-update round trip does not prove PCS against a compromised peer, "
+        "and no peer-evicting Remove exists; no copy may promise post-compromise recovery for groups "
+        "(docs/security/group-fs-pcs-limits.md). The negated form is required.",
         negation_scope="sentence",
     ),
     # P06-018: avatars are public profile metadata and group photos are server-readable objects in a private

@@ -166,16 +166,16 @@ class Baseline(Case):
         self.assertEqual(
             got,
             {
-                K[0]: 0,
+                K[0]: 1,
                 K[1]: 1,
-                K[2]: 0,
+                K[2]: 6,
                 K[3]: 0,
                 K[4]: 2,
                 K[5]: 5,
                 K[6]: 0,
                 K[7]: 1,
                 K[8]: 5,
-                K[9]: 11,
+                K[9]: 14,
             },
         )
 
@@ -322,7 +322,7 @@ class F1IdentityAndLayout(Case):
 
 
 class F2MeasuredDerivations(Case):
-    def test_native_remove_members_flips_zero_to_one(self) -> None:
+    def test_native_remove_members_adds_a_second_native_rotation_site(self) -> None:
         root = stage()
         edit(
             root,
@@ -330,9 +330,9 @@ class F2MeasuredDerivations(Case):
             ".add_members(&staged_provider, &signing_key, &new_packages)",
             ".add_members(&staged_provider, &signing_key, &new_packages)?; group.remove_members(&staged_provider, &signing_key, &[])",
         )
-        self.assertFails(root, f"F2: `{K[0]}` is 0 on the page but the tree measures 1")
+        self.assertFails(root, f"F2: `{K[0]}` is 1 on the page but the tree measures 2")
 
-    def test_native_self_update_flips_zero_to_one(self) -> None:
+    def test_another_native_self_update_makes_the_measured_count_two(self) -> None:
         root = stage()
         edit(
             root,
@@ -340,7 +340,7 @@ class F2MeasuredDerivations(Case):
             ".add_members(&staged_provider, &signing_key, &new_packages)",
             ".add_members(&staged_provider, &signing_key, &new_packages)?; group.self_update(&staged_provider, &signing_key, Default::default())",
         )
-        self.assertFails(root, f"F2: `{K[0]}` is 0 on the page but the tree measures 1")
+        self.assertFails(root, f"F2: `{K[0]}` is 1 on the page but the tree measures 2")
 
     def test_commenting_out_native_add_members_flips_one_to_zero(self) -> None:
         root = stage()
@@ -352,7 +352,7 @@ class F2MeasuredDerivations(Case):
         )
         self.assertFails(root, f"F2: `{K[1]}` is 1 on the page but the tree measures 0")
 
-    def test_client_remove_device_caller_flips_zero_to_one(self) -> None:
+    def test_client_remove_device_caller_adds_to_six_self_update_references(self) -> None:
         root = stage()
         edit(
             root,
@@ -360,7 +360,7 @@ class F2MeasuredDerivations(Case):
             "remote.removeMember(conversationId.value, memberId.value)",
             "remote.removeMember(conversationId.value, memberId.value); MlsProposalIntent.RemoveDevice(memberId)",
         )
-        self.assertFails(root, f"F2: `{K[2]}` is 0 on the page but the tree measures 1")
+        self.assertFails(root, f"F2: `{K[2]}` is 6 on the page but the tree measures 7")
 
     def test_mls_group_write_inside_remove_or_revoke_rpc_flips_zero_to_one(self) -> None:
         root = stage()
@@ -414,15 +414,15 @@ class F2MeasuredDerivations(Case):
         edit(root, guard.OP_POLICY, "const MAX_PAST_EPOCHS: usize = 5;", "const MAX_PAST_EPOCHS: usize = 6;")
         self.assertFails(root, f"F2: `{K[8]}` is 5 on the page but the tree measures 6")
 
-    def test_removing_one_group_tombstone_guard_flips_eleven_to_ten(self) -> None:
+    def test_removing_one_group_tombstone_guard_flips_fourteen_to_thirteen(self) -> None:
         root = stage()
         edit(root, guard.SEND, "if group_is_deleted(&host, &group_deletion_tombstone_key(&group_id.0))", "if false")
-        self.assertFails(root, f"F2: `{K[9]}` is 11 on the page but the tree measures 10")
+        self.assertFails(root, f"F2: `{K[9]}` is 14 on the page but the tree measures 13")
 
     def test_editing_measured_number_on_page_without_code_change_fails_f2(self) -> None:
         root = stage()
-        doc_edit(root, "opaque GroupId=11.", "opaque GroupId=12.")
-        self.assertFails(root, f"F2: `{K[9]}` is 12 on the page but the tree measures 11")
+        doc_edit(root, "opaque GroupId=14.", "opaque GroupId=12.")
+        self.assertFails(root, f"F2: `{K[9]}` is 12 on the page but the tree measures 14")
 
     def test_missing_or_malformed_measured_block_fails_f2(self) -> None:
         root = stage()
@@ -430,7 +430,7 @@ class F2MeasuredDerivations(Case):
         self.assertFails(root, "F2: missing or unparsable `MEASURED:` block")
 
         root2 = stage()
-        edit(root2, guard.DOC, "opaque GroupId=11.", "opaque GroupId=11; surprise extra key=4.")
+        edit(root2, guard.DOC, "opaque GroupId=14.", "opaque GroupId=11; surprise extra key=4.")
         self.assertFails(root2, "F2: MEASURED key mismatch")
 
 

@@ -5,6 +5,7 @@ package com.metoly.metochat.core.data.device
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.data.e2ee.MlsRemoteRejection
 import com.metoly.metochat.core.data.e2ee.MlsRpcAttempt
+import com.metoly.metochat.core.data.e2ee.MlsSelfUpdateRequest
 import com.metoly.metochat.core.domain.device.DeviceRevokeOutcome
 import com.metoly.metochat.core.domain.device.DeviceSecurityCenter
 import com.metoly.metochat.core.domain.device.DeviceSecuritySnapshot
@@ -57,12 +58,33 @@ class DefaultDeviceSecurityCenterTest {
         accountId: String? = account,
         currentDeviceId: String? = null,
         repository: KeyHistoryRepository = KeyHistoryRepository(MemoryStorage()),
+        selfUpdateRequest: MlsSelfUpdateRequest? = null,
     ): DeviceSecurityCenter = DefaultDeviceSecurityCenter(
         source = source,
         repository = repository,
         accountId = { accountId },
         currentDeviceId = { currentDeviceId },
+        selfUpdateRequest = selfUpdateRequest,
     )
+
+    @Test
+    fun explicitCompromiseResponseDelegatesToTheJoinedGroupSelfUpdateRequest() = runTest {
+        var requests = 0
+        val request = object : MlsSelfUpdateRequest {
+            override suspend fun requestImmediate(conversationId: String): Boolean = false
+            override suspend fun requestImmediateForJoinedGroups(): Boolean {
+                requests++
+                return true
+            }
+        }
+        val center = center(
+            source = FakeSource(AppResult.Success(listOf(entry(mine, "SHA256:MINE")))),
+            selfUpdateRequest = request,
+        )
+
+        assertTrue(center.requestImmediateMlsSelfUpdateForJoinedGroups())
+        assertEquals(1, requests)
+    }
 
     @Test
     fun theCurrentDeviceIsFirstAndARevokedOneCannotReceive() = runTest {

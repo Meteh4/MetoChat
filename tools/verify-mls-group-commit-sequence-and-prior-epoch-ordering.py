@@ -97,16 +97,16 @@ MEASURED_KEYS = (
     "winning SQL updates or deletes on mls_group_commit_events",
     "order by epoch asc clauses in get_mls_group_commit_events",
     "client synchronizeAcceptedEvents catch-up entry points",
-    "separate commit sequence columns or parameters across MLS schema",
-    "claimed prior-epoch columns or parameters across MLS schema",
+    "commit-sequence identifier hits in MLS table columns, SQL parameters, Kotlin/Rust source",
+    "prior-epoch identifier hits in MLS table columns, SQL parameters, Kotlin/Rust source",
     "DS MLS framing or signature checks in accept_mls_group_commit",
     "winning SQL functions hard-gating on max(mls_group_commit_events.epoch)",
     "commit supersede or invalid-commit skip paths across SQL and client",
 )
 
 CLOSING_ZERO_KEYS = (
-    "separate commit sequence columns or parameters across MLS schema",
-    "claimed prior-epoch columns or parameters across MLS schema",
+    "commit-sequence identifier hits in MLS table columns, SQL parameters, Kotlin/Rust source",
+    "prior-epoch identifier hits in MLS table columns, SQL parameters, Kotlin/Rust source",
     "DS MLS framing or signature checks in accept_mls_group_commit",
     "commit supersede or invalid-commit skip paths across SQL and client",
 )
@@ -136,12 +136,12 @@ SHORT_FILE_MAP = {
 # Every pin is also a citation carried by the page. The regex is matched only inside this exact
 # source window; page-only renumbering therefore does not re-anchor a pin.
 PINS: tuple[tuple[str, int, int, str], ...] = (
-    (ROADMAP, 1446, 1446, r"\[ \] \*\*P04-014 \[IMPL\]\*\*"),
-    (ROADMAP, 1448, 1448, r"\[ \] \*\*P04-015 \[IMPL\]\*\*"),
-    (ROADMAP, 1533, 1533, r"\[ \] \*\*P04-063 \[IMPL\]\*\*"),
-    (ROADMAP, 1535, 1535, r"\[ \] \*\*P04-064 \[IMPL\]\*\*"),
-    (ROADMAP, 1537, 1537, r"\[ \] \*\*P04-065 \[IMPL\]\*\*"),
-    (ROADMAP, 1539, 1539, r"\[ \] \*\*P04-066 \[OWNER\]\*\*"),
+    (ROADMAP, 1448, 1448, r"\[ \] \*\*P04-014 \[IMPL\]\*\*"),
+    (ROADMAP, 1450, 1450, r"\[ \] \*\*P04-015 \[IMPL\]\*\*"),
+    (ROADMAP, 1535, 1535, r"\[ \] \*\*P04-063 \[IMPL\]\*\*"),
+    (ROADMAP, 1537, 1537, r"\[ \] \*\*P04-064 \[IMPL\]\*\*"),
+    (ROADMAP, 1539, 1539, r"\[ \] \*\*P04-065 \[IMPL\]\*\*"),
+    (ROADMAP, 1541, 1541, r"\[ \] \*\*P04-066 \[OWNER\]\*\*"),
     (ADR_0077, 20, 20, r"DS-assigned sequence number is not the MLS epoch"),
     (ADR_0077, 72, 75, r"claimed\*\* `prior_epoch` as separate values"),
     (ADR_0064, 125, 130, r"PURE_CIPHERTEXT_WIRE_FORMAT_POLICY"),
@@ -169,25 +169,25 @@ PINS: tuple[tuple[str, int, int, str], ...] = (
     (SQL_SEQUENCE, 152, 158, r"for update;"),
     (SQL_SEQUENCE, 196, 218, r"p_supersedes_seq.*max\(e\.commit_seq\).*next_commit_seq"),
     (SQL_SEQUENCE, 251, 267, r"insert into public\.mls_group_commit_events.*commit_seq.*return next"),
-    (SQL_SEQUENCE, 280, 361, r"p_after_sequence.*order by e\.commit_seq asc.*order by o\.commit_seq asc"),
+    (SQL_SEQUENCE, 280, 367, r"p_after_sequence.*order by e\.commit_seq asc.*order by o\.commit_seq asc"),
     (SQL_SEQUENCE, 681, 702, r"p_mls_epoch.*authenticated-envelope claim"),
-    (KT_COORD, 304, 346, r"receipt\.groupId != groupIdText"),
-    (KT_COORD, 710, 724, r"MlsNativeGroupCommitOutcome\.Rejected"),
-    (KT_COORD, 879, 951, r"afterSequence.*MlsAcceptedGroupCommitResult\.Rejected"),
+    (KT_COORD, 374, 380, r"receipt\.groupId != groupIdText"),
+    (KT_COORD, 761, 771, r"MlsNativeGroupCommitOutcome\.Rejected"),
+    (KT_COORD, 1219, 1289, r"afterSequence.*MlsAcceptedGroupCommitResult\.Rejected"),
     (KT_DIR, 88, 142, r"MlsGroupCommitReceiptDto.*commitSeq.*claimedPriorEpoch"),
-    (KT_DIR, 477, 484, r'put\("p_epoch", epoch\).*put\("p_claimed_prior_epoch", claimedPriorEpoch\)'),
+    (KT_DIR, 480, 487, r'put\("p_epoch", epoch\).*put\("p_claimed_prior_epoch", claimedPriorEpoch\)'),
     (KT_DIR, 512, 540, r"p_after_sequence.*event\.commitSeq <= afterSequence"),
-    (KT_DIR, 553, 580, r"row\.groupId\.isBlank\(\).*row\.commitSeq < 1"),
+    (KT_DIR, 556, 589, r"row\.groupId\.isBlank\(\).*row\.commitSeq < 1"),
     (KT_IN, 99, 103, r"lifecycle\.synchronizeAcceptedEvents"),
-    (KT_OUT, 980, 980, r"remote\.commitMlsMessage"),
-    (KT_OUT, 1018, 1018, r"remote\.sendMlsMessage"),
+    (KT_OUT, 1010, 1010, r"remote\.commitMlsMessage"),
+    (KT_OUT, 1048, 1048, r"remote\.sendMlsMessage"),
     (KT_REJECT, 166, 166, r"AcceptCommitConflict"),
     (KT_REJECT, 173, 173, r"CommitEpochConflict"),
     (KT_REJECT, 203, 203, r"AcceptEpochConflict"),
     (RS_LIFE, 349, 353, r"pending_commit\(\)"),
-    (RS_LIFE, 382, 382, r"accepted_epoch != pending\.epoch"),
-    (RS_LIFE, 665, 702, r"MlsMessageIn::tls_deserialize_exact"),
-    (RS_LIFE, 796, 928, r"staged_storage\s*\.\s*flush"),
+    (RS_LIFE, 521, 521, r"accepted_epoch != pending\.epoch"),
+    (RS_LIFE, 952, 968, r"MlsMessageIn::tls_deserialize_exact"),
+    (RS_LIFE, 1064, 1066, r"staged_storage\s*\.\s*flush"),
     (RS_RECEIVE, 510, 512, r"group\s*\.\s*process_message"),
     (RS_POLICY, 97, 98, r"The DS needs to order and recipients need to bind"),
     (PGLITE, 73, 75, r"Buffer\.alloc\(32, 7\)"),
@@ -1534,8 +1534,8 @@ def check_f7(root: Path, text: str, aux: dict[str, int]) -> list[str]:
     for token in expected_handoff:
         if token not in handoff:
             findings.append(f"F7: owner handoff missing {AUDIT} registration token {token!r}")
-    if f"**Next box:** P04-027 (`{ROADMAP}:1476`)" not in read(root, HANDOVER):
-        findings.append(f"F7: {HANDOVER} must advance its next-box pin to P04-027 at {ROADMAP}:1474")
+    if f"**Next box:** P04-027 (`{ROADMAP}:1478`)" not in read(root, HANDOVER):
+        findings.append(f"F7: {HANDOVER} must advance its next-box pin to P04-027 at {ROADMAP}:1478")
     handover_flat = re.sub(r"\s+", " ", read(root, HANDOVER))
     for token in ("87 total", "81 `tools/verify-*.py`", "1994", AUDIT, "P04-014"):
         if token not in handover_flat:

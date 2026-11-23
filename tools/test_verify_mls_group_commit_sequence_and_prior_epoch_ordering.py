@@ -378,8 +378,8 @@ class P04014VerifierMutationTests(unittest.TestCase):
 
     def test_30_f3_checks_both_roadmap_census_rows(self) -> None:
         mutations = (
-            ("| P04 | 67 | 17 | 50 |", "| P04 | 67 | 13 | 54 |", "P04 census differs"),
-            ("| **Total** | **819** | 304 | 514 |", "| **Total** | **819** | 300 | 518 |", "Total census differs"),
+            ("| P04 | 67 | 18 | 49 |", "| P04 | 67 | 13 | 54 |", "P04 census differs"),
+            ("| **Total** | **819** | 305 | 513 |", "| **Total** | **819** | 300 | 518 |", "Total census differs"),
         )
         for old, new, finding in mutations:
             with self.subTest(finding=finding):
@@ -398,7 +398,7 @@ class P04014VerifierMutationTests(unittest.TestCase):
         aux = {
             "commit_seq_order_clauses": 3,
             "commit_seq_receipt_references": 1,
-            "catchup_kotlin_test_count": 4,
+            "catchup_kotlin_test_count": 6,
         }
         findings = gate.check_f3(root, text, measured, aux)
         self.assertTrue(
@@ -451,7 +451,7 @@ class P04014VerifierMutationTests(unittest.TestCase):
         root = self.stage_tree()
         life = (root / gate.RS_LIFE).read_text(encoding="utf-8")
         self.write_rel(root, gate.RS_LIFE, "// inserted line shifts every source pin\n" + life)
-        self.assert_fails_with(root, "pin native/mls-core/src/lifecycle.rs:382-382 no longer holds")
+        self.assert_fails_with(root, "pin native/mls-core/src/lifecycle.rs:521-521 no longer holds")
 
     def test_40_f4_rejects_a_citation_to_an_unresolved_file(self) -> None:
         root = self.stage_tree()
@@ -624,8 +624,8 @@ class P04014VerifierMutationTests(unittest.TestCase):
 
     def test_59_f7_pegs_the_cargo_verdict_to_the_live_rust_test_count(self) -> None:
         root = self.stage_tree()
-        self.replace_section(root, gate.DOC, 7, "across **36** `#[test]` functions", "across **35** `#[test]` functions")
-        self.assert_fails_with(root, "invalid or missing `cargo` verdict / live #[test] count (36)")
+        self.replace_section(root, gate.DOC, 7, "current Rust source census is **37** `#[test]` functions", "current Rust source census is **35** `#[test]` functions")
+        self.assert_fails_with(root, "invalid or missing `cargo` verdict / live #[test] count (37)")
 
     def test_60_f7_recounts_the_mutation_methods_in_the_registered_suite(self) -> None:
         root = self.stage_tree()
@@ -686,7 +686,7 @@ class P04014VerifierMutationTests(unittest.TestCase):
             ),
             (
                 gate.HANDOVER,
-                "**Next box:** P04-027 (`MetoChat_E2EE_Remediation_Roadmap.md:1476`)",
+                "**Next box:** P04-027 (`MetoChat_E2EE_Remediation_Roadmap.md:1478`)",
                 "**Next box:** P04-025 (`MetoChat_E2EE_Remediation_Roadmap.md:1469`)",
                 "must advance its next-box pin to P04-027",
             ),

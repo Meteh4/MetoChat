@@ -30,7 +30,7 @@ re-owning `docs/adr/0068-mls-group-lifecycle-and-admin-authority.md` (`tools/ver
 (`tools/verify-admin-sql-authority.py`), `tools/verify-mls-group-commit-paging.py` (`P03-049` and `P03-096`),
 `docs/security/mls-rotation-on-removal-revocation-and-compromise.md` (`P04-010` and `P04-068`),
 `docs/qa/p09-013-rollback-limits.md` (`tools/verify-rollback-limits-doc.py`), and open siblings `P04-014`
-(`MetoChat_E2EE_Remediation_Roadmap.md:1446`) and `P04-015` (`MetoChat_E2EE_Remediation_Roadmap.md:1448`).
+(`MetoChat_E2EE_Remediation_Roadmap.md:1448`) and `P04-015` (`MetoChat_E2EE_Remediation_Roadmap.md:1450`).
 
 MEASURED: additive MLS group-lifecycle server tables=3; total columns across the three
   group-lifecycle tables=27; validated CHECK constraints across the three group-lifecycle
@@ -106,7 +106,7 @@ matched on the client by four RPC bindings in `MlsDeviceDirectorySource.kt`.
 | 5 | confirm Welcome join | `20261114143626_mls_group_welcome_acknowledgements.sql:32-118` | `acknowledge_mls_group_commit` locks `mls_group_commit_events` by `p_receipt_id` (`EM022`), verifies `(group_id, epoch, commit_hash)` (`EM023`) and `p_device_id = any(event_recipient_devices)` when non-empty (`EM026`), verifies caller membership (`EE007`), and upserts `mls_group_commit_acknowledgements` |
 | 6 | fence message epoch | `20270118125200_mls_message_conflict.sql:89-98, 322-329` | `commit_mls_message` locks `mls_conversation_groups` `for update`, normalises `group_id` to unpadded base64url, and refuses any fresh canonical row whose `p_mls_epoch` differs from `coalesce(max(e.epoch), 0)` in `mls_group_commit_events` (`EM020`) |
 | 7 | hand off creator on account delete | `20261114173908_mls_account_deletion_handoff.sql:33-82` | `handoff_mls_group_creator_before_profile_delete` (revoked from `public, anon, authenticated`) reassigns `created_by` to a deterministic survivor or removes an unpopulated row in `mls_conversation_groups` |
-| 8 | client RPC bridge | `MlsDeviceDirectorySource.kt:596` | calls `get_or_create_mls_group`, `accept_mls_group_commit`, `get_mls_group_commit_events`, and `acknowledge_mls_group_commit` only via `.rpc(...)` — turning server `NULL` `welcome` into `""` for non-recipients (`MlsDeviceDirectorySource.kt:568-582`) and driving join receipts from `MlsDeviceLifecycleCoordinator.kt:596-606, 886-891, 1139-1146` |
+| 8 | client RPC bridge | `MlsDeviceDirectorySource.kt:596` | calls `get_or_create_mls_group`, `accept_mls_group_commit`, `get_mls_group_commit_events`, and `acknowledge_mls_group_commit` only via `.rpc(...)` — turning server `NULL` `welcome` into `""` for non-recipients (`MlsDeviceDirectorySource.kt:568-582`) and driving join receipts from `MlsDeviceLifecycleCoordinator.kt:641, 1144, 1465` |
 
 Authority checks inside hop 2 are owned by `docs/qa/p04-012-admin-sql-authority.md` and
 `tools/verify-admin-sql-authority.py`; paging bounds, byte-budget accounting, and client cursor rules inside hop 4
@@ -202,7 +202,7 @@ deleting `mls_group_commit_events.welcome`, so Welcome ciphertext persists with 
 group cascade deletion (its one-time secrecy rests on atomic `mls_key_packages` consumption at
 `20261114144144_mls_group_lifecycle_runtime_hardening.sql:130-150`, not on server-side Welcome erasure after ack).
 End-to-end join semantics for post-acceptance Welcome consumption remain open under `P04-015`
-(`MetoChat_E2EE_Remediation_Roadmap.md:1448`).
+(`MetoChat_E2EE_Remediation_Roadmap.md:1450`).
 - **Order now keyed on a DS sequence, with the epoch kept as a claim.** This began as an epoch-ordered log
 (`20261114143610_mls_group_lifecycle.sql:24, 41`; the old
 `select max(e.epoch) + 1 from public.mls_group_commit_events` assignment at
@@ -289,7 +289,7 @@ group-key read RPCs (`is_conversation_participant`, `is_group_participant`, `get
 **Layer status.** `gradle`: not re-run in this session (no JDK/Gradle toolchain in this environment); the last
 recorded owner JVM suite in `docs/qa/e2ee-owner-handoff.md:16214` (`AUDIT-398`, 2026-11-17) reported
 `TOTAL 584 tests 0 failed 0 errors 0 skipped (76 classes)`, and no fresh Kotlin test result is claimed for this
-box. `cargo`: not re-run here (no Rust toolchain on `PATH`); the checked-in `native/mls-core/src` tree holds **36**
+box. `cargo`: not re-run here (no Rust toolchain on `PATH`); the checked-in `native/mls-core/src` tree holds **37**
 `#[test]` functions behind the owner's last recorded `validate.sh` run on 2026-11-17. `unit-test`: ran on 2026-11-17
 — `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 1189 tests`, OK, including this gate's **64**
 mutation cases in `tools/test_verify_mls_group_commit_log_and_welcome_tables.py`. `device`: not run, and blocked on
@@ -300,8 +300,9 @@ nor an executed `supabase db reset` replay.
 
 **What is deliberately not claimed.** No claim that the server stores, orders, or deduplicates standalone MLS
 proposals — §4 measures **0** proposal tables, columns, and functions. No claim that Welcome ciphertext lives in a
-separate table, supports welcomeless `Remove`/`SelfUpdate` commits today (`P04-010`, `P04-068`), redacts
-pre-recipient rows whose `recipient_device_ids` is empty, or is scrubbed from `mls_group_commit_events` when
+separate table. The DS stores opaque commit events; the client has a welcomeless `SelfUpdate` path (P04-068), but
+no production `Remove` path exists (P04-010). It does not claim that this separate table redacts pre-recipient rows
+whose `recipient_device_ids` is empty, or that Welcome data is scrubbed from `mls_group_commit_events` when
 `acknowledge_mls_group_commit` runs, nor that end-to-end join transition proofs under `P04-015` are closed here. No
 claim that `mls_group_commit_events` separates a DS sequence number from the committer's claimed prior epoch
 (`P04-014`, ADR 0077), or that server commit ordering hides group membership or timing from the Delivery Service

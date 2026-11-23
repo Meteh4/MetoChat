@@ -103,12 +103,13 @@ internal data class DevicesUiState(
     val securityNotices: ImmutableList<DeviceSecurityNotice> = persistentListOf(),
     val securityLoadError: String? = null,
     val isSecurityLoading: Boolean = false,
+    val isRequestingMlsSelfUpdate: Boolean = false,
 ) {
     val currentDevice: DeviceUi? get() = devices.firstOrNull { it.isCurrent }
 
     val otherDevices: List<DeviceUi> get() = devices.filterNot { it.isCurrent }
 
-    val isBusy: Boolean get() = revokingDeviceId != null || isRevokingOthers || securityActionDeviceId != null
+    val isBusy: Boolean get() = revokingDeviceId != null || isRevokingOthers || securityActionDeviceId != null || isRequestingMlsSelfUpdate
 }
 
 /** The destructive question the screen asks before ending a session. */
@@ -165,6 +166,10 @@ internal sealed interface DevicesAction {
     @Serializable
     data object LoadErrorDismissed : DevicesAction
 
+    /** User reports suspected compromise and asks to rotate this installation's MLS leaf in joined groups. */
+    @Serializable
+    data object RequestImmediateMlsSelfUpdate : DevicesAction
+
     @Serializable
     data class ApproveSecurityNotice(val notice: DeviceSecurityNotice) : DevicesAction
 
@@ -208,4 +213,12 @@ internal sealed interface DevicesEffect {
      */
     @Serializable
     data class RevokeUnchanged(val deviceId: String, val reason: DeviceRevokeOutcome) : DevicesEffect
+
+    /** Every joined group has a durable immediate marker; server/native acceptance may still be pending. */
+    @Serializable
+    data object MlsSelfUpdateQueued : DevicesEffect
+
+    /** No immediate rotation marker could be durably recorded for the joined groups. */
+    @Serializable
+    data object MlsSelfUpdateQueueFailed : DevicesEffect
 }

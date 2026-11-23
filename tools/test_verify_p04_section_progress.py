@@ -78,10 +78,10 @@ class GateTest(unittest.TestCase):
         self.assertIn("section progress", result.stdout)
 
     def test_heading_open_box_count_is_measured(self) -> None:
-        self.edit_roadmap("where the 50 open boxes sit", "where the 52 open boxes sit")
+        self.edit_roadmap("where the 49 open boxes sit", "where the 51 open boxes sit")
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("progress heading says 52 open boxes", result.stdout)
+        self.assertIn("progress heading says 51 open boxes", result.stdout)
 
     def test_the_owner_count_is_pinned(self) -> None:
         """P04-D's 20 [OWNER] boxes are the reason the section cannot close here."""

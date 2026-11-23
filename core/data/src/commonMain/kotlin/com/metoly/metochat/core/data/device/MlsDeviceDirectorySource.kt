@@ -116,6 +116,7 @@ internal data class MlsGroupCommitEventDto(
     @SerialName("commit_seq") val commitSeq: Long,
     @SerialName("claimed_prior_epoch") val claimedPriorEpoch: Long,
     @SerialName("supersedes_seq") val supersedesSeq: Long? = null,
+    @SerialName("superseded_by_seq") val supersededBySeq: Long? = null,
     @SerialName("commit") val commit: String,
     @SerialName("commit_hash") val commitHash: String,
     /** Null when the server redacted it: the event is not addressed to this caller (P03-096). */
@@ -137,6 +138,8 @@ internal data class MlsGroupCommitEvent(
     val claimedPriorEpoch: Long,
     /** Explicit protocol link to the earlier rejected candidate, not proof of cryptographic validity. */
     val supersedesSeq: Long?,
+    /** DS-derived marker: a later event explicitly supersedes this row; checked before any decoding. */
+    val supersededBySeq: Long? = null,
     val commit: String,
     val commitHash: String,
     val welcome: String,
@@ -561,6 +564,7 @@ internal class SupabaseMlsDeviceDirectorySource(
             row.epoch < 1 || row.commitSeq < 1 || row.claimedPriorEpoch < 0 ||
             row.claimedPriorEpoch == Long.MAX_VALUE || row.epoch != row.claimedPriorEpoch + 1 ||
             row.supersedesSeq?.let { it < 1 || it >= row.commitSeq } == true ||
+            row.supersededBySeq?.let { it <= row.commitSeq } == true ||
             row.acceptedAt.isBlank()
         ) {
             return null
@@ -572,6 +576,7 @@ internal class SupabaseMlsDeviceDirectorySource(
             commitSeq = row.commitSeq,
             claimedPriorEpoch = row.claimedPriorEpoch,
             supersedesSeq = row.supersedesSeq,
+            supersededBySeq = row.supersededBySeq,
             commit = row.commit,
             commitHash = row.commitHash,
             welcome = row.welcome.orEmpty(),

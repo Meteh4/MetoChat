@@ -31,6 +31,19 @@ class MlsPastEpochSecretCleanupTest {
     }
 
     @Test
+    fun foregroundRunsSelfUpdateCadenceOnlyAfterStartupIsReady() = runTest {
+        val cleanup = RecordingCleanup()
+        val live = FakeLiveUpdates()
+        val runs = mutableListOf<String>()
+        val coordinator = coordinator(cleanup, live, selfUpdateDue = { runs += "run" })
+        runCurrent()
+
+        live.foreground.value = true
+        runCurrent()
+        assertEquals(listOf("run"), runs)
+    }
+
+    @Test
     fun foregroundRegistryIsBoundedAndDoesNotGrowWithStaleInput() = runTest {
         val cleanup = RecordingCleanup()
         val live = FakeLiveUpdates()
@@ -55,6 +68,7 @@ class MlsPastEpochSecretCleanupTest {
         live: FakeLiveUpdates = FakeLiveUpdates(),
         owner: CleanupFakeOwner = CleanupFakeOwner("owner-a"),
         startup: MlsReceiveRecoveryStartup? = null,
+        selfUpdateDue: suspend () -> Unit = {},
     ): MlsPastEpochSecretCleanupCoordinator {
         val resolvedStartup = startup ?: readyStartup()
         return MlsPastEpochSecretCleanupCoordinator(
@@ -65,6 +79,7 @@ class MlsPastEpochSecretCleanupTest {
             cleanup = cleanup,
             applicationScope = backgroundScope,
             ioDispatcher = StandardTestDispatcher(testScheduler),
+            selfUpdateDue = selfUpdateDue,
         )
     }
 

@@ -67,6 +67,15 @@ public interface DeviceSecurityCenter {
 
     public suspend fun load(): DeviceSecuritySnapshot
 
+    /**
+     * Explicit user response to suspected compromise: request an immediate self-update for every locally
+     * joined MLS group. `true` means the request markers were durably queued, not that each server receipt
+     * and native flush has already succeeded; refused rotations retry on foreground. `false` means at least
+     * one group could not be queued, and some other groups may already be queued or accepted. This does not
+     * evict another device or establish post-compromise security.
+     */
+    public suspend fun requestImmediateMlsSelfUpdateForJoinedGroups(): Boolean = false
+
     public suspend fun approve(deviceId: String, keyVersion: Int, signingKeyFingerprint: String): Boolean
 
     /**

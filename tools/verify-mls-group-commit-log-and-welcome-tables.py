@@ -13,7 +13,7 @@ DS sequence column, and the filename-order replay inversion between `20261114*` 
   F2  all 10 figures on the MEASURED block are parsed strictly and recomputed live from `supabase/migrations/` and
       `supabase/functions/`
   F3  bidirectional coupling between the roadmap `[x]` tick, the legacy-readability and deny-by-default guards that
-      justify it, the documented zero figures, and the four open sibling boxes (P04-010, P04-014, P04-015, P04-068)
+      justify it, the documented zero figures, and the three open sibling boxes (P04-010, P04-014, P04-015)
   F4  the 3-row schema table (§1), the 8-row gateway hop table (§2), and every file:line citation on the page
       (line-local inheritance only, in-bounds, non-blank, and pinned to source regexes)
   F5  structural contracts across the 3 additive tables, the 6 gateway functions, the 4 client RPC bindings, legacy
@@ -44,7 +44,7 @@ PROJECT_REF = "wflcfgmqwymgqnuuxwqc"
 
 DEMAND_VERBATIM = "Add additive server tables for the per-group ordered commit/proposal log and Welcome delivery."
 ACCEPTANCE_VERBATIM = "**Acceptance:** legacy membership remains readable during expansion."
-OPEN_SIBLINGS = ("P04-010", "P04-014", "P04-015", "P04-068")
+OPEN_SIBLINGS = ("P04-010", "P04-014", "P04-015")
 
 MIG_DIR = "supabase/migrations"
 FN_DIR = "supabase/functions"
@@ -169,7 +169,6 @@ AUTHORITIES = (
     "P04-010",
     "P04-014",
     "P04-015",
-    "P04-068",
 )
 
 MEASURED_KEYS = (
@@ -285,8 +284,8 @@ HOPS: tuple[tuple[str, tuple[tuple[str, str], ...], tuple[str, ...]], ...] = (
 
 # F4 — pinned line ranges: every key citation must remain in-bounds and keep the exact symbol it cites.
 PINS: dict[tuple[str, int, int], str] = {
-    (ROADMAP, 1446, 1446): r"\*\*P04-014 \[IMPL\]\*\*",
-    (ROADMAP, 1448, 1448): r"\*\*P04-015 \[IMPL\]\*\*",
+    (ROADMAP, 1448, 1448): r"\*\*P04-014 \[IMPL\]\*\*",
+    (ROADMAP, 1450, 1450): r"\*\*P04-015 \[IMPL\]\*\*",
     (SQL_LIFE, 7, 18): r"create table if not exists public\.mls_conversation_groups",
     (SQL_LIFE, 8, 12): r"leaf_count integer not null default 1",
     (SQL_LIFE, 8, 8): r"references public\.conversations \(id\) on delete cascade",
@@ -356,9 +355,9 @@ PINS: dict[tuple[str, int, int], str] = {
     (SQL_KP, 7, 7): r"create table if not exists public\.mls_key_packages",
     (DIR_SRC, 596, 596): r'"acknowledge_mls_group_commit"',
     (DIR_SRC, 568, 582): r"welcome = row\.welcome\.orEmpty\(\)",
-    (COORD, 596, 606): r"acknowledgeWelcome\(matching\)",
-    (COORD, 886, 891): r"loadGroupCommitEventPage\(",
-    (COORD, 1139, 1146): r"source\.acknowledgeGroupCommit\(",
+    (COORD, 641, 641): r"acknowledgeWelcome\(matching\)",
+    (COORD, 1144, 1144): r"loadGroupCommitEventPage\(",
+    (COORD, 1465, 1465): r"source\.acknowledgeGroupCommit\(",
     (CONV_NET, 30, 30): r'"get_my_conversations"',
     (CONV_NET, 49, 49): r'"search_my_conversations"',
     (CONV_NET, 63, 63): r'"get_my_conversations"',

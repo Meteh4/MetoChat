@@ -128,14 +128,14 @@ MEASURED_KEYS = (
 PINS: dict[tuple[str, int, int], str] = {
     (ADAPTER, 31, 31): "public suspend fun propose(request: MlsProposeRequest)",
     (ADAPTER, 132, 141): "public data class RemoveDevice(public val member: MlsMemberRef)",
-    (SERADAPTER, 29, 36): "delegate.propose(request)",
-    (LIFECYCLE, 230, 230): "if group_is_deleted(host.as_ref(), &group_deletion_tombstone_key(group_id))",
-    (LIFECYCLE, 337, 337): ".add_members(&staged_provider, &signing_key, &new_packages)",
-    (LIFECYCLE, 392, 392): ".merge_pending_commit(&provider)",
-    (LIFECYCLE, 438, 438): "if group_is_deleted(host.as_ref(), &group_deletion_tombstone_key(group_id))",
-    (LIFECYCLE, 651, 651): "if group_is_deleted(host.as_ref(), &group_deletion_tombstone_key(group_id))",
-    (LIFECYCLE, 843, 843): ".process_message(&staged_provider, protocol)",
-    (LIFECYCLE, 882, 882): ".merge_staged_commit(&staged_provider, *staged_commit)",
+    (SERADAPTER, 31, 31): "delegate.propose(request)",
+    (LIFECYCLE, 231, 231): "if group_is_deleted(host.as_ref(), &group_deletion_tombstone_key(group_id))",
+    (LIFECYCLE, 338, 338): ".add_members(&staged_provider, &signing_key, &new_packages)",
+    (LIFECYCLE, 531, 531): ".merge_pending_commit(&provider)",
+    (LIFECYCLE, 413, 413): "if group_is_deleted(host.as_ref(), &group_deletion_tombstone_key(group_id))",
+    (LIFECYCLE, 577, 577): "if group_is_deleted(host.as_ref(), &group_deletion_tombstone_key(group_id))",
+    (LIFECYCLE, 982, 982): ".process_message(&staged_provider, protocol)",
+    (LIFECYCLE, 1021, 1021): ".merge_staged_commit(&staged_provider, *staged_commit)",
     (SQL_GROUP_MEMBER, 501, 505): "delete from public.conversation_participants",
     (SQL_GROUP_MEMBER, 545, 563): "delete from public.conversations where id = p_conversation_id",
     (SQL_HANDOFF, 59, 71): "set created_by = v_replacement",
@@ -153,12 +153,12 @@ PINS: dict[tuple[str, int, int], str] = {
     (RECEIVE, 392, 394): ".delete_past_epoch_secrets(&provider, self.operational_policy.past_epoch_cleanup())",
     (RECEIVE, 418, 424): ".delete(provider.storage())",
     (RECOV, 302, 302): "if (!maintenance.registerGroup(groupId))",
-    (CLEANUP, 121, 121): "val allowed = groupStateDeletion?.registerGroup(groupId) ?: true",
+    (CLEANUP, 133, 133): "val allowed = groupStateDeletion?.registerGroup(groupId) ?: true",
     (SQL_REVOKE, 259, 278): "set lifecycle = 'revoked'",
     (SQL_REVOKE, 283, 287): "it does not evict the device from an MLS",
-    (STRINGS, 275, 277): "It is not removed from encrypted conversations it has already joined",
-    (DEV_SEC, 53, 55): "groupStateDeletion?.revokeDevice(current)",
-    (DEV_SEC, 131, 139): "source.revokeDeviceAttempt(deviceId = deviceId, keyVersion = keyVersion)",
+    (STRINGS, 281, 283): "It is not removed from encrypted conversations it has already joined",
+    (DEV_SEC, 56, 58): "groupStateDeletion?.revokeDevice(current)",
+    (DEV_SEC, 141, 149): "source.revokeDeviceAttempt(deviceId = deviceId, keyVersion = keyVersion)",
     (DEV_CMP, 40, 45): "groupStateDeletion?.revokeDevice(currentDevice)",
     (SQL_ACCEPT, 148, 148): "and d.lifecycle = 'active'",
     (SQL_ACCEPT, 240, 240): "and d.lifecycle = 'active'",
@@ -174,19 +174,19 @@ PINS: dict[tuple[str, int, int], str] = {
     (SQL_DIR_BOUND, 150, 160): "join public.mls_devices d on d.user_id = cp.user_id",
     (LEAF_SET, 91, 91): "val active = current.values.filter { it.lifecycle == DeviceLifecycle.Active }",
     (LEAF_SET, 108, 116): "committed == it.leaves",
-    (COORD, 143, 143): "if (!synchronizeAcceptedEventsLocked(conversationId))",
-    (COORD, 174, 179): "own.binding.signingKeyFingerprint != fingerprint",
-    (COORD, 219, 219): "if (own?.lifecycle != DeviceLifecycle.Active)",
-    (COORD, 309, 309): "group.welcomes.size != 1",
-    (COORD, 422, 476): "resolveCommittedLeafSet(",
-    (COORD, 515, 517): "!refreshed.hasCredentialReview()",
-    (SENDER, 338, 338): "MlsOutgoingCommitResult.GroupUnresolved",
-    (SENDER, 342, 352): "MlsOutgoingCommitResult.CredentialChangeBlocked",
-    (SENDER, 475, 475): "if (candidate.epoch != conversation.checkpoint.epoch)",
-    (SENDER, 852, 852): "suspend fun submit(",
-    (SEND, 647, 652): "group.past_epoch_deletion_policy()",
-    (SEND, 709, 709): "group.create_message(&provider, &signer, plaintext.0.as_slice())",
-    (SEND, 724, 729): "if pre_digest == post_digest",
+    (COORD, 245, 245): "if (!synchronizeAcceptedEventsLocked(conversationId))",
+    (COORD, 191, 191): "own.binding.signingKeyFingerprint != fingerprint",
+    (COORD, 236, 236): "if (own?.lifecycle != DeviceLifecycle.Active)",
+    (COORD, 341, 341): "group.welcomes.size != 1",
+    (COORD, 503, 503): "resolveCommittedLeafSet(",
+    (COORD, 552, 552): "!refreshed.hasCredentialReview()",
+    (SENDER, 368, 368): "MlsOutgoingCommitResult.GroupUnresolved",
+    (SENDER, 382, 382): "MlsOutgoingCommitResult.CredentialChangeBlocked",
+    (SENDER, 505, 505): "if (candidate.epoch != conversation.checkpoint.epoch)",
+    (SENDER, 882, 882): "suspend fun submit(",
+    (SEND, 824, 824): "group.past_epoch_deletion_policy()",
+    (SEND, 886, 886): "group.create_message(&provider, &signer, plaintext.0.as_slice())",
+    (SEND, 903, 903): "if pre_digest == post_digest",
     (OP_POLICY, 16, 22): "const MAX_PAST_EPOCHS: usize = 5;",
     (OP_POLICY, 78, 86): "PastEpochDeletionPolicy::KeepAll",
     (STORAGE, 860, 865): "fn delete_group_epoch_secrets",
@@ -196,8 +196,8 @@ PINS: dict[tuple[str, int, int], str] = {
 }
 
 HOPS: tuple[tuple[int, str, str, str], ...] = (
-    (1, "Contract vocabulary without a producer", ADAPTER, "public data object SelfUpdate : MlsProposalIntent"),
-    (2, "Native key-schedule transitions are Add-only", LIFECYCLE, ".add_members(&staged_provider, &signing_key, &new_packages)"),
+    (1, "The typed self-update caller now exists; member removal still has no caller", ADAPTER, "public data object SelfUpdate : MlsProposalIntent"),
+    (2, "Native key-schedule transitions now include SelfUpdate, but not Remove", LIFECYCLE, ".add_members(&staged_provider, &signing_key, &new_packages)"),
     (3, "Membership removal and voluntary leave stop at the participant table", SQL_GROUP_MEMBER, "create or replace function public.remove_group_member("),
     (4, "Local retirement keys on the 36-byte conversation UUID", DELETION, "conversationId.encodeToByteArray()"),
     (5, "Device revocation stops at `mls_devices`", SQL_REVOKE, "create or replace function public.revoke_mls_device("),
@@ -210,7 +210,8 @@ HOPS: tuple[tuple[int, str, str, str], ...] = (
 
 NATIVE_REMOVE_UPDATE_RE = re.compile(
     r"\.\s*(?:remove_members|propose_remove_member|propose_remove_member_by_credential|"
-    r"self_update|propose_self_update|commit_to_pending_proposals|leave_group|self_remove)\s*\("
+    r"self_update|propose_self_update|commit_to_pending_proposals|leave_group|self_remove)\s*\(|"
+    r"\bfn\s+self_update_group\s*\("
 )
 CLIENT_REMOVE_UPDATE_RE = re.compile(
     r"\.\s*propose\s*\(|\bMlsProposalIntent\s*\.\s*(?:RemoveDevice|SelfUpdate)\b|\bRemoveDevice\s*\("

@@ -288,7 +288,7 @@ A green gate is **not** compile-proof: it grades text. Say "the gate passes", ne
     its gate refuses the tick.
   - **P04-007:** 0 transactions around a flush and 0 savepoints — its gate refuses the tick.
   - **P04-004:** 0 carriers; the 64 vs 150 pair remains unreconciled.
-- **Next box:** P04-027 (`MetoChat_E2EE_Remediation_Roadmap.md:1476`) — require credential-change review before committing an Add/Update for a changed member identity; the P04-026 box before it stays open on purpose in `docs/security/mls-send-blocked-after-removal.md`, which measured the send RPC checking account membership but never device lifecycle, and the client mapping none of its four refusal codes.
+- **Next box:** P04-027 (`MetoChat_E2EE_Remediation_Roadmap.md:1478`) — require credential-change review before committing an Add/Update for a changed member identity; the P04-026 box before it stays open on purpose in `docs/security/mls-send-blocked-after-removal.md`, which measured the send RPC checking account membership but never device lifecycle, and the client mapping none of its four refusal codes.
 
   commit-hardening and replay migrations, ADR 0077, plus the Kotlin catch-up coordinator.
 - **Current static-verification state:** 95 total verifier entry points, 89 `tools/verify-*.py`, and

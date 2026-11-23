@@ -2,8 +2,8 @@
 
 The premise is that the client's commit-hash check proves integrity and not
 authority, and that the DS log reader hands the client superseded rows without
-marking them. These tests break each half in both directions so the day the
-reader learns to filter, the page and the box move with it.
+marking them. These tests break the server-derived superseded marker and the client pre-decode
+refusal, so a regression cannot leave stale Welcome handling looking complete.
 """
 
 from __future__ import annotations
@@ -41,16 +41,16 @@ class GateTest(unittest.TestCase):
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / rel, dest)
         # The gate walks all production Kotlin; a placeholder per root keeps the
-        # count honest without copying trees, and a deliberately empty root would
-        # make the "no supersede wiring" assertion pass for the wrong reason.
+        # field-reference count honest without copying trees, and a deliberately empty
+        # root would make the reference census pass for the wrong reason.
         for root in PRODUCTION_ROOTS:
             (self.tmp / root).mkdir(exist_ok=True)
             (self.tmp / root / "Placeholder.kt").write_text(
                 "package placeholder\n\ninternal const val NOTHING = 0\n", encoding="utf-8"
             )
         # The supersede count is carried by one real file; without it the gate
-        # would measure 2 against a pin of 23 and "pass on the real tree" would
-        # be a lie about a different tree.
+        # would measure a smaller fixture-specific number against a pin of 17 and
+        # "pass on the real tree" would be a lie about a different tree.
         self.assertTrue((self.tmp / DIRECTORY).is_file(), "directory fixture missing")
 
     def tearDown(self) -> None:
@@ -87,6 +87,18 @@ class GateTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("predicates", result.stdout)
 
+    def test_removing_the_server_superseded_marker_is_noticed(self) -> None:
+        self.edit(SEQ, ") as superseded_by_seq,", ") as successor_seq,")
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("markers", result.stdout)
+
+    def test_removing_the_client_predecode_guard_is_noticed(self) -> None:
+        self.edit(COORDINATOR, "if (event.supersededBySeq != null)", "if (false)")
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("before decoding", result.stdout)
+
     def test_a_dropped_projection_is_noticed(self) -> None:
         self.edit(
             SEQ,
@@ -117,6 +129,22 @@ class GateTest(unittest.TestCase):
         self.assertIn("recomputations", result.stdout)
 
     # --- the receipt binding is a different thing and must stay measured ---
+
+    def test_removing_staged_superseded_receipt_cleanup_is_noticed(self) -> None:
+        self.edit(COORDINATOR, "acknowledgements.delete(staged)", "acknowledgements.delete(event)")
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("staged superseded Welcome receipt", result.stdout)
+
+    def test_removing_native_commit_welcome_confirmation_binding_is_noticed(self) -> None:
+        self.edit(
+            LIFECYCLE,
+            "if group_confirmation_tag != commit_confirmation_tag",
+            "if group_confirmation_tag == commit_confirmation_tag",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("confirmation-tag comparisons", result.stdout)
 
     def test_a_removed_acknowledgement_check_is_noticed(self) -> None:
         self.edit(

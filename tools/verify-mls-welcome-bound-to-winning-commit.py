@@ -4,22 +4,25 @@
 The client does hash its commit bytes. That check establishes integrity, not
 authority: the bytes and the hash are two parameters of the same call, supplied
 by the same caller. This gate pins that distinction and the two facts that make
-it exploitable - the log reader returns superseded rows, and nothing in the read
-path filters on the supersede pointer.
+it exploitable - the native join must match the accepted Commit to the Welcome,
+the reader must mark superseded rows, and the client must skip them before decoding.
 
 Figures pinned here (all verified against the tree):
   COMMIT_HASH_SHA256      1  - places the native join recomputes a commit hash
   HASH_PARAMS_SAME_CALL   2  - accepted_commit and accepted_commit_hash, one call
-  SUPERSEDE_OCCURRENCES  16  - `supersedes_seq` in the sequence migration
-  SUPERSEDE_IN_READER     3  - of those, inside the log reader
-  SUPERSEDE_PREDICATES    0  - of those, used as a filter
+  SUPERSEDE_OCCURRENCES  13  - `supersedes_seq` in the sequence migration
+  SUPERSEDE_IN_READER     4  - of those, inside the log reader
+  SUPERSEDE_PREDICATES    1  - correlated successor lookup marking a row superseded
+  SUPERSEDED_MARKERS      1  - `superseded_by_seq` computed by the log reader
+  CLIENT_PREDECODE_GUARD  1  - client skips a marked row before decoding bytes
   READER_SEQ_PREDICATES   2  - the reader's own window predicates (epoch, seq)
   ACK_HASH_CHECKS         1  - the receipt binding, which is a different thing
-  SUPERSEDE_PRODUCTION   19  - production sites that ever SET supersedes_seq
+  SUPERSEDE_PRODUCTION   17  - production Kotlin references naming supersedes_seq/supersedesSeq
+  NATIVE_WELCOME_BINDING  1  - confirmation tag equality between the DS commit and staged Welcome
+  STAGED_RECEIPT_CLEANUP  1  - stale unjoined Welcome receipt is deleted before normal catch-up
 
-Exit code is non-zero when the reader starts filtering superseded rows (the box
-may now be closable), when the native join gains a second authority input, or
-when the page claims a binding the source does not make.
+Exit code is non-zero if native Commit/Welcome binding, the server marker, the
+client pre-decode refusal, or stale receipt cleanup disappears, or if the page overclaims evidence.
 """
 
 from __future__ import annotations
@@ -39,12 +42,16 @@ ROADMAP = ROOT / "MetoChat_E2EE_Remediation_Roadmap.md"
 
 COMMIT_HASH_SHA256 = 1
 HASH_PARAMS_SAME_CALL = 2
-SUPERSEDE_OCCURRENCES = 12
-SUPERSEDE_IN_READER = 3
-SUPERSEDE_PREDICATES = 0
+SUPERSEDE_OCCURRENCES = 13
+SUPERSEDE_IN_READER = 4
+SUPERSEDE_PREDICATES = 1
+SUPERSEDED_MARKERS = 1
+CLIENT_PREDECODE_GUARD = 1
 READER_SEQ_PREDICATES = 2
 ACK_HASH_CHECKS = 1
-SUPERSEDE_PRODUCTION = 16
+SUPERSEDE_PRODUCTION = 17
+NATIVE_WELCOME_BINDING = 1
+STAGED_RECEIPT_CLEANUP = 1
 
 GAP_MARK = "a checksum. It cannot detect a substitution"
 
@@ -95,8 +102,17 @@ if params != HASH_PARAMS_SAME_CALL:
         "re-measure before touching the page."
     )
 
+native_welcome_binding = len(
+    re.findall(r"group_confirmation_tag\s*!=\s*commit_confirmation_tag", join_body)
+)
+if native_welcome_binding != NATIVE_WELCOME_BINDING:
+    failures.append(
+        f"native Commit/Welcome confirmation-tag comparisons: measured {native_welcome_binding}, "
+        f"pins {NATIVE_WELCOME_BINDING}"
+    )
 
-# --- 2. the reader returns superseded rows and never filters them ---------
+
+# --- 2. the reader marks superseded rows; client refuses before decoding ---
 
 occurrences = len(re.findall(r"\bsupersedes_seq\b", seq))
 if occurrences != SUPERSEDE_OCCURRENCES:
@@ -128,8 +144,45 @@ predicates = len(
 if predicates != SUPERSEDE_PREDICATES:
     failures.append(
         f"supersedes_seq predicates in the reader: measured {predicates}, "
-        f"pins {SUPERSEDE_PREDICATES}. If the reader now drops superseded rows, a Welcome "
-        "for a losing commit can be discarded - the box may be closable."
+        f"pins {SUPERSEDE_PREDICATES}. Re-derive the superseded-row marker."
+    )
+
+markers = len(re.findall(r"\bas\s+superseded_by_seq\b", reader))
+if markers != SUPERSEDED_MARKERS:
+    failures.append(
+        f"superseded_by_seq markers in the reader: measured {markers}, pins {SUPERSEDED_MARKERS}"
+    )
+
+# The marker has to be consumed before either transport payload can be decoded.
+guard_at = coordinator.find("if (event.supersededBySeq != null)")
+commit_decode_at = coordinator.find("transportBase64.decode(event.commit)")
+welcome_decode_at = coordinator.find("transportBase64.decode(event.welcome)")
+client_guard = int(
+    guard_at >= 0 and commit_decode_at > guard_at and welcome_decode_at > guard_at
+)
+if client_guard != CLIENT_PREDECODE_GUARD:
+    failures.append(
+        "client no longer skips a superseded event before decoding both Commit and Welcome bytes"
+    )
+
+staged_start = coordinator.find("for (staged in stagedForConversation)")
+staged_guard = coordinator.find("if (event.supersededBySeq != null)", staged_start)
+staged_cleanup = coordinator.find("acknowledgements.delete(staged)", staged_start)
+staged_join = coordinator.find(
+    "joinAcceptedEventInternal(conversationId, event, ByteArray(0))",
+    staged_start,
+)
+staged_cleanup_count = len(re.findall(r"acknowledgements\.delete\(staged\)", coordinator))
+staged_cleanup_ok = int(
+    staged_start >= 0
+    and staged_guard >= staged_start
+    and staged_cleanup > staged_guard
+    and staged_join > staged_cleanup
+    and staged_cleanup_count == STAGED_RECEIPT_CLEANUP
+)
+if staged_cleanup_ok != STAGED_RECEIPT_CLEANUP:
+    failures.append(
+        "staged superseded Welcome receipt is not deleted before the staged join/retry path"
     )
 
 window = len(
@@ -153,7 +206,7 @@ if ack_checks != ACK_HASH_CHECKS:
     )
 
 
-# --- 4. no production site sets a supersede pointer ----------------------
+# --- 4. production Kotlin references to the optional supersede field ------
 
 # Count the *field*, not the English word: "supersedes"/"superseded" appear in
 # unrelated comments (auth sessions, sticker backups, chat warnings) and counting
@@ -185,9 +238,25 @@ if page:
     if re.search(r"\bP04-063\b[^\n]*\bCLOSED\b", page):
         failures.append("page claims P04-063 is CLOSED while the binding is a self-check")
 
-    for figure in (SUPERSEDE_OCCURRENCES, SUPERSEDE_IN_READER, SUPERSEDE_PREDICATES):
+    for figure in (
+        SUPERSEDE_OCCURRENCES,
+        SUPERSEDE_IN_READER,
+        SUPERSEDE_PREDICATES,
+        SUPERSEDE_PRODUCTION,
+        NATIVE_WELCOME_BINDING,
+        STAGED_RECEIPT_CLEANUP,
+    ):
         if f"**{figure}**" not in page:
             failures.append(f"page never states the measured figure {figure}")
+    if (
+        "superseded_by_seq" not in page
+        or "before" not in page.lower()
+        or "decoding" not in page.lower()
+        or "confirmation tag" not in page.lower()
+        or "staged receipt" not in page.lower()
+        or "deleted" not in page.lower()
+    ):
+        failures.append("page does not describe native binding, client pre-decode refusal, and stale receipt cleanup")
 
 if roadmap:
     if not re.search(r"^- \[ \] \*\*P04-063", roadmap, re.M):
@@ -203,6 +272,9 @@ if failures:
 print(
     "PASS: P04-063 Welcome bound to the winning commit - "
     f"{COMMIT_HASH_SHA256} self-check over caller-supplied bytes, "
-    f"{SUPERSEDE_IN_READER} supersede projections and {SUPERSEDE_PREDICATES} predicates "
-    f"in the reader, {ACK_HASH_CHECKS} receipt binding (integrity, not authority)"
+    f"{SUPERSEDE_IN_READER} supersede references/{SUPERSEDED_MARKERS} server marker, "
+    f"{CLIENT_PREDECODE_GUARD} client pre-decode guard, "
+    f"{NATIVE_WELCOME_BINDING} native Welcome/Commit confirmation-tag check, "
+    f"{STAGED_RECEIPT_CLEANUP} stale staged-receipt cleanup, "
+    f"{ACK_HASH_CHECKS} receipt binding (integrity, not authority)"
 )

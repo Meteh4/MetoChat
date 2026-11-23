@@ -86,6 +86,7 @@ internal class DevicesViewModel(
             securityNotices = securitySnapshot?.notices.orEmpty().toImmutableList(),
             securityLoadError = securitySnapshot?.failureMessage,
             isSecurityLoading = securitySnapshot == null || current.isSecurityLoading,
+            isRequestingMlsSelfUpdate = current.isRequestingMlsSelfUpdate,
         )
     }.stateIn(
         viewModelScope,
@@ -105,6 +106,7 @@ internal class DevicesViewModel(
             // The error stays in the state: a dismissed banner must not turn "not updated" into
             // "current", so the list keeps a quiet marker until a refresh succeeds.
             DevicesAction.LoadErrorDismissed -> local.update { it.copy(isLoadErrorDismissed = true) }
+            DevicesAction.RequestImmediateMlsSelfUpdate -> requestImmediateMlsSelfUpdate()
             is DevicesAction.ApproveSecurityNotice -> approveSecurityNotice(action.notice)
             is DevicesAction.RevokeDeviceClicked -> askToRevokeKeys(action.row)
         }
@@ -141,6 +143,23 @@ internal class DevicesViewModel(
             security.value = runCatching { center.load() }
                 .getOrElse { failure -> DeviceSecuritySnapshot(emptyList(), emptyList(), failure.message ?: "Device security could not be loaded") }
             local.update { it.copy(isSecurityLoading = false) }
+        }
+    }
+
+    private fun requestImmediateMlsSelfUpdate() {
+        if (local.value.isBusy) return
+        val center = deviceSecurityCenter
+        if (center == null) {
+            viewModelScope.launch { _effects.send(DevicesEffect.MlsSelfUpdateQueueFailed) }
+            return
+        }
+        local.update { it.copy(isRequestingMlsSelfUpdate = true) }
+        viewModelScope.launch {
+            val queued = runCatching { center.requestImmediateMlsSelfUpdateForJoinedGroups() }.getOrDefault(false)
+            local.update { it.copy(isRequestingMlsSelfUpdate = false) }
+            _effects.send(
+                if (queued) DevicesEffect.MlsSelfUpdateQueued else DevicesEffect.MlsSelfUpdateQueueFailed,
+            )
         }
     }
 
@@ -256,8 +275,9 @@ private data class LocalState(
     val isRevokingOthers: Boolean = false,
     val isLoadErrorDismissed: Boolean = false,
     val isSecurityLoading: Boolean = false,
+    val isRequestingMlsSelfUpdate: Boolean = false,
 ) {
-    val isBusy: Boolean get() = revokingDeviceId != null || isRevokingOthers
+    val isBusy: Boolean get() = revokingDeviceId != null || isRevokingOthers || isRequestingMlsSelfUpdate
 }
 
 private fun DeviceSession.toUi(now: Instant, timeZone: TimeZone, today: LocalDate): DeviceUi = DeviceUi(

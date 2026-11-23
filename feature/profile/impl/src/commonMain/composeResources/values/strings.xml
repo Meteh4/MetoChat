@@ -244,6 +244,10 @@
     <string name="profile_devices_title">Devices</string>
     <string name="profile_devices_security_title">End-to-end encryption</string>
     <string name="profile_devices_security_hint">Device status and key fingerprints. A first contact is not independent identity verification.</string>
+    <string name="profile_devices_security_self_update_hint">If you suspect this device’s MLS leaf is compromised, request an immediate self-update for its joined groups. This does not remove other devices or prove post-compromise security.</string>
+    <string name="profile_devices_security_self_update">I suspect compromise — rotate my MLS leaf now</string>
+    <string name="profile_devices_security_self_update_queued">Immediate MLS self-update requested for joined groups. This is queued, not proof that every group accepted it.</string>
+    <string name="profile_devices_security_self_update_failed">Could not queue every MLS self-update. Some groups may already be queued or accepted; check before retrying.</string>
     <string name="profile_devices_security_current">This device</string>
     <string name="profile_devices_security_other">Device %1$s</string>
     <string name="profile_devices_security_key_version">Key version %1$d</string>

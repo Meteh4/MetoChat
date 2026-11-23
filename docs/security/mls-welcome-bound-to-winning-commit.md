@@ -1,166 +1,44 @@
-# P04-063 — a Welcome is bound to the bytes the DS handed over, and never to the commit that won
+# P04-063 — bind a Welcome to the winning Commit, not only a caller-supplied hash
 
 **Box:** `P04-063 [IMPL]` — *Bind each Welcome to the exact winning commit hash rather than only an epoch number.*
-**Acceptance:** *a Welcome for a losing or superseded commit is discarded and cannot initialize a member (RFC 9750 §5.2.3).*
 
-Measured 2026-11-17 against the shipped tree, no build. Every figure below is pinned by
-`tools/verify-mls-welcome-bound-to-winning-commit.py`.
+**Status: OPEN.** Source guards and mutation tests pass, but the focused Kotlin and native builds/runtime path have not been run in this checkout. This evidence establishes source behavior only; it is not a device-level proof or a live Supabase validation.
 
-## The short answer
+## Result under review
 
-The client checks **a** commit hash, and the check is real — but it is a **self-consistency**
-check, not a winner check. `join_group` proves that the commit bytes it was handed hash to the
-hash it was told. It never proves that those bytes are the commit the DS **ordered**, and it
-cannot, because the value it compares against arrives in the same envelope as the bytes.
+A Commit event can lose a race to a later Commit that explicitly supersedes it. A Welcome receipt staged for the losing event must not initialize this device. The current tree has complementary source-level defenses:
 
-So a Welcome for a **superseded** commit would be accepted, provided the sender was coherent about
-which commit they were superseding.
+1. The SQL event reader derives `superseded_by_seq` from a later event's supersede pointer.
+2. The Kotlin catch-up path skips a marked event before decoding either the Commit or Welcome bytes.
+3. A staged Welcome receipt is also looked up against its exact event; if that row is now marked superseded, the coordinator deletes the stale, unjoined receipt and continues catch-up rather than retrying it indefinitely. This staged receipt cleanup removes stale work only; it does not select a winning commit.
+4. If a Commit/Welcome pair reaches native join, `join_group` validates Commit framing, group, epoch and sender; validates Welcome context; and compares the accepted Commit's confirmation tag with the staged Welcome-derived group before flushing staged state.
 
-There is a second, sharper hole: `get_mls_group_commit_events` returns **every** commit in the
-group's log, superseded ones included, with their Welcome. Nothing marks a row as superseded to the
-reader.
+The coordinator passes the accepted Commit and hash to native. The receipt/hash association is a checksum. It cannot detect a substitution by itself: it provides integrity and lookup, not authority to decide which concurrent Commit won. SQL's derived supersede marker and the client's pre-decode skip are the read-side authority in this path.
 
-## What the server does right
+Measured source figures remain pinned by the verifier: **13** `supersedes_seq` occurrences in the sequence migration, **4** within the reader, **1** supersede predicate/marker check, and **17** production Kotlin field references. The focused defenses each measure **1** client pre-decode guard, **1** native confirmation-tag comparison, and **1** stale staged-receipt cleanup. The native binding is a second defense for a mismatched pair, not a substitute for the server ordering decision.
 
-The acknowledgement RPC is careful, and it is the part that works:
+The user-confirmed recovery initiator belongs to **P04-064** and is not implemented here. This work does not establish a production recovery initiator, peer eviction, post-compromise security, or automatic compromise detection.
 
-```sql
-select e.group_id, e.epoch, e.commit_hash, e.conversation_id, e.recipient_device_ids
-  into event_group, event_epoch, event_hash, ...
-  from public.mls_group_commit_events e
- where e.id = p_receipt_id
- for update;
-...
-if event_group <> p_group_id or event_epoch <> p_epoch or event_hash <> lower(p_commit_hash)
-then raise exception 'mls_ack_mismatch' using errcode = 'EM023';
-```
+## Evidence and validation
 
-`20261114143626_mls_group_welcome_acknowledgements.sql:73-85`. A device cannot acknowledge a
-commit it was not sent, and cannot acknowledge the right commit at the wrong epoch. That is a
-**receipt** binding — the right shape for what it does.
+- `python3 tools/verify-mls-welcome-bound-to-winning-commit.py` — PASS. Measures one self-check over caller-supplied bytes, four supersede references and one server marker, one client pre-decode guard, one native confirmation-tag check, one stale staged-receipt cleanup, and one receipt binding.
+- `python3 -m unittest tools.test_verify_mls_welcome_bound_to_winning_commit` — **13 tests passed**, including mutation checks for native binding and staged-receipt cleanup.
+- `python3 tools/verify-mls-group-commit-paging.py` and `python3 tools/test_verify_mls_group_commit_paging.py` — PASS; all **28** paging mutation cases passed.
+- `python3 tools/verify-mls-group-commit-sequence-and-prior-epoch-ordering.py` — PASS. `python3 -m unittest tools.test_verify_mls_group_commit_sequence_and_prior_epoch_ordering` — **64 tests passed**.
+- `node tools/mls-group-lifecycle-tests/mls-group-lifecycle.test.mjs` — isolated PostgreSQL lifecycle test passed, including the supersede marker behavior. It did not connect to the live Supabase project.
+- Roadmap open-box tracking, P04 section progress, product-claim lint, Python compilation, roadmap census, and `git diff --check` passed.
+- Added focused Kotlin coverage for both a marked Welcome that must not initialize a leaf and an already-staged stale receipt that must be deleted without native join/commit attempts. Attempted `./gradlew :core:data:jvmTest --tests 'com.metoly.metochat.core.data.e2ee.MlsDeviceLifecycleCoordinatorCatchUpTest' --no-daemon`; it exited before Gradle started because this environment has no `java` executable and `JAVA_HOME` is unset. **These Kotlin tests remain unbuilt and unrun.** No Rust build/test, device test, live Postgres/Supabase validation, or deployment was performed in this turn.
 
-It is not a **join** binding. Acknowledging is what happens after the join.
+The owner-supplied Gradle result recorded elsewhere in the session is not evidence that these newly added tests ran; no test count is inferred from that result.
 
-## The client check, read closely
+## Acceptance matrix
 
-`native/mls-core/src/lifecycle.rs:403-437`:
+| Acceptance | Current evidence | Remaining |
+|---|---|---|
+| Superseded server event is marked from a later event's pointer | SQL source gate, paging mutations, isolated lifecycle test | Live database behavior remains unvalidated |
+| Marked Welcome cannot reach decoding/native initialization | Kotlin source gate; focused test added | Build and run focused Kotlin test |
+| Staged stale receipt is cleaned up and not retried | Kotlin source gate; focused test added | Build and run focused Kotlin test |
+| Accepted Commit and Welcome are cryptographically bound | Native source inspection and mutation-gated check | Rust build/native test and integrated runtime validation |
+| User-approved recovery initiator exists | Not in scope; assigned to P04-064 | Track and implement separately under P04-064 |
 
-```rust
-if accepted_commit_hash.len() != 32 { return Err(MlsNativeOutgoingError::InvalidInput); }
-let computed_commit_hash = Sha256::digest(accepted_commit);
-if computed_commit_hash.as_slice() != accepted_commit_hash {
-    return Err(MlsNativeOutgoingError::WrongGroup);
-}
-```
-
-This is the whole binding. Read what it establishes and what it does not:
-
-| | |
-|---|---|
-| **establishes** | the commit bytes are intact and belong to the hash the caller supplied |
-| **does not establish** | that the hash is the one the DS ordered |
-| **does not establish** | that no other commit exists at this epoch, or was ordered instead |
-
-`accepted_commit` and `accepted_commit_hash` are **separate parameters on the same call**, both
-supplied by the same caller (`MlsDeviceLifecycleCoordinator.kt:674-683`). Hashing one and comparing
-it to the other is a checksum. It cannot detect a substitution, because the substituter supplies
-both.
-
-## Where the hash comes from
-
-`MlsDeviceLifecycleCoordinator.kt:628-633`:
-
-```kotlin
-val commitHash = event.commitHash.hexToBytes()?.takeIf { it.size == 32 }
-    ?: run { groupId.fill(0); commit.fill(0); return@withContext Refused }
-```
-
-`event` is a `mls_group_commit_events` **row**, read by `get_mls_group_commit_events`. The hash is
-whatever that row says. And the row is not selected for being the winner:
-
-```sql
-from public.mls_group_commit_events e
-where e.conversation_id = p_conversation_id
-  and e.claimed_prior_epoch >= greatest(coalesce(p_after_epoch, 0), 0)
-  and e.commit_seq > greatest(coalesce(p_after_sequence, 0), 0)
-```
-
-`20270118131700_mls_group_commit_sequence.sql:347-351`. There is **no** `superseded_by is null`, no
-`commit_seq = latest`, and no join against a resolution table — because **no such column exists**.
-`supersedes_seq` points from a new row *back* to the row it supersedes, and the log reader does not
-look at it at all.
-
-## The consequence, stated plainly
-
-A client that joins from a page of commit events walks the log in `commit_seq` order and will
-process the **superseded** commit:
-
-1. `commit_seq = 4` — Add Bob, epoch 8. DS-ordered. Bob's Welcome is `W4`.
-2. `commit_seq = 5` — Add Bob, epoch 8, `supersedes_seq = 4`. DS-ordered after 4 was rejected.
-   Bob's Welcome is `W5`.
-3. `get_mls_group_commit_events` returns both rows. Both carry `commit_hash` and `welcome`.
-4. Bob's device reads row 4 first, gets `W4`, and calls `join_group` with `acceptedCommit = commit4`,
-   `acceptedCommitHash = hash4`.
-5. The hash matches. `StagedWelcome::new_from_welcome` succeeds — `W4` *is* a valid Welcome for
-   the epoch-8 group.
-6. Bob joins the epoch that was superseded.
-
-The `WrongGroup` refusal in step 5 happens only if the bytes are corrupt, the group id differs, or
-the epoch differs. A superseded commit at the same epoch and group is, cryptographically, an
-entirely valid commit. **That is why the DS's ordering has to be the authority, and why a checksum
-cannot stand in for it.**
-
-## What the DS would need to expose
-
-The acceptance asks for the client to discard a Welcome for a losing commit. For that to be
-possible at all, the log reader must be able to say which commit won. Today it cannot:
-
-| needs | exists |
-|---|---|
-| a `superseded_by` / "this row lost" marker | **no** — `supersedes_seq` points backwards, and the reader ignores it |
-| the reader filtering superseded rows | **no** — **0** predicates on `supersedes_seq` in the reader |
-| a client check against DS order | **no** — `commit_seq` is read and displayed, never compared against a rival |
-
-`grep` counts in `20270118131700_mls_group_commit_sequence.sql`: `supersedes_seq` appears **12**
-times. **3** of them are inside the log reader (`:291`, `:337`, `:341`) and all three are
-**projections** — the column is selected and returned to the client. **0** of the 12 is a
-predicate. The reader hands the client the pointer and lets it decide.
-
-## What this box would need
-
-1. A way for the reader to mark a row superseded. Either a `superseded_by_seq` column maintained at
-   insert, or a `not exists (select 1 from events e2 where e2.supersedes_seq = e.commit_seq)`
-   predicate in the reader.
-2. The client refusing a Welcome whose row is marked superseded, **before** decoding it.
-3. A test that a superseded row's Welcome does not initialize a leaf.
-
-All three are SQL and Kotlin. None needs the native exports `P04-021` is blocked on — the native
-`join_group` signature already takes a hash, and the fix is entirely in what the caller passes.
-
-## What must not be recorded
-
-- **Not** "the Welcome is bound to the commit hash." It is bound to *a* hash, supplied by the same
-  caller as the bytes. That is integrity, not authority.
-- **Not** "the supersede path is covered." `P04-064` measured that **0** production sites ever set
-  `supersedes_seq`; this box measures that the reader ignores it.
-- **Not** "RFC 9750 §5.2.3 is satisfied." The section asks that a member joining from a Welcome be
-  bound to the exact commit; a self-consistent hash is not that binding.
-
-## Layer status
-
-| layer | state |
-|---|---|
-| SQL source | read and measured |
-| Kotlin source | read and measured |
-| Rust source | read and measured |
-| Postgres | **not run** — no database in this environment |
-| Kotlin/Rust build | **not run** |
-| device | not exercised |
-
-Nothing on this page was executed. The figures are source measurements.
-
-## Related
-
-- `P04-064` — the supersede *authority*; this box is its read side.
-- `P04-014` — the commit `sequence` the reader orders by.
-- `P04-028` — Welcome delivery tracking by leaf, which is the acknowledgement half.
+**Decision:** P04-063 remains open pending build/runtime evidence and review. Do not mark closed based on source inspection or mutation tests alone.

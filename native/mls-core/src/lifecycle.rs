@@ -373,6 +373,30 @@ pub(crate) fn prepare_group(
     })
 }
 
+/// Narrow native intent consumed by the production proposal dispatcher. Other membership intents
+/// remain owned by their existing staged paths; this intent must not accidentally consume queued proposals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MlsProposalIntent {
+    SelfUpdate,
+}
+
+/// Production native caller for the generic self-update intent. The resulting operation is a staged
+/// Commit (OpenMLS's public forced-update builder), not a standalone proposal message.
+pub(crate) fn propose_intent(
+    backend: Arc<dyn MlsStorageBackendBridge>,
+    bound_device_id: &str,
+    account_id: &str,
+    device_id: &str,
+    group_id: &[u8],
+    intent: MlsProposalIntent,
+) -> Result<PreparedGroupLifecycle, MlsNativeOutgoingError> {
+    match intent {
+        MlsProposalIntent::SelfUpdate => {
+            prepare_self_update(backend, bound_device_id, account_id, device_id, group_id)
+        }
+    }
+}
+
 /// Prepares a leaf self-update as an ordinary staged MLS Commit. The protected cadence counter is
 /// staged alongside OpenMLS state and advances only when `commit_group_pending` flushes this exact
 /// DS-accepted commit.

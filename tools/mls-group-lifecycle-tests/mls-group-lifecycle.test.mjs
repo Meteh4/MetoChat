@@ -147,6 +147,14 @@ assert.equal(replacement.rows[0].commit_seq, 2);
 assert.equal(replacement.rows[0].claimed_prior_epoch, 0);
 assert.equal(replacement.rows[0].supersedes_seq, 1);
 assert.equal(replacement.rows[0].epoch, 1);
+const supersededEvents = await db.query(
+  "select commit_seq,superseded_by_seq from get_mls_group_commit_events($1,0,32,0) order by commit_seq",
+  [group],
+);
+assert.deepEqual(
+  supersededEvents.rows.map((row) => [row.commit_seq, row.superseded_by_seq]),
+  [[1, 2], [2, null]],
+);
 
 // The DS does not infer epoch truth from earlier events. A correctly shaped but future claim is
 // ordered and returned; local OpenMLS adjacency remains the clients' verification boundary.
