@@ -509,6 +509,107 @@ impl MlsNativeOutgoingProcessor {
         })
     }
 
+    /// Signs the local post-commit authenticator fingerprint for a DS-accepted event.
+    ///
+    /// The returned versioned frame contains public data and a device signature; it contains no
+    /// raw authenticator or private key. The caller must publish it with the exact accepted event,
+    /// and peers must compare signed echoes before treating the history as consistent.
+    pub fn sign_group_state_echo(
+        &self,
+        account_id: String,
+        device_id: String,
+        group_id: Vec<u8>,
+        accepted_epoch: i64,
+        commit_seq: i64,
+        accepted_commit_hash: Vec<u8>,
+    ) -> Result<Vec<u8>, MlsNativeOutgoingError> {
+        let accepted_epoch =
+            u64::try_from(accepted_epoch).map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
+        let commit_seq =
+            u64::try_from(commit_seq).map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
+        outgoing_boundary(|| {
+            if !valid_identifier(&self.bound_device_id)
+                || !valid_identifier(&account_id)
+                || !valid_identifier(&device_id)
+                || self.bound_device_id != device_id
+                || group_id.is_empty()
+                || group_id.len() > MAX_GROUP_ID_BYTES
+                || accepted_commit_hash.len() != 32
+            {
+                return Err(MlsNativeOutgoingError::InvalidInput);
+            }
+            if self
+                .active_groups
+                .lock()
+                .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
+                .iter()
+                .any(|active_group| active_group == &group_id)
+            {
+                return Err(MlsNativeOutgoingError::OperationUnavailable);
+            }
+            crate::lifecycle::sign_group_state_echo(
+                self.backend.clone(),
+                &self.bound_device_id,
+                &account_id,
+                &device_id,
+                &group_id,
+                accepted_epoch,
+                commit_seq,
+                &accepted_commit_hash,
+            )
+        })
+    }
+
+    /// Verifies a peer echo against the event identity and the trusted signing-key fingerprint
+    /// supplied by the caller. This method does not fetch or validate that pin itself. A valid echo
+    /// is evidence for one state, not proof that the Delivery Service showed every device the same
+    /// history; callers must compare all available peers and fail closed on conflict.
+    pub fn verify_group_state_echo(
+        &self,
+        group_id: Vec<u8>,
+        expected_account_id: String,
+        expected_device_id: String,
+        expected_epoch: i64,
+        expected_commit_seq: i64,
+        expected_commit_hash: Vec<u8>,
+        expected_epoch_authenticator_fingerprint: Vec<u8>,
+        trusted_signing_key_fingerprint: String,
+        serialized_echo: Vec<u8>,
+    ) -> Result<bool, MlsNativeOutgoingError> {
+        let expected_epoch =
+            u64::try_from(expected_epoch).map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
+        let expected_commit_seq =
+            u64::try_from(expected_commit_seq).map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
+        outgoing_boundary(|| {
+            if group_id.is_empty()
+                || group_id.len() > MAX_GROUP_ID_BYTES
+                || !valid_identifier(&expected_account_id)
+                || !valid_identifier(&expected_device_id)
+                || expected_commit_hash.len() != 32
+                || expected_epoch_authenticator_fingerprint.len() != 32
+                || trusted_signing_key_fingerprint.len() > 80
+                || serialized_echo.is_empty()
+                || serialized_echo.len() > 4096
+            {
+                return Err(MlsNativeOutgoingError::InvalidInput);
+            }
+            let echo = crate::group_state_echo::decode(&serialized_echo)?;
+            crate::group_state_echo::verify(
+                &openmls_rust_crypto::RustCrypto::default(),
+                &echo,
+                &group_id,
+                &expected_account_id,
+                &expected_device_id,
+                expected_epoch,
+                expected_commit_seq,
+                &expected_commit_hash,
+                &expected_epoch_authenticator_fingerprint,
+                &trusted_signing_key_fingerprint,
+                crate::lifecycle::CIPHERSUITE.signature_algorithm(),
+            )
+        })
+    }
+
     /// Reads the current durable OpenMLS epoch for lifecycle catch-up. A missing group is returned
     /// as a typed refusal so the caller can try only Welcome events that target this device.
     pub fn group_epoch(
@@ -1722,7 +1823,7 @@ mod tests {
                 .expect("wrong receipt leaves cadence row absent")
         );
         processor
-            .commit_group(operation_id, epoch as i64, commit_hash)
+            .commit_group(operation_id, epoch as i64, commit_hash.clone())
             .expect("exact DS receipt flushes the staged update");
         assert_eq!(
             1,
@@ -1742,6 +1843,44 @@ mod tests {
             initial_authenticator_fingerprint, updated_authenticator_fingerprint,
             "accepted self-update changes the epoch authenticator"
         );
+        let echo_bytes = processor
+            .sign_group_state_echo(
+                account_id.clone(),
+                device_id.clone(),
+                group_id.clone(),
+                epoch as i64,
+                1,
+                commit_hash.clone(),
+            )
+            .expect("sign state echo only after the accepted commit is durable");
+        let echo = crate::group_state_echo::decode(&echo_bytes).expect("decode signed state echo");
+        assert_eq!(updated_authenticator_fingerprint, echo.epoch_authenticator_fingerprint);
+        assert!(processor
+            .verify_group_state_echo(
+                group_id.clone(),
+                account_id.clone(),
+                device_id.clone(),
+                epoch as i64,
+                1,
+                commit_hash.clone(),
+                updated_authenticator_fingerprint.clone(),
+                crate::group_state_echo::signing_key_fingerprint(&echo.signer_public_key),
+                echo_bytes.clone(),
+            )
+            .expect("verify pinned state echo"));
+        assert!(!processor
+            .verify_group_state_echo(
+                group_id.clone(),
+                account_id.clone(),
+                device_id.clone(),
+                epoch as i64 + 1,
+                1,
+                commit_hash,
+                updated_authenticator_fingerprint,
+                crate::group_state_echo::signing_key_fingerprint(&echo.signer_public_key),
+                echo_bytes,
+            )
+            .expect("mismatched epoch is an ordinary verification refusal"));
         assert_eq!(
             1,
             processor

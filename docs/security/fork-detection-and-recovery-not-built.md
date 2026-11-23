@@ -9,12 +9,21 @@ and compare `epoch_authenticator` out of band. ADR 0078 §2 decides what to do o
 rather than looping. Both ADRs are accepted. The OpenMLS feature they need, `fork-resolution`, is
 enabled in `native/mls-core/Cargo.toml:19`.
 
-None of it is implemented.
+The tree now has a **native echo crypto prototype**, but still no fork detection or recovery. In
+addition to the SHA-256 fingerprint accessor and debug probe, native code can frame an echo and sign
+or verify it against a caller-supplied device-key fingerprint. This primitive is uncompiled and
+untested in the current change, is not wired to a DS-accepted event or the client's pinned-key
+store, and has no Kotlin publisher or peer exchange. A pure Kotlin comparator now classifies
+already-authenticated statements, but has no production caller; it does not prove that the
+caller-supplied sequence/hash is the event the DS accepted. There are still no production peer
+echoes, cross-device comparison calls, surfaced divergence verdicts, `readd`/`reboot` calls, or
+bounded recovery attempts.
 
-MEASURED: `epoch_authenticator` sites outside the vendored crate = 0; `readd`/`reboot` call sites = 0;
-fork-recovery attempt bounds = 0; `get_mls_group_commit_events` RPC call sites = 1 (catch-up, P03-049);
-local-epoch-vs-event comparisons = 1 (a staleness skip, not a divergence report);
-divergence-surfacing symbols (`Divergen*`, `ForkDetected`, `EpochMismatch`) = 0
+MEASURED: native authenticator reads = **1** (`send.rs` fingerprint accessor); fingerprint exports = **1**;
+debug-probe reads = **1**; pure Kotlin comparator definitions = **1** (unwired); production echo publishers/comparison calls = **0 / 0**; `readd`/`reboot` call sites = **0**;
+fork-recovery attempt bounds = **0**; `get_mls_group_commit_events` RPC call sites = **1** (catch-up, P03-049);
+local-epoch-vs-event comparisons = **1** (a staleness skip, not a divergence report);
+production divergence-surfacing symbols (`Divergen*`, `ForkDetected`, `EpochMismatch`) = **0** (the comparator's unconsumed verdict type is excluded)
 
 ## 1. Why this is not "half done"
 
@@ -57,20 +66,26 @@ detection for **one** commit.
 `epoch_authenticator` is the post-merge authenticator OpenMLS derives from the group state. Two
 devices can each hold a *valid, hash-verified* commit at the same epoch and still have merged
 different ones. Comparing commit hashes cannot see this, because there is no single hash to compare
-against — that is exactly what the authenticator is for. It appears **0** times.
+against — that is exactly what the authenticator is for. The native layer now exposes a SHA-256
+fingerprint accessor (`send.rs:467-508`), and the debug-only probe reads it once. The fingerprint is
+not published, compared with another device, or checked against the DS log, so this is visibility
+plumbing rather than a fork detector.
 
 ## 2. What building it would require
 
-Not attempted here, and deliberately not written: a fork-recovery procedure that has never been
-compiled or run is worse than an honest gap, because it reads as working.
+A complete detector/recovery protocol is still not written. The earlier native baseline was
+reported to compile and test, but the newly added echo primitive has not been compiled, formatted,
+or tested. The missing pieces include binding a statement to a DS-accepted event, using the
+client's actual pinned-key source, authenticated exchange, peer comparison, surfaced divergence,
+and recovery—not merely access to the local fingerprint.
 
 | piece | where it would go | why it is not a one-liner |
 |---|---|---|
-| Read the local `epoch_authenticator` | `native/mls-core` export | OpenMLS exposes it on the merged group; the native layer has no accessor |
-| Publish/compare it out of band | the DS, or the commit-log rows | ADR 0077 says *out of band*; the commit-log table has no authenticator column |
+| Read the local `epoch_authenticator` | `native/mls-core` | **Implemented as one-way SHA-256 fingerprint**; the raw value never leaves Rust |
+| Publish/compare it out of band | authenticated peer exchange plus local checkpoint | must bind group, epoch, commit identity and device signature; a DS row alone can equivocate |
 | Classify divergence | client | "small known set" is a policy decision ADR 0078 makes in prose, not a number |
 | `readd` / `reboot` | `native/mls-core` | both need fresh KeyPackages and a group rebuild respectively |
-| The 2-attempt bound | client state | needs a durable attempt counter that survives restart, or "stop after 2" means "stop after 2 per launch" |
+| The 2-attempt bound | durable client state | must survive process restart; a counter reset per launch is not a bound |
 
 The last row is the one that turns this from a code task into a design task: a bound that resets on
 relaunch is not a bound.

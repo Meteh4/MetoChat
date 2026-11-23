@@ -1,37 +1,30 @@
 #!/usr/bin/env python3
 """P04-058 / P04-059: fork detection and bounded recovery are not built.
 
-ADR 0078 §2 decides a fork-recovery policy in a table: compare `epoch_authenticator`
-out of band, then `readd` for a small known divergent set or `reboot` otherwise,
-stopping after 2 failed attempts. Both helpers need the `fork-resolution` feature.
+ADR 0078 §2 decides a fork-recovery policy: compare epoch state out of band, then
+`readd` for a small known divergent set or `reboot` otherwise, stopping after 2 failed
+attempts. OpenMLS's `fork-resolution` feature is enabled.
 
-The feature is enabled. Nothing else is:
-
-  - `epoch_authenticator`  - OpenMLS's post-merge authenticator, the value the ADR says
-                            to compare out of band - appears 0 times outside the
-                            vendored crate. `accepted_commit_hash` is a different thing:
-                            it is the SHA-256 of the incoming commit, checked to prove
-                            *the bytes you were handed* are the bytes you were told
-                            about. It cannot detect that two devices merged *different*
-                            commits at the same epoch, which is what a fork is.
-  - `readd` / `reboot`     - the two helpers the ADR names - are never called.
-  - DS commit log reads    - `mls_group_commit_events` is named in doc comments and in
-                            the migration, but no client query reads it. A client that
-                            never reads the log cannot compare its local view to it.
-  - 2-attempt bound        - no fork-recovery attempt counter exists.
-
-So P04-058 and P04-059 are NOT BUILT in the same sense as P04-062/P04-067: there is
-no partially working path to test. That distinction is the reason this gate exists -
-"open" alone would let someone schedule either box as verification work.
+There is now a native epoch-authenticator fingerprint accessor, one debug-probe reader,
+a native echo crypto prototype, and a pure Kotlin comparison helper. Those are primitives,
+not a production detector: no echo is published or authenticated through the real pinned-key
+path, the comparison helper has no production caller, and no divergence is surfaced. The DS
+commit log is read only for catch-up. `accepted_commit_hash` proves which bytes arrived;
+it cannot show whether two devices merged different commits at one epoch.
 
 Figures pinned here:
-  EPOCH_AUTHENTICATOR_SITES   0
-  FORK_HELPERS                0  - readd/reboot call sites
-  COMMIT_LOG_RPC_CALLS        1  - get_mls_group_commit_events, the catch-up read
-  STALE_CURSOR_SKIPS          1  - skips a stale event; does NOT surface divergence
-  DIVERGENCE_SURFACED         0  - nothing reports "my epoch disagrees with the DS"
-  RETRY_BOUND                 0  - fork-recovery attempt counters
-  FORK_FEATURE_ENABLED        1  - Cargo.toml, so the capability is not the blocker
+  NATIVE_AUTHENTICATOR_READS       1  - used by the native fingerprint accessor
+  NATIVE_FINGERPRINT_EXPORTS       1
+  DEBUG_PROBE_READS                1  - read-only probe, not a production comparison
+  AUTHENTICATOR_ECHO_PUBLISHERS    0
+  COMPARATOR_DEFINITIONS           1  - pure logic; not a production call path
+  AUTHENTICATOR_ECHO_COMPARISONS   0  - production calls to the comparison helper
+  FORK_HELPERS                     0  - readd/reboot call sites
+  COMMIT_LOG_RPC_CALLS             1  - get_mls_group_commit_events, the catch-up read
+  STALE_CURSOR_SKIPS               1  - skips a stale event; does NOT surface divergence
+  DIVERGENCE_SURFACED              0  - production reports (not the unconsumed comparator verdict type)
+  RETRY_BOUND                      0  - fork-recovery attempt counters
+  FORK_FEATURE_ENABLED            1  - Cargo.toml
 """
 
 from __future__ import annotations
@@ -42,13 +35,22 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-EPOCH_AUTHENTICATOR_SITES = 0
+NATIVE_AUTHENTICATOR_READS = 1
+NATIVE_FINGERPRINT_EXPORTS = 1
+DEBUG_PROBE_READS = 1
+CLIENT_AUTHENTICATOR_LITERALS = 0
+AUTHENTICATOR_ECHO_PUBLISHERS = 0
+COMPARATOR_DEFINITIONS = 1
+AUTHENTICATOR_ECHO_COMPARISONS = 0
 FORK_HELPERS = 0
 COMMIT_LOG_RPC_CALLS = 1
 STALE_CURSOR_SKIPS = 1
 DIVERGENCE_SURFACED = 0
 RETRY_BOUND = 0
 FORK_FEATURE_ENABLED = 1
+NATIVE_SEND = ROOT / "native/mls-core/src/send.rs"
+NATIVE_ECHO = ROOT / "native/mls-core/src/group_state_echo.rs"
+COORDINATOR = ROOT / "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt"
 
 # `app/` does not exist in this tree. It was in this tuple from the start, which meant
 # the scan skipped shared/, androidApp/, desktopApp/ and iosApp/ - four roots holding
@@ -56,6 +58,14 @@ FORK_FEATURE_ENABLED = 1
 # the tree; a missing root is an error, not a silent skip.
 CLIENT_ROOTS = ("core", "feature", "shared", "androidApp", "desktopApp", "iosApp")
 APP_SUFFIXES = (".kt", ".java")
+TEST_PATH_PARTS = (
+    "/src/test/",
+    "/src/commonTest/",
+    "/src/androidTest/",
+    "/src/androidUnitTest/",
+    "/src/jvmTest/",
+    "/src/iosTest/",
+)
 DOC_COMMENT = re.compile(r"^\s*(?:\*|//|/\*)")
 
 failures: list[str] = []
@@ -69,7 +79,12 @@ def client_files() -> list[pathlib.Path]:
             failures.append(f"client root {name!r} is missing; the measurement is incomplete")
             continue
         for p in base.rglob("*"):
-            if p.is_file() and p.suffix in APP_SUFFIXES:
+            normalized = f"/{p.as_posix()}/"
+            if (
+                p.is_file()
+                and p.suffix in APP_SUFFIXES
+                and not any(part in normalized for part in TEST_PATH_PARTS)
+            ):
                 out.append(p)
     return out
 
@@ -86,14 +101,64 @@ sources = {p: p.read_text(encoding="utf-8", errors="ignore") for p in files}
 combined = "\n".join(sources.values())
 
 
-# --- 1. the value the ADR says to compare ----------------------------------
+# --- 1. fingerprint access exists, but no production echo/compare -------------
 
-epoch_sites = len(re.findall(r"\bepoch_authenticator\b", combined))
-if epoch_sites != EPOCH_AUTHENTICATOR_SITES:
+native_send = NATIVE_SEND.read_text(encoding="utf-8", errors="ignore") if NATIVE_SEND.is_file() else ""
+coordinator = COORDINATOR.read_text(encoding="utf-8", errors="ignore") if COORDINATOR.is_file() else ""
+native_reads = len(re.findall(r"\.epoch_authenticator\(\)", native_send))
+native_exports = len(re.findall(r"(?m)^\s*pub fn group_epoch_authenticator_fingerprint\(", native_send))
+probe_reads = len(re.findall(r"native\.currentEpochAuthenticatorFingerprint\(", coordinator))
+if not NATIVE_ECHO.is_file():
+    failures.append("native group-state echo primitive is missing")
+else:
+    native_echo = NATIVE_ECHO.read_text(encoding="utf-8", errors="ignore")
+    if not re.search(
+        r"echo\.epoch_authenticator_fingerprint\s*!=\s*expected_epoch_authenticator_fingerprint",
+        native_echo,
+    ):
+        failures.append("native echo verification is not bound to the expected authenticator fingerprint")
+if not re.search(
+    r"pub fn verify_group_state_echo\([\s\S]*?expected_epoch_authenticator_fingerprint:\s*Vec<u8>",
+    native_send,
+):
+    failures.append("native processor verify_group_state_echo omits the expected authenticator fingerprint")
+if native_reads != NATIVE_AUTHENTICATOR_READS:
     failures.append(
-        f"`epoch_authenticator` appears {epoch_sites} times in client sources, "
-        f"pins {EPOCH_AUTHENTICATOR_SITES}. If fork detection was built, P04-058 "
-        "may be closable - re-measure before trusting this gate."
+        f"native epoch_authenticator reads: measured {native_reads}, pins {NATIVE_AUTHENTICATOR_READS}"
+    )
+if native_exports != NATIVE_FINGERPRINT_EXPORTS:
+    failures.append(
+        f"native epoch-authenticator fingerprint exports: measured {native_exports}, pins {NATIVE_FINGERPRINT_EXPORTS}"
+    )
+if probe_reads != DEBUG_PROBE_READS:
+    failures.append(
+        f"debug-probe authenticator reads: measured {probe_reads}, pins {DEBUG_PROBE_READS}"
+    )
+client_authenticator_literals = len(re.findall(r"\bepoch_authenticator\b", combined))
+if client_authenticator_literals != CLIENT_AUTHENTICATOR_LITERALS:
+    failures.append(
+        f"raw epoch_authenticator names in client sources: measured {client_authenticator_literals}, "
+        f"pins {CLIENT_AUTHENTICATOR_LITERALS}; keep raw authenticator material native-only"
+    )
+
+echo_publishers = len(re.findall(r"(?i)publish\w*(?:EpochAuthenticator|GroupStateEcho)", combined))
+comparator_definitions = len(
+    re.findall(r"(?m)^\s*internal\s+object\s+MlsGroupStateEchoComparator\b", combined)
+)
+if comparator_definitions != COMPARATOR_DEFINITIONS:
+    failures.append(
+        f"pure echo comparator definitions: measured {comparator_definitions}, pins {COMPARATOR_DEFINITIONS}"
+    )
+if echo_publishers != AUTHENTICATOR_ECHO_PUBLISHERS:
+    failures.append(
+        f"authenticator echo publishers: measured {echo_publishers}, pins {AUTHENTICATOR_ECHO_PUBLISHERS}"
+    )
+echo_comparisons = len(
+    re.findall(r"\bMlsGroupStateEchoComparator\s*\.\s*compare\s*\(", combined)
+)
+if echo_comparisons != AUTHENTICATOR_ECHO_COMPARISONS:
+    failures.append(
+        f"production echo-comparator calls: measured {echo_comparisons}, pins {AUTHENTICATOR_ECHO_COMPARISONS}"
     )
 
 
@@ -163,10 +228,13 @@ if exact != 1:
         "staleness skip. If the operator changed, the page is now misquoting the tree."
     )
 
-# Surfacing means a typed result or a user-visible state that says the local view and
-# the DS disagree. A skipped event does not. P04-058's acceptance is that divergence is
-# "surfaced rather than producing silent undecryptable messages".
-surfaced = len(re.findall(r"\b(?:Divergen|ForkDetected|EpochMismatch)\w*", combined))
+# Surfacing means a production call path reporting that the local view and DS disagree.
+# The pure comparator's verdict type is an unconsumed primitive, so exclude that definition;
+# otherwise merely adding a vocabulary would falsely count as reporting a fork.
+surfacing_sources = "\n".join(
+    text for path, text in sources.items() if path.name != "MlsGroupStateEchoComparison.kt"
+)
+surfaced = len(re.findall(r"\b(?:Divergen|ForkDetected|EpochMismatch)\w*", surfacing_sources))
 if surfaced != DIVERGENCE_SURFACED:
     failures.append(
         f"divergence-surfacing symbols: measured {surfaced}, pins {DIVERGENCE_SURFACED}. "
@@ -222,6 +290,15 @@ else:
     page = PAGE.read_text(encoding="utf-8")
     if "MEASURED:" not in page:
         failures.append("the page carries no MEASURED: block")
+    for claim in (
+        "native authenticator reads = **1**",
+        "fingerprint exports = **1**",
+        "debug-probe reads = **1**",
+        "pure Kotlin comparator definitions = **1** (unwired)",
+        "production echo publishers/comparison calls = **0 / 0**",
+    ):
+        if claim not in page:
+            failures.append(f"the page omits current partial-measurement claim: {claim}")
     # The one figure the page states that this gate can cross-check from another file.
     commit_hash_count = len(
         re.findall(r"accepted_commit_hash", (ROOT / "native/mls-core/src/lifecycle.rs").read_text(encoding="utf-8"))
@@ -253,11 +330,11 @@ if failures:
     sys.exit(1)
 
 print(
-    "PASS: P04-058/059 are NOT BUILT - "
-    f"epoch_authenticator {EPOCH_AUTHENTICATOR_SITES} sites, "
-    f"readd/reboot {FORK_HELPERS} sites, "
-    f"commit-log RPC {COMMIT_LOG_RPC_CALLS} (catch-up), "
-    f"stale-cursor skips {STALE_CURSOR_SKIPS}, divergence surfaced {DIVERGENCE_SURFACED}, "
-    f"retry bound {RETRY_BOUND}, "
-    "while the fork-resolution feature IS enabled"
+    "PASS: P04-058/059 remain NOT BUILT - "
+    f"native fingerprint accessor {NATIVE_FINGERPRINT_EXPORTS}, debug reads {DEBUG_PROBE_READS}, "
+    f"echo publish/production compare {AUTHENTICATOR_ECHO_PUBLISHERS}/{AUTHENTICATOR_ECHO_COMPARISONS}, "
+    f"pure comparator definitions {COMPARATOR_DEFINITIONS}, "
+    f"readd/reboot {FORK_HELPERS}, commit-log RPC {COMMIT_LOG_RPC_CALLS} (catch-up), "
+    f"stale skips {STALE_CURSOR_SKIPS}, divergence surfaced {DIVERGENCE_SURFACED}, "
+    f"retry bound {RETRY_BOUND}"
 )

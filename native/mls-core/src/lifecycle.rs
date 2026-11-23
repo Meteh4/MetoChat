@@ -28,7 +28,7 @@ use std::sync::Arc;
 use tls_codec::{Deserialize as _, Serialize as _};
 
 const SUPPORTED_CIPHERSUITE: &str = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519";
-const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
+pub(crate) const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
 const MAX_IDENTIFIER_BYTES: usize = 128;
 const MAX_GROUP_ID_BYTES: usize = 255;
 const MAX_WELCOME_BYTES: usize = 4 * 1024 * 1024;
@@ -1065,6 +1065,79 @@ fn apply_existing_group_commit(
         .flush()
         .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?;
     Ok(encoded)
+}
+
+/// Signs a one-way post-commit state echo with this device's protected MLS credential.
+///
+/// Callers must pass the exact DS-accepted sequence and commit hash. The signature binds the
+/// group, identity, epoch, sequence, commit bytes, and authenticator fingerprint; a remote caller
+/// still has to compare this with independently authenticated echoes to detect split views.
+pub(crate) fn sign_group_state_echo(
+    backend: Arc<dyn MlsStorageBackendBridge>,
+    bound_device_id: &str,
+    account_id: &str,
+    device_id: &str,
+    group_id: &[u8],
+    expected_epoch: u64,
+    commit_seq: u64,
+    commit_hash: &[u8],
+) -> Result<Vec<u8>, MlsNativeOutgoingError> {
+    lifecycle_boundary(|| {
+        validate_group_input(bound_device_id, account_id, device_id, group_id)?;
+        if expected_epoch == 0 || commit_seq == 0 || commit_hash.len() != 32 {
+            return Err(MlsNativeOutgoingError::InvalidInput);
+        }
+        let host = Arc::new(ForeignMlsStorageBackend::new(backend.clone()));
+        if group_is_deleted(host.as_ref(), &group_deletion_tombstone_key(group_id))
+            .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?
+        {
+            return Err(MlsNativeOutgoingError::GroupDeleted);
+        }
+        let provider = NativeOpenMlsProvider {
+            crypto: openmls_rust_crypto::RustCrypto::default(),
+            storage: MlsStorageProvider::new(ForeignMlsStorageBackend::new(backend)),
+        };
+        let group = MlsGroup::load(
+            provider.storage(),
+            &GroupId::from_slice(group_id),
+        )
+        .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?
+        .ok_or(MlsNativeOutgoingError::GroupStateMissing)?;
+        if group.epoch().as_u64() != expected_epoch {
+            return Err(MlsNativeOutgoingError::WrongGroup);
+        }
+        let identity = read_identity(&provider, account_id, device_id)?;
+        let signing_key = SignatureKeyPair::read(
+            provider.storage(),
+            &identity.signing_key_public,
+            CIPHERSUITE.signature_algorithm(),
+        )
+        .ok_or(MlsNativeOutgoingError::SigningKeyMissing)?;
+        let authenticator_fingerprint = Sha256::digest(group.epoch_authenticator().as_slice()).to_vec();
+        let payload = crate::group_state_echo::signed_payload(
+            group_id,
+            account_id,
+            device_id,
+            expected_epoch,
+            commit_seq,
+            commit_hash,
+            &authenticator_fingerprint,
+        )?;
+        let signature = signing_key
+            .sign(&payload)
+            .map_err(|_| MlsNativeOutgoingError::SigningKeyMissing)?;
+        crate::group_state_echo::encode(&crate::group_state_echo::GroupStateEcho {
+            group_id: group_id.to_vec(),
+            account_id: account_id.to_owned(),
+            device_id: device_id.to_owned(),
+            epoch: expected_epoch,
+            commit_seq,
+            commit_hash: commit_hash.to_vec(),
+            epoch_authenticator_fingerprint: authenticator_fingerprint,
+            signer_public_key: identity.signing_key_public,
+            signature,
+        })
+    })
 }
 
 fn read_identity<B: crate::storage::MlsStorageBackend>(

@@ -21,9 +21,12 @@ TOUCHED = (
     "MetoChat_E2EE_Remediation_Roadmap.md",
     "native/mls-core/Cargo.toml",
     "native/mls-core/src/lifecycle.rs",
+    "native/mls-core/src/send.rs",
+    "native/mls-core/src/group_state_echo.rs",
     "docs/qa/p04-manual-device-runbook.md",
     "docs/security/fork-detection-and-recovery-not-built.md",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+    "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsGroupStateEchoComparison.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/device/MlsDeviceDirectorySource.kt",
 )
 
@@ -84,8 +87,38 @@ class GateTest(unittest.TestCase):
         result = self.run_gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_an_epoch_authenticator_appearing_is_caught(self) -> None:
-        """If someone builds detection, this gate must go red, not silently keep passing."""
+    def test_removing_the_pure_comparator_is_measured(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsGroupStateEchoComparison.kt",
+            "internal object MlsGroupStateEchoComparator",
+            "internal object MissingGroupStateEchoComparator",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pure echo comparator definitions", result.stdout)
+
+    def test_a_production_comparator_call_is_not_misreported_as_unbuilt(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "var lastSequence = afterSequence",
+            "MlsGroupStateEchoComparator.compare(localEcho, peerEchoes)\n            var lastSequence = afterSequence",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("production echo-comparator calls", result.stdout)
+
+    def test_a_recovery_attempt_counter_only_in_tests_is_not_production(self) -> None:
+        test_source = self.tmp / "core/src/commonTest/kotlin/probe/RecoveryTest.kt"
+        test_source.parent.mkdir(parents=True, exist_ok=True)
+        test_source.write_text(
+            "class RecoveryTest { val recoveryAttempts = 0; fun run() { recoveryAttempts += 1 } }",
+            encoding="utf-8",
+        )
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_an_epoch_authenticator_appearing_in_client_code_is_caught(self) -> None:
+        """Raw authenticator identifiers must not escape the native boundary."""
         self.edit(
             "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
             "var lastSequence = afterSequence",
@@ -93,7 +126,27 @@ class GateTest(unittest.TestCase):
         )
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("epoch_authenticator", result.stdout)
+        self.assertIn("raw epoch_authenticator names", result.stdout)
+
+    def test_native_echo_verification_must_bind_the_expected_authenticator_fingerprint(self) -> None:
+        self.edit(
+            "native/mls-core/src/group_state_echo.rs",
+            "        || echo.epoch_authenticator_fingerprint != expected_epoch_authenticator_fingerprint\n",
+            "",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not bound to the expected authenticator fingerprint", result.stdout)
+
+    def test_removing_the_native_fingerprint_export_is_caught(self) -> None:
+        self.edit(
+            "native/mls-core/src/send.rs",
+            "    pub fn group_epoch_authenticator_fingerprint(\n",
+            "    fn group_epoch_authenticator_fingerprint(\n",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("fingerprint exports", result.stdout)
 
     def test_a_readd_call_site_is_caught(self) -> None:
         self.edit(

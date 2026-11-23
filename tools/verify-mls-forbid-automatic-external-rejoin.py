@@ -7,7 +7,7 @@ separation and keeps P04-065 open while the GroupInfo recovery/validation path i
 
 Figures pinned here (all verified against the tree):
   RUST_GROUPINFO            0  - the protocol object, in native/mls-core
-  RUST_EXTERNAL_JOIN        0  - new_from_group_info / StagedExternalJoin / external_add
+  RUST_EXTERNAL_JOIN        0  - external join APIs, including OpenMLS external_commit_builder
   ENTRY_PATHS               2  - new_from_welcome and process_message, and no third
   KOTLIN_MLS_GROUPINFO      0  - MLS GroupInfo carriers in Kotlin
   UI_GROUPS_SCREENS        12  - GroupInfoScreen/Route, which are NOT the protocol object
@@ -75,7 +75,14 @@ if grep_gi != RUST_GROUPINFO:
     )
 
 external = 0
-for symbol in ("new_from_group_info", "StagedExternalJoin", "external_commit", "ExternalAdd"):
+for symbol in (
+    "new_from_group_info",
+    "StagedExternalJoin",
+    "external_commit",
+    "external_commit_builder",
+    "join_by_external_commit",
+    "ExternalAdd",
+):
     external += len(re.findall(r"\b" + symbol + r"\b", rust))
 if external != RUST_EXTERNAL_JOIN:
     failures.append(
@@ -187,6 +194,9 @@ if page:
         failures.append("page does not state the measured explicit-action count")
     if "GroupInfoScreen" not in page:
         failures.append("page no longer disclaims the GroupInfoScreen name collision")
+    for symbol in ("external_commit_builder", "join_by_external_commit"):
+        if symbol not in page:
+            failures.append(f"page no longer records the OpenMLS external-join API guard: {symbol}")
     if re.search(r"0 UI surfaces offer the user a way to repair a group", page):
         failures.append("page still claims that no UI recovery action exists")
     for figure in (UI_GROUPS_SCREENS, UI_RECOVERY_ACTIONS, REFUSAL_MEMBERS, ABORT_SITES):

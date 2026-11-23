@@ -114,6 +114,7 @@ pub(crate) fn native_mls_diag(stage: &'static str) {
 #[cfg(not(target_os = "android"))]
 pub(crate) fn native_mls_diag(_stage: &'static str) {}
 
+mod group_state_echo;
 mod lifecycle;
 mod operational_policy;
 pub mod receive;

@@ -133,6 +133,26 @@ class GateTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("external-join", result.stdout)
 
+    def test_the_openmls_external_commit_builder_is_noticed(self) -> None:
+        rust = self.tmp / "native/mls-core/src/lifecycle.rs"
+        rust.write_text(
+            rust.read_text() + "\nfn y() { MlsGroup::external_commit_builder(); }\n",
+            encoding="utf-8",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("external-join", result.stdout)
+
+    def test_the_deprecated_openmls_external_join_is_noticed(self) -> None:
+        rust = self.tmp / "native/mls-core/src/lifecycle.rs"
+        rust.write_text(
+            rust.read_text() + "\nfn y() { MlsGroup::join_by_external_commit(); }\n",
+            encoding="utf-8",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("external-join", result.stdout)
+
     def test_a_third_entry_path_is_noticed(self) -> None:
         rust = self.tmp / "native/mls-core/src/lifecycle.rs"
         rust.write_text(

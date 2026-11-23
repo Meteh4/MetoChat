@@ -34,6 +34,8 @@ Measured across `native/mls-core/src/**/*.rs`:
 | `new_from_group_info` | **0** |
 | `StagedExternalJoin` | **0** |
 | `external_commit` | **0** |
+| `external_commit_builder` (OpenMLS 0.9.2) | **0** |
+| `join_by_external_commit` (deprecated OpenMLS API) | **0** |
 | `ExternalAdd` | **0** |
 
 The native crate has exactly two ways into a group, and both are the legitimate ones:
@@ -95,9 +97,11 @@ rather than treating a different recovery mechanism as equivalent.
    and authenticated commit history. No `GroupInfo` representation or check exists today; the pins
    in `P04-034` cover leaf credentials, not a `GroupInfo`.
 
-Neither is buildable in this environment: `P04-059` needs `readd`/`reboot` call sites
-(`tools/verify-p04-fork-detection-not-built.py` measures **0**), and those need native exports that
-`P04-021` is blocked on.
+Neither exists in the current tree: `P04-059` needs `readd`/`reboot` call sites
+(`tools/verify-p04-fork-detection-not-built.py` measures **0**) and corresponding native recovery
+operations. The owner-reported pinned Rust validation now passes on the current baseline; the blocker
+is missing implementation and its authenticated-history contract, not toolchain availability. P04-021's
+typed-refusal work is adjacent, but does not supply these GroupInfo/recovery operations.
 
 ## What must not be recorded
 
@@ -115,14 +119,16 @@ Neither is buildable in this environment: `P04-059` needs `readd`/`reboot` call 
 |---|---|
 | Kotlin source | read and measured |
 | Rust source | read and measured |
-| Rust build for P04-065 | **not run** |
-| Kotlin build for P04-065 | **not run** |
+| Rust baseline validation | owner-reported **38/38 tests passed**, default build and binding generation passed; no P04-065 path exists to exercise |
+| Kotlin P04-065 integration build | **not run** |
 | Postgres | not involved |
 | device | not exercised |
 
-No P04-065 build or device scenario was executed. The figures are source measurements; the
-separately reported P04-064 focused host tests are bounded implementation evidence, not an
-external-rejoin or GroupInfo-validation test.
+The owner ran `native/mls-core/validate.sh` on this baseline: **38/38** Rust tests passed, the
+default-feature build and Kotlin binding generation passed; four dead-code warnings and missing
+ktlint auto-format were non-fatal. No P04-065 external-rejoin code or device scenario was exercised.
+The source figures are static measurements; the P04-064 focused host tests remain bounded evidence,
+not an external-rejoin or GroupInfo-validation test.
 
 ## Related
 

@@ -164,6 +164,29 @@ internal interface MlsNativeOutgoingAdapter {
         groupId: ByteArray,
     ): ByteArray? = null
 
+    /** Signs the durable local state only after its DS receipt has been checked by the caller. */
+    suspend fun signGroupStateEcho(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+        acceptedEpoch: Long,
+        commitSequence: Long,
+        acceptedCommitHash: ByteArray,
+    ): ByteArray? = null
+
+    /** Verifies a serialized echo against metadata and a device-key fingerprint trusted by the caller. */
+    suspend fun verifyGroupStateEcho(
+        groupId: ByteArray,
+        accountId: String,
+        deviceId: String,
+        epoch: Long,
+        commitSequence: Long,
+        commitHash: ByteArray,
+        epochAuthenticatorFingerprint: ByteArray,
+        trustedSigningKeyFingerprint: String,
+        serializedEcho: ByteArray,
+    ): Boolean = false
+
     /** Processes an accepted Commit against an already-initialized local group. */
     suspend fun processExistingGroupCommit(
         accountId: String,
