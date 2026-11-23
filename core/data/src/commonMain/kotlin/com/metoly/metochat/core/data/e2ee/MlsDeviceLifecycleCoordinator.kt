@@ -889,7 +889,7 @@ internal class MlsDeviceLifecycleCoordinator(
                     epoch = event.epoch,
                     commitSequence = event.commitSeq,
                     commitHash = event.commitHash.lowercase(),
-                    serializedEcho = transportBase64.encode(serializedEcho!!),
+                    serializedEcho = transportBase64.encode(serializedEcho),
                 )
             ) {
                 is AppResult.Success -> Unit
