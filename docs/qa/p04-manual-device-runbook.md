@@ -384,8 +384,8 @@ boxes are **equally unbuilt** and look like ordinary work:
 
 | box | what is missing | measured |
 |---|---|---|
-| `P04-058` | **NOT BUILT** — fork detection: compare local epoch/confirmation state to the DS commit log | `epoch_authenticator` **0** sites, divergence-surfacing symbols **0** |
-| `P04-059` | **NOT BUILT** — bounded recovery: `readd` for a small known divergent set, `reboot` otherwise, stop after 2 attempts | `readd`/`reboot` calls **0**, attempt bound **0** |
+| `P04-058` | **OPEN / PARTIAL** — a signed echo is published after an accepted Commit; peer fetch, pinned-key verification, comparison, and divergence handling remain absent | echo publication exists; production comparison **0**, divergence surfaced **0** |
+| `P04-059` | **OPEN / NOT IMPLEMENTED** — bounded recovery: `readd` for a small known divergent set, `reboot` otherwise, stop after 2 attempts | `readd`/`reboot` calls **0**, attempt bound **0** |
 
 The trap here is subtle and worth stating exactly, because the tree looks like it has the
 ingredient. `get_mls_group_commit_events` **is** a real RPC and `loadGroupCommitEventPage` **does**

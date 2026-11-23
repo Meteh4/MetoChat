@@ -205,8 +205,8 @@ class GateTest(unittest.TestCase):
     def test_the_runbook_unlabelling_a_box_is_caught(self) -> None:
         self.edit(
             "docs/qa/p04-manual-device-runbook.md",
-            "| `P04-058` | **NOT BUILT** — fork detection",
-            "| `P04-058` | runnable — fork detection",
+            "| `P04-058` | **OPEN / PARTIAL** — a signed echo",
+            "| `P04-058` | runnable — a signed echo",
         )
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)

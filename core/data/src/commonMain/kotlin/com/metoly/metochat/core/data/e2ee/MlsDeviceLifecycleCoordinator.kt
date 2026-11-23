@@ -661,8 +661,15 @@ internal class MlsDeviceLifecycleCoordinator(
                     pending.entries.firstOrNull { it.sameReceipt(expected) }
                 }
                 if (matching?.joined == true) {
-                    // Native state is already durable; retry only the exact DS acknowledgement.
+                    // Native state is already durable; retry only the exact DS acknowledgement and
+                    // the best-effort signed state echo for this accepted event.
                     return@withContext if (acknowledgeWelcome(matching)) {
+                        publishAcceptedGroupStateEcho(
+                            conversationId = conversationId,
+                            accountId = accountId,
+                            deviceId = deviceId,
+                            event = event,
+                        )
                         MlsAcceptedGroupCommitResult.Applied(event.epoch, joinedWelcome = true)
                     } else {
                         MlsAcceptedGroupCommitResult.Refused
@@ -820,7 +827,90 @@ internal class MlsDeviceLifecycleCoordinator(
                 }
             }
         }
+        publishAcceptedGroupStateEcho(
+            conversationId = conversationId,
+            accountId = accountId,
+            deviceId = deviceId,
+            event = event,
+        )
         MlsAcceptedGroupCommitResult.Applied(event.epoch, joinedWelcome = expectedAcknowledgement != null)
+    }
+
+    /**
+     * Announces only state which native OpenMLS has already applied for this exact DS-accepted
+     * event. Echo publication is best-effort: a transient DS failure must not undo a durable receive.
+     */
+    private suspend fun publishAcceptedGroupStateEcho(
+        conversationId: String,
+        accountId: String,
+        deviceId: String,
+        event: MlsGroupCommitEvent,
+    ) {
+        val groupId = runCatching { groupIdBase64.decode(event.groupId) }.getOrNull() ?: return
+        val commitHash = event.commitHash.hexToBytes()?.takeIf { it.size == 32 } ?: run {
+            groupId.fill(0)
+            return
+        }
+        var authenticatorFingerprint: ByteArray? = null
+        var serializedEcho: ByteArray? = null
+        try {
+            val epochGroupId = groupId.copyOf()
+            val durableEpoch = try {
+                when (val current = native.currentGroupEpoch(accountId, deviceId, epochGroupId)) {
+                    is MlsNativeGroupEpoch.Present -> current.value
+                    MlsNativeGroupEpoch.Missing,
+                    MlsNativeGroupEpoch.Unavailable,
+                    -> return
+                }
+            } finally {
+                epochGroupId.fill(0)
+            }
+            if (durableEpoch != event.epoch) return
+            val authenticatorGroupId = groupId.copyOf()
+            authenticatorFingerprint = try {
+                native.currentEpochAuthenticatorFingerprint(accountId, deviceId, authenticatorGroupId)
+                    ?.takeIf { it.size == 32 }
+            } finally {
+                authenticatorGroupId.fill(0)
+            } ?: return
+            serializedEcho = native.signGroupStateEcho(
+                accountId = accountId,
+                deviceId = deviceId,
+                groupId = groupId,
+                acceptedEpoch = event.epoch,
+                commitSequence = event.commitSeq,
+                acceptedCommitHash = commitHash,
+            )?.takeIf { it.isNotEmpty() && it.size <= 4096 } ?: return
+            when (
+                source.publishGroupStateEcho(
+                    conversationId = conversationId,
+                    groupId = event.groupId,
+                    deviceId = deviceId,
+                    epoch = event.epoch,
+                    commitSequence = event.commitSeq,
+                    commitHash = event.commitHash.lowercase(),
+                    serializedEcho = transportBase64.encode(serializedEcho!!),
+                )
+            ) {
+                is AppResult.Success -> Unit
+                is AppResult.Failure -> log.w {
+                    "[MLS-DIAG] accepted group-state echo not published seq=${event.commitSeq} " +
+                        "code=${MlsFailureCode.RemoteRefused.value}"
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            log.w {
+                "[MLS-DIAG] accepted group-state echo preparation failed seq=${event.commitSeq} " +
+                    "code=${MlsFailureCode.ProviderUnavailable.value}"
+            }
+        } finally {
+            groupId.fill(0)
+            commitHash.fill(0)
+            authenticatorFingerprint?.fill(0)
+            serializedEcho?.fill(0)
+        }
     }
 
     /**

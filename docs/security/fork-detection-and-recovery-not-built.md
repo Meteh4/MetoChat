@@ -1,102 +1,35 @@
-# Fork detection and bounded recovery are decided, enabled, and not built
+# Fork detection and bounded recovery remain incomplete
 
-**Boxes:** P04-058, P04-059. **Written:** 2026-11-17. **Status:** both **`[ ]` open, NOT BUILT.**
-**Owned by:** `tools/verify-p04-fork-detection-not-built.py`.
+**Boxes:** P04-058, P04-059. **Written:** 2026-11-17. **Status:** both **`[ ]` open, PARTIAL / NOT VERIFIED.**
+**Measurement:** `tools/verify-p04-fork-detection-not-built.py`.
 
-ADR 0077 orders commits and says how a fork is *detected*: members echo the commit hash they merged
-and compare `epoch_authenticator` out of band. ADR 0078 §2 decides what to do once one is found —
-`readd` for a small known divergent set, `reboot` otherwise, and stop after **2** failed attempts
-rather than looping. Both ADRs are accepted. The OpenMLS feature they need, `fork-resolution`, is
-enabled in `native/mls-core/Cargo.toml:19`.
+ADR 0077 orders commits and describes fork detection: devices echo the commit identity they merged and compare the post-merge `epoch_authenticator` out of band. ADR 0078 §2 decides recovery: `readd` for a small known divergent set, `reboot` otherwise, and stop after **2** failed attempts. OpenMLS's `fork-resolution` feature is enabled.
 
-The tree now has a **native echo crypto prototype**, but still no fork detection or recovery. In
-addition to the SHA-256 fingerprint accessor and debug probe, native code can frame an echo and sign
-or verify it against a caller-supplied device-key fingerprint. This primitive is uncompiled and
-untested in the current change, is not wired to a DS-accepted event or the client's pinned-key
-store, and has no Kotlin publisher or peer exchange. A pure Kotlin comparator now classifies
-already-authenticated statements, but has no production caller; it does not prove that the
-caller-supplied sequence/hash is the event the DS accepted. There are still no production peer
-echoes, cross-device comparison calls, surfaced divergence verdicts, `readd`/`reboot` calls, or
-bounded recovery attempts.
+A new partial path now runs after a device applies an ordered DS-accepted Commit: it reads the local native authenticator fingerprint, signs an echo bound to the event's group, epoch, DS sequence, and commit hash, and asks the DS to store that opaque frame. The RPC checks that the tuple names an accepted event and that the publishing device is active and belongs to the conversation. The DS does **not** verify signatures or make a truth claim about state; signature verification must use the recipient's independently pinned device key.
 
-MEASURED: native authenticator reads = **1** (`send.rs` fingerprint accessor); fingerprint exports = **1**;
-debug-probe reads = **1**; pure Kotlin comparator definitions = **1** (unwired); production echo publishers/comparison calls = **0 / 0**; `readd`/`reboot` call sites = **0**;
-fork-recovery attempt bounds = **0**; `get_mls_group_commit_events` RPC call sites = **1** (catch-up, P03-049);
-local-epoch-vs-event comparisons = **1** (a staleness skip, not a divergence report);
-production divergence-surfacing symbols (`Divergen*`, `ForkDetected`, `EpochMismatch`) = **0** (the comparator's unconsumed verdict type is excluded)
+This is not a detector yet. No peer echo retrieval or production pinned-key lookup is connected, the production comparator has no caller, and no divergent state is surfaced or recovered. Echo publication is best-effort after durable native application. Its presence is evidence that the local publication leg exists—not evidence of peer agreement, event freshness, or fork freedom. No live multi-device or invalid-Commit evidence is claimed.
 
-## 1. Why this is not "half done"
+MEASURED: native authenticator reads = **1** (`send.rs` fingerprint accessor); fingerprint exports = **1**; native authenticator preflight reads = **2** (debug probe plus publication path); echo publication declarations/call sites = **6** (one coordinator production path); pure Kotlin comparator definitions = **1** (unwired); production echo-comparator calls = **0**; `readd`/`reboot` call sites = **0**; fork-recovery attempt bounds = **0**; `get_mls_group_commit_events` RPC call sites = **1** (catch-up, P03-049); local-epoch-vs-event comparisons = **1** (a staleness skip, not a divergence report); production divergence-surfacing symbols = **0**.
 
-Two things in the tree look like the missing pieces and are not.
+## What the current path establishes
 
-### The commit log is read — for a different purpose
+- The echo frame is produced only after native OpenMLS reports the target epoch durable and only from an event delivered by the ordered commit log.
+- The signature binds group, account/device identity, accepted epoch, DS commit sequence/hash, and the native epoch-authenticator fingerprint.
+- The publishing RPC cross-checks the exact event tuple against the server's accepted commit row. It stores the frame as opaque text and returns it only to the authenticated publisher path; peer read/exchange is not implemented yet.
+- A publish failure does not undo a successfully applied Commit. The device can attempt publication again when the exact joined Welcome acknowledgement is retried, but there is not yet a durable publication retry queue.
 
-`get_mls_group_commit_events` is a real RPC and `MlsDeviceDirectorySource.loadGroupCommitEventPage`
-calls it. That is `P03-049`'s catch-up path: fetch the ordered log, apply the commits you missed,
-advance the cursor. It answers *"what happened while I was away?"*
+`accepted_commit_hash` appears **12** times in `lifecycle.rs`. It proves which incoming bytes were accepted; it is not the post-merge `epoch_authenticator` and cannot establish whether two devices arrived at the same state.
 
-A fork is a different question: *"did another device merge a different commit at the epoch I
-already merged?"* Answering it requires comparing **your own** post-merge state against the log,
-not advancing through the log.
+## Remaining work and acceptance boundary
 
-### One comparison exists and it is not this one
+| Piece | State |
+|---|---|
+| Native authenticator fingerprint | Implemented; raw authenticator remains native-only |
+| Echo signing and DS publication after an accepted Commit | Implemented as a partial, best-effort production path; backend migration still needs deployment and integration validation |
+| Fetch peer echoes and resolve each signer against current locally pinned keys | Not implemented |
+| Verify each signed statement and call the comparator from production | Not implemented |
+| Surface same-epoch divergence and block unsafe continuation | Not implemented |
+| Authorized `readd`/`reboot` recovery and durable 2-attempt limit | Not implemented |
+| Controlled two-device fork and invalid-Commit device evidence | Not run |
 
-`MlsDeviceLifecycleCoordinator.kt:920`:
-
-```kotlin
-if (localEpoch != null && event.claimedPriorEpoch < localEpoch) {
-    afterSequence = event.commitSeq
-    continue
-}
-```
-
-This is a **staleness skip**. A page is selected at the epoch held when the request began; if an
-earlier event in that page was applied, later candidates claiming its old prior epoch lose without
-another native merge attempt. The comment directly above says it: *"Advancing this DS cursor does
-not advance MLS."* The event is stepped over and the loop continues. Nothing is reported. A fork
-would be reported.
-
-### `accepted_commit_hash` is not `epoch_authenticator`
-
-`accepted_commit_hash` appears **12** times in `lifecycle.rs` and is easy to mistake for the ADR's value. It is the
-SHA-256 of the incoming commit, checked so that the bytes being merged are the bytes that were
-acknowledged (`lifecycle.rs:413-434`, `:629-647`, `:791-796`). That is sender-binding and tamper
-detection for **one** commit.
-
-`epoch_authenticator` is the post-merge authenticator OpenMLS derives from the group state. Two
-devices can each hold a *valid, hash-verified* commit at the same epoch and still have merged
-different ones. Comparing commit hashes cannot see this, because there is no single hash to compare
-against — that is exactly what the authenticator is for. The native layer now exposes a SHA-256
-fingerprint accessor (`send.rs:467-508`), and the debug-only probe reads it once. The fingerprint is
-not published, compared with another device, or checked against the DS log, so this is visibility
-plumbing rather than a fork detector.
-
-## 2. What building it would require
-
-A complete detector/recovery protocol is still not written. The earlier native baseline was
-reported to compile and test, but the newly added echo primitive has not been compiled, formatted,
-or tested. The missing pieces include binding a statement to a DS-accepted event, using the
-client's actual pinned-key source, authenticated exchange, peer comparison, surfaced divergence,
-and recovery—not merely access to the local fingerprint.
-
-| piece | where it would go | why it is not a one-liner |
-|---|---|---|
-| Read the local `epoch_authenticator` | `native/mls-core` | **Implemented as one-way SHA-256 fingerprint**; the raw value never leaves Rust |
-| Publish/compare it out of band | authenticated peer exchange plus local checkpoint | must bind group, epoch, commit identity and device signature; a DS row alone can equivocate |
-| Classify divergence | client | "small known set" is a policy decision ADR 0078 makes in prose, not a number |
-| `readd` / `reboot` | `native/mls-core` | both need fresh KeyPackages and a group rebuild respectively |
-| The 2-attempt bound | durable client state | must survive process restart; a counter reset per launch is not a bound |
-
-The last row is the one that turns this from a code task into a design task: a bound that resets on
-relaunch is not a bound.
-
-## 3. What a reader should conclude
-
-`P04-058` and `P04-059` are **not** waiting on hardware, and not on measurement. They are waiting on
-an implementation that does not exist, of a policy that is already decided. Anyone scheduling them as
-verification work — running a device matrix, checking a build — will produce no result, because the
-code path they would exercise is absent.
-
-Contrast with `P04-061`, which *is* runnable: `merge_pending_commit` is called at **3** sites, so the
-mechanism that would resolve a conflict during a forced merge race exists and can be exercised. The
-difference between 058/059 and 061 is the difference between "not built" and "built, unrun".
+P04-058 stays open until independently authenticated peer evidence is compared and divergence is surfaced, with freshness/completeness limits made explicit. P04-059 stays open until an authorized recovery consumes that verdict and the attempt bound survives restart. The remaining work is implementation and live validation—not merely a build/test run.

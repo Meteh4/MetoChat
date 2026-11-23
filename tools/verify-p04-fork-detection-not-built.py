@@ -1,22 +1,20 @@
 #!/usr/bin/env python3
-"""P04-058 / P04-059: fork detection and bounded recovery are not built.
+"""P04-058 / P04-059: measure partial echo integration without claiming completion.
 
 ADR 0078 §2 decides a fork-recovery policy: compare epoch state out of band, then
 `readd` for a small known divergent set or `reboot` otherwise, stopping after 2 failed
 attempts. OpenMLS's `fork-resolution` feature is enabled.
 
-There is now a native epoch-authenticator fingerprint accessor, one debug-probe reader,
-a native echo crypto prototype, and a pure Kotlin comparison helper. Those are primitives,
-not a production detector: no echo is published or authenticated through the real pinned-key
-path, the comparison helper has no production caller, and no divergence is surfaced. The DS
-commit log is read only for catch-up. `accepted_commit_hash` proves which bytes arrived;
-it cannot show whether two devices merged different commits at one epoch.
+The native echo primitive is now wired to publish a signature after a device applies an
+exact DS-accepted Commit. This is not fork detection: no peer echoes are fetched, no echo is
+authenticated against the local pin ledger, the comparator has no production caller, and no
+divergence is surfaced or recovered from. The DS commit log remains a catch-up stream.
 
 Figures pinned here:
   NATIVE_AUTHENTICATOR_READS       1  - used by the native fingerprint accessor
   NATIVE_FINGERPRINT_EXPORTS       1
-  DEBUG_PROBE_READS                1  - read-only probe, not a production comparison
-  AUTHENTICATOR_ECHO_PUBLISHERS    0
+  AUTHENTICATOR_PROBE_READS        2  - debug probe plus publication preflight
+  AUTHENTICATOR_ECHO_PUBLISHERS    6  - declarations/call sites; one production path
   COMPARATOR_DEFINITIONS           1  - pure logic; not a production call path
   AUTHENTICATOR_ECHO_COMPARISONS   0  - production calls to the comparison helper
   FORK_HELPERS                     0  - readd/reboot call sites
@@ -37,9 +35,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 NATIVE_AUTHENTICATOR_READS = 1
 NATIVE_FINGERPRINT_EXPORTS = 1
-DEBUG_PROBE_READS = 1
+AUTHENTICATOR_PROBE_READS = 2
 CLIENT_AUTHENTICATOR_LITERALS = 0
-AUTHENTICATOR_ECHO_PUBLISHERS = 0
+AUTHENTICATOR_ECHO_PUBLISHERS = 6
 COMPARATOR_DEFINITIONS = 1
 AUTHENTICATOR_ECHO_COMPARISONS = 0
 FORK_HELPERS = 0
@@ -130,7 +128,7 @@ if native_exports != NATIVE_FINGERPRINT_EXPORTS:
     failures.append(
         f"native epoch-authenticator fingerprint exports: measured {native_exports}, pins {NATIVE_FINGERPRINT_EXPORTS}"
     )
-if probe_reads != DEBUG_PROBE_READS:
+if probe_reads != AUTHENTICATOR_PROBE_READS:
     failures.append(
         f"debug-probe authenticator reads: measured {probe_reads}, pins {DEBUG_PROBE_READS}"
     )
@@ -275,9 +273,9 @@ if runbook.is_file():
     text = runbook.read_text(encoding="utf-8")
     for box in ("P04-058", "P04-059"):
         m = re.search(rf"`?{box}`?[^|\n]*\|[^|\n]*\|", text)
-        if m and "NOT BUILT" not in m.group(0):
+        if m and "OPEN" not in m.group(0):
             failures.append(
-                f"{box} is not classified NOT BUILT in the runbook; it cannot be run"
+                f"{box} is not classified OPEN in the runbook; partial implementation is not acceptance"
             )
 
 
@@ -293,9 +291,10 @@ else:
     for claim in (
         "native authenticator reads = **1**",
         "fingerprint exports = **1**",
-        "debug-probe reads = **1**",
+        "native authenticator preflight reads = **2**",
         "pure Kotlin comparator definitions = **1** (unwired)",
-        "production echo publishers/comparison calls = **0 / 0**",
+        "production echo-comparator calls = **0**",
+        "`readd`/`reboot` call sites = **0**",
     ):
         if claim not in page:
             failures.append(f"the page omits current partial-measurement claim: {claim}")
@@ -330,8 +329,8 @@ if failures:
     sys.exit(1)
 
 print(
-    "PASS: P04-058/059 remain NOT BUILT - "
-    f"native fingerprint accessor {NATIVE_FINGERPRINT_EXPORTS}, debug reads {DEBUG_PROBE_READS}, "
+    "PASS: P04-058/059 remain OPEN / PARTIAL - "
+    f"native fingerprint accessor {NATIVE_FINGERPRINT_EXPORTS}, authenticator preflight reads {AUTHENTICATOR_PROBE_READS}, "
     f"echo publish/production compare {AUTHENTICATOR_ECHO_PUBLISHERS}/{AUTHENTICATOR_ECHO_COMPARISONS}, "
     f"pure comparator definitions {COMPARATOR_DEFINITIONS}, "
     f"readd/reboot {FORK_HELPERS}, commit-log RPC {COMMIT_LOG_RPC_CALLS} (catch-up), "

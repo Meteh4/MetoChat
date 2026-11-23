@@ -255,6 +255,17 @@ internal interface MlsDeviceDirectorySource {
         deviceId: String,
     ): AppResult<Unit, String> = AppResult.Failure("MLS Welcome acknowledgement unavailable")
 
+    /** Publishes an opaque signature only when its claimed tuple matches an accepted DS Commit. */
+    suspend fun publishGroupStateEcho(
+        conversationId: String,
+        groupId: String,
+        deviceId: String,
+        epoch: Long,
+        commitSequence: Long,
+        commitHash: String,
+        serializedEcho: String,
+    ): AppResult<Unit, String> = AppResult.Failure("MLS group-state echo publication unavailable")
+
     /** The registration RPCs are optional for non-Android targets and fail closed by default. */
     suspend fun requestChallenge(deviceId: String): AppResult<String, String> =
         AppResult.Failure("MLS device registration unavailable")
@@ -612,6 +623,36 @@ internal class SupabaseMlsDeviceDirectorySource(
             onFailure = { failure ->
                 log.w { "MLS Welcome acknowledgement failed code=${failure.mlsFailureCode().value}" }
                 AppResult.Failure("MLS Welcome acknowledgement failed")
+            },
+        )
+
+    override suspend fun publishGroupStateEcho(
+        conversationId: String,
+        groupId: String,
+        deviceId: String,
+        epoch: Long,
+        commitSequence: Long,
+        commitHash: String,
+        serializedEcho: String,
+    ): AppResult<Unit, String> =
+        suspendRunCatching {
+            supabase.postgrest.rpc(
+                "publish_mls_group_state_echo",
+                buildJsonObject {
+                    put("p_conversation_id", conversationId)
+                    put("p_group_id", groupId)
+                    put("p_device_id", deviceId)
+                    put("p_epoch", epoch)
+                    put("p_commit_seq", commitSequence)
+                    put("p_commit_hash", commitHash)
+                    put("p_serialized_echo", serializedEcho)
+                },
+            )
+        }.fold(
+            onSuccess = { AppResult.Success(Unit) },
+            onFailure = { failure ->
+                log.w { "MLS group-state echo publication failed code=${failure.mlsFailureCode().value}" }
+                AppResult.Failure("MLS group-state echo publication failed")
             },
         )
 
