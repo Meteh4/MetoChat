@@ -2,7 +2,7 @@
 
 **Box:** `P04-063 [IMPL]` — *Bind each Welcome to the exact winning commit hash rather than only an epoch number.*
 
-**Status: OPEN.** Source guards and mutation tests pass, but the focused Kotlin and native builds/runtime path have not been run in this checkout. This evidence establishes source behavior only; it is not a device-level proof or a live Supabase validation.
+**Status: OPEN.** Source guards and mutation tests pass, and the owner-run focused Kotlin Gradle invocation succeeded; the output did not print a test count. Native build/runtime evidence remains outstanding. This is not a device-level proof or a live Supabase validation.
 
 ## Result under review
 
@@ -27,17 +27,17 @@ The user-confirmed recovery initiator belongs to **P04-064** and is not implemen
 - `python3 tools/verify-mls-group-commit-sequence-and-prior-epoch-ordering.py` — PASS. `python3 -m unittest tools.test_verify_mls_group_commit_sequence_and_prior_epoch_ordering` — **64 tests passed**.
 - `node tools/mls-group-lifecycle-tests/mls-group-lifecycle.test.mjs` — isolated PostgreSQL lifecycle test passed, including the supersede marker behavior. It did not connect to the live Supabase project.
 - Roadmap open-box tracking, P04 section progress, product-claim lint, Python compilation, roadmap census, and `git diff --check` passed.
-- Added focused Kotlin coverage for both a marked Welcome that must not initialize a leaf and an already-staged stale receipt that must be deleted without native join/commit attempts. The sandbox attempt exited before Gradle started because no `java` executable or `JAVA_HOME` was available. The owner then ran `./gradlew :core:data:jvmTest --tests 'com.metoly.metochat.core.data.e2ee.MlsDeviceLifecycleCoordinatorCatchUpTest' --no-daemon`; compilation failed in the separate `MlsSelfUpdateCadenceTest.kt` fixture before the coordinator test ran. The reported `ownerId` constructor arguments and missing `MutableStateFlow` import have been corrected on this branch; the owner must rerun the command to establish test/build status. No Rust build/test, device test, live Postgres/Supabase validation, or deployment was performed.
+- Added focused Kotlin coverage for both a marked Welcome that must not initialize a leaf and an already-staged stale receipt that must be deleted without native join/commit attempts. The first owner run exposed unrelated `MlsSelfUpdateCadenceTest.kt` fixture compile errors (`ownerId` lambda binding and missing `MutableStateFlow` import); these were fixed and pushed. The owner reran `./gradlew :core:data:jvmTest --tests 'com.metoly.metochat.core.data.e2ee.MlsDeviceLifecycleCoordinatorCatchUpTest' --no-daemon`: **BUILD SUCCESSFUL in 38s**, 30 actionable tasks (9 executed, 21 up-to-date). The pasted output printed no test count, so no count is claimed. No Rust build/test, device test, live Postgres/Supabase validation, or deployment was performed.
 
-The owner-supplied Gradle result recorded elsewhere in the session is not evidence that these newly added tests ran; no test count is inferred from that result.
+This is the owner-supplied result for the filtered coordinator test command. Since no test count was printed, this record does not infer one.
 
 ## Acceptance matrix
 
 | Acceptance | Current evidence | Remaining |
 |---|---|---|
 | Superseded server event is marked from a later event's pointer | SQL source gate, paging mutations, isolated lifecycle test | Live database behavior remains unvalidated |
-| Marked Welcome cannot reach decoding/native initialization | Kotlin source gate; focused test added | Build and run focused Kotlin test |
-| Staged stale receipt is cleaned up and not retried | Kotlin source gate; focused test added | Build and run focused Kotlin test |
+| Marked Welcome cannot reach decoding/native initialization | Kotlin source gate; owner-run filtered Gradle invocation succeeded (no test count printed) | Native/runtime path validation remains |
+| Staged stale receipt is cleaned up and not retried | Kotlin source gate; owner-run filtered Gradle invocation succeeded (no test count printed) | Native/runtime path validation remains |
 | Accepted Commit and Welcome are cryptographically bound | Native source inspection and mutation-gated check | Rust build/native test and integrated runtime validation |
 | User-approved recovery initiator exists | Not in scope; assigned to P04-064 | Track and implement separately under P04-064 |
 
