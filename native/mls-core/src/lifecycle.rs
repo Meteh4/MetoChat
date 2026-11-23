@@ -28,7 +28,8 @@ use std::sync::Arc;
 use tls_codec::{Deserialize as _, Serialize as _};
 
 const SUPPORTED_CIPHERSUITE: &str = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519";
-pub(crate) const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
+pub(crate) const CIPHERSUITE: Ciphersuite =
+    Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
 const MAX_IDENTIFIER_BYTES: usize = 128;
 const MAX_GROUP_ID_BYTES: usize = 255;
 const MAX_WELCOME_BYTES: usize = 4 * 1024 * 1024;
@@ -1097,12 +1098,9 @@ pub(crate) fn sign_group_state_echo(
             crypto: openmls_rust_crypto::RustCrypto::default(),
             storage: MlsStorageProvider::new(ForeignMlsStorageBackend::new(backend)),
         };
-        let group = MlsGroup::load(
-            provider.storage(),
-            &GroupId::from_slice(group_id),
-        )
-        .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?
-        .ok_or(MlsNativeOutgoingError::GroupStateMissing)?;
+        let group = MlsGroup::load(provider.storage(), &GroupId::from_slice(group_id))
+            .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?
+            .ok_or(MlsNativeOutgoingError::GroupStateMissing)?;
         if group.epoch().as_u64() != expected_epoch {
             return Err(MlsNativeOutgoingError::WrongGroup);
         }
@@ -1113,7 +1111,8 @@ pub(crate) fn sign_group_state_echo(
             CIPHERSUITE.signature_algorithm(),
         )
         .ok_or(MlsNativeOutgoingError::SigningKeyMissing)?;
-        let authenticator_fingerprint = Sha256::digest(group.epoch_authenticator().as_slice()).to_vec();
+        let authenticator_fingerprint =
+            Sha256::digest(group.epoch_authenticator().as_slice()).to_vec();
         let payload = crate::group_state_echo::signed_payload(
             group_id,
             account_id,

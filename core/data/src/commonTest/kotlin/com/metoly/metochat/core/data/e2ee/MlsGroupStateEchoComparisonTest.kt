@@ -82,7 +82,7 @@ class MlsGroupStateEchoComparisonTest {
             ),
             MlsGroupStateEchoComparator.compare(local, listOf(differentAccount)),
         )
-        val foreignGroup = authenticatedEcho(device = "device-b", group = "different-group")
+        val foreignGroup = authenticatedEcho(device = "device-b", group = "b3RoZXItZ3JvdXA=")
         assertEquals(
             MlsGroupStateEchoComparison.InvalidEvidence,
             MlsGroupStateEchoComparator.compare(local, listOf(foreignGroup)),

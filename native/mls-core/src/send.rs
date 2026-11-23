@@ -1854,7 +1854,10 @@ mod tests {
             )
             .expect("sign state echo only after the accepted commit is durable");
         let echo = crate::group_state_echo::decode(&echo_bytes).expect("decode signed state echo");
-        assert_eq!(updated_authenticator_fingerprint, echo.epoch_authenticator_fingerprint);
+        assert_eq!(
+            updated_authenticator_fingerprint,
+            echo.epoch_authenticator_fingerprint
+        );
         assert!(processor
             .verify_group_state_echo(
                 group_id.clone(),

@@ -69,7 +69,9 @@ pub(crate) fn signed_payload(
         commit_hash,
         epoch_authenticator_fingerprint,
     ];
-    let mut payload = Vec::with_capacity(DOMAIN.len() + fields.iter().map(|field| field.len() + 4).sum::<usize>());
+    let mut payload = Vec::with_capacity(
+        DOMAIN.len() + fields.iter().map(|field| field.len() + 4).sum::<usize>(),
+    );
     payload.extend_from_slice(DOMAIN);
     for field in fields {
         frame(&mut payload, field)?;
@@ -134,9 +136,19 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<GroupStateEcho, MlsNativeOutgoingEr
         .to_owned();
     let epoch = u64::from_be_bytes(fields[3].as_slice().try_into().unwrap());
     let commit_seq = u64::from_be_bytes(fields[4].as_slice().try_into().unwrap());
-    validate_fields(&fields[0], &account_id, &device_id, epoch, commit_seq, &fields[5], &fields[6])?;
-    if fields[7].is_empty() || fields[7].len() > MAX_PUBLIC_KEY_BYTES
-        || fields[8].is_empty() || fields[8].len() > MAX_SIGNATURE_BYTES
+    validate_fields(
+        &fields[0],
+        &account_id,
+        &device_id,
+        epoch,
+        commit_seq,
+        &fields[5],
+        &fields[6],
+    )?;
+    if fields[7].is_empty()
+        || fields[7].len() > MAX_PUBLIC_KEY_BYTES
+        || fields[8].is_empty()
+        || fields[8].len() > MAX_SIGNATURE_BYTES
     {
         return Err(MlsNativeOutgoingError::InvalidInput);
     }
@@ -187,7 +199,12 @@ pub(crate) fn verify(
         &echo.epoch_authenticator_fingerprint,
     )?;
     Ok(crypto
-        .verify_signature(signature_scheme, &payload, &echo.signer_public_key, &echo.signature)
+        .verify_signature(
+            signature_scheme,
+            &payload,
+            &echo.signer_public_key,
+            &echo.signature,
+        )
         .is_ok())
 }
 
@@ -235,18 +252,26 @@ fn frame(output: &mut Vec<u8>, field: &[u8]) -> Result<(), MlsNativeOutgoingErro
 }
 
 fn take_frame<'a>(bytes: &'a [u8], offset: &mut usize) -> Result<&'a [u8], MlsNativeOutgoingError> {
-    let len_end = offset.checked_add(4).ok_or(MlsNativeOutgoingError::InvalidInput)?;
-    if len_end > bytes.len() { return Err(MlsNativeOutgoingError::InvalidInput); }
+    let len_end = offset
+        .checked_add(4)
+        .ok_or(MlsNativeOutgoingError::InvalidInput)?;
+    if len_end > bytes.len() {
+        return Err(MlsNativeOutgoingError::InvalidInput);
+    }
     let len = u32::from_be_bytes(bytes[*offset..len_end].try_into().unwrap()) as usize;
-    let end = len_end.checked_add(len).ok_or(MlsNativeOutgoingError::InvalidInput)?;
-    if end > bytes.len() { return Err(MlsNativeOutgoingError::InvalidInput); }
+    let end = len_end
+        .checked_add(len)
+        .ok_or(MlsNativeOutgoingError::InvalidInput)?;
+    if end > bytes.len() {
+        return Err(MlsNativeOutgoingError::InvalidInput);
+    }
     *offset = end;
     Ok(&bytes[len_end..end])
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{decode, encode, signing_key_fingerprint, signed_payload, verify, GroupStateEcho};
+    use super::{decode, encode, signed_payload, signing_key_fingerprint, verify, GroupStateEcho};
     use openmls_basic_credential::SignatureKeyPair;
     use openmls_traits::{crypto::OpenMlsCrypto, signatures::Signer, types::SignatureScheme};
 
@@ -261,30 +286,86 @@ mod tests {
         let sequence = 11;
         let commit_hash = [9; 32];
         let authenticator_fingerprint = [3; 32];
-        let payload = signed_payload(&group_id, account_id, device_id, epoch, sequence, &commit_hash, &authenticator_fingerprint).unwrap();
+        let payload = signed_payload(
+            &group_id,
+            account_id,
+            device_id,
+            epoch,
+            sequence,
+            &commit_hash,
+            &authenticator_fingerprint,
+        )
+        .unwrap();
         let echo = GroupStateEcho {
-            group_id: group_id.clone(), account_id: account_id.into(), device_id: device_id.into(), epoch,
-            commit_seq: sequence, commit_hash: commit_hash.to_vec(),
+            group_id: group_id.clone(),
+            account_id: account_id.into(),
+            device_id: device_id.into(),
+            epoch,
+            commit_seq: sequence,
+            commit_hash: commit_hash.to_vec(),
             epoch_authenticator_fingerprint: authenticator_fingerprint.to_vec(),
-            signer_public_key: key.public().to_vec(), signature: key.sign(&payload).unwrap(),
+            signer_public_key: key.public().to_vec(),
+            signature: key.sign(&payload).unwrap(),
         };
         let encoded = encode(&echo).unwrap();
         let decoded = decode(&encoded).unwrap();
-        assert!(verify(&crypto, &decoded, &group_id, account_id, device_id, epoch, sequence,
-            &commit_hash, &authenticator_fingerprint, &signing_key_fingerprint(key.public()), SignatureScheme::ED25519).unwrap());
-        assert!(!verify(&crypto, &decoded, &group_id, account_id, device_id, epoch + 1, sequence,
-            &commit_hash, &authenticator_fingerprint, &signing_key_fingerprint(key.public()), SignatureScheme::ED25519).unwrap());
+        assert!(verify(
+            &crypto,
+            &decoded,
+            &group_id,
+            account_id,
+            device_id,
+            epoch,
+            sequence,
+            &commit_hash,
+            &authenticator_fingerprint,
+            &signing_key_fingerprint(key.public()),
+            SignatureScheme::ED25519
+        )
+        .unwrap());
+        assert!(!verify(
+            &crypto,
+            &decoded,
+            &group_id,
+            account_id,
+            device_id,
+            epoch + 1,
+            sequence,
+            &commit_hash,
+            &authenticator_fingerprint,
+            &signing_key_fingerprint(key.public()),
+            SignatureScheme::ED25519
+        )
+        .unwrap());
         let wrong_fingerprint = [4; 32];
-        assert!(!verify(&crypto, &decoded, &group_id, account_id, device_id, epoch, sequence,
-            &commit_hash, &wrong_fingerprint, &signing_key_fingerprint(key.public()), SignatureScheme::ED25519).unwrap());
+        assert!(!verify(
+            &crypto,
+            &decoded,
+            &group_id,
+            account_id,
+            device_id,
+            epoch,
+            sequence,
+            &commit_hash,
+            &wrong_fingerprint,
+            &signing_key_fingerprint(key.public()),
+            SignatureScheme::ED25519
+        )
+        .unwrap());
     }
 
     #[test]
     fn echo_framing_refuses_trailing_and_truncated_data() {
         let echo = GroupStateEcho {
-            group_id: b"group-a".to_vec(), account_id: "account-a".into(), device_id: "device-a".into(),
-            epoch: 1, commit_seq: 1, commit_hash: vec![1; 32], epoch_authenticator_fingerprint: vec![2; 32],
-            signer_public_key: vec![3; 65], signature: vec![4; 70],
+            group_id: b"group-a".to_vec(),
+            account_id: "account-a".into(),
+            device_id: "device-a".into(),
+            epoch: 1,
+            commit_seq: 1,
+            commit_hash: vec![1; 32],
+            epoch_authenticator_fingerprint: vec![2; 32],
+            signer_public_key: vec![3; 65],
+            signature: vec![4; 70],
         };
         let mut encoded = encode(&echo).unwrap();
         encoded.push(0);
