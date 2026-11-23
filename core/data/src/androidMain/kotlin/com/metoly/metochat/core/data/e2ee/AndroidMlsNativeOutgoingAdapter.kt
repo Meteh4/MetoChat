@@ -405,6 +405,114 @@ internal class AndroidMlsNativeOutgoingAdapter(
         }
     }
 
+    override suspend fun signGroupStateEcho(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+        acceptedEpoch: Long,
+        commitSequence: Long,
+        acceptedCommitHash: ByteArray,
+    ): ByteArray? = withContext(ioDispatcher) {
+        try {
+            operationMutex.withLock {
+                val ownerId = owner.userId.value ?: return@withLock null
+                if (
+                    ownerId != accountId || deviceId.isBlank() || acceptedEpoch < 1 ||
+                    commitSequence < 1 || acceptedCommitHash.size != 32
+                ) return@withLock null
+                val bound = processorFor(ownerId, deviceId) ?: return@withLock null
+                if (!isCurrentBinding(bound)) return@withLock null
+                val nativeGroupId = groupId.copyOf()
+                val nativeHash = acceptedCommitHash.copyOf()
+                var nativeEcho: ByteArray? = null
+                try {
+                    bound.processor.signGroupStateEcho(
+                        accountId,
+                        deviceId,
+                        nativeGroupId,
+                        acceptedEpoch,
+                        commitSequence,
+                        nativeHash,
+                    ).also { nativeEcho = it }.copyOf()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    log.w { "[MLS-DIAG] state echo signing refused code=${error.androidMlsFailureCode().value}" }
+                    null
+                } finally {
+                    nativeEcho?.fill(0)
+                    nativeGroupId.fill(0)
+                    nativeHash.fill(0)
+                }
+            }
+        } finally {
+            groupId.fill(0)
+            acceptedCommitHash.fill(0)
+        }
+    }
+
+    override suspend fun verifyGroupStateEcho(
+        groupId: ByteArray,
+        accountId: String,
+        deviceId: String,
+        epoch: Long,
+        commitSequence: Long,
+        commitHash: ByteArray,
+        epochAuthenticatorFingerprint: ByteArray,
+        trustedSigningKeyFingerprint: String,
+        serializedEcho: ByteArray,
+    ): Boolean = withContext(ioDispatcher) {
+        try {
+            operationMutex.withLock {
+                val ownerId = owner.userId.value ?: return@withLock false
+                if (
+                    accountId.isBlank() || deviceId.isBlank() || epoch < 1 || commitSequence < 1 ||
+                    commitHash.size != 32 || epochAuthenticatorFingerprint.size != 32 ||
+                    !trustedSigningKeyFingerprint.startsWith("SHA256:") ||
+                    serializedEcho.isEmpty() || serializedEcho.size > 4096
+                ) return@withLock false
+                val localDeviceId = runCatching { identity.deviceInfo().deviceId }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: return@withLock false
+                val bound = processorFor(ownerId, localDeviceId) ?: return@withLock false
+                if (!isCurrentBinding(bound)) return@withLock false
+                val nativeGroupId = groupId.copyOf()
+                val nativeHash = commitHash.copyOf()
+                val nativeFingerprint = epochAuthenticatorFingerprint.copyOf()
+                val nativeEcho = serializedEcho.copyOf()
+                try {
+                    bound.processor.verifyGroupStateEcho(
+                        nativeGroupId,
+                        accountId,
+                        deviceId,
+                        epoch,
+                        commitSequence,
+                        nativeHash,
+                        nativeFingerprint,
+                        trustedSigningKeyFingerprint,
+                        nativeEcho,
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    log.w { "[MLS-DIAG] state echo verification refused code=${error.androidMlsFailureCode().value}" }
+                    false
+                } finally {
+                    nativeGroupId.fill(0)
+                    nativeHash.fill(0)
+                    nativeFingerprint.fill(0)
+                    nativeEcho.fill(0)
+                }
+            }
+        } finally {
+            groupId.fill(0)
+            commitHash.fill(0)
+            epochAuthenticatorFingerprint.fill(0)
+            serializedEcho.fill(0)
+        }
+    }
+
     override suspend fun processExistingGroupCommit(
         accountId: String,
         deviceId: String,

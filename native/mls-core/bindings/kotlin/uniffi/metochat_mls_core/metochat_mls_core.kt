@@ -897,6 +897,10 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_group_epoch_authenticator_fingerprint(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
+    external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_sign_group_state_echo(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,`acceptedEpoch`: Long,`commitSeq`: Long,`acceptedCommitHash`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_verify_group_state_echo(`ptr`: Long,`groupId`: RustBuffer.ByValue,`expectedAccountId`: RustBuffer.ByValue,`expectedDeviceId`: RustBuffer.ByValue,`expectedEpoch`: Long,`expectedCommitSeq`: Long,`expectedCommitHash`: RustBuffer.ByValue,`expectedEpochAuthenticatorFingerprint`: RustBuffer.ByValue,`trustedSigningKeyFingerprint`: RustBuffer.ByValue,`serializedEcho`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Byte
     external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_group_epoch(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
     external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_join_group(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,`welcome`: RustBuffer.ByValue,`ratchetTree`: RustBuffer.ByValue,`acceptedEpoch`: Long,`acceptedCommit`: RustBuffer.ByValue,`acceptedCommitHash`: RustBuffer.ByValue,`expectedSenderAccountId`: RustBuffer.ByValue,`expectedSenderDeviceId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1908,6 +1912,12 @@ public interface MlsNativeOutgoingProcessorInterface {
     /** Returns a one-way SHA-256 fingerprint of the current epoch authenticator. */
     fun `groupEpochAuthenticatorFingerprint`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray): kotlin.ByteArray
 
+    /** Signs the durable group state for the exact DS-accepted receipt supplied by the caller. */
+    fun `signGroupStateEcho`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray, `acceptedEpoch`: kotlin.Long, `commitSeq`: kotlin.Long, `acceptedCommitHash`: kotlin.ByteArray): kotlin.ByteArray
+
+    /** Verifies an echo's signed fields against the supplied device-key pin. */
+    fun `verifyGroupStateEcho`(`groupId`: kotlin.ByteArray, `expectedAccountId`: kotlin.String, `expectedDeviceId`: kotlin.String, `expectedEpoch`: kotlin.Long, `expectedCommitSeq`: kotlin.Long, `expectedCommitHash`: kotlin.ByteArray, `expectedEpochAuthenticatorFingerprint`: kotlin.ByteArray, `trustedSigningKeyFingerprint`: kotlin.String, `serializedEcho`: kotlin.ByteArray): kotlin.Boolean
+
     /**
      * Reads the current durable OpenMLS epoch for lifecycle catch-up. A missing group is returned
      * as a typed refusal so the caller can try only Welcome events that target this device.
@@ -2228,6 +2238,45 @@ open class MlsNativeOutgoingProcessor: Disposable, AutoCloseable, MlsNativeOutgo
         FfiConverterString.lower(`accountId`),
         FfiConverterString.lower(`deviceId`),
         FfiConverterByteArray.lower(`groupId`),_status)
+}
+    }
+    )
+    }
+
+    /** Signs the durable group state for the exact DS-accepted receipt supplied by the caller. */
+    @Throws(MlsNativeOutgoingException::class)override fun `signGroupStateEcho`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray, `acceptedEpoch`: kotlin.Long, `commitSeq`: kotlin.Long, `acceptedCommitHash`: kotlin.ByteArray): kotlin.ByteArray {
+        return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(MlsNativeOutgoingException) { _status ->
+    UniffiLib.uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_sign_group_state_echo(
+        it,
+        FfiConverterString.lower(`accountId`),
+        FfiConverterString.lower(`deviceId`),
+        FfiConverterByteArray.lower(`groupId`),
+        FfiConverterLong.lower(`acceptedEpoch`),
+        FfiConverterLong.lower(`commitSeq`),
+        FfiConverterByteArray.lower(`acceptedCommitHash`),_status)
+}
+    }
+    )
+    }
+
+    /** Verifies an echo's signed fields against the supplied device-key pin. */
+    @Throws(MlsNativeOutgoingException::class)override fun `verifyGroupStateEcho`(`groupId`: kotlin.ByteArray, `expectedAccountId`: kotlin.String, `expectedDeviceId`: kotlin.String, `expectedEpoch`: kotlin.Long, `expectedCommitSeq`: kotlin.Long, `expectedCommitHash`: kotlin.ByteArray, `expectedEpochAuthenticatorFingerprint`: kotlin.ByteArray, `trustedSigningKeyFingerprint`: kotlin.String, `serializedEcho`: kotlin.ByteArray): kotlin.Boolean {
+        return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(MlsNativeOutgoingException) { _status ->
+    UniffiLib.uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_verify_group_state_echo(
+        it,
+        FfiConverterByteArray.lower(`groupId`),
+        FfiConverterString.lower(`expectedAccountId`),
+        FfiConverterString.lower(`expectedDeviceId`),
+        FfiConverterLong.lower(`expectedEpoch`),
+        FfiConverterLong.lower(`expectedCommitSeq`),
+        FfiConverterByteArray.lower(`expectedCommitHash`),
+        FfiConverterByteArray.lower(`expectedEpochAuthenticatorFingerprint`),
+        FfiConverterString.lower(`trustedSigningKeyFingerprint`),
+        FfiConverterByteArray.lower(`serializedEcho`),_status)
 }
     }
     )
