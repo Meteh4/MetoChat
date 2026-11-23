@@ -1621,8 +1621,7 @@ mod tests {
             .expect("read updated epoch authenticator fingerprint");
         assert_eq!(32, updated_authenticator_fingerprint.len());
         assert_ne!(
-            initial_authenticator_fingerprint,
-            updated_authenticator_fingerprint,
+            initial_authenticator_fingerprint, updated_authenticator_fingerprint,
             "accepted self-update changes the epoch authenticator"
         );
         assert_eq!(
