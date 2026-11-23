@@ -1226,6 +1226,126 @@ mod tests {
         (package, public_key)
     }
 
+    fn provisioned_key_package(
+        backend: &Arc<MemoryBridge>,
+        account_id: &str,
+        device_id: &str,
+    ) -> Vec<u8> {
+        let encoded = crate::lifecycle::provision_device(
+            backend.clone(),
+            device_id,
+            account_id,
+            device_id,
+            1,
+            "welcome-binding-test",
+        )
+        .expect("provision device");
+        assert_eq!(encoded.first(), Some(&1), "provisioning result version");
+        let mut offset = 1;
+        let mut key_package = None;
+        for _ in 0..6 {
+            let length = u32::from_be_bytes(
+                encoded[offset..offset + 4]
+                    .try_into()
+                    .expect("provisioning frame length"),
+            ) as usize;
+            offset += 4;
+            let end = offset + length;
+            assert!(end <= encoded.len(), "provisioning frame is in bounds");
+            key_package = Some(encoded[offset..end].to_vec());
+            offset = end;
+        }
+        assert_eq!(offset, encoded.len(), "no trailing provisioning bytes");
+        key_package.expect("provisioned KeyPackage")
+    }
+
+    fn key_package_batch(package: &[u8]) -> Vec<u8> {
+        let mut encoded = 1_u32.to_be_bytes().to_vec();
+        encoded.extend_from_slice(&(package.len() as u32).to_be_bytes());
+        encoded.extend_from_slice(package);
+        encoded
+    }
+
+    #[test]
+    fn join_group_rejects_a_welcome_from_a_different_commit_without_flushing() {
+        let sender_backend = Arc::new(MemoryBridge::default());
+        crate::lifecycle::provision_device(
+            sender_backend.clone(),
+            "sender-device",
+            "sender-account",
+            "sender-device",
+            1,
+            "welcome-binding-test",
+        )
+        .expect("provision sender device");
+
+        let recipient_a_backend = Arc::new(MemoryBridge::default());
+        let recipient_b_backend = Arc::new(MemoryBridge::default());
+        let package_a = provisioned_key_package(
+            &recipient_a_backend,
+            "recipient-account-a",
+            "recipient-device-a",
+        );
+        let package_b = provisioned_key_package(
+            &recipient_b_backend,
+            "recipient-account-b",
+            "recipient-device-b",
+        );
+        let group_id = b"welcome-binding-group".to_vec();
+        let commit_a = crate::lifecycle::prepare_group(
+            sender_backend.clone(),
+            "sender-device",
+            "sender-account",
+            "sender-device",
+            &group_id,
+            &key_package_batch(&package_a),
+        )
+        .expect("prepare first independent Add commit");
+        let commit_b = crate::lifecycle::prepare_group(
+            sender_backend,
+            "sender-device",
+            "sender-account",
+            "sender-device",
+            &group_id,
+            &key_package_batch(&package_b),
+        )
+        .expect("prepare second independent Add commit");
+
+        assert_eq!(commit_a.epoch, 1);
+        assert_eq!(commit_b.epoch, 1);
+        assert_ne!(commit_a.commit, commit_b.commit);
+        assert_ne!(commit_a.welcomes[0], commit_b.welcomes[0]);
+        let commit_a_hash = Sha256::digest(&commit_a.commit).to_vec();
+        let result = crate::lifecycle::join_group(
+            recipient_b_backend.clone(),
+            "recipient-device-b",
+            "recipient-account-b",
+            "recipient-device-b",
+            &group_id,
+            &commit_b.welcomes[0],
+            &[],
+            commit_a.epoch,
+            &commit_a.commit,
+            &commit_a_hash,
+            "sender-account",
+            "sender-device",
+        );
+
+        assert!(matches!(result, Err(MlsNativeOutgoingError::WrongGroup)));
+        let recipient_provider = NativeOpenMlsProvider {
+            crypto: RustCrypto::default(),
+            storage: MlsStorageProvider::new(ForeignMlsStorageBackend::new(
+                recipient_b_backend,
+            )),
+        };
+        assert!(MlsGroup::load(
+            recipient_provider.storage(),
+            &GroupId::from_slice(&group_id),
+        )
+        .expect("read recipient group state")
+        .is_none());
+    }
+
     #[test]
     fn outbound_input_requires_the_bound_device_and_bounded_identifiers() {
         assert!(validate_prepare_input(

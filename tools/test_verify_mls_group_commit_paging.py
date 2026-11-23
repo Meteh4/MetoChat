@@ -60,7 +60,7 @@ EDITS: dict[str, tuple[str, str, str]] = {
     "not_definer": (SEQUENCE, "security definer\nset search_path = ''\n", "set search_path = ''\n", 3),
     "drop_missing": (
         SEQUENCE,
-        "drop function if exists public.get_mls_group_commit_events(uuid, bigint, integer);",
+        "drop function if exists public.get_mls_group_commit_events(uuid, bigint, integer), public.get_mls_group_commit_events(uuid, bigint, integer, bigint);",
         "",
     ),
     "clamped": (SEQUENCE, "raise exception 'group_commit_page_invalid' using errcode = 'EE029';", "p_limit := 64;"),

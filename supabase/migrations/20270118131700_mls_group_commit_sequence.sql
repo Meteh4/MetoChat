@@ -32,7 +32,7 @@ alter table public.mls_group_commit_events
 -- A self-update/Remove Commit has no Welcome. Empty bytes are a real no-Welcome marker;
 -- NULL remains reserved for recipient-sensitive server redaction in the page RPC.
 alter table public.mls_group_commit_events
-    drop constraint if exists mls_group_commit_events_welcome_nonempty,
+    drop constraint if exists mls_group_commit_events_welcome_nonempty, drop constraint if exists mls_group_commit_events_welcome_bounded,
     add constraint mls_group_commit_events_welcome_bounded
         check (char_length(welcome) <= 6000000);
 
@@ -41,8 +41,8 @@ alter table public.mls_group_commit_events
     drop constraint if exists mls_group_commit_events_commit_seq_positive,
     drop constraint if exists mls_group_commit_events_claimed_prior_epoch_nonnegative,
     drop constraint if exists mls_group_commit_events_claimed_epoch_matches,
-    drop constraint if exists mls_group_commit_events_sequence_unique,
     drop constraint if exists mls_group_commit_events_supersedes_same_group_fk,
+    drop constraint if exists mls_group_commit_events_sequence_unique,
     add constraint mls_group_commit_events_commit_seq_positive check (commit_seq > 0),
     add constraint mls_group_commit_events_claimed_prior_epoch_nonnegative check (claimed_prior_epoch >= 0),
     add constraint mls_group_commit_events_claimed_epoch_matches check (epoch = claimed_prior_epoch + 1),
@@ -275,7 +275,7 @@ grant execute on function public.accept_mls_group_commit(uuid, text, bigint, tex
 
 
 drop function if exists public.get_mls_group_commit_events(uuid, bigint);
-drop function if exists public.get_mls_group_commit_events(uuid, bigint, integer);
+drop function if exists public.get_mls_group_commit_events(uuid, bigint, integer), public.get_mls_group_commit_events(uuid, bigint, integer, bigint);
 
 create or replace function public.get_mls_group_commit_events(
     p_conversation_id uuid,
