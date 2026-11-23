@@ -100,7 +100,7 @@ class DevicesViewModelTest {
         advanceUntilIdle()
 
         assertEquals(1, center.selfUpdateRequests)
-        assertEquals(listOf(DevicesEffect.MlsSelfUpdateQueued), effects)
+        assertEquals<List<DevicesEffect>>(listOf(DevicesEffect.MlsSelfUpdateQueued), effects)
         assertFalse(viewModel.state.value.isRequestingMlsSelfUpdate)
     }
 
@@ -122,7 +122,7 @@ class DevicesViewModelTest {
         viewModel.onAction(DevicesAction.ConfirmationAccepted)
         advanceUntilIdle()
         assertEquals(1, center.recoveryRequests)
-        assertEquals(listOf(DevicesEffect.MlsCommitRecoveryFinished(summary)), effects)
+        assertEquals<List<DevicesEffect>>(listOf(DevicesEffect.MlsCommitRecoveryFinished(summary)), effects)
         assertFalse(viewModel.state.value.isRecoveringMlsGroups)
     }
 
