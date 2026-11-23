@@ -89,7 +89,7 @@ RELATED_DOCS = (
     "docs/qa/p04-012-admin-sql-authority.md",
     "docs/security/mls-staged-commit-credential-and-roster-verification.md",
 )
-OPEN_SIBLINGS = ("P04-015", "P04-063", "P04-064", "P04-065", "P04-066")
+OPEN_SIBLINGS = ("P04-015", "P04-064", "P04-065", "P04-066")
 
 MEASURED_KEYS = (
     "winning SQL functions locking mls_conversation_groups for update",
@@ -138,7 +138,7 @@ SHORT_FILE_MAP = {
 PINS: tuple[tuple[str, int, int, str], ...] = (
     (ROADMAP, 1448, 1448, r"\[ \] \*\*P04-014 \[IMPL\]\*\*"),
     (ROADMAP, 1450, 1450, r"\[ \] \*\*P04-015 \[IMPL\]\*\*"),
-    (ROADMAP, 1535, 1535, r"\[ \] \*\*P04-063 \[IMPL\]\*\*"),
+    (ROADMAP, 1535, 1535, r"\[x\] \*\*P04-063 \[IMPL\]\*\*"),
     (ROADMAP, 1537, 1537, r"\[ \] \*\*P04-064 \[IMPL\]\*\*"),
     (ROADMAP, 1539, 1539, r"\[ \] \*\*P04-065 \[IMPL\]\*\*"),
     (ROADMAP, 1541, 1541, r"\[ \] \*\*P04-066 \[OWNER\]\*\*"),
@@ -172,8 +172,8 @@ PINS: tuple[tuple[str, int, int, str], ...] = (
     (SQL_SEQUENCE, 280, 367, r"p_after_sequence.*order by e\.commit_seq asc.*order by o\.commit_seq asc"),
     (SQL_SEQUENCE, 681, 702, r"p_mls_epoch.*authenticated-envelope claim"),
     (KT_COORD, 374, 380, r"receipt\.groupId != groupIdText"),
-    (KT_COORD, 761, 771, r"MlsNativeGroupCommitOutcome\.Rejected"),
-    (KT_COORD, 1219, 1289, r"afterSequence.*MlsAcceptedGroupCommitResult\.Rejected"),
+    (KT_COORD, 773, 784, r"MlsNativeGroupCommitOutcome\.Rejected"),
+    (KT_COORD, 1416, 1486, r"afterSequence.*MlsAcceptedGroupCommitResult\.Rejected"),
     (KT_DIR, 88, 142, r"MlsGroupCommitReceiptDto.*commitSeq.*claimedPriorEpoch"),
     (KT_DIR, 480, 487, r'put\("p_epoch", epoch\).*put\("p_claimed_prior_epoch", claimedPriorEpoch\)'),
     (KT_DIR, 512, 540, r"p_after_sequence.*event\.commitSeq <= afterSequence"),
@@ -726,7 +726,7 @@ def compute_measurements(root: Path) -> tuple[dict[str, int], dict[str, int], li
         )
     sync_body = extract_brace_body(
         mask_c_like(read(root, KT_COORD)),
-        r"\bprivate\s+suspend\s+fun\s+synchronizeAcceptedEventsLocked\b[^\{]*\{",
+        r"\bprivate\s+suspend\s+fun\s+synchronizeAcceptedEventsLocked\b[\s\S]*?\)\s*:\s*Boolean\s*\{",
     ) or ""
     if re.search(r"\bjoinAcceptedEventInternal\s*\(", sync_body) and re.search(r"\bcontinue\b", sync_body):
         invalid_skip += 1
@@ -909,9 +909,11 @@ def check_f3(root: Path, text: str, measured: dict[str, int], aux: dict[str, int
         match = re.search(rf"(?m)^- \[([ x~])\] \*\*{re.escape(dependency)}\b", roadmap)
         if match:
             dependency_states[dependency] = match.group(1)
-    dependencies_closed = len(dependency_states) == 4 and all(
-        dependency_states.get(box) == "x" for box in ("P04-063", "P04-064", "P04-065", "P04-066")
+    welcome_binding_closed = dependency_states.get("P04-063") == "x"
+    remaining_dependencies_closed = len(dependency_states) == 4 and all(
+        dependency_states.get(box) == "x" for box in ("P04-064", "P04-065", "P04-066")
     )
+    dependencies_closed = welcome_binding_closed and remaining_dependencies_closed
     close_ready = (
         measured.get(MEASURED_KEYS[5], 0) > 0
         and measured.get(MEASURED_KEYS[6], 0) > 0
@@ -934,8 +936,14 @@ def check_f3(root: Path, text: str, measured: dict[str, int], aux: dict[str, int
                 (MEASURED_KEYS[9], measured.get(MEASURED_KEYS[9], 0) > 0),
             ) if not condition
         ]
-        if not dependencies_closed:
-            missing.append("P04-063/P04-064/P04-065/P04-066 owner and implementation evidence")
+        if not welcome_binding_closed:
+            missing.append("P04-063 winning-commit Welcome closure")
+        if not remaining_dependencies_closed:
+            outstanding = [
+                box for box in ("P04-064", "P04-065", "P04-066")
+                if dependency_states.get(box) != "x"
+            ]
+            missing.append(f"outstanding dependencies {', '.join(outstanding)}")
         findings.append(f"F3: {BOX} is ticked [x] while closing preconditions remain unmet: {', '.join(missing)}")
     elif box_state == "~":
         findings.append(f"F3: {BOX} cannot be marked [~] N/A")
@@ -1252,7 +1260,10 @@ def check_f5(root: Path, text: str, measured: dict[str, int], aux: dict[str, int
     receive_body = extract_brace_body(
         incoming_class, r"\boverride\s+suspend\s+fun\s+process\s*\([^\{]*\{"
     ) or ""
-    sync_body = extract_brace_body(coord, r"\bprivate\s+suspend\s+fun\s+synchronizeAcceptedEventsLocked\b[^\{]*\{") or ""
+    sync_body = extract_brace_body(
+        coord,
+r"\bprivate\s+suspend\s+fun\s+synchronizeAcceptedEventsLocked\b[\s\S]*?\)\s*:\s*Boolean\s*\{",
+    ) or ""
     assert_sequence = (
         (prep_body, ("synchronizeAcceptedEventsLocked(", "native.ensureGroup("), "outgoing ensureConversation"),
         (

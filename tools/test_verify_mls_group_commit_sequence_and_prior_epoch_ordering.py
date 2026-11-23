@@ -337,10 +337,19 @@ class P04014VerifierMutationTests(unittest.TestCase):
 
     # --- F3: open-on-purpose coupling and reverse-direction closure guards ---
 
-    def test_24_f3_refuses_an_early_checkbox_tick(self) -> None:
+    def test_24_f3_p04_063_closure_alone_does_not_close_p04_014(self) -> None:
         root = self.stage_tree()
+        roadmap = (root / gate.ROADMAP).read_text(encoding="utf-8")
+        self.assertIn("- [x] **P04-063 [IMPL]**", roadmap)
+        self.assertIn("- [ ] **P04-064 [IMPL]**", roadmap)
+        self.assertIn("- [ ] **P04-065 [IMPL]**", roadmap)
+        self.assertIn("- [ ] **P04-066 [OWNER]**", roadmap)
         self.replace_once(root, gate.ROADMAP, "- [ ] **P04-014 [IMPL]**", "- [x] **P04-014 [IMPL]**")
-        self.assert_fails_with(root, "P04-014 is ticked [x] while closing preconditions remain unmet")
+        findings = self.assert_fails_with(root, "P04-014 is ticked [x] while closing preconditions remain unmet")
+        self.assertTrue(
+            any("outstanding dependencies P04-064, P04-065, P04-066" in finding for finding in findings),
+            findings,
+        )
 
     def test_25_f3_refuses_an_na_state(self) -> None:
         root = self.stage_tree()
@@ -378,8 +387,8 @@ class P04014VerifierMutationTests(unittest.TestCase):
 
     def test_30_f3_checks_both_roadmap_census_rows(self) -> None:
         mutations = (
-            ("| P04 | 67 | 18 | 49 |", "| P04 | 67 | 13 | 54 |", "P04 census differs"),
-            ("| **Total** | **819** | 305 | 513 |", "| **Total** | **819** | 300 | 518 |", "Total census differs"),
+            ("| P04 | 67 | 19 | 48 |", "| P04 | 67 | 14 | 53 |", "P04 census differs"),
+            ("| **Total** | **819** | 306 | 512 |", "| **Total** | **819** | 301 | 517 |", "Total census differs"),
         )
         for old, new, finding in mutations:
             with self.subTest(finding=finding):

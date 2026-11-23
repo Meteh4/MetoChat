@@ -76,6 +76,13 @@ public interface DeviceSecurityCenter {
      */
     public suspend fun requestImmediateMlsSelfUpdateForJoinedGroups(): Boolean = false
 
+    /**
+     * Explicit, separately confirmed recovery action. It may supersede only an ordered Commit that
+     * this device's local OpenMLS state rejects; no server-side cryptographic validity is implied.
+     */
+    public suspend fun recoverRejectedMlsCommitsForJoinedGroups(): MlsCommitRecoverySummary =
+        MlsCommitRecoverySummary(available = false, refused = 1)
+
     public suspend fun approve(deviceId: String, keyVersion: Int, signingKeyFingerprint: String): Boolean
 
     /**

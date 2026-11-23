@@ -118,6 +118,10 @@ internal class DefaultDeviceSecurityCenter(
     override suspend fun requestImmediateMlsSelfUpdateForJoinedGroups(): Boolean =
         selfUpdateRequest?.requestImmediateForJoinedGroups() ?: false
 
+    override suspend fun recoverRejectedMlsCommitsForJoinedGroups() =
+        selfUpdateRequest?.recoverRejectedForJoinedGroups()
+            ?: com.metoly.metochat.core.domain.device.MlsCommitRecoverySummary(available = false, refused = 1)
+
     override suspend fun approve(deviceId: String, keyVersion: Int, signingKeyFingerprint: String): Boolean =
         run {
             val account = accountId() ?: return false

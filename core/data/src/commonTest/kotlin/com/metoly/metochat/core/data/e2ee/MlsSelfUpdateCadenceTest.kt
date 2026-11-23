@@ -37,10 +37,13 @@ class MlsSelfUpdateCadenceTest {
         val ownerA = ProtectedMlsSelfUpdateCadenceStore(vault, ownerId = { "owner-a" })
         assertTrue(ownerA.recordAccepted("device-a", "conversation-a", 50L))
         val before = vault.snapshot()
+        val ownerAKey = before.keys.single()
+        val ownerAValue = before.getValue(ownerAKey)
         val ownerB = ProtectedMlsSelfUpdateCadenceStore(vault, ownerId = { "owner-b" })
-        assertFalse(ownerB.requestImmediate("device-a", "conversation-a"))
-        assertNull(ownerB.schedule("device-a", "conversation-a"))
-        assertEquals(before, vault.snapshot())
+        assertTrue(ownerB.requestImmediate("device-a", "conversation-a"))
+        assertEquals(true, ownerB.schedule("device-a", "conversation-a")?.immediate)
+        assertEquals(ownerAValue, vault.snapshot()[ownerAKey])
+        assertEquals(50L, ownerA.schedule("device-a", "conversation-a")?.lastAcceptedAtMillis)
     }
 
     @Test
@@ -91,6 +94,7 @@ class MlsSelfUpdateCadenceTest {
 
         assertEquals(listOf("conversation-new", "conversation-due"), lifecycle.intents.map { it.first })
         assertTrue(lifecycle.intents.all { it.second == MlsProposalIntent.SelfUpdate })
+        assertTrue(lifecycle.recoveryAttempts.isEmpty(), "scheduled cadence must not trigger rejected-commit recovery")
         assertEquals(NOW, store.schedule("device-a", "conversation-new")?.lastAcceptedAtMillis)
         assertEquals(NOW, store.schedule("device-a", "conversation-due")?.lastAcceptedAtMillis)
         assertEquals(NOW - SEVEN_DAYS + 1L, store.schedule("device-a", "conversation-fresh")?.lastAcceptedAtMillis)
@@ -111,6 +115,32 @@ class MlsSelfUpdateCadenceTest {
         assertTrue(lifecycle.intents.all { it.second == MlsProposalIntent.SelfUpdate })
         assertTrue(lifecycle.intents.all { store.schedule("device-a", it.first)?.immediate == false })
         assertTrue(lifecycle.intents.all { store.schedule("device-a", it.first)?.lastAcceptedAtMillis == NOW })
+    }
+
+    @Test
+    fun explicitRecoveryScansJoinedGroupsAndRecordsOnlyLocallyAcceptedReplacement() = runTest {
+        val store = FakeCadenceStore()
+        val lifecycle = FakeCadenceLifecycle().apply {
+            recoveryResults["conversation-new"] = MlsRejectedCommitRecoveryResult.Recovered
+            recoveryResults["conversation-fresh"] = MlsRejectedCommitRecoveryResult.NoRejectedCommit
+            recoveryResults["conversation-due"] = MlsRejectedCommitRecoveryResult.Refused
+        }
+        val coordinator = scheduler(store, lifecycle, now = NOW)
+
+        val summary = coordinator.recoverRejectedForJoinedGroups()
+
+        assertEquals(3, summary.eligibleGroups)
+        assertEquals(1, summary.recovered)
+        assertEquals(1, summary.noRejectedCommit)
+        assertEquals(1, summary.refused)
+        assertEquals(
+            listOf("conversation-new", "conversation-fresh", "conversation-due"),
+            lifecycle.recoveryAttempts,
+        )
+        assertEquals(NOW, store.schedule("device-a", "conversation-new")?.lastAcceptedAtMillis)
+        assertNull(store.schedule("device-a", "conversation-fresh")?.lastAcceptedAtMillis)
+        assertNull(store.schedule("device-a", "conversation-due")?.lastAcceptedAtMillis)
+        assertTrue(lifecycle.intents.isEmpty(), "manual recovery is not a generic self-update")
     }
 
     @Test
@@ -151,20 +181,32 @@ class MlsSelfUpdateCadenceTest {
         )
     }
 
-    private fun scheduler(
+    private suspend fun scheduler(
         store: MlsSelfUpdateCadenceStore,
         lifecycle: FakeCadenceLifecycle,
         now: Long,
-    ) = MlsSelfUpdateCadenceCoordinator(
-        owner = CadenceFakeOwner("owner-a"),
-        identity = CadenceFakeIdentity,
-        leafProcessing = FakeCadenceLeafStore(),
-        schedules = store,
-        startup = MlsReceiveRecoveryStartup(MlsReceiveRecoveryPort { MlsRecoveryRun.Completed(emptyList()) }),
-        lifecycle = lifecycle,
-        ioDispatcher = kotlinx.coroutines.Dispatchers.Unconfined,
-        nowMillis = { now },
-    )
+    ): MlsSelfUpdateCadenceCoordinator {
+        val startup = MlsReceiveRecoveryStartup(
+            MlsReceiveRecoveryPort { MlsRecoveryRun.Completed(emptyList()) },
+        )
+        startup.runAtStartup(object : MlsProviderStateReader {
+            override suspend fun read(localDeviceId: String, groupId: ByteArray): MlsProviderStateRead =
+                MlsProviderStateRead.Missing
+
+            override suspend fun checkAvailability(): MlsProviderStateAvailability =
+                MlsProviderStateAvailability.Available
+        })
+        return MlsSelfUpdateCadenceCoordinator(
+            owner = CadenceFakeOwner("owner-a"),
+            identity = CadenceFakeIdentity,
+            leafProcessing = FakeCadenceLeafStore(),
+            schedules = store,
+            startup = startup,
+            lifecycle = lifecycle,
+            ioDispatcher = kotlinx.coroutines.Dispatchers.Unconfined,
+            nowMillis = { now },
+        )
+    }
 
     private companion object {
         const val NOW = 20L * 24L * 60L * 60L * 1000L
@@ -214,10 +256,18 @@ private class FakeCadenceLeafStore : MlsLeafProcessingStore {
 
 private class FakeCadenceLifecycle(var success: Boolean = true) : MlsOutgoingLifecycle {
     val intents = mutableListOf<Pair<String, MlsProposalIntent>>()
+    val recoveryAttempts = mutableListOf<String>()
+    val recoveryResults = mutableMapOf<String, MlsRejectedCommitRecoveryResult>()
     override suspend fun ensureConversation(conversationId: String): MlsOutgoingConversation? = null
     override suspend fun propose(conversationId: String, intent: MlsProposalIntent): Boolean {
         intents += conversationId to intent
         return success
+    }
+    override suspend fun recoverRejectedCommitAfterUserConfirmation(
+        conversationId: String,
+    ): MlsRejectedCommitRecoveryResult {
+        recoveryAttempts += conversationId
+        return recoveryResults[conversationId] ?: MlsRejectedCommitRecoveryResult.Refused
     }
 }
 

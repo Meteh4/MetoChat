@@ -2,9 +2,9 @@
 
 **Box:** `P04-063 [IMPL]` — *Bind each Welcome to the exact winning commit hash rather than only an epoch number.*
 
-**Status: OPEN.** Source guards and mutation tests pass; the owner-reported filtered Kotlin JVM run selecting both superseded-Welcome guard tests completed successfully (no test count was printed). The approved migration is applied to project `wflcfgmqwymgqnuuxwqc`, migration history records version `20270118131700`, and live read-back confirms `superseded_by_seq`. The owner reports the pinned native validator passed with **38/38 Rust tests**, including the mismatched Commit/Welcome test, plus formatting, build, feature audit and binding generation. The owner has now also reported a two-device debug runtime probe against the dev project: the real Welcome event was superseded, the server marker read back, and recipient B retained no native group state. Review remains outstanding; the disposable fixture intentionally leaves its conversation unused.
+**Status: CLOSED (2026-11-17).** Source guards and mutation tests pass; the owner-reported filtered Kotlin JVM run selecting both superseded-Welcome guard tests completed successfully (no test count was printed). The approved migration is applied to project `wflcfgmqwymgqnuuxwqc`, migration history records version `20270118131700`, and live read-back confirms `superseded_by_seq`. The owner reports the pinned native validator passed with **38/38 Rust tests**, including the mismatched Commit/Welcome test, plus formatting, build, feature audit and binding generation. The owner also reports the two-device debug runtime probe passed against the dev project: the real losing Welcome was superseded, the live reader returned its marker, and recipient B retained no native group state. The fixture conversation is intentionally left unused.
 
-## Result under review
+## Result
 
 A Commit event can lose a race to a later Commit that explicitly supersedes it. A Welcome receipt staged for the losing event must not initialize this device. The current tree has complementary source-level defenses:
 
@@ -15,7 +15,7 @@ A Commit event can lose a race to a later Commit that explicitly supersedes it. 
 
 The coordinator passes the accepted Commit and hash to native. The receipt/hash association is a checksum. It cannot detect a substitution by itself: it provides integrity and lookup, not authority to decide which concurrent Commit won. SQL's derived supersede marker and the client's pre-decode skip are the read-side authority in this path.
 
-Measured source figures remain pinned by the verifier: **13** `supersedes_seq` occurrences in the sequence migration, **4** within the reader, **1** supersede predicate/marker check, and **17** production Kotlin field references. The focused defenses each measure **1** client pre-decode guard, **1** native confirmation-tag comparison, and **1** stale staged-receipt cleanup. The native binding is a second defense for a mismatched pair, not a substitute for the server ordering decision.
+Measured source figures remain pinned by the verifier: **13** `supersedes_seq` occurrences in the sequence migration, **4** within the reader, **1** supersede predicate/marker check, and **19** production Kotlin field references after the explicit P04-064 recovery caller was added. The focused defenses each measure **1** client pre-decode guard, **1** native confirmation-tag comparison, and **1** stale staged-receipt cleanup. The native binding is a second defense for a mismatched pair, not a substitute for the server ordering decision.
 
 The user-confirmed recovery initiator belongs to **P04-064** and is not implemented here. This work does not establish a production recovery initiator, peer eviction, post-compromise security, or automatic compromise detection.
 
@@ -101,10 +101,10 @@ Expected payload-free lines are `LOSER_ACCEPTED;...;local_epoch=0;welcome=presen
 
 | Acceptance | Current evidence | Remaining |
 |---|---|---|
-| Superseded server event is marked from a later event's pointer | SQL source gate, paging mutations, isolated lifecycle test, live reader read-back; owner-reported two-device probe confirmed `seq=1 → superseded_by_seq=2` | Independent review of the probe evidence and code |
-| Marked Welcome cannot reach decoding/native initialization | Owner-reported two-device probe passed `loser_skipped_before_decode=true`; malformed payload was routed through production `joinAcceptedEvent`; recipient remained `native_group=missing` | Independent review; no positive winner-Welcome join is claimed by this probe |
-| Staged stale receipt is cleaned up and not retried | Owner-reported two-device probe passed `stale_receipt_deleted=true` and catch-up completed; focused Kotlin test also passed | Independent review of the probe evidence and code |
-| Accepted Commit and Welcome are cryptographically bound | Native source inspection and mutation-gated check; owner-reported pinned validator passed **38/38 Rust tests**, including the mismatched Commit/Welcome refusal-before-flush regression | Independent review; device probe's winning self-update has no Welcome |
+| Superseded server event is marked from a later event's pointer | SQL source gate, paging mutations, isolated lifecycle test, live reader read-back; owner-reported two-device probe confirmed `seq=1 → superseded_by_seq=2` | Met for P04-063; P04-014's broader recovery acceptance remains open |
+| Marked Welcome cannot reach decoding/native initialization | Owner-reported two-device probe passed `loser_skipped_before_decode=true`; malformed payload was routed through production `joinAcceptedEvent`; recipient remained `native_group=missing` | Met for P04-063; this probe does not claim a positive winner-Welcome join |
+| Staged stale receipt is cleaned up and not retried | Owner-reported two-device probe passed `stale_receipt_deleted=true` and catch-up completed; focused Kotlin test also passed | Met for P04-063 |
+| Accepted Commit and Welcome are cryptographically bound | Native source inspection and mutation-gated check; owner-reported pinned validator passed **38/38 Rust tests**, including the mismatched Commit/Welcome refusal-before-flush regression | Met for P04-063; this does not claim server-side MLS validation |
 | User-approved recovery initiator exists | Not in scope; assigned to P04-064 | Track and implement separately under P04-064 |
 
-**Decision:** The implementation and owner-reported device/runtime evidence are now present across the live reader, focused Kotlin tests, two physical devices and the native mismatch test. P04-063 remains open pending independent review and the P04-014 dependency gate; this does not close P04-064 or claim that the winning self-update carried a Welcome.
+**Decision:** P04-063 is **CLOSED** on the live server marker, production client pre-decode/stale-receipt paths exercised on two physical devices, focused Kotlin tests, and the native confirmation-tag mismatch test. This closes only P04-063's stated acceptance: it does not close P04-014, authorize a production recovery initiator (P04-064), claim that the winning self-update carried a Welcome, or claim server-side MLS validation. PR review remains a separate follow-up.

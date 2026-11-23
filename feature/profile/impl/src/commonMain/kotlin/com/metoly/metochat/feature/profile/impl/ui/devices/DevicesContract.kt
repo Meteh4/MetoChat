@@ -10,6 +10,7 @@ import com.metoly.metochat.core.model.user.DevicePlatform
 import com.metoly.metochat.core.domain.device.DeviceRevokeOutcome
 import com.metoly.metochat.core.domain.device.DeviceSecurityNotice
 import com.metoly.metochat.core.domain.device.DeviceSecurityRow
+import com.metoly.metochat.core.domain.device.MlsCommitRecoverySummary
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.serialization.Serializable
@@ -104,12 +105,13 @@ internal data class DevicesUiState(
     val securityLoadError: String? = null,
     val isSecurityLoading: Boolean = false,
     val isRequestingMlsSelfUpdate: Boolean = false,
+    val isRecoveringMlsGroups: Boolean = false,
 ) {
     val currentDevice: DeviceUi? get() = devices.firstOrNull { it.isCurrent }
 
     val otherDevices: List<DeviceUi> get() = devices.filterNot { it.isCurrent }
 
-    val isBusy: Boolean get() = revokingDeviceId != null || isRevokingOthers || securityActionDeviceId != null || isRequestingMlsSelfUpdate
+    val isBusy: Boolean get() = revokingDeviceId != null || isRevokingOthers || securityActionDeviceId != null || isRequestingMlsSelfUpdate || isRecoveringMlsGroups
 }
 
 /** The destructive question the screen asks before ending a session. */
@@ -130,6 +132,10 @@ internal sealed interface DeviceRevocationConfirmation {
      */
     @Serializable
     data class KeyPackage(val row: DeviceSecurityRow) : DeviceRevocationConfirmation
+
+    /** Explicit confirmation before attempting any locally rejected ordered MLS Commit. */
+    @Serializable
+    data object MlsCommitRecovery : DeviceRevocationConfirmation
 }
 
 /** Why the list could not be loaded; each one is worded on the screen. */
@@ -169,6 +175,10 @@ internal sealed interface DevicesAction {
     /** User reports suspected compromise and asks to rotate this installation's MLS leaf in joined groups. */
     @Serializable
     data object RequestImmediateMlsSelfUpdate : DevicesAction
+
+    /** Opens a confirmation before scanning joined groups for a locally rejected Commit to supersede. */
+    @Serializable
+    data object RecoverRejectedMlsCommitsClicked : DevicesAction
 
     @Serializable
     data class ApproveSecurityNotice(val notice: DeviceSecurityNotice) : DevicesAction
@@ -221,4 +231,8 @@ internal sealed interface DevicesEffect {
     /** No immediate rotation marker could be durably recorded for the joined groups. */
     @Serializable
     data object MlsSelfUpdateQueueFailed : DevicesEffect
+
+    /** The user-confirmed recovery scan's measured outcome; no server-side MLS validation is implied. */
+    @Serializable
+    data class MlsCommitRecoveryFinished(val summary: MlsCommitRecoverySummary) : DevicesEffect
 }

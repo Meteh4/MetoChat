@@ -106,6 +106,15 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_devices_securi
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_self_update_failed
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_self_update_hint
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_self_update_queued
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_recovery_body
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_recovery_button
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_recovery_confirm
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_recovery_empty
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_recovery_failed
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_recovery_none
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_recovery_partial
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_recovery_success
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_recovery_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_current
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_other
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_key_version
@@ -189,6 +198,9 @@ internal fun DevicesDestination(
     val keyRevoked = stringResource(Res.string.profile_devices_security_revoked_toast)
     val selfUpdateQueued = stringResource(Res.string.profile_devices_security_self_update_queued)
     val selfUpdateFailed = stringResource(Res.string.profile_devices_security_self_update_failed)
+    val recoveryNone = stringResource(Res.string.profile_devices_mls_recovery_none)
+    val recoveryEmpty = stringResource(Res.string.profile_devices_mls_recovery_empty)
+    val recoveryFailed = stringResource(Res.string.profile_devices_mls_recovery_failed)
     val revokeNotEligible = stringResource(Res.string.profile_devices_security_revoke_not_eligible_toast)
     val revokeUnavailable = stringResource(Res.string.profile_devices_security_revoke_unavailable_toast)
     val revokeUnauthenticated = stringResource(Res.string.profile_devices_security_revoke_unauthenticated_toast)
@@ -230,6 +242,30 @@ internal fun DevicesDestination(
             }
             DevicesEffect.MlsSelfUpdateQueueFailed -> scope.launch {
                 toastState.show(selfUpdateFailed, MetoToastKind.Error)
+            }
+            is DevicesEffect.MlsCommitRecoveryFinished -> scope.launch {
+                val summary = effect.summary
+                val message = when {
+                    !summary.available -> recoveryFailed
+                    summary.eligibleGroups == 0 -> recoveryEmpty
+                    summary.recovered == 0 && summary.refused == 0 -> recoveryNone
+                    summary.recovered == 0 -> recoveryFailed
+                    summary.refused == 0 -> getString(
+                        Res.string.profile_devices_mls_recovery_success,
+                        summary.recovered,
+                    )
+                    else -> getString(
+                        Res.string.profile_devices_mls_recovery_partial,
+                        summary.recovered,
+                        summary.refused,
+                    )
+                }
+                val kind = when {
+                    summary.recovered > 0 -> MetoToastKind.Success
+                    summary.refused == 0 -> MetoToastKind.Info
+                    else -> MetoToastKind.Error
+                }
+                toastState.show(message, kind)
             }
             is DevicesEffect.RevokeUnchanged -> scope.launch {
                 val message = when (effect.reason) {
@@ -466,6 +502,13 @@ private fun DeviceSecuritySection(state: DevicesUiState, onAction: (DevicesActio
             modifier = Modifier.fillMaxWidth(),
             enabled = !state.isBusy,
             loading = state.isRequestingMlsSelfUpdate,
+        )
+        MetoSecondaryButton(
+            text = stringResource(Res.string.profile_devices_mls_recovery_button),
+            onClick = { onAction(DevicesAction.RecoverRejectedMlsCommitsClicked) },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !state.isBusy,
+            loading = state.isRecoveringMlsGroups,
         )
         if (state.securityLoadError != null) {
             Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs)) {
@@ -904,6 +947,20 @@ private fun DevicesConfirmation(state: DevicesUiState, onAction: (DevicesAction)
                 text = stringResource(Res.string.profile_devices_security_revoke_confirm),
                 onClick = { onAction(DevicesAction.ConfirmationAccepted) },
                 isDestructive = true,
+            ),
+            dismiss = MetoDialogAction(
+                text = stringResource(Res.string.profile_action_cancel),
+                onClick = { onAction(DevicesAction.ConfirmationDismissed) },
+            ),
+        )
+        DeviceRevocationConfirmation.MlsCommitRecovery -> MetoAlertDialog(
+            onDismissRequest = { onAction(DevicesAction.ConfirmationDismissed) },
+            title = stringResource(Res.string.profile_devices_mls_recovery_title),
+            body = stringResource(Res.string.profile_devices_mls_recovery_body),
+            tint = MaterialTheme.colorScheme.primary,
+            confirm = MetoDialogAction(
+                text = stringResource(Res.string.profile_devices_mls_recovery_confirm),
+                onClick = { onAction(DevicesAction.ConfirmationAccepted) },
             ),
             dismiss = MetoDialogAction(
                 text = stringResource(Res.string.profile_action_cancel),

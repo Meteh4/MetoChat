@@ -49,7 +49,7 @@ class GateTest(unittest.TestCase):
                 "package placeholder\n\ninternal const val NOTHING = 0\n", encoding="utf-8"
             )
         # The supersede count is carried by one real file; without it the gate
-        # would measure a smaller fixture-specific number against a pin of 17 and
+        # would measure a smaller fixture-specific number against a pin of 19 and
         # "pass on the real tree" would be a lie about a different tree.
         self.assertTrue((self.tmp / DIRECTORY).is_file(), "directory fixture missing")
 
@@ -176,10 +176,11 @@ class GateTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("gap", result.stdout.lower())
 
-    def test_claiming_the_box_is_closed_is_caught(self) -> None:
-        self.edit(PAGE, "**Box:** `P04-063 [IMPL]`", "**Box:** `P04-063 [IMPL]` CLOSED")
+    def test_removing_the_authorized_closure_status_is_caught(self) -> None:
+        self.edit(PAGE, "**Status: CLOSED (2026-11-17).**", "**Status: OPEN**")
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
+        self.assertIn("authorized P04-063 closure", result.stdout)
 
     def test_a_page_without_figures_is_caught(self) -> None:
         page = self.tmp / PAGE
@@ -191,11 +192,11 @@ class GateTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("figure", result.stdout)
 
-    def test_closing_the_box_in_the_roadmap_is_caught(self) -> None:
-        self.edit(ROADMAP, "- [ ] **P04-063", "- [x] **P04-063")
+    def test_reopening_the_box_in_the_roadmap_is_caught(self) -> None:
+        self.edit(ROADMAP, "- [x] **P04-063", "- [ ] **P04-063")
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("open", result.stdout.lower())
+        self.assertIn("mark P04-063 closed", result.stdout)
 
 
 if __name__ == "__main__":

@@ -96,6 +96,78 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         assertEquals(listOf(5L to 0L, 5L to 1L), h.directory.requestedCursors)
         assertEquals(5L, h.native.currentEpoch)
         assertEquals(1, h.native.commitAttempts)
+        assertEquals(0, h.native.groupCommitAttempts, "ordinary catch-up must never initiate recovery")
+        assertEquals(null, h.directory.lastAcceptedReceipt)
+    }
+
+    @Test
+    fun aUserConfirmedRecoveryPublishesOnlyAnOpenMlsRejectedCandidateAsSuperseded() = runTest {
+        val rejected = commitEvent(sequence = 7L, epoch = 6L, claimedPriorEpoch = 5L)
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            nativeOutcomes = listOf(MlsNativeGroupCommitOutcome.Rejected),
+        ) { afterEpoch, afterSequence ->
+            if (afterEpoch == 5L && afterSequence < rejected.commitSeq) listOf(rejected) else emptyList()
+        }
+
+        assertEquals(
+            MlsRejectedCommitRecoveryResult.Recovered,
+            h.coordinator.recoverRejectedCommitAfterUserConfirmation(conversationId),
+        )
+        val receipt = assertNotNull(h.directory.lastAcceptedReceipt)
+        assertEquals(7L, h.directory.acceptedSupersedesSeq)
+        assertEquals(8L, receipt.commitSeq)
+        assertEquals(7L, receipt.supersedesSeq)
+        assertEquals(5L, receipt.claimedPriorEpoch)
+        assertEquals(6L, receipt.epoch)
+        assertEquals("", h.directory.selfUpdateWelcome)
+        assertEquals(emptyList(), h.directory.selfUpdateKeyPackages)
+        assertEquals(6L, h.native.currentEpoch)
+        assertEquals(1, h.native.groupCommitAttempts)
+    }
+
+    @Test
+    fun recoveryRefusesIfTheRejectedEventWasSupersededBeforeSubmission() = runTest {
+        val rejected = commitEvent(sequence = 1L, epoch = 6L, claimedPriorEpoch = 5L)
+        var initialRead = true
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            nativeOutcomes = listOf(MlsNativeGroupCommitOutcome.Rejected),
+        ) { _, afterSequence ->
+            if (afterSequence > 0L) {
+                emptyList()
+            } else if (initialRead) {
+                initialRead = false
+                listOf(rejected)
+            } else {
+                listOf(rejected.copy(supersededBySeq = 2L))
+            }
+        }
+
+        assertEquals(
+            MlsRejectedCommitRecoveryResult.Refused,
+            h.coordinator.recoverRejectedCommitAfterUserConfirmation(conversationId),
+        )
+        assertEquals(null, h.directory.lastAcceptedReceipt)
+        assertEquals(0, h.native.groupCommitAttempts)
+        assertEquals(5L, h.native.currentEpoch)
+    }
+
+    @Test
+    fun confirmedRecoveryWithNoRejectedCandidateDoesNotCreateOrSubmitACommit() = runTest {
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+        ) { _, _ -> emptyList() }
+
+        assertEquals(
+            MlsRejectedCommitRecoveryResult.NoRejectedCommit,
+            h.coordinator.recoverRejectedCommitAfterUserConfirmation(conversationId),
+        )
+        assertEquals(null, h.directory.lastAcceptedReceipt)
+        assertEquals(0, h.native.groupCommitAttempts)
     }
 
     @Test
@@ -283,6 +355,7 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         val requestedCursors = mutableListOf<Pair<Long, Long>>()
         var selfUpdateWelcome: String? = null
         var selfUpdateKeyPackages: List<String>? = null
+        var acceptedSupersedesSeq: Long? = null
         var lastAcceptedReceipt: MlsGroupCommitReceipt? = null
 
         override suspend fun acceptGroupCommit(
@@ -299,11 +372,12 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         ): AppResult<MlsGroupCommitReceipt, String> {
             selfUpdateWelcome = welcome
             selfUpdateKeyPackages = keyPackages
+            acceptedSupersedesSeq = supersedesSeq
             return MlsGroupCommitReceipt(
                 receiptId = "self-update-receipt",
                 groupId = groupId,
                 epoch = epoch,
-                commitSeq = 1L,
+                commitSeq = (supersedesSeq ?: 0L) + 1L,
                 claimedPriorEpoch = claimedPriorEpoch,
                 supersedesSeq = supersedesSeq,
                 commitHash = commitHash,

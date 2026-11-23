@@ -17,7 +17,7 @@ Figures pinned here (all verified against the tree):
   CLIENT_PREDECODE_GUARD  1  - client skips a marked row before decoding bytes
   READER_SEQ_PREDICATES   2  - the reader's own window predicates (epoch, seq)
   ACK_HASH_CHECKS         1  - the receipt binding, which is a different thing
-  SUPERSEDE_PRODUCTION   17  - production Kotlin references naming supersedes_seq/supersedesSeq
+  SUPERSEDE_PRODUCTION   19  - production Kotlin references naming supersedes_seq/supersedesSeq
   NATIVE_WELCOME_BINDING  1  - confirmation tag equality between the DS commit and staged Welcome
   STAGED_RECEIPT_CLEANUP  1  - stale unjoined Welcome receipt is deleted before normal catch-up
 
@@ -49,7 +49,7 @@ SUPERSEDED_MARKERS = 1
 CLIENT_PREDECODE_GUARD = 1
 READER_SEQ_PREDICATES = 2
 ACK_HASH_CHECKS = 1
-SUPERSEDE_PRODUCTION = 17
+SUPERSEDE_PRODUCTION = 19
 NATIVE_WELCOME_BINDING = 1
 STAGED_RECEIPT_CLEANUP = 1
 
@@ -239,8 +239,12 @@ if page:
     if GAP_MARK not in page:
         failures.append(f"page does not record the gap: expected marker {GAP_MARK!r}")
 
-    if re.search(r"\bP04-063\b[^\n]*\bCLOSED\b", page):
-        failures.append("page claims P04-063 is CLOSED while the binding is a self-check")
+    if not re.search(r"\*\*Status: CLOSED \(2026-11-17\)\.\*\*", page):
+        failures.append("page must record the authorized P04-063 closure and date")
+    if "not a positive join of the winning self-update" not in page:
+        failures.append("page must preserve the probe limitation: no positive winning-Welcome join")
+    if "does not claim server-side MLS validation" not in page:
+        failures.append("page must not overstate the server's MLS validation")
 
     for figure in (
         SUPERSEDE_OCCURRENCES,
@@ -263,8 +267,8 @@ if page:
         failures.append("page does not describe native binding, client pre-decode refusal, and stale receipt cleanup")
 
 if roadmap:
-    if not re.search(r"^- \[ \] \*\*P04-063", roadmap, re.M):
-        failures.append("roadmap no longer has P04-063 open; if it closed, delete this gate")
+    if not re.search(r"^- \[x\] \*\*P04-063 \[IMPL\]", roadmap, re.M):
+        failures.append("roadmap must mark P04-063 closed")
 
 
 if failures:

@@ -4,6 +4,7 @@ package com.metoly.metochat.core.data.e2ee
 
 import com.metoly.metochat.core.crypto.MlsProposalIntent
 import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.domain.device.MlsCommitRecoverySummary
 import com.metoly.metochat.core.data.user.DeviceIdentity
 import co.touchlab.kermit.Logger
 import kotlinx.coroutines.CancellationException
@@ -28,6 +29,9 @@ internal interface MlsSelfUpdateRequest {
 
     /** Marks every locally joined group and attempts each rotation immediately when recovery is ready. */
     suspend fun requestImmediateForJoinedGroups(): Boolean
+
+    /** Explicit user action; only locally rejected ordered candidates can cause a superseding Commit. */
+    suspend fun recoverRejectedForJoinedGroups(): MlsCommitRecoverySummary = MlsCommitRecoverySummary(available = false, refused = 1)
 }
 
 internal class MlsSelfUpdateCadenceCoordinator(
@@ -123,6 +127,58 @@ internal class MlsSelfUpdateCadenceCoordinator(
             allQueued
         }
     }
+
+    /**
+     * Manual recovery is deliberately not part of [runDue] or [attemptImmediate]. It replays each
+     * locally joined group's log and supersedes only an event OpenMLS just rejected on this device.
+     */
+    override suspend fun recoverRejectedForJoinedGroups(): MlsCommitRecoverySummary =
+        withContext(ioDispatcher) {
+            mutex.withLock {
+                if (owner.userId.value.isNullOrBlank()) {
+                    return@withLock MlsCommitRecoverySummary(available = false, refused = 1)
+                }
+                val deviceId = deviceIdOrNull()
+                    ?: return@withLock MlsCommitRecoverySummary(available = false, refused = 1)
+                val ledger = leafProcessing.status(deviceId) as? MlsLeafProcessingStatus.Available
+                    ?: return@withLock MlsCommitRecoverySummary(available = false, refused = 1)
+                val conversations = ledger.record?.conversations
+                    ?.filter { it.joinedEpoch >= 0L }
+                    ?.map { it.conversationId }
+                    ?.distinct()
+                    .orEmpty()
+                if (conversations.isEmpty()) return@withLock MlsCommitRecoverySummary()
+                val now = nowMillis().takeIf { it >= 0L }
+                    ?: return@withLock MlsCommitRecoverySummary(
+                        eligibleGroups = conversations.size,
+                        refused = conversations.size,
+                    )
+                var recovered = 0
+                var noRejectedCommit = 0
+                var refused = 0
+                for (conversationId in conversations) {
+                    val result = startup.withReadyReceive {
+                        lifecycle.recoverRejectedCommitAfterUserConfirmation(conversationId)
+                    } ?: MlsRejectedCommitRecoveryResult.Refused
+                    when (result) {
+                        MlsRejectedCommitRecoveryResult.Recovered -> {
+                            recovered++
+                            if (!schedules.recordAccepted(deviceId, conversationId, now)) {
+                                log.w { "Recovered MLS group but cadence timestamp was not recorded" }
+                            }
+                        }
+                        MlsRejectedCommitRecoveryResult.NoRejectedCommit -> noRejectedCommit++
+                        MlsRejectedCommitRecoveryResult.Refused -> refused++
+                    }
+                }
+                MlsCommitRecoverySummary(
+                    eligibleGroups = conversations.size,
+                    recovered = recovered,
+                    noRejectedCommit = noRejectedCommit,
+                    refused = refused,
+                )
+            }
+        }
 
     private fun deviceIdOrNull(): String? = try {
         identity.deviceInfo().deviceId.takeIf { it.isNotBlank() }
