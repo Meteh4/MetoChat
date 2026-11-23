@@ -276,6 +276,10 @@
     <string name="profile_devices_security_state_legacy">Legacy only</string>
     <string name="profile_devices_security_notice_title">Review this key change</string>
     <string name="profile_devices_security_notice_alarm">This is a rollback alarm. It cannot be approved here.</string>
+    <string name="profile_devices_fork_title">Group state mismatch</string>
+    <string name="profile_devices_fork_body">Another device confirmed a different encrypted group state in %1$d conversation(s). Sending and receiving there is paused on this device.</string>
+    <string name="profile_devices_fork_unavailable">This device could not read its record of group state mismatches, so some conversations may be paused.</string>
+    <string name="profile_devices_fork_hint">Messages already on this device stay readable. Recovery is not available in this version.</string>
     <string name="profile_devices_security_review_hint">Only approve after comparing this full fingerprint with the person’s device in person. Scanning or seeing a match alone is not identity verification.</string>
     <string name="profile_devices_security_approve">I compared this fingerprint in person</string>
     <string name="profile_devices_security_retry">Retry security list</string>

@@ -211,8 +211,8 @@ class P04013VerifierMutationTests(unittest.TestCase):
         self.replace_once(
             root,
             gate.DOC,
-            "unit tests invoking recipient commit or Welcome entry points=0",
-            "unit tests invoking recipient commit or Welcome entry points=0;",
+            "unit tests invoking recipient commit or Welcome entry points=9",
+            "unit tests invoking recipient commit or Welcome entry points=9;",
         )
         self.assert_fails_with(root, "F2: MEASURED: block ends with a trailing semicolon")
 
@@ -221,7 +221,7 @@ class P04013VerifierMutationTests(unittest.TestCase):
         self.replace_once(
             root,
             gate.DOC,
-            "peer signature-key-to-fingerprint checks=0",
+            "peer signature-key-to-fingerprint checks=2",
             "peer signature-key-to-fingerprint checks=none",
         )
         self.assert_fails_with(root, "F2: malformed MEASURED chunk")
@@ -232,9 +232,9 @@ class P04013VerifierMutationTests(unittest.TestCase):
             root,
             gate.DOC,
             "  parse_device_binding=10; sender identity fields compared by binding_matches_sender=2;\n"
-            "  pre-merge proposal or member inspections on StagedCommit=0;",
+            "  pre-merge proposal or member inspections on StagedCommit=4;",
             "  parse_device_binding=10; sender identity fields compared by binding_matches_sender=2; "
-            "pre-merge proposal or member inspections on StagedCommit=0;",
+            "pre-merge proposal or member inspections on StagedCommit=4;",
         )
         self.assert_fails_with(root, "cols (> 104)")
 
@@ -320,7 +320,7 @@ class P04013VerifierMutationTests(unittest.TestCase):
         )
         self.assert_fails_with(
             root,
-            "MEASURED 'pre-merge proposal or member inspections on StagedCommit' says 0 but tree measures 1",
+            "MEASURED 'pre-merge proposal or member inspections on StagedCommit' says 4 but tree measures 5",
         )
 
     def test_25_f2_walking_staged_welcome_members_flips_zero_count_4(self) -> None:
@@ -333,7 +333,7 @@ class P04013VerifierMutationTests(unittest.TestCase):
         )
         self.assert_fails_with(
             root,
-            "MEASURED 'pre-merge proposal or member inspections on StagedCommit' says 0 but tree measures 1",
+            "MEASURED 'pre-merge proposal or member inspections on StagedCommit' says 4 but tree measures 5",
         )
 
     def test_26_f2_comment_mentioning_staged_commit_add_proposals_stays_ignored(self) -> None:
@@ -379,7 +379,7 @@ class P04013VerifierMutationTests(unittest.TestCase):
             "            account_id: { let _ = fingerprint(package.leaf_node().signature_key().as_slice()); binding.account_id },",
         )
         self.assert_fails_with(
-            root, "MEASURED 'peer signature-key-to-fingerprint checks' says 0 but tree measures 1"
+            root, "MEASURED 'peer signature-key-to-fingerprint checks' says 2 but tree measures 3"
         )
 
     def test_29_f2_selecting_binding_signature_in_load_directory_flips_zero_count_6(self) -> None:
@@ -391,7 +391,7 @@ class P04013VerifierMutationTests(unittest.TestCase):
             '                        "user_id", "binding_signature",',
         )
         self.assert_fails_with(
-            root, "MEASURED 'peer signature-key-to-fingerprint checks' says 0 but tree measures 1"
+            root, "MEASURED 'peer signature-key-to-fingerprint checks' says 2 but tree measures 3"
         )
 
     def test_30_f2_reading_committed_leaf_set_in_join_accepted_event_flips_zero_count_7(self) -> None:
@@ -494,7 +494,8 @@ class P04013VerifierMutationTests(unittest.TestCase):
 
     def test_37_f3_reverse_direction_fires_when_all_five_zeroes_and_leaf_cap_land(self) -> None:
         root = self.stage_tree()
-        # Satisfy all 5 closing zeroes + 64->150 cap while leaving doc & roadmap open.
+        # Satisfy all 5 closing zeroes while leaving doc & roadmap open; the 64->150 leaf cap is
+        # already met in the real tree (P04-013 item 4).
         self.replace_once(
             root,
             gate.RS_LIFE,
@@ -506,12 +507,6 @@ class P04013VerifierMutationTests(unittest.TestCase):
             gate.RS_LIFE,
             "            account_id: binding.account_id,",
             "            account_id: { let _ = fingerprint(package.leaf_node().signature_key().as_slice()); binding.account_id },",
-        )
-        self.replace_once(
-            root,
-            gate.RS_LIFE,
-            "    const MAX_LEAVES: usize = 64;",
-            "    const MAX_LEAVES: usize = 150;",
         )
         self.replace_once(
             root,
@@ -626,8 +621,10 @@ class P04013VerifierMutationTests(unittest.TestCase):
         self.assert_fails_with(root, "F5: already_applied_group_commit must not flush")
 
     def test_50_f5_changing_kotlin_max_leaves_projection_cap_fails(self) -> None:
+        # P04-013 item 4: the cap was raised to the 150-leaf group ceiling; lowering it again would
+        # brick any group grown past it, so the gate must refuse that regression.
         root = self.stage_tree()
-        self.replace_once(root, gate.KT_LEAF, "private const val MAX_LEAVES = 64", "private const val MAX_LEAVES = 150")
+        self.replace_once(root, gate.KT_LEAF, "internal const val MAX_LEAVES = 150", "internal const val MAX_LEAVES = 64")
         self.assert_fails_with(root, "F5: MAX_LEAVES projection cap changed")
 
     def test_51_f5_later_migration_adding_fingerprint_col_to_commit_events_rpc_fails(self) -> None:

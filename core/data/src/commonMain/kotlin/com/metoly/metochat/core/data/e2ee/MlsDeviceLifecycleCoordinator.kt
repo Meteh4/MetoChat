@@ -54,6 +54,15 @@ internal sealed interface MlsAcceptedGroupCommitResult {
 
     /** The candidate could not safely be assessed or its post-apply bookkeeping failed. */
     data object Refused : MlsAcceptedGroupCommitResult
+
+    /**
+     * Native applied [epoch], but an authenticated peer signed different state for that same epoch.
+     * Internal only: callers fail closed; there is no durable status or recovery behind it yet.
+     */
+    data class ForkSuspected(
+        val epoch: Long,
+        val divergentPeerDevices: Set<Pair<String, String>>,
+    ) : MlsAcceptedGroupCommitResult
 }
 
 /**
@@ -77,6 +86,11 @@ internal class MlsDeviceLifecycleCoordinator(
      */
     private val leafProcessing: MlsLeafProcessingStore = UnavailableMlsLeafProcessingStore,
     private val selfUpdateSchedules: MlsSelfUpdateCadenceStore = UnavailableMlsSelfUpdateCadenceStore,
+    /**
+     * Durable P04-058 verdicts. A recorded or unreadable suspicion stops catch-up for that conversation
+     * before any DS read, so the block survives restart instead of depending on a fresh comparison.
+     */
+    private val forkSuspicions: MlsForkSuspicionStore = InMemoryMlsForkSuspicionStore(),
     private val nowMillis: () -> Long = { kotlin.time.Clock.System.now().toEpochMilliseconds() },
 ) : MlsOutgoingLifecycle, MlsIncomingLifecycle, MlsSelfUpdateProbe {
 
@@ -576,7 +590,14 @@ internal class MlsDeviceLifecycleCoordinator(
             ?: return false
         // Release the lifecycle lock before staging the immediate self-update: proposal dispatch uses
         // the same lock and must not re-enter it from the Welcome application path.
-        val result = withLifecycleLock { joinAcceptedEventInternal(conversationId, event, ratchetTree) }
+        val result = withLifecycleLock {
+            val deviceId = runCatching { identity.deviceInfo().deviceId }.getOrNull()?.takeIf { it.isNotBlank() }
+            if (deviceId == null || forkSuspectedFor(deviceId, conversationId)) {
+                MlsAcceptedGroupCommitResult.Refused
+            } else {
+                joinAcceptedEventInternal(conversationId, event, ratchetTree)
+            }
+        }
         if (
             result is MlsAcceptedGroupCommitResult.Applied && result.joinedWelcome &&
             owner.userId.value == ownerId
@@ -664,13 +685,12 @@ internal class MlsDeviceLifecycleCoordinator(
                     // Native state is already durable; retry only the exact DS acknowledgement and
                     // the best-effort signed state echo for this accepted event.
                     return@withContext if (acknowledgeWelcome(matching)) {
-                        publishAcceptedGroupStateEcho(
+                        publishAndCompareGroupStateEcho(
                             conversationId = conversationId,
                             accountId = accountId,
                             deviceId = deviceId,
                             event = event,
-                        )
-                        MlsAcceptedGroupCommitResult.Applied(event.epoch, joinedWelcome = true)
+                        ).toAcceptedResult(conversationId, deviceId, event.epoch, joinedWelcome = true)
                     } else {
                         MlsAcceptedGroupCommitResult.Refused
                     }
@@ -827,29 +847,60 @@ internal class MlsDeviceLifecycleCoordinator(
                 }
             }
         }
-        publishAcceptedGroupStateEcho(
+        publishAndCompareGroupStateEcho(
             conversationId = conversationId,
             accountId = accountId,
             deviceId = deviceId,
             event = event,
-        )
-        MlsAcceptedGroupCommitResult.Applied(event.epoch, joinedWelcome = expectedAcknowledgement != null)
+        ).toAcceptedResult(conversationId, deviceId, event.epoch, joinedWelcome = expectedAcknowledgement != null)
+    }
+
+    private suspend fun MlsGroupStateForkCheck.toAcceptedResult(
+        conversationId: String,
+        deviceId: String,
+        epoch: Long,
+        joinedWelcome: Boolean,
+    ): MlsAcceptedGroupCommitResult = when (this) {
+        is MlsGroupStateForkCheck.ForkSuspected -> {
+            log.w {
+                "[MLS-DIAG] authenticated peer state diverges at accepted epoch=${this.epoch} " +
+                    "peers=${divergentPeerDevices.size} code=${MlsFailureCode.ForkSuspected.value}"
+            }
+            // Recording is what makes the block survive restart. A failed write still fails this call
+            // closed; the next comparison after restart may detect and record it again.
+            val recorded = suspendRunCatching {
+                forkSuspicions.record(
+                    deviceId,
+                    MlsForkSuspicion(conversationId, this.epoch, divergentPeerDevices),
+                )
+            }.getOrDefault(false)
+            if (!recorded) {
+                log.w { "[MLS-DIAG] fork suspicion not persisted code=${MlsFailureCode.StorageUnavailable.value}" }
+            }
+            MlsAcceptedGroupCommitResult.ForkSuspected(epoch, divergentPeerDevices)
+        }
+        is MlsGroupStateForkCheck.Consistent,
+        is MlsGroupStateForkCheck.IncompleteEvidence,
+        -> MlsAcceptedGroupCommitResult.Applied(epoch, joinedWelcome)
     }
 
     /**
      * Announces only state which native OpenMLS has already applied for this exact DS-accepted
-     * event. Echo publication is best-effort: a transient DS failure must not undo a durable receive.
+     * event, then compares it with authenticated peer echoes. Publication is best-effort: a transient
+     * DS failure must not undo a durable receive. Any gap in that path is [MlsGroupStateForkCheck.IncompleteEvidence],
+     * never consistency; only authenticated same-epoch divergence is [MlsGroupStateForkCheck.ForkSuspected].
      */
-    private suspend fun publishAcceptedGroupStateEcho(
+    private suspend fun publishAndCompareGroupStateEcho(
         conversationId: String,
         accountId: String,
         deviceId: String,
         event: MlsGroupCommitEvent,
-    ) {
-        val groupId = runCatching { groupIdBase64.decode(event.groupId) }.getOrNull() ?: return
+    ): MlsGroupStateForkCheck {
+        val notAssessed = MlsGroupStateForkCheck.IncompleteEvidence()
+        val groupId = runCatching { groupIdBase64.decode(event.groupId) }.getOrNull() ?: return notAssessed
         val commitHash = event.commitHash.hexToBytes()?.takeIf { it.size == 32 } ?: run {
             groupId.fill(0)
-            return
+            return notAssessed
         }
         var authenticatorFingerprint: ByteArray? = null
         var serializedEcho: ByteArray? = null
@@ -860,19 +911,19 @@ internal class MlsDeviceLifecycleCoordinator(
                     is MlsNativeGroupEpoch.Present -> current.value
                     MlsNativeGroupEpoch.Missing,
                     MlsNativeGroupEpoch.Unavailable,
-                    -> return
+                    -> return notAssessed
                 }
             } finally {
                 epochGroupId.fill(0)
             }
-            if (durableEpoch != event.epoch) return
+            if (durableEpoch != event.epoch) return notAssessed
             val authenticatorGroupId = groupId.copyOf()
             authenticatorFingerprint = try {
                 native.currentEpochAuthenticatorFingerprint(accountId, deviceId, authenticatorGroupId)
                     ?.takeIf { it.size == 32 }
             } finally {
                 authenticatorGroupId.fill(0)
-            } ?: return
+            } ?: return notAssessed
             serializedEcho = native.signGroupStateEcho(
                 accountId = accountId,
                 deviceId = deviceId,
@@ -880,7 +931,7 @@ internal class MlsDeviceLifecycleCoordinator(
                 acceptedEpoch = event.epoch,
                 commitSequence = event.commitSeq,
                 acceptedCommitHash = commitHash,
-            )?.takeIf { it.isNotEmpty() && it.size <= 4096 } ?: return
+            )?.takeIf { it.isNotEmpty() && it.size <= 4096 } ?: return notAssessed
             when (
                 source.publishGroupStateEcho(
                     conversationId = conversationId,
@@ -898,6 +949,16 @@ internal class MlsDeviceLifecycleCoordinator(
                         "code=${MlsFailureCode.RemoteRefused.value}"
                 }
             }
+            val local = MlsAuthenticatedGroupStateEcho.fromLocalDurableState(
+                accountId = accountId,
+                deviceId = deviceId,
+                groupIdBase64 = event.groupId,
+                epoch = event.epoch,
+                commitSequence = event.commitSeq,
+                commitHashHex = event.commitHash,
+                epochAuthenticatorFingerprintHex = authenticatorFingerprint.toLowerHex(),
+            ) ?: return notAssessed
+            return comparePeerGroupStateEchoes(conversationId, accountId, deviceId, event, local)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {
@@ -905,12 +966,40 @@ internal class MlsDeviceLifecycleCoordinator(
                 "[MLS-DIAG] accepted group-state echo preparation failed seq=${event.commitSeq} " +
                     "code=${MlsFailureCode.ProviderUnavailable.value}"
             }
+            return notAssessed
         } finally {
             groupId.fill(0)
             commitHash.fill(0)
             authenticatorFingerprint?.fill(0)
             serializedEcho?.fill(0)
         }
+    }
+
+    private suspend fun comparePeerGroupStateEchoes(
+        conversationId: String,
+        accountId: String,
+        deviceId: String,
+        event: MlsGroupCommitEvent,
+        local: MlsAuthenticatedGroupStateEcho,
+    ): MlsGroupStateForkCheck {
+        val directory = when (val result = source.loadConversationDevices(conversationId)) {
+            is AppResult.Success -> result.data
+            is AppResult.Failure -> return MlsGroupStateForkCheck.IncompleteEvidence()
+        }
+        val rows = when (val result = source.loadGroupStateEchoes(conversationId, event.groupId)) {
+            is AppResult.Success -> result.data
+            is AppResult.Failure -> return MlsGroupStateForkCheck.IncompleteEvidence()
+        }
+        val evidence = MlsGroupStateEchoPeerAuthenticator.authenticate(
+            localAccountId = accountId,
+            localDeviceId = deviceId,
+            groupIdBase64 = event.groupId,
+            rows = rows,
+            directory = directory,
+            keyHistory = keyHistory,
+            verifier = native.groupStateEchoSignatureVerifier(),
+        )
+        return MlsGroupStateForkAssessor.assess(local, evidence)
     }
 
     /**
@@ -1415,6 +1504,7 @@ internal class MlsDeviceLifecycleCoordinator(
             .getOrNull()
             ?.takeIf { it.isNotBlank() }
             ?: return false
+        if (forkSuspectedFor(deviceId, conversationId)) return false
         val groupIdText = when (val result = source.loadOrCreateGroupId(conversationId)) {
             is AppResult.Success -> result.data
             is AppResult.Failure -> return false
@@ -1474,6 +1564,7 @@ internal class MlsDeviceLifecycleCoordinator(
                     MlsAcceptedGroupCommitResult.Skipped,
                     MlsAcceptedGroupCommitResult.Rejected,
                     MlsAcceptedGroupCommitResult.Refused,
+                    is MlsAcceptedGroupCommitResult.ForkSuspected,
                     -> return false
                 }
             }
@@ -1574,6 +1665,9 @@ internal class MlsDeviceLifecycleCoordinator(
                         }
                     }
                     MlsAcceptedGroupCommitResult.Refused -> return false
+                    // Native already applied this epoch, but the group is no longer trusted to be
+                    // single-history. Stop catch-up so neither send nor receive continues on it.
+                    is MlsAcceptedGroupCommitResult.ForkSuspected -> return false
                 }
             }
             if (afterSequence != page.last().commitSeq || lastSequence != page.last().commitSeq) {
@@ -1582,6 +1676,38 @@ internal class MlsDeviceLifecycleCoordinator(
                         "code=${MlsFailureCode.GroupCommitCatchUpStalled.value}"
                 }
                 return false
+            }
+        }
+    }
+
+    override suspend fun forkHold(conversationId: String): MlsForkHold {
+        val deviceId = runCatching { identity.deviceInfo().deviceId }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: return MlsForkHold.None
+        val read = suspendRunCatching { forkSuspicions.read(deviceId, conversationId) }
+            .getOrDefault(MlsForkSuspicionRead.Unavailable)
+        return when (read) {
+            MlsForkSuspicionRead.None -> MlsForkHold.None
+            is MlsForkSuspicionRead.Suspected -> MlsForkHold.Suspected
+            MlsForkSuspicionRead.Unavailable -> MlsForkHold.Unreadable
+        }
+    }
+
+    /** A recorded or unreadable suspicion both block: an unreadable record may be hiding a fork. */
+    private suspend fun forkSuspectedFor(deviceId: String, conversationId: String): Boolean {
+        val read = suspendRunCatching { forkSuspicions.read(deviceId, conversationId) }
+            .getOrDefault(MlsForkSuspicionRead.Unavailable)
+        return when (read) {
+            MlsForkSuspicionRead.None -> false
+            is MlsForkSuspicionRead.Suspected -> {
+                log.w {
+                    "[MLS-DIAG] catch-up blocked by recorded fork suspicion epoch=${read.suspicion.epoch} " +
+                        "code=${MlsFailureCode.ForkSuspected.value}"
+                }
+                true
+            }
+            MlsForkSuspicionRead.Unavailable -> {
+                log.w { "[MLS-DIAG] fork suspicion record unreadable code=${MlsFailureCode.StorageUnavailable.value}" }
+                true
             }
         }
     }
@@ -1841,6 +1967,23 @@ internal interface MlsOutgoingLifecycle {
 
 internal interface MlsIncomingLifecycle {
     suspend fun synchronizeAcceptedEvents(conversationId: String): Boolean
+
+    /**
+     * Why catch-up is refused when the cause is a recorded fork verdict (P04-060). Asked only after
+     * [synchronizeAcceptedEvents] failed, so an ordinary transient failure stays unlabelled.
+     */
+    suspend fun forkHold(conversationId: String): MlsForkHold = MlsForkHold.None
+}
+
+/** Whether a conversation's receive path is paused by the P04-058 fork record. */
+internal enum class MlsForkHold {
+    None,
+
+    /** An authenticated peer signed different state for an epoch this device applied. */
+    Suspected,
+
+    /** The fork record could not be read, so the conversation is paused as if suspected. */
+    Unreadable,
 }
 
 internal object UnavailableMlsOutgoingLifecycle : MlsOutgoingLifecycle {

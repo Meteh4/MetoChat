@@ -7,11 +7,15 @@ import com.metoly.metochat.core.data.device.DeviceDirectoryEntry
 import com.metoly.metochat.core.data.device.DeviceKeyHistoryEntry
 import com.metoly.metochat.core.data.device.DeviceBindingFormat
 import com.metoly.metochat.core.data.device.DeviceBindingPayload
+import com.metoly.metochat.core.data.device.DeviceKeyRecord
+import com.metoly.metochat.core.data.device.DeviceLifecycle
 import com.metoly.metochat.core.data.device.KeyHistoryRepository
 import com.metoly.metochat.core.data.device.KeyHistoryStorage
+import com.metoly.metochat.core.data.device.MlsConversationDeviceEntry
 import com.metoly.metochat.core.data.device.MlsDeviceDirectorySource
 import com.metoly.metochat.core.data.device.MlsGroupCommitEvent
 import com.metoly.metochat.core.data.device.MlsGroupCommitReceipt
+import com.metoly.metochat.core.data.device.MlsGroupStateEchoEntry
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.user.DeviceIdentity
 import com.metoly.metochat.core.model.user.DevicePlatform
@@ -20,6 +24,7 @@ import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineDispatcher
@@ -198,6 +203,164 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         assertEquals(2, h.native.commitAttempts)
     }
 
+    /**
+     * P04-013 item 5: even when native reports an applied Commit, the coordinator re-checks the
+     * authenticated committer against the DS event. A result bound to another device is refused,
+     * so a mis-attributed Commit can never be reported as applied.
+     */
+    @Test
+    fun anAppliedCommitAttributedToAnotherDeviceIsRefused() = runTest {
+        val event = commitEvent(sequence = 1L, epoch = 6L, claimedPriorEpoch = 5L)
+        val impostor = MlsNativeGroupCommitOutcome.Applied(
+            MlsNativeGroupLifecycle(
+                kind = MlsNativeGroupLifecycle.Kind.Joined,
+                epoch = 6L,
+                operationId = "",
+                commit = ByteArray(0),
+                commitHash = ByteArray(0),
+                welcomes = emptyList(),
+                senderBinding = DeviceBindingFormat.encode(
+                    DeviceBindingPayload(
+                        accountId = senderAccountId,
+                        deviceId = "5f5f5f5f-5f5f-4f5f-8f5f-5f5f5f5f5f5f",
+                        keyVersion = 1,
+                        ciphersuite = DeviceBindingFormat.SUPPORTED_CIPHERSUITES.single(),
+                        signingKeyFingerprint = "b".repeat(64),
+                    ),
+                ),
+                committedLeafSet = byteArrayOf(1),
+            ),
+        )
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            nativeOutcomes = listOf(impostor),
+        ) { afterEpoch, afterSequence ->
+            listOf(event).filter { it.claimedPriorEpoch >= afterEpoch && it.commitSeq > afterSequence }
+        }
+
+        assertFalse(
+            h.coordinator.synchronizeAcceptedEvents(conversationId),
+            "a Commit whose authenticated sender is not the DS-named sender must not count as applied",
+        )
+        assertEquals(listOf(5L to 0L), h.directory.requestedCursors, "catch-up stops at the mis-attributed event")
+        assertEquals(0, h.directory.echoReads, "no echo comparison runs for a refused apply")
+    }
+
+    @Test
+    fun authenticatedSameEpochPeerDivergenceMakesCatchUpFailClosedAfterTheApply() = runTest {
+        val event = commitEvent(sequence = 1L, epoch = 6L, claimedPriorEpoch = 5L)
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            nativeOutcomes = listOf(nativeAppliedOutcome),
+            signsEchoes = true,
+        ) { afterEpoch, afterSequence ->
+            listOf(event).filter { it.claimedPriorEpoch >= afterEpoch && it.commitSeq > afterSequence }
+        }
+        h.trustPeerAndServeEcho(authenticatorByte = 0x07)
+
+        assertFalse(
+            h.coordinator.synchronizeAcceptedEvents(conversationId),
+            "authenticated same-epoch divergence must stop catch-up",
+        )
+        assertEquals(6L, h.native.currentEpoch, "the native apply itself is not undone")
+        assertEquals(listOf(5L to 0L), h.directory.requestedCursors, "no later page is read after a fork signal")
+        assertEquals(1, h.directory.echoReads)
+    }
+
+    @Test
+    fun aDetectedForkIsRecordedAndStillBlocksAfterRestartWithoutReadingTheDs() = runTest {
+        val event = commitEvent(sequence = 1L, epoch = 6L, claimedPriorEpoch = 5L)
+        val store = InMemoryMlsForkSuspicionStore()
+        val first = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            nativeOutcomes = listOf(nativeAppliedOutcome),
+            signsEchoes = true,
+            forkSuspicions = store,
+        ) { afterEpoch, afterSequence ->
+            listOf(event).filter { it.claimedPriorEpoch >= afterEpoch && it.commitSeq > afterSequence }
+        }
+        first.trustPeerAndServeEcho(authenticatorByte = 0x07)
+        assertFalse(first.coordinator.synchronizeAcceptedEvents(conversationId))
+
+        val recorded = assertIs<MlsForkSuspicionRead.Suspected>(store.read(myDeviceId, conversationId))
+        assertEquals(6L, recorded.suspicion.epoch)
+        assertEquals(setOf(senderAccountId to senderDeviceId), recorded.suspicion.divergentPeerDevices)
+
+        val restarted = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(6L),
+            forkSuspicions = store,
+        ) { _, _ -> emptyList() }
+
+        assertFalse(restarted.coordinator.synchronizeAcceptedEvents(conversationId))
+        assertEquals(emptyList(), restarted.directory.requestedCursors, "a recorded fork stops before any DS read")
+        assertEquals(
+            MlsRejectedCommitRecoveryResult.Refused,
+            restarted.coordinator.recoverRejectedCommitAfterUserConfirmation(conversationId),
+            "rejected-commit recovery must not publish into a suspected fork",
+        )
+        assertEquals(0, restarted.native.groupCommitAttempts)
+    }
+
+    @Test
+    fun anUnreadableForkRecordBlocksCatchUpRatherThanReadingAsClear() = runTest {
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            forkSuspicions = UnreadableForkSuspicionStore,
+        ) { _, _ -> emptyList() }
+
+        assertFalse(h.coordinator.synchronizeAcceptedEvents(conversationId))
+        assertEquals(emptyList(), h.directory.requestedCursors)
+        assertEquals(MlsForkHold.Unreadable, h.coordinator.forkHold(conversationId))
+    }
+
+    @Test
+    fun aForkInAnotherConversationDoesNotBlockThisOne() = runTest {
+        val store = InMemoryMlsForkSuspicionStore()
+        store.record(myDeviceId, MlsForkSuspicion("conv-other", 3L, setOf(senderAccountId to senderDeviceId)))
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            forkSuspicions = store,
+        ) { _, _ -> emptyList() }
+
+        assertTrue(h.coordinator.synchronizeAcceptedEvents(conversationId))
+        assertEquals(listOf(5L to 0L), h.directory.requestedCursors)
+        assertEquals(MlsForkHold.None, h.coordinator.forkHold(conversationId))
+        assertEquals(MlsForkHold.Suspected, h.coordinator.forkHold("conv-other"))
+    }
+
+    @Test
+    fun agreeingPeerEchoDoesNotBlockCatchUp() = runTest {
+        assertCatchUpProceeds(UnconfinedTestDispatcher(testScheduler), served = true)
+    }
+
+    @Test
+    fun missingPeerEchoIsIncompleteEvidenceAndDoesNotBlockCatchUp() = runTest {
+        assertCatchUpProceeds(UnconfinedTestDispatcher(testScheduler), served = false)
+    }
+
+    private suspend fun assertCatchUpProceeds(dispatcher: CoroutineDispatcher, served: Boolean) {
+        val event = commitEvent(sequence = 1L, epoch = 6L, claimedPriorEpoch = 5L)
+        val h = harness(
+            dispatcher = dispatcher,
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            nativeOutcomes = listOf(nativeAppliedOutcome),
+            signsEchoes = true,
+        ) { afterEpoch, afterSequence ->
+            listOf(event).filter { it.claimedPriorEpoch >= afterEpoch && it.commitSeq > afterSequence }
+        }
+        h.trustPeerAndServeEcho(authenticatorByte = 0x06, served = served)
+
+        assertTrue(h.coordinator.synchronizeAcceptedEvents(conversationId))
+        assertEquals(6L, h.native.currentEpoch)
+        assertEquals(1, h.directory.echoReads)
+    }
+
     @Test
     fun supersededWelcomeIsSkippedBeforeCommitOrWelcomeDecoding() = runTest {
         val superseded = commitEvent(
@@ -357,6 +520,23 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         var selfUpdateKeyPackages: List<String>? = null
         var acceptedSupersedesSeq: Long? = null
         var lastAcceptedReceipt: MlsGroupCommitReceipt? = null
+        var conversationDevices: List<MlsConversationDeviceEntry>? = null
+        var echoRows: List<MlsGroupStateEchoEntry>? = null
+        var echoReads: Int = 0
+            private set
+
+        override suspend fun loadConversationDevices(
+            conversationId: String,
+        ): AppResult<List<MlsConversationDeviceEntry>, String> =
+            conversationDevices?.let { AppResult.Success(it) } ?: AppResult.Failure("not configured")
+
+        override suspend fun loadGroupStateEchoes(
+            conversationId: String,
+            groupId: String,
+        ): AppResult<List<MlsGroupStateEchoEntry>, String> {
+            echoReads++
+            return echoRows?.let { AppResult.Success(it) } ?: AppResult.Failure("not configured")
+        }
 
         override suspend fun acceptGroupCommit(
             conversationId: String,
@@ -408,6 +588,7 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
     private class FakeNative(
         initialEpoch: Long?,
         private val outcomes: List<MlsNativeGroupCommitOutcome>,
+        private val signsEchoes: Boolean = false,
     ) : MlsNativeOutgoingAdapter {
         var epochReads: Int = 0
             private set
@@ -443,6 +624,28 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
             groupId.fill(0)
             return fingerprint
         }
+
+        override suspend fun signGroupStateEcho(
+            accountId: String,
+            deviceId: String,
+            groupId: ByteArray,
+            acceptedEpoch: Long,
+            commitSequence: Long,
+            acceptedCommitHash: ByteArray,
+        ): ByteArray? = if (signsEchoes) byteArrayOf(1, 2, 3) else null
+
+        /** Signature checks are native's job; this fake isolates the coordinator's comparison path. */
+        override suspend fun verifyGroupStateEcho(
+            groupId: ByteArray,
+            accountId: String,
+            deviceId: String,
+            epoch: Long,
+            commitSequence: Long,
+            commitHash: ByteArray,
+            epochAuthenticatorFingerprint: ByteArray,
+            trustedSigningKeyFingerprint: String,
+            serializedEcho: ByteArray,
+        ): Boolean = signsEchoes
 
         override suspend fun ensureGroup(
             accountId: String,
@@ -557,6 +760,12 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         )
     }
 
+    private object UnreadableForkSuspicionStore : MlsForkSuspicionStore {
+        override suspend fun read(deviceId: String, conversationId: String) = MlsForkSuspicionRead.Unavailable
+        override suspend fun suspicions(deviceId: String): List<MlsForkSuspicion>? = null
+        override suspend fun record(deviceId: String, suspicion: MlsForkSuspicion): Boolean = false
+    }
+
     /** Empty queue: nothing to retry, nothing staged, so the catch-up loop is what actually runs. */
     private object EmptyAcknowledgementQueue : MlsWelcomeAcknowledgementStore {
         override suspend fun enqueue(entry: MlsWelcomeAcknowledgement): MlsWelcomeAcknowledgementMutation =
@@ -616,28 +825,101 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         heldEpoch: MlsNativeGroupEpoch = MlsNativeGroupEpoch.Missing,
         nativeOutcomes: List<MlsNativeGroupCommitOutcome> = emptyList(),
         acknowledgements: MlsWelcomeAcknowledgementStore = EmptyAcknowledgementQueue,
+        signsEchoes: Boolean = false,
+        forkSuspicions: MlsForkSuspicionStore = InMemoryMlsForkSuspicionStore(),
         pageFor: (Long, Long) -> List<MlsGroupCommitEvent>,
     ): Harness {
         val directory = FakeDirectory(groupIdText = groupIdText, pageFor = pageFor)
         val native = FakeNative(
             initialEpoch = (heldEpoch as? MlsNativeGroupEpoch.Present)?.value,
             outcomes = nativeOutcomes,
+            signsEchoes = signsEchoes,
         )
+        val keyHistory = KeyHistoryRepository(InMemoryKeyHistoryStorage())
         val coordinator = MlsDeviceLifecycleCoordinator(
             source = directory,
             native = native,
             owner = FakeOwner(accountId),
             identity = FakeIdentity(myDeviceId),
-            keyHistory = KeyHistoryRepository(InMemoryKeyHistoryStorage()),
+            keyHistory = keyHistory,
             acknowledgements = acknowledgements,
             ioDispatcher = dispatcher,
+            forkSuspicions = forkSuspicions,
         )
-        return Harness(coordinator, directory, native)
+        return Harness(coordinator, directory, native, keyHistory)
     }
 
-    private class Harness(
+    private inner class Harness(
         val coordinator: MlsDeviceLifecycleCoordinator,
         val directory: FakeDirectory,
         val native: FakeNative,
-    )
+        val keyHistory: KeyHistoryRepository,
+    ) {
+        /**
+         * Approves the sender device's pin and serves its echo for epoch 6 / seq 1. The fake native
+         * authenticator for epoch 6 is 32 bytes of 0x06, so any other [authenticatorByte] diverges.
+         */
+        fun trustPeerAndServeEcho(authenticatorByte: Int, served: Boolean = true) {
+            val fingerprint = "SHA256:" + "C".repeat(64)
+            val peer = DeviceKeyRecord(senderAccountId, senderDeviceId, 1, fingerprint)
+            keyHistory.observe(peer)
+            keyHistory.approve(peer.accountId, peer.deviceId, peer.keyVersion, peer.signingKeyFingerprint)
+            directory.conversationDevices = listOf(
+                deviceEntry(accountId, myDeviceId, "SHA256:" + "D".repeat(64)),
+                deviceEntry(senderAccountId, senderDeviceId, fingerprint),
+            )
+            directory.echoRows = if (!served) {
+                emptyList()
+            } else {
+                listOf(
+                    MlsGroupStateEchoEntry(
+                        accountId = senderAccountId,
+                        deviceId = senderDeviceId,
+                        keyVersion = 1,
+                        signingKeyFingerprint = fingerprint,
+                        epoch = 6,
+                        commitSequence = 1,
+                        commitHash = "ab".repeat(32),
+                        serializedEcho = Base64.Default.encode(peerEchoFrame(authenticatorByte)),
+                        updatedAt = "2026-11-23T00:00:00Z",
+                    ),
+                )
+            }
+        }
+
+        private fun deviceEntry(account: String, device: String, fingerprint: String) =
+            MlsConversationDeviceEntry(
+                accountId = account,
+                deviceId = device,
+                keyVersion = 1,
+                ciphersuite = DeviceBindingFormat.SUPPORTED_CIPHERSUITES.single(),
+                signingKeyFingerprint = fingerprint,
+                lifecycle = DeviceLifecycle.Active,
+            )
+
+        private fun peerEchoFrame(authenticatorByte: Int): ByteArray {
+            val fields = listOf(
+                "group-under-test".encodeToByteArray(),
+                senderAccountId.encodeToByteArray(),
+                senderDeviceId.encodeToByteArray(),
+                6L.toU64(),
+                1L.toU64(),
+                ByteArray(32) { 0xab.toByte() },
+                ByteArray(32) { authenticatorByte.toByte() },
+                ByteArray(32) { 0xcc.toByte() },
+                ByteArray(64) { 0xdd.toByte() },
+            )
+            return byteArrayOf(1) + fields.fold(ByteArray(0)) { out, field ->
+                val size = field.size
+                out + byteArrayOf(
+                    (size ushr 24).toByte(),
+                    (size ushr 16).toByte(),
+                    (size ushr 8).toByte(),
+                    size.toByte(),
+                ) + field
+            }
+        }
+
+        private fun Long.toU64(): ByteArray = ByteArray(8) { index -> (this ushr (56 - index * 8)).toByte() }
+    }
 }

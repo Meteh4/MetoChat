@@ -61,6 +61,39 @@ internal class MlsAuthenticatedGroupStateEcho private constructor(
                 epochAuthenticatorFingerprintHex = candidate.epochAuthenticatorFingerprintHex.uppercase(),
             )
         }
+
+        /**
+         * Wraps this device's own durable native state as the comparison reference. Callers must pass
+         * only values read back from native OpenMLS after the exact DS-accepted event was applied; this
+         * is never a path for network-supplied statements.
+         */
+        fun fromLocalDurableState(
+            accountId: String,
+            deviceId: String,
+            groupIdBase64: String,
+            epoch: Long,
+            commitSequence: Long,
+            commitHashHex: String,
+            epochAuthenticatorFingerprintHex: String,
+        ): MlsAuthenticatedGroupStateEcho? {
+            val groupId = runCatching { Base64.Default.decode(groupIdBase64) }.getOrNull() ?: return null
+            val groupIdValid = groupId.isNotEmpty() && groupId.size <= 255
+            groupId.fill(0)
+            if (
+                !groupIdValid || accountId.isBlank() || deviceId.isBlank() ||
+                epoch < 1 || commitSequence < 1 ||
+                !commitHashHex.isSha256Hex() || !epochAuthenticatorFingerprintHex.isSha256Hex()
+            ) return null
+            return MlsAuthenticatedGroupStateEcho(
+                accountId = accountId,
+                deviceId = deviceId,
+                groupId = groupIdBase64,
+                epoch = epoch,
+                commitSequence = commitSequence,
+                commitHashHex = commitHashHex.uppercase(),
+                epochAuthenticatorFingerprintHex = epochAuthenticatorFingerprintHex.uppercase(),
+            )
+        }
     }
 }
 
@@ -373,4 +406,49 @@ internal object MlsGroupStateEchoComparator {
 
     private fun String.isSha256Hex(): Boolean =
         length == 64 && all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+}
+
+/**
+ * Internal fork assessment after an accepted commit. Only [ForkSuspected] is actionable today: it
+ * makes catch-up fail closed. [IncompleteEvidence] is never consistency; it records that the peer set
+ * was missing, rejected, unreadable, or not yet at the same epoch. Neither state is durable or
+ * user-visible yet, and no recovery is attempted from here.
+ */
+internal sealed interface MlsGroupStateForkCheck {
+    /** Every expected active peer authenticated and agreed on this exact epoch state. */
+    data class Consistent(val matchingPeerDevices: Set<Pair<String, String>>) : MlsGroupStateForkCheck
+
+    /** An authenticated peer signed different state for the same epoch; takes precedence over gaps. */
+    data class ForkSuspected(
+        val divergentPeerDevices: Set<Pair<String, String>>,
+        val epoch: Long,
+    ) : MlsGroupStateForkCheck
+
+    /** Comparison could not establish agreement; this must not be read as consistency. */
+    data class IncompleteEvidence(
+        val missingPeerDevices: Set<Pair<String, String>> = emptySet(),
+        val rejectedPeerDevices: Set<Pair<String, String>> = emptySet(),
+        val comparison: MlsGroupStateEchoComparison? = null,
+    ) : MlsGroupStateForkCheck
+}
+
+internal object MlsGroupStateForkAssessor {
+    fun assess(
+        local: MlsAuthenticatedGroupStateEcho,
+        evidence: MlsGroupStateEchoPeerEvidence,
+    ): MlsGroupStateForkCheck {
+        val comparison = MlsGroupStateEchoComparator.compare(local, evidence.authenticatedPeers)
+        if (comparison is MlsGroupStateEchoComparison.Divergent) {
+            return MlsGroupStateForkCheck.ForkSuspected(comparison.divergentPeerDevices, comparison.epoch)
+        }
+        val incomplete = MlsGroupStateForkCheck.IncompleteEvidence(
+            missingPeerDevices = evidence.missingPeerDevices,
+            rejectedPeerDevices = evidence.rejectedPeerDevices,
+            comparison = comparison,
+        )
+        if (evidence.missingPeerDevices.isNotEmpty() || evidence.rejectedPeerDevices.isNotEmpty()) return incomplete
+        if (comparison !is MlsGroupStateEchoComparison.Consistent) return incomplete
+        if (comparison.matchingPeerDevices.size != evidence.authenticatedPeers.size) return incomplete
+        return MlsGroupStateForkCheck.Consistent(comparison.matchingPeerDevices)
+    }
 }

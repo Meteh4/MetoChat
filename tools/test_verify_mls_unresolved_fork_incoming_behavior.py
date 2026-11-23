@@ -24,6 +24,9 @@ WATCHED_FILES = [
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/message/MlsIncomingMessageProcessor.kt",
     "core/crypto/src/commonMain/kotlin/com/metoly/metochat/core/crypto/MlsConversationAdapter.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsFailureDiagnostics.kt",
+    "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+    "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsGroupStateEchoComparison.kt",
+    "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsLeafProcessingStore.kt",
     "docs/security/mls-unresolved-fork-incoming-behavior.md",
     "MetoChat_E2EE_Remediation_Roadmap.md",
 ]
@@ -81,6 +84,16 @@ class GateTest(unittest.TestCase):
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("production sites", result.stdout)
+
+    def test_dropping_the_fork_hold_label_seat_is_noticed(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/message/MlsIncomingMessageProcessor.kt",
+            "MlsForkHold.Suspected -> MlsLeafRefusalReason.ForkSuspected",
+            "MlsForkHold.Suspected -> MlsLeafRefusalReason.GroupStateUnavailable",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("fork-hold label seats", result.stdout)
 
     def test_a_fork_seat_in_the_incoming_result_is_noticed(self) -> None:
         self.edit(

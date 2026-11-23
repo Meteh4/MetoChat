@@ -3,6 +3,8 @@
 package com.metoly.metochat.core.data.device
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.common.suspendRunCatching
+import com.metoly.metochat.core.data.e2ee.MlsForkSuspicionStore
 import com.metoly.metochat.core.data.e2ee.MlsGroupStateDeletionCoordinator
 import com.metoly.metochat.core.data.e2ee.MlsSelfUpdateRequest
 import com.metoly.metochat.core.data.e2ee.MlsRemoteRejection
@@ -28,6 +30,7 @@ internal class DefaultDeviceSecurityCenter(
     private val currentDeviceId: suspend () -> String?,
     private val groupStateDeletion: MlsGroupStateDeletionCoordinator? = null,
     private val selfUpdateRequest: MlsSelfUpdateRequest? = null,
+    private val forkSuspicions: MlsForkSuspicionStore? = null,
 ) : DeviceSecurityCenter {
 
     private val notices = KeyChangeNoticeQueue(repository.ledger)
@@ -38,11 +41,16 @@ internal class DefaultDeviceSecurityCenter(
         val directory = source.loadDirectory(account)
         val entries = when (directory) {
             is AppResult.Success -> directory.data
-            is AppResult.Failure -> return DeviceSecuritySnapshot(
-                rows = emptyList(),
-                notices = emptyList(),
-                failureMessage = directory.error,
-            )
+            is AppResult.Failure -> {
+                val forks = forkStatus(suspendRunCatching { currentDeviceId() }.getOrNull())
+                return DeviceSecuritySnapshot(
+                    rows = emptyList(),
+                    notices = emptyList(),
+                    failureMessage = directory.error,
+                    forkSuspectedConversations = forks.first,
+                    forkStatusUnavailable = forks.second,
+                )
+            }
         }
 
         // Which devices this installation already knew about *before* this read. Captured first, because observation is what makes a device "known" — and the moment a
@@ -112,7 +120,23 @@ internal class DefaultDeviceSecurityCenter(
             )
         }
 
-        return DeviceSecuritySnapshot(rows = rows, notices = notices.pending().map(::toNotice))
+        val forks = forkStatus(current)
+        return DeviceSecuritySnapshot(
+            rows = rows,
+            notices = notices.pending().map(::toNotice),
+            forkSuspectedConversations = forks.first,
+            forkStatusUnavailable = forks.second,
+        )
+    }
+
+    /**
+     * Fork verdicts are local state, read independently of the directory so they stay visible when
+     * the directory read fails. Returns the suspected count and whether the record was unreadable.
+     */
+    private suspend fun forkStatus(current: String?): Pair<Int, Boolean> {
+        val store = forkSuspicions ?: return 0 to false
+        val suspicions = current?.let { device -> suspendRunCatching { store.suspicions(device) }.getOrNull() }
+        return (suspicions?.size ?: 0) to (suspicions == null)
     }
 
     override suspend fun requestImmediateMlsSelfUpdateForJoinedGroups(): Boolean =

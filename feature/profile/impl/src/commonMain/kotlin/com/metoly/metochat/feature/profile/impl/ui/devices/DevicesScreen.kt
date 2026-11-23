@@ -133,6 +133,10 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_devices_securi
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_state_replaced
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_state_legacy
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_notice_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_fork_body
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_fork_hint
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_fork_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_fork_unavailable
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_notice_alarm
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_review_hint
 import com.metoly.metochat.core.domain.device.DeviceRevokeOutcome
@@ -510,6 +514,9 @@ private fun DeviceSecuritySection(state: DevicesUiState, onAction: (DevicesActio
             enabled = !state.isBusy,
             loading = state.isRecoveringMlsGroups,
         )
+        if (state.forkSuspectedConversations > 0 || state.isForkStatusUnavailable) {
+            DeviceForkNotice(state)
+        }
         if (state.securityLoadError != null) {
             Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs)) {
                 Text(
@@ -587,6 +594,41 @@ private fun DeviceSecuritySection(state: DevicesUiState, onAction: (DevicesActio
                     }
                 }
             }
+        }
+    }
+}
+
+/** P04-058: shown, never actionable here; recovery (P04-059) is not available yet. */
+@Composable
+private fun DeviceForkNotice(state: DevicesUiState) {
+    MetoGlassSurface(modifier = Modifier.fillMaxWidth(), tint = MaterialTheme.colorScheme.error.copy(alpha = 0.08f)) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(MetoSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+        ) {
+            Text(
+                text = stringResource(Res.string.profile_devices_fork_title),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.error,
+            )
+            if (state.forkSuspectedConversations > 0) {
+                Text(
+                    text = stringResource(Res.string.profile_devices_fork_body, state.forkSuspectedConversations),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            if (state.isForkStatusUnavailable) {
+                Text(
+                    text = stringResource(Res.string.profile_devices_fork_unavailable),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            Text(
+                text = stringResource(Res.string.profile_devices_fork_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

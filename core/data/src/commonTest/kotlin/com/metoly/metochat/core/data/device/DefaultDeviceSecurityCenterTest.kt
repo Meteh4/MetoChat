@@ -3,6 +3,10 @@
 package com.metoly.metochat.core.data.device
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.data.e2ee.InMemoryMlsForkSuspicionStore
+import com.metoly.metochat.core.data.e2ee.MlsForkSuspicion
+import com.metoly.metochat.core.data.e2ee.MlsForkSuspicionRead
+import com.metoly.metochat.core.data.e2ee.MlsForkSuspicionStore
 import com.metoly.metochat.core.data.e2ee.MlsRemoteRejection
 import com.metoly.metochat.core.data.e2ee.MlsRpcAttempt
 import com.metoly.metochat.core.data.e2ee.MlsSelfUpdateRequest
@@ -60,13 +64,56 @@ class DefaultDeviceSecurityCenterTest {
         currentDeviceId: String? = null,
         repository: KeyHistoryRepository = KeyHistoryRepository(MemoryStorage()),
         selfUpdateRequest: MlsSelfUpdateRequest? = null,
+        forkSuspicions: MlsForkSuspicionStore? = null,
     ): DeviceSecurityCenter = DefaultDeviceSecurityCenter(
         source = source,
         repository = repository,
         accountId = { accountId },
         currentDeviceId = { currentDeviceId },
         selfUpdateRequest = selfUpdateRequest,
+        forkSuspicions = forkSuspicions,
     )
+
+    @Test
+    fun recordedForkSuspicionsForThisDeviceAreCountedEvenWhenTheDirectoryFails() = runTest {
+        val store = InMemoryMlsForkSuspicionStore()
+        store.record(mine, MlsForkSuspicion("conversation-a", 6, setOf(account to other)))
+        store.record(mine, MlsForkSuspicion("conversation-b", 2, setOf(account to other)))
+        store.record(other, MlsForkSuspicion("conversation-c", 2, setOf(account to mine)))
+
+        val fresh = center(
+            source = FakeSource(AppResult.Success(listOf(entry(mine, "SHA256:MINE")))),
+            currentDeviceId = mine,
+            forkSuspicions = store,
+        ).load()
+        val failed = center(
+            source = FakeSource(AppResult.Failure("offline")),
+            currentDeviceId = mine,
+            forkSuspicions = store,
+        ).load()
+
+        assertEquals(2, fresh.forkSuspectedConversations)
+        assertFalse(fresh.forkStatusUnavailable)
+        assertEquals(2, failed.forkSuspectedConversations)
+    }
+
+    @Test
+    fun anUnreadableForkRecordIsReportedRatherThanShownAsZero() = runTest {
+        val unreadable = object : MlsForkSuspicionStore {
+            override suspend fun read(deviceId: String, conversationId: String) = MlsForkSuspicionRead.Unavailable
+            override suspend fun suspicions(deviceId: String): List<MlsForkSuspicion>? = null
+            override suspend fun record(deviceId: String, suspicion: MlsForkSuspicion) = false
+        }
+
+        val snapshot = center(
+            source = FakeSource(AppResult.Success(listOf(entry(mine, "SHA256:MINE")))),
+            currentDeviceId = mine,
+            forkSuspicions = unreadable,
+        ).load()
+
+        assertEquals(0, snapshot.forkSuspectedConversations)
+        assertTrue(snapshot.forkStatusUnavailable)
+    }
 
     @Test
     fun explicitCompromiseResponseDelegatesToTheJoinedGroupSelfUpdateRequest() = runTest {

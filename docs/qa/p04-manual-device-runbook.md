@@ -384,8 +384,8 @@ boxes are **equally unbuilt** and look like ordinary work:
 
 | box | what is missing | measured |
 |---|---|---|
-| `P04-058` | **OPEN / PARTIAL** — a signed echo is published after an accepted Commit; peer-read and locally pinned-key authentication helpers exist but are not connected to production comparison or divergence handling | publication/read helpers exist; production comparison **0**, divergence surfaced **0** |
-| `P04-059` | **OPEN / NOT IMPLEMENTED** — bounded recovery: `readd` for a small known divergent set, `reboot` otherwise, stop after 2 attempts | `readd`/`reboot` calls **0**, attempt bound **0** |
+| `P04-058` | **OPEN / PARTIAL** — a signed echo is published after an accepted Commit; peer echoes are read, pin-authenticated and compared in production, and authenticated same-epoch divergence makes catch-up fail closed and is persisted and shown on the Devices screen; needs backend deployment and a two-device run | production comparison **1**, fail-closed arms **2**, durable records **1**, Devices notice **1** |
+| `P04-059` | **OPEN / PARTIAL** — Kotlin policy and durable 2-attempt bound exist behind a user-confirmed entry point; native `readd`/`reboot` helpers, DS support and UI do not | native helpers **0**, available executors **0**, attempt bound **1** |
 
 The trap here is subtle and worth stating exactly, because the tree looks like it has the
 ingredient. `get_mls_group_commit_events` **is** a real RPC and `loadGroupCommitEventPage` **does**

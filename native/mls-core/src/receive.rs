@@ -1006,6 +1006,16 @@ mod tests {
     }
 
     #[test]
+    fn receive_boundary_maps_a_panic_to_a_payload_free_error() {
+        let result: Result<(), MlsNativeReceiveError> =
+            receive_boundary(|| panic!("synthetic receive panic"));
+        assert!(matches!(
+            result,
+            Err(MlsNativeReceiveError::InternalFailure)
+        ));
+    }
+
+    #[test]
     fn maintenance_input_reuses_the_bounded_authenticated_group_contract() {
         assert!(validate_group_maintenance_input("device-a", "device-a", &[1, 2, 3]).is_ok());
         assert!(matches!(

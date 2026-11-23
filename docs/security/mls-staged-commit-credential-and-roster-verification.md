@@ -39,11 +39,11 @@ is updated in the same commit. **Related authorities (cited, not re-proved):**
 
 MEASURED: client commit and Welcome sender-binding checks=4; structural predicates in
   parse_device_binding=10; sender identity fields compared by binding_matches_sender=2;
-  pre-merge proposal or member inspections on StagedCommit=0; recipient
-  encode_committed_leaf_set gates=3; peer signature-key-to-fingerprint checks=0;
+  pre-merge proposal or member inspections on StagedCommit=4; recipient
+  encode_committed_leaf_set gates=3; peer signature-key-to-fingerprint checks=2;
   commit-apply or Welcome-join consumers of committedLeafSet=0; commit-apply or Welcome-join
   directory or key-history reads=0; outgoing-only directory and key-history checkpoints=2;
-  unit tests invoking recipient commit or Welcome entry points=0
+  unit tests invoking recipient commit or Welcome entry points=9
 
 ## 1. The staged-commit and Welcome verification path, hop by hop
 
@@ -237,11 +237,35 @@ equality over raw SHA-256 bytes) at every point a peer leaf is decoded or inspec
 verification on `StagedCommit`, `StagedWelcome::welcome_sender`, `StagedWelcome::members`, and resulting-tree member
 projection (`encode_committed_leaf_set`), and bind `decode_key_packages` to the expected mailbox row
 `(user_id, device_id, key_version)`.
+
+**Progress 2026-11-23 (item 1 partly met):** `binding_names_signature_key` now requires the leaf's own signature key
+to hash to the binding's `SHA256:` fingerprint in `decode_key_packages` (every Add/readd/reboot package) and in
+`encode_committed_leaf_set`, which every commit-apply, Welcome-join, add, readd and reboot path runs on the
+resulting roster after the staged merge and before `flush()`. A forged-fingerprint `KeyPackage` signed by a foreign
+Ed25519 key, and a roster leaf signed by a key other than the one its binding names, are refused with
+`MessageInvalid` (Rust tests `a_key_package_must_be_signed_by_the_key_its_binding_fingerprints`,
+`a_roster_leaf_signed_by_another_key_than_its_binding_names_is_refused`). Still missing for item 1: binding a
+decoded package to the expected mailbox row `(user_id, device_id, key_version)`, and a check on the committer leaf
+before `merge_staged_commit` rather than on the merged staged roster.
+
 2. **Inspect `StagedCommit` and `StagedWelcome` before merge
 (`pre-merge proposal or member inspections on StagedCommit` > 0).** Walk queued/inlined `Add`, `Update`, `Remove`, and
 `PreSharedKey` proposals and `self_removed()` before `merge_staged_commit` (and every `StagedWelcome::members()` leaf
 before `into_group`), refusing disallowed proposal types, malformed or mismatched key-to-fingerprint bindings,
 duplicate `(account_id, device_id)` leaves, and self-removal into a normal joined result.
+**Progress 2026-11-23 (item 2 met):** `inspect_staged_commit` runs before `merge_staged_commit` in
+`apply_existing_group_commit` and refuses a Commit that removes this device, a proposal from a non-member sender,
+every proposal type this client never produces (PSK, ReInit, ExternalInit, GroupContextExtensions, Update,
+SelfRemove, Custom), an Add whose binding fingerprints another key or repeats a device, and an update path that
+changes the committer's identity or key binding. A rogue GroupContextExtensions Commit and a Commit removing the
+recipient, both signed with a member's real key, are refused with the durable epoch and authenticator unchanged
+(`a_commit_shape_this_client_never_produces_is_refused_before_merge`), while the update-path and Add+Remove Commits
+this client produces still apply
+(`update_path_and_add_remove_commits_this_client_produces_are_applied_by_a_member`). The Welcome path now walks
+every `StagedWelcome::members()` leaf before `into_group` as well, refusing a leaf whose binding fingerprints
+another key or a repeated device (`a_welcome_carrying_a_forged_leaf_is_refused_before_any_group_state_exists`: a
+member-signed Welcome carrying a forged leaf leaves no group behind, the same invitation without it joins).
+
 3. **Verify committer and resulting member set against directory policy and `KeyHistoryRepository` before durable
 flush (`commit-apply or Welcome-join consumers of committedLeafSet` > 0 and
 `commit-apply or Welcome-join directory or key-history reads` > 0).** Stage commit application and Welcome joining so
@@ -253,6 +277,15 @@ set pass conversation membership, `mls_devices` lifecycle, and `KeyHistoryReposi
 `MAX_LEAVES = 64` (`lifecycle.rs:1171`, `MlsCommittedLeafSet.kt:127`) must agree with `MAX_GROUP_LEAVES = 150`
 (`operational_policy.rs:24`) so roster verification does not reject valid 65..150-leaf commits (tracked with
 `P04-004`).
+**Progress 2026-11-23 (item 4 met):** the Rust `encode_committed_leaf_set` cap is now
+`MlsOperationalConfig::max_group_leaves()` and the Kotlin `MlsNativeCommittedLeafSetCodec.MAX_LEAVES` is 150, so the
+projection covers every roster the group may legally hold. Before, a group grown past 64 leaves through several
+Commits failed every later Commit and Welcome at the projection and could never advance again;
+`a_group_grown_past_64_leaves_still_commits_within_the_150_leaf_ceiling` grows a group to 71 leaves in two Adds and
+fails with the old cap, and `aRosterUpToTheGroupCeilingDecodesAndOnePastItIsRefused` decodes 150 and refuses 151.
+The 64-package per-Commit batch (`MAX_MEMBER_PACKAGES`, the DS `accept_mls_group_commit` bound) is unchanged on
+purpose; it means a fork `reboot` can re-invite at most 64 other devices in one Commit.
+
 5. **Land executable native and Kotlin adversarial tests
 (`unit tests invoking recipient commit or Welcome entry points` > 0).** Cover `process_existing_group_commit`,
 `apply_existing_group_commit`, `already_applied_group_commit`, `join_group`, and
@@ -287,21 +320,20 @@ validating only packages the caller chose to list in `p_key_packages`.
 
 ## 7. Layer verdicts and what is deliberately not claimed
 
-**Layer status.** `gradle`: not re-run in this session (no JDK/Gradle toolchain in this environment); the last
-recorded owner JVM run in `docs/qa/e2ee-owner-handoff.md:16214` (`AUDIT-398`, 2026-11-17) reported
-`TOTAL 584 tests 0 failed 0 errors 0 skipped (76 classes)`, including `MlsCommittedLeafSetTest` (**6** tests in
-`core/data/src/commonTest/kotlin/com/metoly/metochat/core/data/e2ee/MlsCommittedLeafSetTest.kt` over pure directory
-set matching) and `MlsDeviceLifecycleCoordinatorCatchUpTest` (**4** tests in
-`MlsDeviceLifecycleCoordinatorCatchUpTest.kt` today, up from the **3** the dated owner run recorded; the new
-`rejectedCommitMovesOnlyTheSequenceCursorAndStillReportsCatchUpFailure` case was added with P04-014 and has never
-compiled). None of the four *calls* `joinGroup` or `processExistingGroupCommit`: one drives the coordinator's
-fail-closed branch through a **fake** `MlsNativeLifecycle` that merely *overrides* `processExistingGroupCommit`, and
-the other three short-circuit earlier. A fake is a declaration, not an invocation, so the MEASURED line above stays
-**0** and **0** tests execute staged-commit credential or roster verification. `cargo`:
-not re-run here (no Rust toolchain on `PATH`); the checked-in `native/mls-core/src` tree contains **36** `#[test]`
-functions, of which **2** in `lifecycle.rs:1322-1354` test `binding_matches_sender` on standalone byte slices and
-**0** call `process_existing_group_commit`, `apply_existing_group_commit`, `already_applied_group_commit`, or
-`join_group`. `unit-test`: ran on 2026-11-17 — `python3 -m unittest discover -s tools -p 'test_*.py'` →
+**Layer status.** `gradle`: ran on 2026-11-23 — `./gradlew :core:data:jvmTest :core:data:testAndroidHostTest` passed
+with the JetBrains runtime, including `MlsCommittedLeafSetTest` (**7** tests in
+`core/data/src/commonTest/kotlin/com/metoly/metochat/core/data/e2ee/MlsCommittedLeafSetTest.kt`, one of them
+decoding a 150-leaf roster and refusing 151) and `MlsDeviceLifecycleCoordinatorCatchUpTest` (**18** tests in
+`MlsDeviceLifecycleCoordinatorCatchUpTest.kt`, one of them refusing an applied Commit attributed to another device).
+The earlier owner JVM run in `docs/qa/e2ee-owner-handoff.md:16214` (`AUDIT-398`, 2026-11-17) reported
+`TOTAL 584 tests 0 failed 0 errors 0 skipped (76 classes)`. The Kotlin tests still drive the coordinator through a
+**fake** native adapter, so they verify Kotlin's own re-checks, not OpenMLS. `cargo`: ran on 2026-11-23 —
+`cargo test --offline` in `native/mls-core` passed all **55** `#[test]` functions (**2** of them test
+`binding_matches_sender` on standalone byte slices) with Homebrew Cargo 1.99 (not the pinned 1.91.0 toolchain, which
+`validate.sh` requires); these now call `process_existing_group_commit`, `join_group` and `rejoin_forked_group` with
+real OpenMLS groups, including a member-signed GroupContextExtensions Commit, a Commit removing the recipient, and a
+Welcome carrying a forged leaf, all refused with no durable state change.
+`unit-test`: ran on 2026-11-17 — `python3 -m unittest discover -s tools -p 'test_*.py'` →
 `Ran 1994 tests`, OK (1799 plus P04-026's 49 and P04-055's 22; the earlier totals are in the
 baseline) across the **64** mutation cases in
 `tools/test_verify_mls_staged_commit_credential_and_roster_verification.py`.
@@ -316,5 +348,5 @@ purpose. No claim that the Delivery Service can forge an Ed25519 signature over 
 §2 shows `process_message` and `confirmation_tag` prevent that; §4's attack injects a server-signed `KeyPackage` when
 an honest committer adds a device, and §3's attacks use either a compromised member leaf or a server-published key
 change/ghost device. No claim that `P02-056`, `P02-059`, `P04-004`, `P04-014`, `P04-015`, or `P04-027` is closed here.
-No claim that fresh `gradle`, `cargo`, device, or live-mutation results were obtained in this session, and no claim
-that §6's `select`-only catalog read speaks past 2026-11-17.
+No claim that `validate.sh` (pinned toolchain, binding generation), device, or live-mutation results were
+obtained, and no claim that §6's `select`-only catalog read speaks past 2026-11-17.

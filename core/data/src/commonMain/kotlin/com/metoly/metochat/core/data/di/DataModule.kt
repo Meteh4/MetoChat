@@ -48,6 +48,8 @@ import com.metoly.metochat.core.data.e2ee.MlsOutgoingLifecycle
 import com.metoly.metochat.core.data.e2ee.MlsDeviceLifecycleCoordinator
 import com.metoly.metochat.core.data.e2ee.MlsSelfUpdateProbe
 import com.metoly.metochat.core.data.e2ee.MlsSelfUpdateCadenceStore
+import com.metoly.metochat.core.data.e2ee.MlsForkSuspicionStore
+import com.metoly.metochat.core.data.e2ee.ProtectedMlsForkSuspicionStore
 import com.metoly.metochat.core.data.e2ee.ProtectedMlsSelfUpdateCadenceStore
 import com.metoly.metochat.core.data.e2ee.MlsSelfUpdateCadenceCoordinator
 import com.metoly.metochat.core.data.e2ee.MlsSelfUpdateRequest
@@ -278,6 +280,22 @@ public val dataModule: Module = module {
             },
         )
     }
+    // P04-058: authenticated fork verdicts in the vault, so a blocked conversation stays blocked across restart.
+    single<MlsForkSuspicionStore> {
+        val owner = get<LocalDataOwner>()
+        val metadataForManifest = get<MetadataDao>()
+        ProtectedMlsForkSuspicionStore(
+            vault = get(),
+            ownerId = { owner.userId.value },
+            recordName = { ownerId, name ->
+                if (owner.userId.value != ownerId) false
+                else runCatching {
+                    recordVaultName(metadataForManifest, ownerId, name)
+                    true
+                }.getOrDefault(false)
+            },
+        )
+    }
     single<MlsDeviceLifecycleCoordinator> {
         MlsDeviceLifecycleCoordinator(
             source = get(),
@@ -289,6 +307,7 @@ public val dataModule: Module = module {
             ioDispatcher = get(named(IO_DISPATCHER)),
             leafProcessing = get(),
             selfUpdateSchedules = get(),
+            forkSuspicions = get(),
             nowMillis = { get<Clock>().now().toEpochMilliseconds() },
         )
     }
@@ -327,6 +346,7 @@ public val dataModule: Module = module {
             currentDeviceId = { withContext(ioDispatcher) { identity.deviceInfo().deviceId } },
             groupStateDeletion = get(),
             selfUpdateRequest = get(),
+            forkSuspicions = get(),
         )
     }
     // P01-030 / ADR 0082: the account's protected secrets are erased with its tables and files, verified by read-back.

@@ -10,8 +10,11 @@ Figures pinned here (all verified against the tree):
   COLLAPSED_ARMS            1  - handling arm shared by Refused and RecoveryNotReady
   ADAPTER_ERRORS           14  - MlsAdapterError members
   DEAD_FORK_CARRIERS        3  - declarations of a fork verdict (ForkSuspected x2,
-                                 DeliveryOrderConflict), none produced
-  PRODUCTION_SITES          0  - places that construct a fork verdict
+                                 DeliveryOrderConflict)
+  PRODUCTION_SITES          0  - adapter/diagnostic carrier uses outside the lifecycle
+                                 verdict files (MlsAdapterError's two stay unconstructed)
+  LIFECYCLE_VERDICTS        2  - P04-058 constructions of a ForkSuspected verdict
+  FORK_LABEL_SEATS          1  - incoming processor mapping a fork hold to its own reason
   REFUSAL_MEMBERS           3  - MlsAtomicCommitRefusal members, none a fork
   LABEL_SEATS               0  - incoming result members that name a fork
 
@@ -40,6 +43,8 @@ COLLAPSED_ARMS = 1
 ADAPTER_ERRORS = 14
 DEAD_FORK_CARRIERS = 3
 PRODUCTION_SITES = 0
+LIFECYCLE_VERDICTS = 2
+FORK_LABEL_SEATS = 1
 REFUSAL_MEMBERS = 3
 LABEL_SEATS = 0
 
@@ -129,14 +134,30 @@ if len(adapter_errors) != ADAPTER_ERRORS:
     )
 
 
+# P04-058 now produces a lifecycle verdict in these files; they are measured separately below so
+# that the adapter/diagnostic carriers elsewhere still read as unconstructed.
+E2EE = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/"
+VERDICT_FILES = {
+    E2EE + "MlsDeviceLifecycleCoordinator.kt",
+    E2EE + "MlsGroupStateEchoComparison.kt",
+    E2EE + "MlsLeafProcessingStore.kt",
+    E2EE + "MlsForkRecovery.kt",
+    "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/message/MlsIncomingMessageProcessor.kt",
+}
+TEST_PARTS = ("/src/commonTest/", "/src/jvmTest/", "/src/androidHostTest/", "/src/androidTest/", "/src/test/", "/build/")
+
+
 def production_sites() -> int:
-    """Count places that *construct* a fork verdict, not places that declare one."""
+    """Count places that *construct* a fork carrier outside the P04-058 verdict files."""
     hits = 0
     for base in (ROOT / "core", ROOT / "native"):
         if not base.is_dir():
             continue
         for f in base.rglob("*"):
             if not f.is_file() or f.suffix not in {".kt", ".rs"}:
+                continue
+            rel = f.relative_to(ROOT).as_posix()
+            if rel in VERDICT_FILES or any(part in f"/{rel}" for part in TEST_PARTS):
                 continue
             text = f.read_text(encoding="utf-8", errors="ignore")
             for line in text.splitlines():
@@ -160,6 +181,29 @@ if produced != PRODUCTION_SITES:
     failures.append(
         f"fork verdict production sites: measured {produced}, pins {PRODUCTION_SITES}. "
         "If a fork is now detected, the box may be closable - update the page and the box."
+    )
+
+
+def verdict_file(rel: str) -> str:
+    path = ROOT / rel
+    return path.read_text(encoding="utf-8", errors="ignore") if path.is_file() else ""
+
+
+lifecycle_verdicts = sum(
+    1
+    for rel in (E2EE + "MlsDeviceLifecycleCoordinator.kt", E2EE + "MlsGroupStateEchoComparison.kt")
+    for line in verdict_file(rel).splitlines()
+    if re.search(r"\.ForkSuspected\(", line) and not re.search(r"\bdata class\b", line)
+)
+if lifecycle_verdicts != LIFECYCLE_VERDICTS:
+    failures.append(
+        f"P04-058 lifecycle verdict constructions: measured {lifecycle_verdicts}, pins {LIFECYCLE_VERDICTS}"
+    )
+fork_label_seats = len(re.findall(r"MlsForkHold\.Suspected\s*->\s*MlsLeafRefusalReason\.ForkSuspected", processor))
+if fork_label_seats != FORK_LABEL_SEATS:
+    failures.append(
+        f"incoming fork-hold label seats: measured {fork_label_seats}, pins {FORK_LABEL_SEATS}. "
+        "Without it a fork-held row is indistinguishable from a late one."
     )
 
 # The three declarations must still exist, or this page's premise is stale.
@@ -205,6 +249,7 @@ if failures:
 print(
     "PASS: P04-060 unresolved-fork incoming behaviour - "
     f"{RESULT_TYPES} result types, {COLLAPSED_ARMS} shared arm, "
-    f"{DEAD_FORK_CARRIERS} fork carriers declared and {PRODUCTION_SITES} produced "
-    "(kept sealed, never labelled)"
+    f"{DEAD_FORK_CARRIERS} adapter/diagnostic carriers declared and {PRODUCTION_SITES} produced outside the lifecycle, "
+    f"{LIFECYCLE_VERDICTS} lifecycle verdicts, {FORK_LABEL_SEATS} fork-hold label seat "
+    "(row kept sealed; cause reported in the leaf ledger, not on the message)"
 )

@@ -5,6 +5,7 @@ package com.metoly.metochat.core.data.message
 import com.metoly.metochat.core.crypto.MlsProtocolBytes
 import com.metoly.metochat.core.crypto.MlsTransportContext
 import com.metoly.metochat.core.crypto.MlsTransportEnvelope
+import com.metoly.metochat.core.data.e2ee.MlsForkHold
 import com.metoly.metochat.core.data.e2ee.MlsIncomingLifecycle
 import com.metoly.metochat.core.data.e2ee.MlsIncomingReceiveResult
 import com.metoly.metochat.core.data.e2ee.MlsAtomicCommitPart
@@ -238,6 +239,68 @@ class MlsIncomingMessageProcessorTest {
         assertEquals(0, entry.refusedMessages)
     }
 
+    @Test
+    fun aRowHeldByARecordedForkStaysSealedAndIsReportedUnderItsOwnReason() = runTest {
+        val leafProcessing = RoomMlsLeafProcessingStore(FakeMetadataDao()) { OWNER }
+        leafProcessing.record(MlsLeafProcessingEvent.Joined("device-a", CONVERSATION, JOINED_EPOCH))
+        val receiver = CountingReceiver()
+        val lifecycle = BlockedLifecycle(MlsForkHold.Suspected)
+        val processor = DefaultMlsIncomingMessageProcessor(
+            receiver = receiver,
+            owner = FakeLocalDataOwner(OWNER),
+            identity = TestIdentity,
+            lifecycle = lifecycle,
+            leafProcessing = leafProcessing,
+        )
+
+        val message = processor.process(dto("opaque-transport").copy(mlsEpoch = JOINED_EPOCH), existing = null)
+
+        assertIs<MessageContent.Encrypted>(message.content)
+        assertEquals(0, receiver.calls, "a held row is never handed to native")
+        assertEquals(listOf(CONVERSATION), lifecycle.holdQueries)
+        val entry = requireNotNull(
+            (leafProcessing.status("device-a") as MlsLeafProcessingStatus.Available).record?.conversationFor(CONVERSATION),
+        )
+        assertEquals(1, entry.refusedMessages)
+    }
+
+    @Test
+    fun aTransientCatchUpFailureStaysUnlabelled() = runTest {
+        val leafProcessing = RoomMlsLeafProcessingStore(FakeMetadataDao()) { OWNER }
+        leafProcessing.record(MlsLeafProcessingEvent.Joined("device-a", CONVERSATION, JOINED_EPOCH))
+        val processor = DefaultMlsIncomingMessageProcessor(
+            receiver = CountingReceiver(),
+            owner = FakeLocalDataOwner(OWNER),
+            identity = TestIdentity,
+            lifecycle = BlockedLifecycle(MlsForkHold.None),
+            leafProcessing = leafProcessing,
+        )
+
+        val message = processor.process(dto("opaque-transport").copy(mlsEpoch = JOINED_EPOCH), existing = null)
+
+        assertIs<MessageContent.Encrypted>(message.content)
+        val entry = requireNotNull(
+            (leafProcessing.status("device-a") as MlsLeafProcessingStatus.Available).record?.conversationFor(CONVERSATION),
+        )
+        assertEquals(0, entry.refusedMessages, "an ordinary late catch-up must not read as a refusal")
+    }
+
+    @Test
+    fun aHeldRowKeepsContentThisDeviceAlreadyReleased() = runTest {
+        val processor = DefaultMlsIncomingMessageProcessor(
+            receiver = CountingReceiver(),
+            owner = FakeLocalDataOwner(OWNER),
+            identity = TestIdentity,
+            lifecycle = BlockedLifecycle(MlsForkHold.Suspected),
+        )
+        val earlier = processor.process(dto("opaque-transport"), existing = null)
+            .copy(content = MessageContent.Text("already read"))
+
+        val message = processor.process(dto("opaque-transport"), existing = earlier)
+
+        assertEquals(MessageContent.Text("already read"), message.content)
+    }
+
     private fun dto(transport: String) = MessageDto(
         id = MESSAGE_ID,
         conversationId = CONVERSATION,
@@ -278,6 +341,34 @@ private object TestIdentity : DeviceIdentity {
 
 private object AcceptingMlsIncomingLifecycle : MlsIncomingLifecycle {
     override suspend fun synchronizeAcceptedEvents(conversationId: String): Boolean = true
+}
+
+/** Catch-up refuses; [hold] says whether the refusal is the recorded fork or an ordinary delay. */
+private class BlockedLifecycle(private val hold: MlsForkHold) : MlsIncomingLifecycle {
+    val holdQueries = mutableListOf<String>()
+    override suspend fun synchronizeAcceptedEvents(conversationId: String): Boolean = false
+    override suspend fun forkHold(conversationId: String): MlsForkHold {
+        holdQueries += conversationId
+        return hold
+    }
+}
+
+private class CountingReceiver : MlsNativeApplicationReceiver {
+    var calls = 0
+    override suspend fun <T> processNativeApplication(
+        localDeviceId: String,
+        groupId: ByteArray,
+        conversationId: String,
+        canonicalId: String,
+        eventKind: String,
+        serializedMessage: ByteArray,
+        expectedEpoch: Long?,
+        expectedAuthenticatedData: ByteArray?,
+        release: suspend (ByteArray) -> T,
+    ): MlsIncomingReceiveResult<T> {
+        calls++
+        return MlsIncomingReceiveResult.RecoveryNotReady
+    }
 }
 
 private class RecordingReceiver(

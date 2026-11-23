@@ -47,12 +47,19 @@ public data class DeviceSecurityNotice(
 
 /**
  * @property failureMessage the last read failed and the rows are stale; `null` when the snapshot is fresh.
+ * @property forkSuspectedConversations conversations where another device authenticated a different
+ * group state for the same epoch (P04-058). Messaging in them is paused on this device; no recovery
+ * is offered yet.
+ * @property forkStatusUnavailable the local fork record could not be read; conversations may be paused
+ * without being counted.
  */
 @kotlinx.serialization.Serializable
 public data class DeviceSecuritySnapshot(
     public val rows: List<DeviceSecurityRow>,
     public val notices: List<DeviceSecurityNotice>,
     public val failureMessage: String? = null,
+    public val forkSuspectedConversations: Int = 0,
+    public val forkStatusUnavailable: Boolean = false,
 )
 
 /**

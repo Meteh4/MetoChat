@@ -6,6 +6,7 @@ import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.crypto.MlsTransportEnvelope
 import com.metoly.metochat.core.crypto.MlsTransportEnvelopeException
 import com.metoly.metochat.core.crypto.MlsTransportEnvelopeFailure
+import com.metoly.metochat.core.data.e2ee.MlsForkHold
 import com.metoly.metochat.core.data.e2ee.MlsIncomingLifecycle
 import com.metoly.metochat.core.data.e2ee.MlsIncomingReceiveResult
 import com.metoly.metochat.core.data.e2ee.MlsLeafEpochReach
@@ -97,8 +98,10 @@ internal class DefaultMlsIncomingMessageProcessor(
         // them up before asking native to decrypt, otherwise a valid message can be evaluated
         // against a stale group epoch after a process restart.
         if (!lifecycle.synchronizeAcceptedEvents(row.conversationId)) {
-            // Membership catch-up is transient: refusing the row durably over it would strand a
-            // message that is this leaf's to read as soon as the events line up.
+            // Membership catch-up is usually transient: refusing the row durably over it would strand
+            // a message that is this leaf's to read as soon as the events line up. A recorded fork is
+            // not transient, so it is reported under its own reason instead of looking merely late.
+            recordForkHold(row.conversationId, rowEpoch)
             return keepSealed(base, existing)
         }
         val encoded = runCatching { base64.decode(transport) }.getOrNull()
@@ -275,6 +278,23 @@ internal class DefaultMlsIncomingMessageProcessor(
                 linkPreview = existing.linkPreview,
             )
         }
+
+    /**
+     * P04-060: labels a row held by the fork record. The row itself stays sealed and unchanged; only
+     * the leaf report names the cause, and a transient catch-up failure records nothing.
+     */
+    private suspend fun recordForkHold(conversationId: String, epoch: Long) {
+        val reason = when (suspendRunCatching { lifecycle.forkHold(conversationId) }.getOrNull()) {
+            MlsForkHold.Suspected -> MlsLeafRefusalReason.ForkSuspected
+            MlsForkHold.Unreadable -> MlsLeafRefusalReason.GroupStateUnavailable
+            MlsForkHold.None, null -> return
+        }
+        val deviceId = suspendRunCatching { withContext(identityDispatcher) { identity.deviceInfo().deviceId } }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: return
+        record(refused(deviceId, conversationId, epoch, reason))
+    }
 
     /** Reports the reason this leaf did not open [epoch], from its own ledger where one exists. */
     private suspend fun reasonForRefusal(conversationId: String, epoch: Long): MlsLeafRefusalReason =

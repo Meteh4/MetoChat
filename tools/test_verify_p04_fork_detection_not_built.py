@@ -28,6 +28,8 @@ TOUCHED = (
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsGroupStateEchoComparison.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/device/MlsDeviceDirectorySource.kt",
+    "feature/profile/impl/src/commonMain/kotlin/com/metoly/metochat/feature/profile/impl/ui/devices/DevicesScreen.kt",
+    "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt",
 )
 
 
@@ -97,7 +99,7 @@ class GateTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("pure echo comparator definitions", result.stdout)
 
-    def test_a_production_comparator_call_is_not_misreported_as_unbuilt(self) -> None:
+    def test_an_extra_production_comparator_call_is_measured(self) -> None:
         self.edit(
             "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
             "var lastSequence = afterSequence",
@@ -106,6 +108,53 @@ class GateTest(unittest.TestCase):
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("production echo-comparator calls", result.stdout)
+
+    def test_dropping_the_fail_closed_catch_up_arm_is_caught(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "is MlsAcceptedGroupCommitResult.ForkSuspected -> return false",
+            "else -> return false",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("failing closed on ForkSuspected", result.stdout)
+
+    def test_dropping_the_persisted_fork_gate_is_caught(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "        if (forkSuspectedFor(deviceId, conversationId)) return false\n",
+            "",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("refusing on a recorded fork", result.stdout)
+
+    def test_hiding_the_devices_fork_notice_is_caught(self) -> None:
+        self.edit(
+            "feature/profile/impl/src/commonMain/kotlin/com/metoly/metochat/feature/profile/impl/ui/devices/DevicesScreen.kt",
+            "            DeviceForkNotice(state)\n",
+            "",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("fork-notice renders", result.stdout)
+
+    def test_running_the_helper_before_reserving_the_attempt_is_caught(self) -> None:
+        rel = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt"
+        self.edit(rel, "        val reserved = suspendRunCatching {", "        executor.reboot(accountId, deviceId, conversationId)\n        val reserved = suspendRunCatching {")
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("reserved durably first", result.stdout)
+
+    def test_an_executor_claiming_availability_is_caught(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt",
+            "    override val available: Boolean = false",
+            "    override val available: Boolean = true",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("reporting available", result.stdout)
 
     def test_a_recovery_attempt_counter_only_in_tests_is_not_production(self) -> None:
         test_source = self.tmp / "core/src/commonTest/kotlin/probe/RecoveryTest.kt"
@@ -185,8 +234,8 @@ class GateTest(unittest.TestCase):
     def test_the_page_drifting_from_lifecycle_rs_is_caught(self) -> None:
         self.edit(
             "docs/security/fork-detection-and-recovery-not-built.md",
-            "`accepted_commit_hash` appears **12** times",
             "`accepted_commit_hash` appears **14** times",
+            "`accepted_commit_hash` appears **16** times",
         )
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)

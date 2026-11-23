@@ -11,6 +11,7 @@ import com.metoly.metochat.core.data.device.MlsGroupStateEchoEntry
 import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlinx.coroutines.test.runTest
 
 class MlsGroupStateEchoComparisonTest {
@@ -281,6 +282,108 @@ class MlsGroupStateEchoComparisonTest {
 
         assertEquals(setOf("account-a" to "device-b"), evidence.missingPeerDevices)
         assertEquals(emptyList(), evidence.authenticatedPeers)
+    }
+
+    @Test
+    fun everyExpectedPeerAgreeingIsTheOnlyConsistentAssessment() = runTest {
+        val local = authenticatedEcho(device = "device-a")
+        val evidence = MlsGroupStateEchoPeerEvidence(
+            authenticatedPeers = listOf(authenticatedEcho(device = "device-b")),
+            missingPeerDevices = emptySet(),
+            rejectedPeerDevices = emptySet(),
+        )
+
+        assertEquals(
+            MlsGroupStateForkCheck.Consistent(setOf("account-a" to "device-b")),
+            MlsGroupStateForkAssessor.assess(local, evidence),
+        )
+    }
+
+    @Test
+    fun missingOrRejectedPeerEvidenceIsIncompleteEvenWhenOthersAgree() = runTest {
+        val local = authenticatedEcho(device = "device-a")
+        val agreeing = authenticatedEcho(device = "device-b")
+        val missing = MlsGroupStateEchoPeerEvidence(
+            authenticatedPeers = listOf(agreeing),
+            missingPeerDevices = setOf("account-a" to "device-c"),
+            rejectedPeerDevices = emptySet(),
+        )
+        val rejected = MlsGroupStateEchoPeerEvidence(
+            authenticatedPeers = listOf(agreeing),
+            missingPeerDevices = emptySet(),
+            rejectedPeerDevices = setOf("account-a" to "device-d"),
+        )
+
+        val missingCheck = MlsGroupStateForkAssessor.assess(local, missing)
+        val rejectedCheck = MlsGroupStateForkAssessor.assess(local, rejected)
+
+        assertIs<MlsGroupStateForkCheck.IncompleteEvidence>(missingCheck)
+        assertEquals(setOf("account-a" to "device-c"), missingCheck.missingPeerDevices)
+        assertIs<MlsGroupStateForkCheck.IncompleteEvidence>(rejectedCheck)
+        assertEquals(setOf("account-a" to "device-d"), rejectedCheck.rejectedPeerDevices)
+    }
+
+    @Test
+    fun noPeersOrOnlyOtherEpochsAreIncompleteRatherThanConsistent() = runTest {
+        val local = authenticatedEcho(device = "device-a")
+        val none = MlsGroupStateEchoPeerEvidence(emptyList(), emptySet(), emptySet())
+        val laterEpoch = MlsGroupStateEchoPeerEvidence(
+            authenticatedPeers = listOf(authenticatedEcho(device = "device-b", epoch = 10)),
+            missingPeerDevices = emptySet(),
+            rejectedPeerDevices = emptySet(),
+        )
+
+        assertEquals(
+            MlsGroupStateForkCheck.IncompleteEvidence(comparison = MlsGroupStateEchoComparison.NoPeerEvidence),
+            MlsGroupStateForkAssessor.assess(local, none),
+        )
+        assertEquals(
+            MlsGroupStateForkCheck.IncompleteEvidence(comparison = MlsGroupStateEchoComparison.EpochNotComparable),
+            MlsGroupStateForkAssessor.assess(local, laterEpoch),
+        )
+    }
+
+    @Test
+    fun authenticatedSameEpochDivergenceTakesPrecedenceOverMissingEvidence() = runTest {
+        val local = authenticatedEcho(device = "device-a")
+        val evidence = MlsGroupStateEchoPeerEvidence(
+            authenticatedPeers = listOf(
+                authenticatedEcho(device = "device-b"),
+                authenticatedEcho(device = "device-c", authenticator = "c".repeat(64)),
+            ),
+            missingPeerDevices = setOf("account-a" to "device-d"),
+            rejectedPeerDevices = setOf("account-a" to "device-e"),
+        )
+
+        assertEquals(
+            MlsGroupStateForkCheck.ForkSuspected(setOf("account-a" to "device-c"), epoch = 9),
+            MlsGroupStateForkAssessor.assess(local, evidence),
+        )
+    }
+
+    @Test
+    fun localDurableStateRejectsMalformedReferenceValues() {
+        val valid = MlsAuthenticatedGroupStateEcho.fromLocalDurableState(
+            accountId = "account-a",
+            deviceId = "device-a",
+            groupIdBase64 = "Z3JvdXAtYQ==",
+            epoch = 9,
+            commitSequence = 17,
+            commitHashHex = "a".repeat(64),
+            epochAuthenticatorFingerprintHex = "b".repeat(64),
+        )
+        val malformed = MlsAuthenticatedGroupStateEcho.fromLocalDurableState(
+            accountId = "account-a",
+            deviceId = "device-a",
+            groupIdBase64 = "Z3JvdXAtYQ==",
+            epoch = 9,
+            commitSequence = 17,
+            commitHashHex = "a".repeat(64),
+            epochAuthenticatorFingerprintHex = "short",
+        )
+
+        assertEquals("B".repeat(64), valid?.epochAuthenticatorFingerprintHex)
+        assertEquals(null, malformed)
     }
 
     private fun directoryEntry(account: String, device: String, fingerprint: String) =

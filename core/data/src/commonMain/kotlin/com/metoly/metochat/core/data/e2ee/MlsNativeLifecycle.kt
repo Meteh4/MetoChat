@@ -40,7 +40,12 @@ internal class MlsNativeGroupLifecycle(
     selectedKeyPackages: List<ByteArray> = emptyList(),
     committedLeafSet: ByteArray = ByteArray(0),
 ) {
-    enum class Kind { CreatedOrChanged, AlreadyPresent, Joined, SelfUpdated }
+    /**
+     * [ForkReadded] (native wire kind 5) and [ForkRebooted] (kind 6) are the staged ADR 0078 §2
+     * `readd` and `reboot` recoveries (P04-059). Both must carry one Welcome and the fresh packages
+     * they consume; a reboot's epoch is the new group's first epoch.
+     */
+    enum class Kind { CreatedOrChanged, AlreadyPresent, Joined, SelfUpdated, ForkReadded, ForkRebooted }
 
     val commit: ByteArray = commit.copyOf()
     val commitHash: ByteArray = commitHash.copyOf()
@@ -103,6 +108,8 @@ internal object MlsNativeLifecycleCodec {
             2 -> MlsNativeGroupLifecycle.Kind.AlreadyPresent
             3 -> MlsNativeGroupLifecycle.Kind.Joined
             4 -> MlsNativeGroupLifecycle.Kind.SelfUpdated
+            5 -> MlsNativeGroupLifecycle.Kind.ForkReadded
+            6 -> MlsNativeGroupLifecycle.Kind.ForkRebooted
             else -> return null
         }
         val epoch = reader.long()
@@ -126,6 +133,11 @@ internal object MlsNativeLifecycleCodec {
         val committedLeafSet = reader.frame()
         if (committedLeafSet.isEmpty()) return null
         if (!reader.exhausted()) return null
+        if (
+            (kind == MlsNativeGroupLifecycle.Kind.ForkReadded || kind == MlsNativeGroupLifecycle.Kind.ForkRebooted) &&
+            (operationId.isEmpty() || commit.isEmpty() || commitHash.size != 32 ||
+                welcomes.size != 1 || welcomes.single().isEmpty() || selectedKeyPackages.isEmpty())
+        ) return null
         MlsNativeGroupLifecycle(
             kind,
             epoch,

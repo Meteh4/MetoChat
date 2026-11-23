@@ -6,23 +6,32 @@ ADR 0078 §2 decides a fork-recovery policy: compare epoch state out of band, th
 attempts. OpenMLS's `fork-resolution` feature is enabled.
 
 The native echo primitive is now wired to publish a signature after a device applies an
-exact DS-accepted Commit. A participant-scoped echo-read RPC and a local pinned-key
-verification helper now exist, but neither is called by the production coordinator. This is not
-fork detection: the comparator has no production caller, and no divergence is surfaced or
-recovered from. The DS commit log remains a catch-up stream.
+exact DS-accepted Commit. The coordinator then reads peer echoes, authenticates them against
+locally approved pins, and compares them with its own durable state. Authenticated same-epoch
+divergence becomes a `ForkSuspected` result that makes catch-up fail closed, is recorded in the
+protected vault so the block survives restart, and is counted on the Devices screen; missing or
+rejected peers are `IncompleteEvidence`, never consistency. Nothing recovers yet (P04-059), and no
+two-device run exists. The DS commit log remains a catch-up stream.
 
 Figures pinned here:
   NATIVE_AUTHENTICATOR_READS       1  - used by the native fingerprint accessor
   NATIVE_FINGERPRINT_EXPORTS       1
   AUTHENTICATOR_PROBE_READS        2  - debug probe plus publication preflight
   AUTHENTICATOR_ECHO_PUBLISHERS    6  - declarations/call sites; one production path
-  COMPARATOR_DEFINITIONS           1  - pure logic; not a production call path
-  AUTHENTICATOR_ECHO_COMPARISONS   0  - production calls to the comparison helper
-  FORK_HELPERS                     0  - readd/reboot call sites
+  COMPARATOR_DEFINITIONS           1  - pure logic
+  AUTHENTICATOR_ECHO_COMPARISONS   1  - production call, via MlsGroupStateForkAssessor
+  FORK_SUSPECTED_FAIL_CLOSED       2  - catch-up arms that stop on an internal fork signal
+  FORK_HELPERS                     2  - Kotlin readd/reboot calls, all through MlsForkRecoveryExecutor
+  NATIVE_READD_STAGING             1  - native OpenMLS recover_fork_by_readding call (staged Commit)
+  NATIVE_REBOOT                    1  - native OpenMLS reboot call (staged first Commit of the new group)
+  NATIVE_FORK_REJOIN               1  - recipient Welcome join that replaces stale forked state
+  AVAILABLE_EXECUTORS              0  - production executors that report themselves available
   COMMIT_LOG_RPC_CALLS             1  - get_mls_group_commit_events, the catch-up read
   STALE_CURSOR_SKIPS               1  - skips a stale event; does NOT surface divergence
-  DIVERGENCE_SURFACED              0  - production reports (not the unconsumed comparator verdict type)
-  RETRY_BOUND                      0  - fork-recovery attempt counters
+  FORK_SUSPICION_RECORDS           1  - durable vault write of a ForkSuspected verdict
+  FORK_SUSPICION_GATES             2  - catch-up / single-event entry points refusing on a record
+  DIVERGENCE_SURFACED              1  - Devices screen render of the persisted verdict count
+  RETRY_BOUND                      1  - durable 2-attempt bound reserved before each attempt
   FORK_FEATURE_ENABLED            1  - Cargo.toml
 """
 
@@ -40,12 +49,21 @@ AUTHENTICATOR_PROBE_READS = 2
 CLIENT_AUTHENTICATOR_LITERALS = 0
 AUTHENTICATOR_ECHO_PUBLISHERS = 6
 COMPARATOR_DEFINITIONS = 1
-AUTHENTICATOR_ECHO_COMPARISONS = 0
-FORK_HELPERS = 0
+AUTHENTICATOR_ECHO_COMPARISONS = 1
+FORK_SUSPECTED_FAIL_CLOSED = 2
+FORK_HELPERS = 2
+NATIVE_READD_STAGING = 1
+NATIVE_REBOOT = 1
+NATIVE_FORK_REJOIN = 1
+AVAILABLE_EXECUTORS = 0
 COMMIT_LOG_RPC_CALLS = 1
 STALE_CURSOR_SKIPS = 1
-DIVERGENCE_SURFACED = 0
-RETRY_BOUND = 0
+FORK_SUSPICION_RECORDS = 1
+FORK_SUSPICION_GATES = 2
+DIVERGENCE_SURFACED = 1
+DEVICES_SCREEN = ROOT / "feature/profile/impl/src/commonMain/kotlin/com/metoly/metochat/feature/profile/impl/ui/devices/DevicesScreen.kt"
+RETRY_BOUND = 1
+RECOVERY = ROOT / "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt"
 FORK_FEATURE_ENABLED = 1
 NATIVE_SEND = ROOT / "native/mls-core/src/send.rs"
 NATIVE_ECHO = ROOT / "native/mls-core/src/group_state_echo.rs"
@@ -159,6 +177,11 @@ if echo_comparisons != AUTHENTICATOR_ECHO_COMPARISONS:
     failures.append(
         f"production echo-comparator calls: measured {echo_comparisons}, pins {AUTHENTICATOR_ECHO_COMPARISONS}"
     )
+fail_closed = len(re.findall(r"\bis\s+MlsAcceptedGroupCommitResult\.ForkSuspected\b", coordinator))
+if fail_closed != FORK_SUSPECTED_FAIL_CLOSED:
+    failures.append(
+        f"catch-up arms failing closed on ForkSuspected: measured {fail_closed}, pins {FORK_SUSPECTED_FAIL_CLOSED}"
+    )
 
 
 # --- 2. the two recovery helpers -------------------------------------------
@@ -227,27 +250,63 @@ if exact != 1:
         "staleness skip. If the operator changed, the page is now misquoting the tree."
     )
 
-# Surfacing means a production call path reporting that the local view and DS disagree.
-# The pure comparator's verdict type is an unconsumed primitive, so exclude that definition;
-# otherwise merely adding a vocabulary would falsely count as reporting a fork.
-surfacing_sources = "\n".join(
-    text for path, text in sources.items() if path.name != "MlsGroupStateEchoComparison.kt"
-)
-surfaced = len(re.findall(r"\b(?:Divergen|ForkDetected|EpochMismatch)\w*", surfacing_sources))
+# Surfacing means the verdict outlives the call that found it and reaches a person: a durable
+# record, entry points that refuse on it, and a screen that renders it. Vocabulary alone counts
+# for nothing - each figure is a call site, not a type name.
+records = len(re.findall(r"\bforkSuspicions\.record\(", coordinator))
+if records != FORK_SUSPICION_RECORDS:
+    failures.append(f"durable fork-suspicion writes: measured {records}, pins {FORK_SUSPICION_RECORDS}")
+gates = len(re.findall(r"(?<!fun )\bforkSuspectedFor\(", coordinator))
+if gates != FORK_SUSPICION_GATES:
+    failures.append(f"entry points refusing on a recorded fork: measured {gates}, pins {FORK_SUSPICION_GATES}")
+screen = DEVICES_SCREEN.read_text(encoding="utf-8", errors="ignore") if DEVICES_SCREEN.is_file() else ""
+surfaced = len(re.findall(r"(?<!fun )\bDeviceForkNotice\(", screen))
 if surfaced != DIVERGENCE_SURFACED:
     failures.append(
-        f"divergence-surfacing symbols: measured {surfaced}, pins {DIVERGENCE_SURFACED}. "
-        "If one exists, P04-058 may be closer than NOT BUILT - re-measure."
+        f"Devices screen fork-notice renders: measured {surfaced}, pins {DIVERGENCE_SURFACED}"
     )
 
 
 # --- 4. the 2-attempt bound ------------------------------------------------
 
-bound_sites = len(re.findall(r"(?:fork|recover)\w*[Aa]ttempts?\s*[<>=]|MAX_FORK_ATTEMPTS", combined))
+# The bound only counts when it is the ADR's number, durable, and reserved before the helper runs:
+# a limit constant without the reservation, or a reservation after the call, would not bound a crash.
+recovery = RECOVERY.read_text(encoding="utf-8", errors="ignore") if RECOVERY.is_file() else ""
+limit_defined = len(re.findall(r"(?m)^internal const val MlsForkRecoveryAttemptLimit = 2$", recovery))
+reserve_at = recovery.find("reserveRecoveryAttempt(")
+first_helper = min(
+    (i for i in (recovery.find("executor.readd("), recovery.find("executor.reboot(")) if i >= 0),
+    default=-1,
+)
+bound_sites = 1 if limit_defined == 1 and reserve_at >= 0 and (first_helper < 0 or reserve_at < first_helper) else 0
 if bound_sites != RETRY_BOUND:
     failures.append(
         f"fork-recovery attempt counters: measured {bound_sites}, pins {RETRY_BOUND}. "
-        "ADR 0078 §2 stops after 2 failed attempts and never loops."
+        "ADR 0078 §2 stops after 2 failed attempts and never loops; the attempt must be reserved durably first."
+    )
+native_src = ROOT / "native/mls-core/src"
+native_text = "\n".join(
+    p.read_text(encoding="utf-8", errors="ignore") for p in (native_src.rglob("*.rs") if native_src.is_dir() else [])
+)
+native_readd = len(re.findall(r"\.recover_fork_by_readding\s*\(", native_text))
+if native_readd != NATIVE_READD_STAGING:
+    failures.append(f"native readd staging calls: measured {native_readd}, pins {NATIVE_READD_STAGING}")
+native_reboot = len(re.findall(r"\.reboot\s*\(", native_text))
+if native_reboot != NATIVE_REBOOT:
+    failures.append(f"native reboot calls: measured {native_reboot}, pins {NATIVE_REBOOT}")
+# The replacing join only counts when OpenMLS is told to replace and only the explicit fork mode
+# reaches it; an ordinary join that silently overwrote state would be a rollback hole.
+native_rejoin = min(
+    len(re.findall(r"\.replace_old_group\(\)", native_text)),
+    len(re.findall(r"JoinMode::ReplaceForkedState,\s*\n\s*\)", native_text)),
+)
+if native_rejoin != NATIVE_FORK_REJOIN:
+    failures.append(f"native forked-state rejoin paths: measured {native_rejoin}, pins {NATIVE_FORK_REJOIN}")
+available_executors = len(re.findall(r"override\s+val\s+available\s*:\s*Boolean\s*=\s*true", combined))
+if available_executors != AVAILABLE_EXECUTORS:
+    failures.append(
+        f"production fork-recovery executors reporting available: measured {available_executors}, "
+        f"pins {AVAILABLE_EXECUTORS}"
     )
 
 
@@ -293,9 +352,17 @@ else:
         "native authenticator reads = **1**",
         "fingerprint exports = **1**",
         "native authenticator preflight reads = **2**",
-        "pure Kotlin comparator definitions = **1** (unwired)",
-        "production echo-comparator calls = **0**",
-        "`readd`/`reboot` call sites = **0**",
+        "pure Kotlin comparator definitions = **1**",
+        "production echo-comparator calls = **1**",
+        "catch-up arms failing closed on `ForkSuspected` = **2**",
+        "durable fork-suspicion writes = **1**",
+        "entry points refusing on a recorded fork = **2**",
+        "Devices screen fork-notice renders = **1**",
+        "Kotlin `readd`/`reboot` executor calls = **2**",
+        "native `readd` staging = **1**",
+        "native `reboot` staging = **1**",
+        "native forked-state rejoin = **1**",
+        "durable 2-attempt bound = **1**",
     ):
         if claim not in page:
             failures.append(f"the page omits current partial-measurement claim: {claim}")
@@ -333,8 +400,11 @@ print(
     "PASS: P04-058/059 remain OPEN / PARTIAL - "
     f"native fingerprint accessor {NATIVE_FINGERPRINT_EXPORTS}, authenticator preflight reads {AUTHENTICATOR_PROBE_READS}, "
     f"echo publish/production compare {AUTHENTICATOR_ECHO_PUBLISHERS}/{AUTHENTICATOR_ECHO_COMPARISONS}, "
+    f"fail-closed arms {FORK_SUSPECTED_FAIL_CLOSED}, records/gates {FORK_SUSPICION_RECORDS}/{FORK_SUSPICION_GATES}, "
     f"pure comparator definitions {COMPARATOR_DEFINITIONS}, "
-    f"readd/reboot {FORK_HELPERS}, commit-log RPC {COMMIT_LOG_RPC_CALLS} (catch-up), "
+    f"readd/reboot kotlin {FORK_HELPERS}, native readd/reboot/rejoin {NATIVE_READD_STAGING}/{NATIVE_REBOOT}/{NATIVE_FORK_REJOIN}, "
+    f"available executors {AVAILABLE_EXECUTORS}, "
+    f"commit-log RPC {COMMIT_LOG_RPC_CALLS} (catch-up), "
     f"stale skips {STALE_CURSOR_SKIPS}, divergence surfaced {DIVERGENCE_SURFACED}, "
     f"retry bound {RETRY_BOUND}"
 )

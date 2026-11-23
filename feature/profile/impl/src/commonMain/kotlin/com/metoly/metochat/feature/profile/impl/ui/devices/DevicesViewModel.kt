@@ -87,6 +87,8 @@ internal class DevicesViewModel(
             securityRows = securitySnapshot?.rows.orEmpty().toImmutableList(),
             securityNotices = securitySnapshot?.notices.orEmpty().toImmutableList(),
             securityLoadError = securitySnapshot?.failureMessage,
+            forkSuspectedConversations = securitySnapshot?.forkSuspectedConversations ?: 0,
+            isForkStatusUnavailable = securitySnapshot?.forkStatusUnavailable == true,
             isSecurityLoading = securitySnapshot == null || current.isSecurityLoading,
             isRequestingMlsSelfUpdate = current.isRequestingMlsSelfUpdate,
             isRecoveringMlsGroups = current.isRecoveringMlsGroups,

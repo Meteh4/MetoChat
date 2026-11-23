@@ -361,7 +361,7 @@ def compute_tree_measurements(root: Path) -> tuple[dict[str, int], dict[str, int
 
     # 1. Sender credential binding checks on recipient commit / Welcome paths.
     rust_sender_sites = 0
-    for fn_name in ("join_group", "already_applied_group_commit", "apply_existing_group_commit"):
+    for fn_name in ("join_group_with_mode", "already_applied_group_commit", "apply_existing_group_commit"):
         body = extract_brace_body(life_prod, rf"\bfn\s+{fn_name}\b[^{{]*\{{")
         if body is None:
             errs.append(f"F2: missing Rust function {fn_name} in {RS_LIFE}")
@@ -413,7 +413,7 @@ def compute_tree_measurements(root: Path) -> tuple[dict[str, int], dict[str, int
     pre_merge_inspections = sum(
         1 for name in staged_commit_methods if name not in ("epoch", "group_context")
     )
-    join_rs_body = extract_brace_body(life_prod, r"\bfn\s+join_group\b[^{]*\{")
+    join_rs_body = extract_brace_body(life_prod, r"\bfn\s+join_group_with_mode\b[^{]*\{")
     if join_rs_body is not None:
         into_idx = join_rs_body.find("into_group")
         pre_into = join_rs_body[:into_idx] if into_idx >= 0 else join_rs_body
@@ -421,10 +421,12 @@ def compute_tree_measurements(root: Path) -> tuple[dict[str, int], dict[str, int
         for m in re.finditer(r"\bstaged\s*\.\s*members\s*\(\s*\)\s*\.\s*([a-z0-9_]+)", pre_into):
             if m.group(1) != "count":
                 pre_merge_inspections += 1
+        # A loop over every staged Welcome member is the member walk itself (P04-013 item 2).
+        pre_merge_inspections += len(re.findall(r"\bfor\s+\w+\s+in\s+staged\s*\.\s*members\s*\(\s*\)", pre_into))
 
     # 5. Recipient encode_committed_leaf_set gates (and total call count).
     recipient_leaf_gates = 0
-    for fn_name in ("join_group", "already_applied_group_commit", "apply_existing_group_commit"):
+    for fn_name in ("join_group_with_mode", "already_applied_group_commit", "apply_existing_group_commit"):
         body = extract_brace_body(life_prod, rf"\bfn\s+{fn_name}\b[^{{]*\{{")
         if body is not None:
             recipient_leaf_gates += len(re.findall(r"\bencode_committed_leaf_set\s*\(", body))
@@ -526,6 +528,12 @@ def compute_tree_measurements(root: Path) -> tuple[dict[str, int], dict[str, int
     ecls_body = extract_brace_body(life_prod, r"\bfn\s+encode_committed_leaf_set\b[^{]*\{") or ""
     m_rs_max_leaves = re.search(r"\bconst\s+MAX_LEAVES\s*:\s*usize\s*=\s*(\d+)", ecls_body)
     rs_max_leaves = int(m_rs_max_leaves.group(1)) if m_rs_max_leaves else -1
+    if m_rs_max_leaves is None and re.search(
+        r"\bconst\s+MAX_LEAVES\s*:\s*usize\s*=\s*crate::operational_policy::MlsOperationalConfig::max_group_leaves\(\)",
+        ecls_body,
+    ):
+        # Bound to the group ceiling itself (P04-013 item 4); resolved below against MAX_GROUP_LEAVES.
+        rs_max_leaves = -2
 
     leaf_kt_code = mask_c_like((root / KT_LEAF).read_text(encoding="utf-8"))
     m_kt_max_leaves = re.search(r"\bMAX_LEAVES\s*(?::\s*Int\s*)?=\s*(\d+)", leaf_kt_code)
@@ -560,7 +568,7 @@ def compute_tree_measurements(root: Path) -> tuple[dict[str, int], dict[str, int
         "total_encode_committed_leaf_set_calls": total_leaf_gates,
         "own_provision_fingerprint_calls": own_fp_calls,
         "max_group_leaves": max_group_leaves,
-        "rs_projection_max_leaves": rs_max_leaves,
+        "rs_projection_max_leaves": max_group_leaves if rs_max_leaves == -2 else rs_max_leaves,
         "kt_projection_max_leaves": kt_max_leaves,
         "cargo_test_count": cargo_test_count,
         "lifecycle_binding_tests": life_binding_tests,
@@ -969,7 +977,7 @@ def check_f5_structural_witnesses(
         findings,
     )
 
-    join_body = extract_brace_body(life_prod, r"\bfn\s+join_group\b[^{]*\{") or ""
+    join_body = extract_brace_body(life_prod, r"\bfn\s+join_group_with_mode\b[^{]*\{") or ""
     assert_order(
         join_body,
         (
@@ -1017,9 +1025,11 @@ def check_f5_structural_witnesses(
         "encode_committed_leaf_set",
         findings,
     )
-    if aux.get("total_encode_committed_leaf_set_calls") != 5:
+    # 8 roster projections: owner bootstrap, member Add, self-update, fork readd, fork reboot,
+    # Welcome join, idempotent replay, and existing-member commit apply.
+    if aux.get("total_encode_committed_leaf_set_calls") != 8:
         findings.append(
-            f"F5: total encode_committed_leaf_set calls drifted from 5 to "
+            f"F5: total encode_committed_leaf_set calls drifted from 8 to "
             f"{aux.get('total_encode_committed_leaf_set_calls')}"
         )
     if aux.get("own_provision_fingerprint_calls") != 1:
@@ -1027,7 +1037,7 @@ def check_f5_structural_witnesses(
             f"F5: provision_device fingerprint() call count drifted from 1 to "
             f"{aux.get('own_provision_fingerprint_calls')}"
         )
-    if aux.get("rs_projection_max_leaves") != 64 or aux.get("kt_projection_max_leaves") != 64:
+    if aux.get("rs_projection_max_leaves") != 150 or aux.get("kt_projection_max_leaves") != 150:
         findings.append(
             f"F5: MAX_LEAVES projection cap changed "
             f"(rs={aux.get('rs_projection_max_leaves')}, kt={aux.get('kt_projection_max_leaves')})"
@@ -1121,6 +1131,9 @@ def check_f5_structural_witnesses(
             "commit_seq",
             "claimed_prior_epoch",
             "supersedes_seq",
+            # Added by 20270118131700_mls_group_commit_sequence.sql: a row named by a later
+            # supersede pointer, which the client discards before decoding its Welcome.
+            "superseded_by_seq",
             "commit",
             "commit_hash",
             "welcome",
@@ -1291,11 +1304,12 @@ def check_f7_catalog_layers_and_baseline(
 
     layer_patterns = {
         "gradle": (
-            r"`gradle`:\s*not re-run(?:(?!`cargo`:).)*AUDIT-398(?:(?!`cargo`:).)*2026-11-17"
+            r"`gradle`:\s*(?:not re-run|ran on 20\d\d-\d\d-\d\d)(?:(?!`cargo`:).)*AUDIT-398(?:(?!`cargo`:).)*2026-11-17"
             r"(?:(?!`cargo`:).)*`TOTAL 584 tests 0 failed 0 errors 0 skipped \(76 classes\)`"
         ),
         "cargo": (
-            rf"`cargo`:\s*not re-run(?:(?!`unit-test`:).)*\*\*{aux.get('cargo_test_count')}\*\*\s*`#\[test\]`"
+            r"`cargo`:\s*(?:not re-run|ran on 20\d\d-\d\d-\d\d)(?:(?!`unit-test`:).)*"
+            rf"\*\*{aux.get('cargo_test_count')}\*\*\s*`#\[test\]`"
         ),
         "unit-test": (
             r"`unit-test`:\s*ran on 20\d\d-\d\d-\d\d(?:(?!`device`:).)*`Ran (\d+) tests`, OK"
@@ -1319,7 +1333,7 @@ def check_f7_catalog_layers_and_baseline(
     expected_test_phrases = (
         f"`MlsCommittedLeafSetTest` (**{aux.get('mls_committed_leaf_set_tests')}** tests",
         f"`MlsDeviceLifecycleCoordinatorCatchUpTest` (**{aux.get('catchup_tests')}** tests",
-        f"**{aux.get('lifecycle_binding_tests')}** in `lifecycle.rs:1322-1354`",
+        f"**{aux.get('lifecycle_binding_tests')}** of them test `binding_matches_sender`",
     )
     for phrase in expected_test_phrases:
         if phrase not in sec7:

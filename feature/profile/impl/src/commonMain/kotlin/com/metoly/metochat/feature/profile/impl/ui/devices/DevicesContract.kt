@@ -103,6 +103,9 @@ internal data class DevicesUiState(
     val securityRows: ImmutableList<DeviceSecurityRow> = persistentListOf(),
     val securityNotices: ImmutableList<DeviceSecurityNotice> = persistentListOf(),
     val securityLoadError: String? = null,
+    /** P04-058: conversations paused on this device because another device signed a different group state. */
+    val forkSuspectedConversations: Int = 0,
+    val isForkStatusUnavailable: Boolean = false,
     val isSecurityLoading: Boolean = false,
     val isRequestingMlsSelfUpdate: Boolean = false,
     val isRecoveringMlsGroups: Boolean = false,

@@ -1,7 +1,7 @@
 # P04-060 — a message arriving during an unresolved fork is kept sealed, and that is the whole of it
 
-**Box:** P04-060 — left OPEN on purpose. The acceptance allows two outcomes and
-the code produces neither of them by name.
+**Box:** P04-060 — left OPEN on purpose. The acceptance allows two outcomes; since
+2026-11-23 the code **blocks** by name, but the row itself is still unlabelled.
 
 **Acceptance (verbatim):** *the client blocks or labels them explicitly instead
 of dropping them silently.*
@@ -9,6 +9,28 @@ of dropping them silently.*
 The message is not dropped. It is kept. What is missing is the **explicitly** —
 the state is indistinguishable from a replay, from an ordinary refusal, and from
 startup recovery not having run.
+
+## Update 2026-11-23 — the fork is now detected and blocks by name
+
+P04-058 now produces a verdict: after an accepted apply, an authenticated peer echo
+that disagrees at the same epoch becomes `ForkSuspected` (**2** lifecycle
+constructions), is recorded in the protected vault, and stops catch-up for that
+conversation before any DS read. A row arriving afterwards fails
+`synchronizeAcceptedEvents`, and the processor now asks `MlsIncomingLifecycle.forkHold`
+why: a recorded fork is reported to the leaf ledger as `MlsLeafRefusalReason.ForkSuspected`
+(**1** label seat), an unreadable record as `GroupStateUnavailable`, and an ordinary
+late catch-up records nothing, as before. The row is never handed to native and stays
+sealed; content this device already released is preserved. The Devices screen counts
+paused conversations.
+
+What still does not exist: the row itself is not **labelled** — the leaf ledger keeps
+counts, not reasons, and the chat timeline renders a held row exactly like a late one.
+A per-message or per-conversation label in the chat UI is the remaining work, plus
+the P04-061 device run. `MlsAdapterError.ForkSuspected` and `DeliveryOrderConflict`
+remain unconstructed (**0**); the lifecycle verdict does not go through the adapter.
+
+The sections below describe the receive path as first measured; the "never even
+detected" finding is superseded by this update.
 
 ---
 
@@ -49,7 +71,7 @@ Nothing on the message, the ledger, or the UI says "a fork is
 unresolved". The reader sees a message that has not arrived, with no reason
 attached that distinguishes it from one that is merely late.
 
-## The fork is never even detected
+## The fork is never even detected (superseded 2026-11-23 — see the update above)
 
 This is the part that makes the box unclosable as it stands rather than merely
 unfinished. Three things exist that would carry a fork verdict, and not one of
