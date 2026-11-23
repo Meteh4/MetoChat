@@ -1,9 +1,8 @@
-"""Tests for tools/verify-mls-forbid-automatic-external-rejoin.py (P04-065).
+"""Mutation tests for the P04-065 external-rejoin boundary and P04-064 distinction.
 
-Both halves of this acceptance hold vacuously, which is exactly the state a gate
-has to guard: the box is not "done", it is "unreachable", and that changes the
-moment an external-join capability or a recovery action appears. Each test
-breaks one of those in one direction.
+The fixture pins the existing confirmed rejected-Commit action while preserving the
+absence of a GroupInfo/external-join path. Mutations ensure those facts cannot be
+silently removed or conflated in the evidence page.
 """
 
 from __future__ import annotations
@@ -20,6 +19,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 GATE = ROOT / "tools/verify-mls-forbid-automatic-external-rejoin.py"
 
 ATOMIC = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsAtomicCommit.kt"
+DEVICES_CONTRACT = "feature/profile/impl/src/commonMain/kotlin/com/metoly/metochat/feature/profile/impl/ui/devices/DevicesContract.kt"
+DEVICES_SCREEN = "feature/profile/impl/src/commonMain/kotlin/com/metoly/metochat/feature/profile/impl/ui/devices/DevicesScreen.kt"
+DEVICES_VIEW_MODEL = "feature/profile/impl/src/commonMain/kotlin/com/metoly/metochat/feature/profile/impl/ui/devices/DevicesViewModel.kt"
 PAGE = "docs/security/mls-forbid-automatic-external-rejoin.md"
 ROADMAP = "MetoChat_E2EE_Remediation_Roadmap.md"
 
@@ -79,6 +81,19 @@ class GateTest(unittest.TestCase):
             encoding="utf-8",
         )
 
+        for rel, source in (
+            (DEVICES_CONTRACT, "data object RecoverRejectedMlsCommitsClicked : DevicesAction\\n"),
+            (DEVICES_SCREEN, "onAction(DevicesAction.RecoverRejectedMlsCommitsClicked)\\n"),
+            (
+                DEVICES_VIEW_MODEL,
+                "DevicesAction.RecoverRejectedMlsCommitsClicked -> askToRecoverMlsGroups()\\n"
+                "DeviceRevocationConfirmation.MlsCommitRecovery -> recoverRejectedMlsCommits()\\n",
+            ),
+        ):
+            dest = self.tmp / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(source.replace("\\n", "\n"), encoding="utf-8")
+
         for rel in (PAGE, ROADMAP):
             dest = self.tmp / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -129,13 +144,29 @@ class GateTest(unittest.TestCase):
 
     # --- a recovery action appearing makes the positive clause meetable ----
 
-    def test_a_ui_recovery_action_is_noticed(self) -> None:
-        (self.tmp / "feature" / "Repair.kt").write_text(
-            "package probe\n\ninternal fun recoverGroup() = Unit\n", encoding="utf-8"
+    def test_the_explicit_recovery_action_declaration_is_required(self) -> None:
+        contract = self.tmp / DEVICES_CONTRACT
+        contract.write_text("interface DevicesAction\\n", encoding="utf-8")
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("explicit Devices recovery action declarations: measured 0", result.stdout)
+
+    def test_the_recovery_button_is_required(self) -> None:
+        screen = self.tmp / DEVICES_SCREEN
+        screen.write_text("fun screen() = Unit\\n", encoding="utf-8")
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("UI recovery buttons: measured 0", result.stdout)
+
+    def test_recovery_requires_the_confirmation_handler(self) -> None:
+        view_model = self.tmp / DEVICES_VIEW_MODEL
+        view_model.write_text(
+            "DevicesAction.RecoverRejectedMlsCommitsClicked -> askToRecoverMlsGroups()\\n",
+            encoding="utf-8",
         )
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("recovery action", result.stdout)
+        self.assertIn("confirmation dispatch=0", result.stdout)
 
     def test_an_mls_group_info_carrier_in_kotlin_is_noticed(self) -> None:
         (self.tmp / "core" / "Carrier.kt").write_text(
@@ -169,15 +200,15 @@ class GateTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("AtomicCommitAbort", result.stdout)
 
-    # --- the page must keep declaring the vacuum --------------------------
+    # --- the page must keep the two recovery mechanisms distinct ----------
 
     def test_deleting_the_gap_marker_is_caught(self) -> None:
         page = self.tmp / PAGE
         text = page.read_text(encoding="utf-8")
-        page.write_text(text.replace("both hold vacuously", "this holds"), encoding="utf-8")
+        page.write_text(text.replace("does not use `GroupInfo`", "uses `GroupInfo`"), encoding="utf-8")
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("gap", result.stdout.lower())
+        self.assertIn("separation", result.stdout.lower())
 
     def test_dropping_the_screen_disclaimer_is_caught(self) -> None:
         page = self.tmp / PAGE

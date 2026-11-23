@@ -1,20 +1,24 @@
-# P04-065 — nothing rejoins automatically, because nothing can rejoin at all
+# P04-065 — no external rejoin path; rejected-Commit recovery is explicit
 
 **Box:** `P04-065 [IMPL]` — *Forbid automatic external rejoin on invalid-commit or undecryptable-message events.*
 **Acceptance:** *recovery is an explicit user-visible action, and GroupInfo is checked against local pins and authenticated commit history before use (RFC 9750 §5.3.4).*
 
-Measured 2026-11-17 against the shipped tree, no build. Every figure below is pinned by
+Re-measured 2026-11-17 after P04-064 landed and its focused owner-reported JVM filters passed.
+The P04-064 Devices recovery action is explicit, but is not an external rejoin and never reads
+GroupInfo. No P04-065 GroupInfo path or device run exists. Every figure below is pinned by
 `tools/verify-mls-forbid-automatic-external-rejoin.py`.
 
 ## The short answer
 
-Both halves of the acceptance hold, and **both hold vacuously**. The tree has no external-rejoin
-path, so it cannot rejoin automatically; and it has no UI recovery action, so "explicit
-user-visible" describes nothing yet.
+The external-rejoin half remains safe by absence: there is no `GroupInfo` carrier or external-join
+entry path in the native crate. The positive UI clause is no longer absent: P04-064 adds one
+user-confirmed Devices action for an ordered Commit this device rejected. That action does not use `GroupInfo` and cannot rejoin a removed member.
 
-That is not a criticism of the code. It is a statement about what the box is measuring. A rule
-that forbids a behaviour is only meaningful when the behaviour exists, and here neither the
-forbidden path nor its permitted alternative is built.
+P04-065 remains open because the P04-064 action is not the P04-059 external/fork recovery path,
+and there is still no GroupInfo validation against local pins and authenticated commit history.
+The relevant distinction is now measured rather than inferred from a zero-action census. The
+implementation action is `RecoverRejectedMlsCommitsClicked`; it is user-confirmed and targets only
+an ordered Commit already rejected by this device.
 
 ## Half one: the forbidden path does not exist
 
@@ -47,22 +51,25 @@ Kotlin side, for completeness: **0** carriers name an MLS `GroupInfo` or an exte
 do with the MLS protocol object. Counting them would have inflated this page by an order of
 magnitude and meant the opposite of what it says; the gate counts the MLS names, not the screen.
 
-## Half two: there is no explicit action either
+## Half two: the explicit action is specific, not external recovery
 
-The acceptance's positive clause asks for recovery to be a *user-visible action*. Measured across
-`feature/`, `shared/` and `androidApp/`:
+P04-064 now provides one user-visible recovery action in Devices. The button requires a separate
+confirmation and invokes the joined-group scan only after acceptance. Its path searches for an
+ordered Commit rejected by this device, then prepares a locally generated self-update and submits a
+supersede for that exact sequence. Owner-reported focused coordinator, cadence, security-center and
+Devices JVM tests passed; that evidence is recorded under P04-064.
 
-| carrier | occurrences |
+| P04-064 recovery wiring | occurrences |
 |---|---|
-| `MlsRecoveryAction` | **0** |
-| `recoverGroup` | **0** |
-| `RepairGroup` | **0** |
+| explicit rejected-Commit recovery action | **1** |
+| Devices button dispatch | **1** |
+| ViewModel confirmation handler | **1** |
 
-**0** UI surfaces offer the user a way to repair a group. So a user whose group is broken has no
-button to press — because there is nothing behind one.
-
-This is the same asymmetry `P04-060` recorded: the message is kept **sealed**, which is the
-conservative half, and nothing tells the user why or offers a next step.
+This action does not consume `GroupInfo`, rejoin an externally removed member, or offer a
+GroupInfo-based recovery path. It therefore does not establish the P04-065 requirement to validate
+GroupInfo against local pins and authenticated commit history before using it. The `GroupInfo`
+carrier count in Kotlin remains **0**, and the P04-059 `readd`/`reboot` recovery entry points remain
+absent. The separate P04-064 button must not be counted as the missing external/fork-recovery path.
 
 ## What actually happens today
 
@@ -70,21 +77,23 @@ The invalid-commit path does refuse, and refuses specifically. `MlsAtomicCommitR
 members and every write stage can produce one; `MlsAtomicCommit` raises `AtomicCommitAbort` with
 exactly that value at **5** sites (`:570`, `:598`, `:609`, `:621`, `:630`).
 
-What it does **not** do is recover. A refusal ends in `MlsAcceptedGroupCommitResult.Refused`, which
-the caller folds into `keepSealed`. No retry loop, no re-join, no epoch re-resolution — and that is
-*correct* behaviour for this box, achieved by omission rather than by design.
+This atomic refusal path does **not** itself recover. A refusal ends in
+`MlsAcceptedGroupCommitResult.Refused`, which the caller folds into `keepSealed`; the separate
+P04-064 recovery action may later be invoked by the user to inspect the rejected sequence and
+prepare a local replacement. There is no automatic retry, rejoin, or epoch re-resolution.
 
-The distinction matters for scheduling: this box is not "add a guard to stop an auto-rejoin". It is
-"build the recovery action, then keep it manual". The gate holds the box open until the action
-exists, so nobody can close it by observing that nothing auto-rejoins today.
+The distinction matters for scheduling: this box is not only "add a guard to stop an auto-rejoin".
+The P04-064 rejected-Commit action is now manual, but P04-065 still needs the P04-059 external/fork
+recovery action and its GroupInfo validation before it can be used. The gate keeps that gap visible
+rather than treating a different recovery mechanism as equivalent.
 
 ## What closes this box
 
-1. **The action:** a user-visible recovery entry point (`MlsRecoveryAction` or equivalent), which is
-   `P04-059`'s bounded fork-recovery procedure.
-2. **The check:** that action must verify `GroupInfo` against local pins and authenticated commit
-   history **before** consuming it. Today both halves of that check are also missing — the pins
-   exist for leaf credentials (`P04-034`), not for a `GroupInfo`.
+1. **The action:** `P04-059`'s user-visible bounded fork/external-recovery procedure. P04-064's
+   rejected-Commit button is explicit but is not this GroupInfo-based recovery path.
+2. **The check:** before any external join can consume a `GroupInfo`, validate it against local pins
+   and authenticated commit history. No `GroupInfo` representation or check exists today; the pins
+   in `P04-034` cover leaf credentials, not a `GroupInfo`.
 
 Neither is buildable in this environment: `P04-059` needs `readd`/`reboot` call sites
 (`tools/verify-p04-fork-detection-not-built.py` measures **0**), and those need native exports that
@@ -96,8 +105,9 @@ Neither is buildable in this environment: `P04-059` needs `readd`/`reboot` call 
   guard-shaped sentence over an absent feature is the answer that reads best and means least.
 - **Not** "GroupInfo is validated against pins." No `GroupInfo` is ever read, so nothing validates
   one. The `GroupInfoScreen` is a UI screen; its name is a coincidence, not evidence.
-- **Not** "recovery is explicit." There is no recovery. Sealed-and-silent is the absence of a
-  policy, not a policy.
+- **Not** "P04-065 recovery is explicit." The P04-064 rejected-Commit path is explicit, but it is
+  not the missing GroupInfo-based external/fork recovery policy. Sealed-and-silent remains the
+  response on this separate P04-065 path.
 
 ## Layer status
 
@@ -105,12 +115,14 @@ Neither is buildable in this environment: `P04-059` needs `readd`/`reboot` call 
 |---|---|
 | Kotlin source | read and measured |
 | Rust source | read and measured |
-| Rust build | **not run** |
-| Kotlin build | **not run** |
+| Rust build for P04-065 | **not run** |
+| Kotlin build for P04-065 | **not run** |
 | Postgres | not involved |
 | device | not exercised |
 
-Nothing on this page was executed. The figures are source measurements.
+No P04-065 build or device scenario was executed. The figures are source measurements; the
+separately reported P04-064 focused host tests are bounded implementation evidence, not an
+external-rejoin or GroupInfo-validation test.
 
 ## Related
 

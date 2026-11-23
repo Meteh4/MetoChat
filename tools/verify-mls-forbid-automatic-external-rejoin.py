@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """P04-065 - automatic external rejoin must be forbidden, and recovery must be explicit.
 
-Both halves of this acceptance hold vacuously: there is no external-rejoin path
-to forbid and no recovery action to make explicit. This gate pins that so the box
-cannot be closed by noticing that nothing auto-rejoins - that is true today for
-the wrong reason, and stays true only until someone builds the feature.
+P04-064 now supplies one explicit, user-confirmed rejected-Commit recovery action.
+It does not use GroupInfo or perform an external rejoin. This gate measures that
+separation and keeps P04-065 open while the GroupInfo recovery/validation path is absent.
 
 Figures pinned here (all verified against the tree):
   RUST_GROUPINFO            0  - the protocol object, in native/mls-core
@@ -12,13 +11,15 @@ Figures pinned here (all verified against the tree):
   ENTRY_PATHS               2  - new_from_welcome and process_message, and no third
   KOTLIN_MLS_GROUPINFO      0  - MLS GroupInfo carriers in Kotlin
   UI_GROUPS_SCREENS        12  - GroupInfoScreen/Route, which are NOT the protocol object
-  UI_RECOVERY_ACTIONS       0  - user-visible group-repair entry points
+  UI_RECOVERY_ACTIONS       1  - explicit rejected-Commit recovery action declaration
+  UI_RECOVERY_BUTTONS       1  - Devices screen action dispatch
+  UI_RECOVERY_HANDLERS      1  - ViewModel starts only after confirmation
   REFUSAL_MEMBERS           3  - MlsAtomicCommitRefusal members
   ABORT_SITES               5  - AtomicCommitAbort raises
 
-Exit code is non-zero when an external-join capability appears (the box may now
-be closable, or the guard is now genuinely needed), when a recovery action is
-built, or when the page claims either exists.
+Exit code is non-zero if GroupInfo/external-join capability appears without
+re-derived pins, the measured explicit action is removed or bypasses confirmation,
+or the evidence page overstates the P04-064 action as an external-rejoin recovery.
 """
 
 from __future__ import annotations
@@ -39,11 +40,13 @@ RUST_EXTERNAL_JOIN = 0
 ENTRY_PATHS = 2
 KOTLIN_MLS_GROUPINFO = 0
 UI_GROUPS_SCREENS = 12
-UI_RECOVERY_ACTIONS = 0
+UI_RECOVERY_ACTIONS = 1
+UI_RECOVERY_BUTTONS = 1
+UI_RECOVERY_HANDLERS = 1
 REFUSAL_MEMBERS = 3
 ABORT_SITES = 5
 
-GAP_MARK = "both hold vacuously"
+GAP_MARK = "does not use"
 CLIENT_ROOTS = ("core", "feature", "shared", "androidApp", "desktopApp", "iosApp")
 
 failures: list[str] = []
@@ -92,7 +95,7 @@ if entries != ENTRY_PATHS:
     )
 
 
-# --- 2. the client names no MLS GroupInfo and no recovery action ---------
+# --- 2. no MLS GroupInfo exists; P04-064 supplies a different recovery path ---
 
 if not any((ROOT / r).is_dir() for r in CLIENT_ROOTS):
     failures.append("no client source roots found; the measurement is incomplete")
@@ -121,18 +124,29 @@ if screens != UI_GROUPS_SCREENS:
         "If this changed, re-read the page's note about the name collision."
     )
 
-ui = "\n".join(
-    p.read_text(encoding="utf-8", errors="ignore")
-    for r in ("feature", "shared", "androidApp")
-    if (ROOT / r).is_dir()
-    for p in (ROOT / r).rglob("*.kt")
+contract = read(ROOT / "feature/profile/impl/src/commonMain/kotlin/com/metoly/metochat/feature/profile/impl/ui/devices/DevicesContract.kt")
+screen = read(ROOT / "feature/profile/impl/src/commonMain/kotlin/com/metoly/metochat/feature/profile/impl/ui/devices/DevicesScreen.kt")
+view_model = read(ROOT / "feature/profile/impl/src/commonMain/kotlin/com/metoly/metochat/feature/profile/impl/ui/devices/DevicesViewModel.kt")
+action = "RecoverRejectedMlsCommitsClicked"
+actions = len(re.findall(rf"(?m)^\s*data object {action}\s*:", contract))
+buttons = len(re.findall(rf"onAction\(DevicesAction\.{action}\)", screen))
+handlers = len(
+    re.findall(rf"DevicesAction\.{action}\s*->\s*askToRecoverMlsGroups\(\)", view_model)
 )
-recovery = len(re.findall(r"\bMlsRecoveryAction\b|\brecoverGroup\b|\bRepairGroup\b", ui))
-if recovery != UI_RECOVERY_ACTIONS:
+confirmation = len(
+    re.findall(
+        r"DeviceRevocationConfirmation\.MlsCommitRecovery\s*->\s*recoverRejectedMlsCommits\(\)",
+        view_model,
+    )
+)
+if actions != UI_RECOVERY_ACTIONS:
+    failures.append(f"explicit Devices recovery action declarations: measured {actions}, pins {UI_RECOVERY_ACTIONS}")
+if buttons != UI_RECOVERY_BUTTONS:
+    failures.append(f"UI recovery buttons: measured {buttons}, pins {UI_RECOVERY_BUTTONS}")
+if handlers != UI_RECOVERY_HANDLERS or confirmation != 1:
     failures.append(
-        f"UI recovery actions: measured {recovery}, pins {UI_RECOVERY_ACTIONS}. "
-        "If a repair action now exists, the acceptance's positive clause can be met - "
-        "re-measure before closing the box."
+        f"confirmed recovery wiring: action handlers={handlers}, confirmation dispatch={confirmation}; "
+        "expected one of each"
     )
 
 
@@ -156,23 +170,26 @@ if aborts != ABORT_SITES:
     failures.append(f"AtomicCommitAbort raises: measured {aborts}, pins {ABORT_SITES}")
 
 
-# --- 4. the page must keep declaring the vacuum --------------------------
+# --- 4. the page must distinguish explicit Commit recovery from GroupInfo rejoin ---
 
 page = read(PAGE)
 if page:
-    # Normalise whitespace first: the marker wraps across a line in the page, and
-    # a check that only works on unwrapped prose breaks the first time someone
-    # reflows a paragraph.
-    if GAP_MARK not in re.sub(r"\s+", " ", page):
-        failures.append(f"page does not record the gap: expected marker {GAP_MARK!r}")
-
-    if re.search(r"\bP04-065\b[^\n]*\bCLOSED\b", page):
-        failures.append("page claims P04-065 is CLOSED while both halves hold vacuously")
-
+    normalized_page = re.sub(r"\s+", " ", page)
+    if re.search(r"\*\*Box:\*\*\s*`P04-065\s+\[IMPL\]`\s+CLOSED", page):
+        failures.append("evidence page marks P04-065 closed while GroupInfo validation is absent")
+    if GAP_MARK not in normalized_page:
+        failures.append(f"page does not record the separation: expected marker {GAP_MARK!r}")
+    if "RecoverRejectedMlsCommitsClicked" not in page or "P04-064" not in page:
+        failures.append("page does not identify the distinct P04-064 user-confirmed action")
+    if "GroupInfo validation against local pins and authenticated commit history" not in normalized_page:
+        failures.append("page does not state that GroupInfo pin/history validation is still missing")
+    if "| explicit rejected-Commit recovery action | **1** |" not in page:
+        failures.append("page does not state the measured explicit-action count")
     if "GroupInfoScreen" not in page:
         failures.append("page no longer disclaims the GroupInfoScreen name collision")
-
-    for figure in (UI_GROUPS_SCREENS, REFUSAL_MEMBERS, ABORT_SITES):
+    if re.search(r"0 UI surfaces offer the user a way to repair a group", page):
+        failures.append("page still claims that no UI recovery action exists")
+    for figure in (UI_GROUPS_SCREENS, UI_RECOVERY_ACTIONS, REFUSAL_MEMBERS, ABORT_SITES):
         if f"**{figure}**" not in page:
             failures.append(f"page never states the measured figure {figure}")
 
@@ -188,9 +205,9 @@ if failures:
     sys.exit(1)
 
 print(
-    "PASS: P04-065 forbid automatic external rejoin - "
+    "PASS: P04-065 external rejoin boundary - "
     f"{RUST_GROUPINFO} GroupInfo and {RUST_EXTERNAL_JOIN} external-join symbols in the crate, "
-    f"{ENTRY_PATHS} entry paths (both legitimate), {UI_RECOVERY_ACTIONS} recovery actions, "
-    f"{UI_GROUPS_SCREENS} UI screens that merely share the name "
-    "(nothing can rejoin, so nothing rejoins automatically)"
+    f"{ENTRY_PATHS} legitimate group entry paths, {UI_RECOVERY_ACTIONS} explicit P04-064 action, "
+    f"{UI_RECOVERY_BUTTONS} button and {UI_RECOVERY_HANDLERS} confirmed handler, "
+    f"{UI_GROUPS_SCREENS} unrelated GroupInfo-named UI screens; P04-065 remains open for its own GroupInfo policy"
 )
