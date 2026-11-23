@@ -16,6 +16,7 @@ import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Order
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlin.io.encoding.Base64
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -83,6 +84,32 @@ internal data class MlsConversationDeviceEntry(
     val ciphersuite: String,
     val signingKeyFingerprint: String,
     val lifecycle: DeviceLifecycle,
+)
+
+@Serializable
+internal data class MlsGroupStateEchoRowDto(
+    @SerialName("user_id") val userId: String,
+    @SerialName("device_id") val deviceId: String,
+    @SerialName("key_version") val keyVersion: Int,
+    @SerialName("signing_key_fingerprint") val signingKeyFingerprint: String,
+    @SerialName("epoch") val epoch: Long,
+    @SerialName("commit_seq") val commitSequence: Long,
+    @SerialName("commit_hash") val commitHash: String,
+    @SerialName("serialized_echo") val serializedEcho: String,
+    @SerialName("updated_at") val updatedAt: String,
+)
+
+/** An opaque server echo row. Metadata is only a lookup hint until native verifies the signed frame. */
+internal data class MlsGroupStateEchoEntry(
+    val accountId: String,
+    val deviceId: String,
+    val keyVersion: Int,
+    val signingKeyFingerprint: String,
+    val epoch: Long,
+    val commitSequence: Long,
+    val commitHash: String,
+    val serializedEcho: String,
+    val updatedAt: String,
 )
 
 @Serializable
@@ -172,6 +199,40 @@ internal data class DeviceKeyHistoryEntry(
  * so a smaller client request only adds round-trips and a larger one is refused with `EE029`.
  */
 internal const val MlsGroupCommitEventPageSize: Int = 32
+
+/** One extra result lets the caller detect and refuse a truncated/oversized echo roster. */
+internal const val MlsGroupStateEchoReadLimit: Int = 256
+
+private fun MlsGroupStateEchoRowDto.toGroupStateEchoEntry(): MlsGroupStateEchoEntry? {
+    if (
+        userId.isBlank() || userId.encodeToByteArray().size > 128 ||
+        deviceId.isBlank() || deviceId.encodeToByteArray().size > 128 ||
+        keyVersion < 1 || !signingKeyFingerprint.isSha256Fingerprint() ||
+        epoch < 1 || commitSequence < 1 || !commitHash.isSha256Hex() || updatedAt.isBlank() ||
+        serializedEcho.isBlank() || serializedEcho.length > 8192
+    ) return null
+    val frame = runCatching { Base64.Default.decode(serializedEcho) }.getOrNull() ?: return null
+    val frameValid = frame.size in 1..4096 && Base64.Default.encode(frame) == serializedEcho
+    frame.fill(0)
+    if (!frameValid) return null
+    return MlsGroupStateEchoEntry(
+        accountId = userId,
+        deviceId = deviceId,
+        keyVersion = keyVersion,
+        signingKeyFingerprint = signingKeyFingerprint,
+        epoch = epoch,
+        commitSequence = commitSequence,
+        commitHash = commitHash.lowercase(),
+        serializedEcho = serializedEcho,
+        updatedAt = updatedAt,
+    )
+}
+
+private fun String.isSha256Fingerprint(): Boolean =
+    startsWith("SHA256:") && drop(7).isSha256Hex()
+
+private fun String.isSha256Hex(): Boolean =
+    length == 64 && all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
 
 /**
  * Reads the MLS directory and its history from the server.
@@ -265,6 +326,12 @@ internal interface MlsDeviceDirectorySource {
         commitHash: String,
         serializedEcho: String,
     ): AppResult<Unit, String> = AppResult.Failure("MLS group-state echo publication unavailable")
+
+    /** Opaque active-device echo rows for one conversation/group; response is not complete-trust evidence. */
+    suspend fun loadGroupStateEchoes(
+        conversationId: String,
+        groupId: String,
+    ): AppResult<List<MlsGroupStateEchoEntry>, String> = AppResult.Failure("MLS group-state echo read unavailable")
 
     /** The registration RPCs are optional for non-Android targets and fail closed by default. */
     suspend fun requestChallenge(deviceId: String): AppResult<String, String> =
@@ -653,6 +720,42 @@ internal class SupabaseMlsDeviceDirectorySource(
             onFailure = { failure ->
                 log.w { "MLS group-state echo publication failed code=${failure.mlsFailureCode().value}" }
                 AppResult.Failure("MLS group-state echo publication failed")
+            },
+        )
+
+    override suspend fun loadGroupStateEchoes(
+        conversationId: String,
+        groupId: String,
+    ): AppResult<List<MlsGroupStateEchoEntry>, String> =
+        suspendRunCatching {
+            supabase.postgrest.rpc(
+                "get_mls_group_state_echoes",
+                buildJsonObject {
+                    put("p_conversation_id", conversationId)
+                    put("p_group_id", groupId)
+                },
+            ).decodeList<MlsGroupStateEchoRowDto>()
+        }.fold(
+            onSuccess = { rows ->
+                if (rows.size > MlsGroupStateEchoReadLimit) {
+                    log.w { "MLS group-state echo response exceeded bound code=${MlsFailureCode.InvalidInput.value}" }
+                    return@fold AppResult.Failure("MLS group-state echo response exceeded bound")
+                }
+                val entries = ArrayList<MlsGroupStateEchoEntry>(rows.size)
+                val seen = mutableSetOf<Pair<String, String>>()
+                for ((index, row) in rows.withIndex()) {
+                    val entry = row.toGroupStateEchoEntry()
+                    if (entry == null || !seen.add(entry.accountId to entry.deviceId)) {
+                        log.w { "MLS group-state echo row $index unrecognized code=${MlsFailureCode.InvalidInput.value}" }
+                        return@fold AppResult.Failure("MLS group-state echo row unrecognized")
+                    }
+                    entries += entry
+                }
+                AppResult.Success(entries)
+            },
+            onFailure = { failure ->
+                log.w { "MLS group-state echo read failed code=${failure.mlsFailureCode().value}" }
+                AppResult.Failure("MLS group-state echo read failed")
             },
         )
 

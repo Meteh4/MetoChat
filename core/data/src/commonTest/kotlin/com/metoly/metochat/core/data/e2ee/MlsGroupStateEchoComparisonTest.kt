@@ -2,6 +2,13 @@
 
 package com.metoly.metochat.core.data.e2ee
 
+import com.metoly.metochat.core.data.device.DeviceKeyRecord
+import com.metoly.metochat.core.data.device.DeviceLifecycle
+import com.metoly.metochat.core.data.device.KeyHistoryRepository
+import com.metoly.metochat.core.data.device.KeyHistoryStorage
+import com.metoly.metochat.core.data.device.MlsConversationDeviceEntry
+import com.metoly.metochat.core.data.device.MlsGroupStateEchoEntry
+import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.coroutines.test.runTest
@@ -158,6 +165,142 @@ class MlsGroupStateEchoComparisonTest {
         assertEquals(null, authenticated)
     }
 
+    @Test
+    fun peerEchoMustMatchActiveDirectoryAndAnExplicitlyApprovedLocalPin() = runTest {
+        val trustedFingerprint = "SHA256:" + "A".repeat(64)
+        val peerRecord = DeviceKeyRecord("account-a", "device-b", 1, trustedFingerprint)
+        val history = KeyHistoryRepository(MemoryKeyHistoryStorage())
+        history.observe(peerRecord)
+        history.approve(peerRecord.accountId, peerRecord.deviceId, peerRecord.keyVersion, peerRecord.signingKeyFingerprint)
+        val row = MlsGroupStateEchoEntry(
+            accountId = peerRecord.accountId,
+            deviceId = peerRecord.deviceId,
+            keyVersion = peerRecord.keyVersion,
+            signingKeyFingerprint = peerRecord.signingKeyFingerprint,
+            epoch = 9,
+            commitSequence = 17,
+            commitHash = "aa".repeat(32),
+            serializedEcho = Base64.Default.encode(encodeEchoFrame("account-a", "device-b")),
+            updatedAt = "2026-11-17T00:00:00Z",
+        )
+        val evidence = MlsGroupStateEchoPeerAuthenticator.authenticate(
+            localAccountId = "account-a",
+            localDeviceId = "device-a",
+            groupIdBase64 = "Z3JvdXAtYQ==",
+            rows = listOf(row),
+            directory = listOf(
+                directoryEntry("account-a", "device-a", trustedFingerprint),
+                directoryEntry("account-a", "device-b", trustedFingerprint),
+            ),
+            keyHistory = history,
+            verifier = verifyingSignature,
+        )
+
+        assertEquals(1, evidence.authenticatedPeers.size)
+        assertEquals(emptySet(), evidence.missingPeerDevices)
+        assertEquals(emptySet(), evidence.rejectedPeerDevices)
+    }
+
+    @Test
+    fun firstSeenOrDirectoryMismatchedPeerEchoIsRejectedAndReportedAsIncomplete() = runTest {
+        val fingerprint = "SHA256:" + "A".repeat(64)
+        val row = MlsGroupStateEchoEntry(
+            accountId = "account-a",
+            deviceId = "device-b",
+            keyVersion = 1,
+            signingKeyFingerprint = fingerprint,
+            epoch = 9,
+            commitSequence = 17,
+            commitHash = "aa".repeat(32),
+            serializedEcho = Base64.Default.encode(encodeEchoFrame("account-a", "device-b")),
+            updatedAt = "2026-11-17T00:00:00Z",
+        )
+        val evidence = MlsGroupStateEchoPeerAuthenticator.authenticate(
+            localAccountId = "account-a",
+            localDeviceId = "device-a",
+            groupIdBase64 = "Z3JvdXAtYQ==",
+            rows = listOf(row),
+            directory = listOf(
+                directoryEntry("account-a", "device-a", fingerprint),
+                directoryEntry("account-a", "device-b", "SHA256:" + "B".repeat(64)),
+            ),
+            keyHistory = KeyHistoryRepository(MemoryKeyHistoryStorage()),
+            verifier = verifyingSignature,
+        )
+
+        assertEquals(emptyList(), evidence.authenticatedPeers)
+        assertEquals(setOf("account-a" to "device-b"), evidence.rejectedPeerDevices)
+    }
+
+    @Test
+    fun firstContactIsNotTreatedAsAnApprovedSigningKey() = runTest {
+        val fingerprint = "SHA256:" + "A".repeat(64)
+        val row = MlsGroupStateEchoEntry(
+            accountId = "account-a",
+            deviceId = "device-b",
+            keyVersion = 1,
+            signingKeyFingerprint = fingerprint,
+            epoch = 9,
+            commitSequence = 17,
+            commitHash = "aa".repeat(32),
+            serializedEcho = Base64.Default.encode(encodeEchoFrame("account-a", "device-b")),
+            updatedAt = "2026-11-17T00:00:00Z",
+        )
+        val evidence = MlsGroupStateEchoPeerAuthenticator.authenticate(
+            localAccountId = "account-a",
+            localDeviceId = "device-a",
+            groupIdBase64 = "Z3JvdXAtYQ==",
+            rows = listOf(row),
+            directory = listOf(
+                directoryEntry("account-a", "device-a", fingerprint),
+                directoryEntry("account-a", "device-b", fingerprint),
+            ),
+            keyHistory = KeyHistoryRepository(MemoryKeyHistoryStorage()),
+            verifier = verifyingSignature,
+        )
+
+        assertEquals(emptyList(), evidence.authenticatedPeers)
+        assertEquals(setOf("account-a" to "device-b"), evidence.rejectedPeerDevices)
+    }
+
+    @Test
+    fun missingActivePeerEchoRemainsExplicitlyMissing() = runTest {
+        val fingerprint = "SHA256:" + "A".repeat(64)
+        val evidence = MlsGroupStateEchoPeerAuthenticator.authenticate(
+            localAccountId = "account-a",
+            localDeviceId = "device-a",
+            groupIdBase64 = "Z3JvdXAtYQ==",
+            rows = emptyList(),
+            directory = listOf(
+                directoryEntry("account-a", "device-a", fingerprint),
+                directoryEntry("account-a", "device-b", fingerprint),
+            ),
+            keyHistory = KeyHistoryRepository(MemoryKeyHistoryStorage()),
+            verifier = verifyingSignature,
+        )
+
+        assertEquals(setOf("account-a" to "device-b"), evidence.missingPeerDevices)
+        assertEquals(emptyList(), evidence.authenticatedPeers)
+    }
+
+    private fun directoryEntry(account: String, device: String, fingerprint: String) =
+        MlsConversationDeviceEntry(
+            accountId = account,
+            deviceId = device,
+            keyVersion = 1,
+            ciphersuite = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519",
+            signingKeyFingerprint = fingerprint,
+            lifecycle = DeviceLifecycle.Active,
+        )
+
+    private class MemoryKeyHistoryStorage : KeyHistoryStorage {
+        private var value: String? = null
+        override fun read(): String? = value
+        override fun write(text: String) {
+            value = text
+        }
+    }
+
     private suspend fun authenticatedEcho(
         device: String,
         account: String = "account-a",
@@ -183,11 +326,11 @@ class MlsGroupStateEchoComparisonTest {
             ),
         )
 
-    private fun encodeEchoFrame(): ByteArray {
+    private fun encodeEchoFrame(account: String = "account-a", device: String = "device-a"): ByteArray {
         val fields = listOf(
             "group-a".encodeToByteArray(),
-            "account-a".encodeToByteArray(),
-            "device-a".encodeToByteArray(),
+            account.encodeToByteArray(),
+            device.encodeToByteArray(),
             9L.toU64(),
             17L.toU64(),
             ByteArray(32) { 0xaa.toByte() },

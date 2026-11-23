@@ -2,6 +2,11 @@
 
 package com.metoly.metochat.core.data.e2ee
 
+import com.metoly.metochat.core.data.device.DeviceKeyRecord
+import com.metoly.metochat.core.data.device.DeviceLifecycle
+import com.metoly.metochat.core.data.device.KeyHistoryRepository
+import com.metoly.metochat.core.data.device.MlsConversationDeviceEntry
+import com.metoly.metochat.core.data.device.MlsGroupStateEchoEntry
 import kotlin.io.encoding.Base64
 
 /**
@@ -176,6 +181,118 @@ internal fun MlsNativeOutgoingAdapter.groupStateEchoSignatureVerifier(): MlsGrou
 private fun String.decodeHexOrNull(): ByteArray? {
     if (!isSha256Hex()) return null
     return ByteArray(32) { index -> substring(index * 2, index * 2 + 2).toInt(16).toByte() }
+}
+
+/** Authenticated rows plus gaps the caller must keep inconclusive, never silently discard. */
+internal data class MlsGroupStateEchoPeerEvidence(
+    val authenticatedPeers: List<MlsAuthenticatedGroupStateEcho>,
+    val missingPeerDevices: Set<Pair<String, String>>,
+    val rejectedPeerDevices: Set<Pair<String, String>>,
+)
+
+/**
+ * Decodes server rows as untrusted input and authenticates only against the locally approved key
+ * history. The directory response describes the expected active roster, but neither the directory
+ * nor the echo RPC proves that the server returned every device; callers must not treat an empty
+ * gap set as cryptographic proof of completeness.
+ */
+internal object MlsGroupStateEchoPeerAuthenticator {
+    suspend fun authenticate(
+        localAccountId: String,
+        localDeviceId: String,
+        groupIdBase64: String,
+        rows: List<MlsGroupStateEchoEntry>,
+        directory: List<MlsConversationDeviceEntry>,
+        keyHistory: KeyHistoryRepository,
+        verifier: MlsGroupStateEchoSignatureVerifier,
+    ): MlsGroupStateEchoPeerEvidence {
+        val activeRows = directory.filter { it.lifecycle == DeviceLifecycle.Active }
+        val directoryByIdentity = activeRows.groupBy { it.accountId to it.deviceId }
+        val expectedPeers = activeRows
+            .asSequence()
+            .map { it.accountId to it.deviceId }
+            .filterNot { it == (localAccountId to localDeviceId) }
+            .toSet()
+        val echoesByIdentity = rows.groupBy { it.accountId to it.deviceId }
+        val missing = expectedPeers - echoesByIdentity.keys
+        val rejected = echoesByIdentity
+            .filterValues { it.size > 1 }
+            .keys
+            .toMutableSet()
+        val authenticated = ArrayList<MlsAuthenticatedGroupStateEcho>()
+
+        for (row in rows) {
+            val identity = row.accountId to row.deviceId
+            if (identity == (localAccountId to localDeviceId) || identity in rejected) continue
+            val matchingDevices = directoryByIdentity[identity].orEmpty()
+            val directoryEntry = matchingDevices.singleOrNull()
+            if (
+                directoryEntry == null || directoryEntry.keyVersion != row.keyVersion ||
+                directoryEntry.signingKeyFingerprint != row.signingKeyFingerprint
+            ) {
+                rejected += identity
+                continue
+            }
+            val record = DeviceKeyRecord(
+                accountId = row.accountId,
+                deviceId = row.deviceId,
+                keyVersion = row.keyVersion,
+                signingKeyFingerprint = row.signingKeyFingerprint,
+            )
+            keyHistory.observe(record)
+            val checkpoint = keyHistory.checkpointFor(row.accountId, row.deviceId)
+            if (
+                checkpoint == null ||
+                !keyHistory.isVerified(row.accountId, row.deviceId) ||
+                checkpoint.keyVersion != row.keyVersion ||
+                checkpoint.signingKeyFingerprint != row.signingKeyFingerprint ||
+                checkpoint.approved[row.keyVersion] != row.signingKeyFingerprint
+            ) {
+                rejected += identity
+                continue
+            }
+            val frame = runCatching { Base64.Default.decode(row.serializedEcho) }.getOrNull()
+            if (frame == null) {
+                rejected += identity
+                continue
+            }
+            val candidate = try {
+                MlsGroupStateEchoCodec.decode(frame)
+            } finally {
+                frame.fill(0)
+            }
+            if (candidate == null) {
+                rejected += identity
+                continue
+            }
+            val matchesDirectoryMetadata =
+                candidate.accountId == row.accountId &&
+                    candidate.deviceId == row.deviceId &&
+                    candidate.groupIdBase64 == groupIdBase64 &&
+                    candidate.epoch == row.epoch &&
+                    candidate.commitSequence == row.commitSequence &&
+                    candidate.commitHashHex.equals(row.commitHash, ignoreCase = true)
+            val verified = try {
+                if (!matchesDirectoryMetadata) {
+                    null
+                } else {
+                    MlsAuthenticatedGroupStateEcho.authenticate(
+                        candidate = candidate,
+                        trustedSigningKeyFingerprint = row.signingKeyFingerprint,
+                        verifier = verifier,
+                    )
+                }
+            } finally {
+                candidate.serializedEcho.fill(0)
+            }
+            if (verified == null) rejected += identity else authenticated += verified
+        }
+        return MlsGroupStateEchoPeerEvidence(
+            authenticatedPeers = authenticated,
+            missingPeerDevices = missing,
+            rejectedPeerDevices = rejected,
+        )
+    }
 }
 
 internal sealed interface MlsGroupStateEchoComparison {

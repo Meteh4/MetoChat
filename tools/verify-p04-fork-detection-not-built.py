@@ -6,9 +6,10 @@ ADR 0078 §2 decides a fork-recovery policy: compare epoch state out of band, th
 attempts. OpenMLS's `fork-resolution` feature is enabled.
 
 The native echo primitive is now wired to publish a signature after a device applies an
-exact DS-accepted Commit. This is not fork detection: no peer echoes are fetched, no echo is
-authenticated against the local pin ledger, the comparator has no production caller, and no
-divergence is surfaced or recovered from. The DS commit log remains a catch-up stream.
+exact DS-accepted Commit. A participant-scoped echo-read RPC and a local pinned-key
+verification helper now exist, but neither is called by the production coordinator. This is not
+fork detection: the comparator has no production caller, and no divergence is surfaced or
+recovered from. The DS commit log remains a catch-up stream.
 
 Figures pinned here:
   NATIVE_AUTHENTICATOR_READS       1  - used by the native fingerprint accessor
