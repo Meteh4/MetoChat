@@ -20,8 +20,8 @@ ROADMAP = ROOT / "MetoChat_E2EE_Remediation_Roadmap.md"
 
 SECTIONS = 4
 P04_TOTAL = 67
-P04_CLOSED = 19
-P04_OPEN = 48
+P04_CLOSED = 20
+P04_OPEN = 47
 OWNER_IN_D = 20
 
 HEADING = "## P04 section progress"

@@ -341,13 +341,13 @@ class P04014VerifierMutationTests(unittest.TestCase):
         root = self.stage_tree()
         roadmap = (root / gate.ROADMAP).read_text(encoding="utf-8")
         self.assertIn("- [x] **P04-063 [IMPL]**", roadmap)
-        self.assertIn("- [ ] **P04-064 [IMPL]**", roadmap)
+        self.assertIn("- [x] **P04-064 [IMPL]**", roadmap)
         self.assertIn("- [ ] **P04-065 [IMPL]**", roadmap)
         self.assertIn("- [ ] **P04-066 [OWNER]**", roadmap)
         self.replace_once(root, gate.ROADMAP, "- [ ] **P04-014 [IMPL]**", "- [x] **P04-014 [IMPL]**")
         findings = self.assert_fails_with(root, "P04-014 is ticked [x] while closing preconditions remain unmet")
         self.assertTrue(
-            any("outstanding dependencies P04-064, P04-065, P04-066" in finding for finding in findings),
+            any("outstanding dependencies P04-065, P04-066" in finding for finding in findings),
             findings,
         )
 
@@ -382,13 +382,13 @@ class P04014VerifierMutationTests(unittest.TestCase):
 
     def test_29_f3_reopens_review_when_a_companion_box_closes(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.ROADMAP, "- [ ] **P04-064 [IMPL]**", "- [x] **P04-064 [IMPL]**")
-        self.assert_fails_with(root, "companion box P04-064 is now [x]")
+        self.replace_once(root, gate.ROADMAP, "- [ ] **P04-065 [IMPL]**", "- [x] **P04-065 [IMPL]**")
+        self.assert_fails_with(root, "companion box P04-065 is now [x]")
 
     def test_30_f3_checks_both_roadmap_census_rows(self) -> None:
         mutations = (
-            ("| P04 | 67 | 19 | 48 |", "| P04 | 67 | 14 | 53 |", "P04 census differs"),
-            ("| **Total** | **819** | 306 | 512 |", "| **Total** | **819** | 301 | 517 |", "Total census differs"),
+            ("| P04 | 67 | 20 | 47 |", "| P04 | 67 | 14 | 53 |", "P04 census differs"),
+            ("| **Total** | **819** | 307 | 511 |", "| **Total** | **819** | 301 | 517 |", "Total census differs"),
         )
         for old, new, finding in mutations:
             with self.subTest(finding=finding):

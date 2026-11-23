@@ -89,7 +89,7 @@ RELATED_DOCS = (
     "docs/qa/p04-012-admin-sql-authority.md",
     "docs/security/mls-staged-commit-credential-and-roster-verification.md",
 )
-OPEN_SIBLINGS = ("P04-015", "P04-064", "P04-065", "P04-066")
+OPEN_SIBLINGS = ("P04-015", "P04-065", "P04-066")
 
 MEASURED_KEYS = (
     "winning SQL functions locking mls_conversation_groups for update",
@@ -139,7 +139,7 @@ PINS: tuple[tuple[str, int, int, str], ...] = (
     (ROADMAP, 1448, 1448, r"\[ \] \*\*P04-014 \[IMPL\]\*\*"),
     (ROADMAP, 1450, 1450, r"\[ \] \*\*P04-015 \[IMPL\]\*\*"),
     (ROADMAP, 1535, 1535, r"\[x\] \*\*P04-063 \[IMPL\]\*\*"),
-    (ROADMAP, 1537, 1537, r"\[ \] \*\*P04-064 \[IMPL\]\*\*"),
+    (ROADMAP, 1537, 1537, r"\[x\] \*\*P04-064 \[IMPL\]\*\*"),
     (ROADMAP, 1539, 1539, r"\[ \] \*\*P04-065 \[IMPL\]\*\*"),
     (ROADMAP, 1541, 1541, r"\[ \] \*\*P04-066 \[OWNER\]\*\*"),
     (ADR_0077, 20, 20, r"DS-assigned sequence number is not the MLS epoch"),
@@ -911,7 +911,7 @@ def check_f3(root: Path, text: str, measured: dict[str, int], aux: dict[str, int
             dependency_states[dependency] = match.group(1)
     welcome_binding_closed = dependency_states.get("P04-063") == "x"
     remaining_dependencies_closed = len(dependency_states) == 4 and all(
-        dependency_states.get(box) == "x" for box in ("P04-064", "P04-065", "P04-066")
+        dependency_states.get(box) == "x" for box in ("P04-065", "P04-066")
     )
     dependencies_closed = welcome_binding_closed and remaining_dependencies_closed
     close_ready = (
@@ -940,7 +940,7 @@ def check_f3(root: Path, text: str, measured: dict[str, int], aux: dict[str, int
             missing.append("P04-063 winning-commit Welcome closure")
         if not remaining_dependencies_closed:
             outstanding = [
-                box for box in ("P04-064", "P04-065", "P04-066")
+                box for box in ("P04-065", "P04-066")
                 if dependency_states.get(box) != "x"
             ]
             missing.append(f"outstanding dependencies {', '.join(outstanding)}")

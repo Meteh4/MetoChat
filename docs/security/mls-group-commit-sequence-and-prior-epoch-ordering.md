@@ -15,7 +15,7 @@ supersede-reference cases. Owner-reported native validation passed 38/38 Rust te
 reported a two-device disposable-conversation probe: the losing Welcome was marked and skipped
 before decode, its stale receipt was deleted, catch-up completed, and recipient B retained no native
 group state. This does not demonstrate a positive winning-Welcome join or validate an invalid-commit
-recovery path. P04-063 is closed on its bounded acceptance; P04-014 and P04-064 remain open.
+recovery path. P04-063 and P04-064 are closed on their bounded evidence; P04-014 remains open.
 
 **Owned by:** lifecycle and canonical message-ledger migrations in `supabase/migrations/`,
 client catch-up in `core/data/src/commonMain/kotlin/`.
@@ -106,7 +106,7 @@ not the current message-ledger gate.
 | Current sequence migration overview and schema | `20270118131700_mls_group_commit_sequence.sql:1-6, :39-53` | Sequence, claim, supersede constraints, and the explicit non-validation boundary. |
 | Current acceptance RPC | `20270118131700_mls_group_commit_sequence.sql:64-85, :152-158, :196-218, :251-267` | Separate receipt fields, group lock, optional supersede validation, next sequence, and append. |
 | Current replay/message RPCs | `20270118131700_mls_group_commit_sequence.sql:280-367, :681-702` | Sequence ordering/cursor and the removal of the max-event-epoch message gate. |
-| Roadmap dependencies | `MetoChat_E2EE_Remediation_Roadmap.md:1448, :1535-1541` | P04-063 is closed; P04-064 through P04-066 still block P04-014. |
+| Roadmap dependencies | `MetoChat_E2EE_Remediation_Roadmap.md:1448, :1535-1541` | P04-063/064 are closed; P04-065/066 still block P04-014. |
 
 ## 3. Catch-up and recovery semantics
 
@@ -145,12 +145,11 @@ specific event before and after preparing a local self-update Commit. It sends t
 via `supersedes_seq`, checks receipt binding, and applies only through local native commit.
 The flow publishes no Welcome or KeyPackage and is not part of cadence or ordinary catch-up.
 
-The owner's Mac invocation compiled `feature:profile:impl` main successfully. The `:core:data:jvmTest`
-task ran 34 tests and failed in two `MlsSelfUpdateCadenceTest` cases. These exposed
-a test harness that had not marked receive recovery Ready and an assertion inconsistent with the
-store's owner-specific vault namespace. Both test issues are corrected in the current tree but await
-rerun. P04-064-specific test outcomes and UI tests therefore remain unverified, as do races and
-native/runtime recovery. P04-064 stays open. The owner policy is pinned at ADR 0077
+The owner's Mac invocation compiled the profile implementation main. The filtered core-data and
+profile JVM test tasks reported **BUILD SUCCESSFUL in 1m 56s** (78 actionable tasks, 21 executed,
+57 up-to-date; no test count printed). P04-064 is closed
+on this source/host-test evidence. No live invalid-Commit or controlled multi-device recovery was
+run; those limits remain assigned to P04-066. The owner policy is pinned at ADR 0077
 (`docs/adr/0077-mls-as-ds-split-and-commit-ordering.md:72-75`).
 The roadmap pin for P04-064 is `MetoChat_E2EE_Remediation_Roadmap.md:1537`.
 
@@ -183,27 +182,28 @@ removes both server max-event-epoch gates from the winning definitions, and has 
 sequence cursor that can examine a later candidate after OpenMLS rejects an earlier one. Those source
 changes are necessary but do not complete the acceptance criteria.
 
-1. **Native and Kotlin verification:** compile and run the focused Kotlin recovery, catch-up,
-   security-center, and Devices UI tests. The source now includes coverage for explicit confirmation,
-   a rejected candidate, superseded-target refusal, no-candidate refusal, same-epoch replacement,
-   and pages without a targeted Welcome. These tests are not yet executed; source count is not a
-   passing test result. Run the applicable Rust/native validation after the focused JVM tests.
-2. **Explicit recovery authorization:** the selected P04-064 client path is now implemented in source.
-   Confirm in build/tests that no background retry or silent rejoin can create a supersede, that the
-   active-device/member checks remain enforced, and that the prior event stays immutable.
+1. **Native and Kotlin verification:** the owner ran the focused coordinator, catch-up, security-
+   center, cadence, and Devices UI JVM filters; Gradle reported **BUILD SUCCESSFUL in 1m 56s**
+   (78 actionable tasks, 21 executed, 57 up-to-date; no test count printed). This closes P04-064's
+   host-test gate; no new Rust source changed. A full suite and native/runtime recovery are not claimed.
+2. **Explicit recovery authorization:** P04-064 is closed on the source and host-test evidence.
+   The Devices action requires confirmation; tests cover no automatic cadence trigger, the exact
+   rejected sequence, refusal if that target is already superseded, and successful local application.
+   Event-log append-only behavior and the DS non-validation boundary remain verified by the P04-014
+   source guard. The owner-selected policy and its limits are recorded in §3 above.
 3. **Welcome binding and owner test:** P04-063's winning-commit binding is closed on the bounded
    evidence in `docs/security/mls-welcome-bound-to-winning-commit.md`. P04-066's manual recovery
    exercise remains outstanding; it must show an invalid ordered candidate followed by a real valid
    same-prior candidate at the next sequence, with application messaging restored afterward.
-4. **Deployment and catalog evidence:** apply only through the approved migration procedure, then
-   re-read the live catalog. The last catalog snapshot below is still the pre-migration schema; it is
-   not evidence that the new SQL is deployed.
+4. **Deployment and catalog evidence:** the reviewed sequence migration was already applied to the
+   authorized dev project and its schema was read back for P04-063. P04-064 adds no SQL migration,
+   and no new live database action was taken for this client implementation.
 5. **Wire-format decision:** align the policy with the ADRs or record the explicit owner-approved
    amendment and its exposure analysis (P04-066).
 
 The P04-014 checkbox at `MetoChat_E2EE_Remediation_Roadmap.md:1448` remains open.
-P04-063 is closed at line 1535, independently of P04-014. P04-064, P04-065, and P04-066
-remain open at lines 1537, 1539, and 1541; each is still required for P04-014 closure.
+P04-063 and P04-064 are closed at lines 1535 and 1537, independently of P04-014.
+P04-065 and P04-066 remain open at lines 1539 and 1541; both still block P04-014 closure.
 P04-015 remains open at `MetoChat_E2EE_Remediation_Roadmap.md:1450`.
 
 ## 6. Last read-only corroboration against the deployed Supabase catalog
@@ -255,8 +255,10 @@ verdict. The `device`: not run; the last owner build reported `No connected devi
 not run; no invalid commit row was written to live project `wflcfgmqwymgqnuuxwqc`.
 
 **What is deliberately not claimed.** P04-014 is not closed or satisfied; it remains `[ ]` open on
-purpose. P04-064 is not closed. The two-device probe demonstrates the specific losing-Welcome
-pre-decode skip and stale-receipt cleanup, not a winning-Welcome join or a real OpenMLS recovery.
+purpose. P04-064 is closed on the owner-reported focused host tests and source evidence, but no
+live invalid-Commit or controlled multi-device recovery was run. The earlier two-device probe
+only demonstrates the losing-Welcome pre-decode skip and stale-receipt cleanup, not a winning-Welcome
+join or a production recovery run.
 The Delivery Service does not validate MLS Commits; the local DS sequence orders rows and native
 OpenMLS still decides what is applied. No claim is made that the wire-format divergence is resolved,
 or that P04-015, P04-029, P04-058 through P04-067, a fresh full-suite run, or P04-014's controlled
