@@ -1482,8 +1482,12 @@ def check_f7(root: Path, text: str, aux: dict[str, int]) -> list[str]:
         findings.append("F7: invalid or missing `gradle` verdict")
 
     cargo = aux.get("cargo_test_count", -1)
-    if not re.search(rf"`cargo`:\s*not re-run(?:(?!`unit-test`:).)*\*\*{cargo}\*\* `#\[test\]`", sec7):
-        findings.append(f"F7: invalid or missing `cargo` verdict / live #[test] count ({cargo})")
+    if not re.search(
+        rf"`cargo`:\s*not run here(?:(?!`unit-test`:).)*owner has now reported `\./native/mls-core/validate\.sh` "
+        rf"with pinned Rust 1\.91\.0 passed \*\*{cargo}/{cargo} Rust tests\*\*",
+        sec7,
+    ) or f"current Rust source census is **{cargo}** `#[test]` functions" not in sec7:
+        findings.append(f"F7: invalid or missing owner-reported `cargo` verdict / live #[test] count ({cargo})")
     if "36 passed; 0 failed" not in sec7:
         findings.append("F7: §7 must quote the dated owner cargo result and count")
 

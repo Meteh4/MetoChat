@@ -73,6 +73,18 @@ class GateTest(unittest.TestCase):
         result = self.run_gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_debug_race_fixture_does_not_inflate_production_field_census(self) -> None:
+        probe = self.tmp / "core/data/src/androidMain/kotlin/MlsP04WelcomeRaceProbe.kt"
+        probe.parent.mkdir(parents=True, exist_ok=True)
+        probe.write_text(
+            "internal val supersedes_seq = 1L\\n"
+            "internal val supersedesSeq = 2L\\n"
+            "internal val supersededBySeq = 3L\\n",
+            encoding="utf-8",
+        )
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     # --- the reader learning to filter is the box becoming closable --------
 
     def test_a_supersede_predicate_in_the_reader_is_noticed(self) -> None:

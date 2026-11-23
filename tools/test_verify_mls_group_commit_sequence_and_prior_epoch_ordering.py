@@ -624,8 +624,8 @@ class P04014VerifierMutationTests(unittest.TestCase):
 
     def test_59_f7_pegs_the_cargo_verdict_to_the_live_rust_test_count(self) -> None:
         root = self.stage_tree()
-        self.replace_section(root, gate.DOC, 7, "current Rust source census is **37** `#[test]` functions", "current Rust source census is **35** `#[test]` functions")
-        self.assert_fails_with(root, "invalid or missing `cargo` verdict / live #[test] count (37)")
+        self.replace_section(root, gate.DOC, 7, "current Rust source census is **38** `#[test]` functions", "current Rust source census is **35** `#[test]` functions")
+        self.assert_fails_with(root, "invalid or missing owner-reported `cargo` verdict / live #[test] count (38)")
 
     def test_60_f7_recounts_the_mutation_methods_in_the_registered_suite(self) -> None:
         root = self.stage_tree()

@@ -218,11 +218,15 @@ sequence migration and still reflects the deployed pre-change catalog.
 **Layer status.** `gradle`: not re-run locally; the focused command could not start because the
 environment has no `JAVA_HOME` and no `java` executable. The dated owner JVM baseline (`AUDIT-398`,
 2026-11-17) reported `TOTAL 584 tests 0 failed 0 errors 0 skipped (76 classes)`; it predates this
-change. Its source record is at `docs/qa/e2ee-owner-handoff.md:16214`. The environment has no Rust
-toolchain; `cargo`: not re-run. The last dated owner Cargo run reported `36 passed; 0 failed` (36
-executed tests at that time). The current Rust source census is **37** `#[test]` functions; that
-source count is not an execution result. The local PGlite command `node mls-group-lifecycle.test.mjs`
-passed, but is not live database or OpenMLS evidence. `MlsDeviceLifecycleCoordinatorCatchUpTest`
+change. Its source record is at `docs/qa/e2ee-owner-handoff.md:16214`. The sandbox has no Rust
+toolchain; `cargo`: not run here. The earlier dated owner Cargo run reported `36 passed; 0 failed`
+(36 executed tests at that time). The owner has now reported `./native/mls-core/validate.sh` with pinned
+Rust 1.91.0 passed **38/38 Rust tests**, including the mismatched Commit/Welcome refusal-before-flush
+regression; formatting, default build, feature audits, and Kotlin binding generation also passed. The
+current Rust source census is **38** `#[test]` functions, matching that reported test count; this
+remains owner-provided execution evidence, not a run in this sandbox. The local PGlite
+lifecycle command (`node mls-group-lifecycle.test.mjs`) passed, but is not live database or
+OpenMLS evidence. `MlsDeviceLifecycleCoordinatorCatchUpTest`
 (**8** tests) and `MlsRemoteRejectionTest` (**5** tests) are source counts; no per-class run count is
 available. Owner-reported command: `:core:data:testAndroidHostTest :feature:profile:impl:jvmTest --no-daemon`
 **BUILD SUCCESSFUL in 50s** (139 actionable tasks: 30 executed, 4 from cache, 105 up-to-date; no

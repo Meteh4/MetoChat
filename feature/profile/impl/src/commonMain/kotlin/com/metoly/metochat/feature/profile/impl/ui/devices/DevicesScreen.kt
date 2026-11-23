@@ -102,6 +102,10 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_devices_platfo
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_platform_unknown
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_hint
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_self_update
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_self_update_failed
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_self_update_hint
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_self_update_queued
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_current
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_other
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_key_version

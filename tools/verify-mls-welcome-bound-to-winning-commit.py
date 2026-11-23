@@ -219,6 +219,10 @@ for base_name in ("core", "feature", "shared", "androidApp", "desktopApp", "iosA
     for path in base.rglob("*.kt"):
         if "commonTest" in path.parts or "jvmTest" in path.parts:
             continue
+        # This debug-only fixture deliberately exercises supersedesSeq; it is not a production
+        # client call site and must not inflate the production field-reference census.
+        if path.name == "MlsP04WelcomeRaceProbe.kt":
+            continue
         text = path.read_text(encoding="utf-8", errors="ignore")
         production_hits += len(re.findall(r"\bsupersedes(?:_seq|Seq)\b", text))
 

@@ -2,7 +2,7 @@
 
 **Box:** `P04-063 [IMPL]` — *Bind each Welcome to the exact winning commit hash rather than only an epoch number.*
 
-**Status: OPEN.** Source guards and mutation tests pass; the owner-reported filtered Kotlin JVM run selecting both superseded-Welcome guard tests completed successfully (no test count was printed). The approved migration is applied to project `wflcfgmqwymgqnuuxwqc`, migration history records version `20270118131700`, and live read-back confirms `superseded_by_seq`. The owner-reported pinned native validator passed on the prior source (37 Rust tests, formatting, build, feature audit, and binding generation). I have now added a native regression test pairing a Commit with a different same-group/same-epoch Welcome; it has not yet been compiled or run. Integrated runtime/device evidence and review remain outstanding; this is not a device-level proof.
+**Status: OPEN.** Source guards and mutation tests pass; the owner-reported filtered Kotlin JVM run selecting both superseded-Welcome guard tests completed successfully (no test count was printed). The approved migration is applied to project `wflcfgmqwymgqnuuxwqc`, migration history records version `20270118131700`, and live read-back confirms `superseded_by_seq`. The owner now reports the pinned native validator passed with **38/38 Rust tests**, including the new mismatched Commit/Welcome test, plus formatting, build, feature audit and binding generation. Integrated device/runtime evidence and review remain outstanding; this is not a device-level proof.
 
 ## Result under review
 
@@ -27,23 +27,84 @@ The user-confirmed recovery initiator belongs to **P04-064** and is not implemen
 - `python3 tools/verify-mls-group-commit-sequence-and-prior-epoch-ordering.py` — PASS. `python3 -m unittest tools.test_verify_mls_group_commit_sequence_and_prior_epoch_ordering` — **64 tests passed**.
 - `node tools/mls-group-lifecycle-tests/mls-group-lifecycle.test.mjs` — isolated PostgreSQL lifecycle test passed, including the supersede marker behavior. It did not connect to the live Supabase project.
 - Roadmap open-box tracking, P04 section progress, product-claim lint, Python compilation, roadmap census, and `git diff --check` passed.
-- The owner ran `rustup toolchain install 1.91.0 --component rustfmt` and `./native/mls-core/validate.sh` locally on Apple Silicon. Reported result: formatting passed; **37/37 Rust tests passed**; default-feature build passed with four `dead_code` warnings; default and bindgen feature audits passed; UniFFI Kotlin binding generation completed. The optional ktlint auto-format step warned that ktlint was not installed; the validation script still finished with PASS. This validated the source before the new native regression test below, so the validator must be rerun. `adb` is unavailable here, and the previously accepted P04-068 two-device proof must not be rerun.
-- Added `join_group_rejects_a_welcome_from_a_different_commit_without_flushing` in `native/mls-core/src/send.rs`: two independent Add commits share GroupId, prior epoch and target epoch; the test supplies Commit A with Welcome B and expects `WrongGroup` with no joined group flushed. The owner's first rerun stopped at `cargo fmt -- --check` because the nested `MlsStorageProvider` expression needed to be on one line. I applied that formatting correction; the Rust test/build rerun is still pending because the sandbox has no Rust toolchain.
+- The owner first ran `rustup toolchain install 1.91.0 --component rustfmt` and `./native/mls-core/validate.sh` on Apple Silicon before the new native regression test; that run passed formatting, **37 Rust tests**, default build (four `dead_code` warnings), both feature audits and UniFFI Kotlin binding generation. ktlint auto-format was unavailable (warning only). A later run stopped at rustfmt on the newly added test; the one-line formatting correction is in commit `48e47b8`.
+- Added `join_group_rejects_a_welcome_from_a_different_commit_without_flushing` in `native/mls-core/src/send.rs`: two independent Add commits share GroupId, prior epoch and target epoch; the test supplies Commit A with Welcome B and expects `WrongGroup` with no joined group flushed. The owner then reran `./native/mls-core/validate.sh`: **38/38 Rust tests passed**, including this test; formatting, default-feature build, feature audits and Kotlin binding generation passed. Four `dead_code` warnings and missing ktlint auto-format were non-fatal. This is a native unit test, not a complete two-device scenario. `adb` is unavailable here, and the previously accepted P04-068 two-device proof must not be rerun.
 - Supabase project `wflcfgmqwymgqnuuxwqc` was healthy. Following the already-authorized migration-history repair for remote-only `20261122222850`, I applied the reviewed sequence migration with the Supabase connector. Two attempts rolled back: the first exposed the live supersedes-FK dependency on the sequence unique constraint; after reordering the drops, the second exposed the existing four-argument reader's changed return type. The migration was corrected to drop the FK before its referenced unique constraint and drop the existing four-argument overload before recreation. The successful connector migration initially recorded its own generated version (`20261123124048`); I corrected that single row to the repository's exact version `20270118131700` and canonical name `mls_group_commit_sequence`. Read-back confirms the migration history contains `20270118131700` and no longer lists `20261122222850`; the four-argument `get_mls_group_commit_events` returns `superseded_by_seq`, and the live welcome bound, sequence unique constraint, and same-group supersedes foreign key have their intended definitions. No history repair was repeated for `20261122222850`.
 - Added focused Kotlin coverage for both a marked Welcome that must not initialize a leaf and an already-staged stale receipt that must be deleted without native join/commit attempts. The first owner run exposed unrelated `MlsSelfUpdateCadenceTest.kt` fixture compile errors (`ownerId` lambda binding and missing `MutableStateFlow` import); these were fixed and pushed. The owner reran the full coordinator test class with `./gradlew :core:data:jvmTest --tests 'com.metoly.metochat.core.data.e2ee.MlsDeviceLifecycleCoordinatorCatchUpTest' --no-daemon`: **BUILD SUCCESSFUL in 38s**, 30 actionable tasks (9 executed, 21 up-to-date). The pasted output printed no test count, so no count is claimed. The owner later reported the complete native validator result above.
 - The owner then reran just `supersededWelcomeIsSkippedBeforeCommitOrWelcomeDecoding` and `supersededStagedWelcomeReceiptIsDiscardedBeforeCatchUpRetries` via two exact `--tests` filters with `--rerun-tasks --no-daemon --console=plain`. Reported **BUILD SUCCESSFUL in 1m 18s**, 30 actionable tasks executed. Gradle printed no per-test count; this is recorded as a successful filtered invocation, not an independently confirmed count.
-- No device/runtime test of a superseded Welcome was performed. Live Supabase migration/read-back was performed separately; neither it nor the native crate validation alone proves the integrated client path.
+- No device/runtime test of a superseded Welcome has been performed yet. The debug-only two-device race fixture and commands below are prepared for the owner; they have not been built or run in this sandbox.
 
 These are owner-supplied results for filtered coordinator test commands. Neither printed a test count, so this record does not infer one.
+
+## Owner-run two-device superseded-Welcome probe
+
+This fixture is for a **fresh disposable development conversation only**. It deliberately accepts a valid Add Commit and Welcome addressed to device B, then discards that Add's staged local native state on A, and accepts a same-prior-epoch self-update that supersedes the Add. This is a test fixture for the already-shipped server/client read path; it does not add a production recovery initiator (P04-064 remains out of scope). The accepted losing Add consumes B's selected KeyPackage and increments the test group's server-side leaf count even though B must never join it. Never use an existing or user-data conversation, and do not reuse the fixture group after the run.
+
+The debug-only `MlsP04WelcomeRaceProbeActivity` has three actions:
+
+- `create-loser` on A: initializes an owner-only epoch-zero MLS group, prepares a real OpenMLS Add for B, submits its exact Commit/Welcome/KeyPackage to the authenticated `accept_mls_group_commit` RPC, then discards only the local staged candidate so A remains at epoch zero. It prints the losing sequence.
+- `supersede` on A: prepares a real OpenMLS self-update from that unchanged epoch zero, submits it with `p_supersedes_seq` set to the losing sequence, commits the exact returned receipt locally, then reads the event page back and requires the server-derived `superseded_by_seq` marker.
+- `recipient-check` on B: confirms the real event page targets B and contains the losing Welcome; passes intentionally malformed payload strings for that marked event through the production `joinAcceptedEvent` entry point (which must skip before decoding); seeds a test-only staged local receipt for that exact server event; runs production catch-up; and requires the receipt to be deleted while B still has no native group state.
+
+Only the debug APK exposes the Activity, and the probe refuses to run in a non-debuggable app. It uses existing authenticated RPCs; it adds no migration or database function. Commands (run in a shell on the Android SDK/JDK workstation; replace all example values):
+
+```sh
+./gradlew :androidApp:assembleDebug
+
+PKG=com.metoly.metochat
+CONVERSATION_ID='fresh-disposable-group-conversation-id'
+RECIPIENT_DEVICE_ID='device-b-id-from-the-test-devices-screen'
+RUN_ID="p04-063-$(date +%s)"
+APK=androidApp/build/outputs/apk/debug/androidApp-debug.apk
+DEVICE_A='serial-for-device-a'
+DEVICE_B='serial-for-device-b'
+
+adb devices -l
+adb -s "$DEVICE_A" install -r "$APK"
+adb -s "$DEVICE_B" install -r "$APK"
+adb -s "$DEVICE_A" logcat -c
+adb -s "$DEVICE_B" logcat -c
+
+# Preconditions: A and B are signed into disposable test accounts; the fresh conversation is
+# MLS-enabled and contains both accounts; B's device is active with an unclaimed KeyPackage.
+# Do not open/sync the test conversation on B until A has completed both fixture actions.
+adb -s "$DEVICE_A" shell am start -n "$PKG/.MlsP04WelcomeRaceProbeActivity" \
+  --es p04_welcome_action create-loser \
+  --es p04_welcome_conversation_id "$CONVERSATION_ID" \
+  --es p04_welcome_recipient_device_id "$RECIPIENT_DEVICE_ID" \
+  --es p04_welcome_run_id "$RUN_ID-a-loser"
+
+# Read LOSER_SEQ from A's MlsP04WelcomeRaceProbe log line before continuing.
+adb -s "$DEVICE_A" logcat -d -s MlsP04WelcomeRaceProbe:I '*:S'
+LOSER_SEQ='paste-the-seq-value-from-LOSER_ACCEPTED'
+
+adb -s "$DEVICE_A" shell am start -n "$PKG/.MlsP04WelcomeRaceProbeActivity" \
+  --es p04_welcome_action supersede \
+  --es p04_welcome_conversation_id "$CONVERSATION_ID" \
+  --el p04_welcome_sequence "$LOSER_SEQ" \
+  --es p04_welcome_run_id "$RUN_ID-a-winner"
+
+# Only after SUPERSEDED reports server_marker=true, allow B to run the recipient check.
+adb -s "$DEVICE_B" shell am start -n "$PKG/.MlsP04WelcomeRaceProbeActivity" \
+  --es p04_welcome_action recipient-check \
+  --es p04_welcome_conversation_id "$CONVERSATION_ID" \
+  --el p04_welcome_sequence "$LOSER_SEQ" \
+  --es p04_welcome_run_id "$RUN_ID-b-check"
+
+adb -s "$DEVICE_A" logcat -d -s MlsP04WelcomeRaceProbe:I '*:S'
+adb -s "$DEVICE_B" logcat -d -s MlsP04WelcomeRaceProbe:I '*:S'
+```
+
+Expected payload-free lines are `LOSER_ACCEPTED;...;local_epoch=0;welcome=present`, `SUPERSEDED;...;server_marker=true;sender_epoch=1`, and `RECIPIENT_PASS;loser_skipped_before_decode=true;stale_receipt_deleted=true;catch_up=true;native_group=missing`. Any `ERROR`/timeout is a failed or incomplete run, not a pass. Do not paste device IDs, conversation IDs, KeyPackage/Commit/Welcome bytes, tokens, or full logcat into the evidence; share only the three matching probe result lines after redacting run labels if desired. Leave the disposable test group unused after the probe; the fixture intentionally creates an unjoined server leaf-count discrepancy and consumes one test KeyPackage.
 
 ## Acceptance matrix
 
 | Acceptance | Current evidence | Remaining |
 |---|---|---|
-| Superseded server event is marked from a later event's pointer | SQL source gate, paging mutations, isolated lifecycle test; applied migration history and live four-argument function read-back expose `superseded_by_seq` | Native/runtime verification remains; no device-level test is claimed |
-| Marked Welcome cannot reach decoding/native initialization | Kotlin source gate; owner-reported exact filtered test succeeded; no test count printed | Native/runtime path validation remains |
-| Staged stale receipt is cleaned up and not retried | Kotlin source gate; owner-reported exact filtered test succeeded; no test count printed | Native/runtime path validation remains |
-| Accepted Commit and Welcome are cryptographically bound | Native source inspection and mutation-gated check; added a Rust mismatched Commit/Welcome regression test that asserts refusal before flush | Rerun pinned native validator on the new test; integrated runtime/device validation and review |
+| Superseded server event is marked from a later event's pointer | SQL source gate, paging mutations, isolated lifecycle test; applied migration history and live four-argument function read-back expose `superseded_by_seq` | Integrated device/runtime scenario not reported; no device-level test claimed |
+| Marked Welcome cannot reach decoding/native initialization | Kotlin source gate; owner-reported exact filtered test succeeded; no test count printed; Rust confirmation-tag mismatch test passed | Integrated device/runtime scenario not reported |
+| Staged stale receipt is cleaned up and not retried | Kotlin source gate; owner-reported exact filtered test succeeded; no test count printed | Integrated device/runtime scenario not reported |
+| Accepted Commit and Welcome are cryptographically bound | Native source inspection and mutation-gated check; owner-reported pinned validator passed **38/38 Rust tests**, including the mismatched Commit/Welcome refusal-before-flush regression | Integrated runtime/device validation and review |
 | User-approved recovery initiator exists | Not in scope; assigned to P04-064 | Track and implement separately under P04-064 |
 
-**Decision:** P04-063 remains open pending build/runtime evidence and review. Do not mark closed based on source inspection or mutation tests alone.
+**Decision:** The implementation evidence is now present across the live reader, focused Kotlin tests and native mismatch test. P04-063 remains open pending integrated device/runtime evidence and review, consistent with the P04-014 dependency gate; do not imply a device-level proof.
