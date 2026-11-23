@@ -1334,9 +1334,7 @@ mod tests {
         assert!(matches!(result, Err(MlsNativeOutgoingError::WrongGroup)));
         let recipient_provider = NativeOpenMlsProvider {
             crypto: RustCrypto::default(),
-            storage: MlsStorageProvider::new(ForeignMlsStorageBackend::new(
-                recipient_b_backend,
-            )),
+            storage: MlsStorageProvider::new(ForeignMlsStorageBackend::new(recipient_b_backend)),
         };
         assert!(MlsGroup::load(
             recipient_provider.storage(),
