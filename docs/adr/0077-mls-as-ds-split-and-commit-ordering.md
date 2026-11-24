@@ -74,6 +74,10 @@ Mitigations, all mandatory:
 - An **authorized supersede path** must exist so a stuck group can move past an ordered-but-rejected commit (P04-064). Without it, ordering plus encrypted commits is a denial-of-service primitive for any member.
 - Recovery must be exercised manually against a deliberately invalid commit (P04-066), not assumed.
 
+### Supersede authorization decision (owner-selected 2026-11-17)
+
+An active group member's active device may initiate recovery from the epoch it still holds, but only after the client obtains explicit user confirmation. Supersede is not an automatic retry or silent rejoin. The server enforces its existing participant and active-device checks and records the supersede against the specific rejected sequence/commit; it must not treat a client-supplied boolean as proof of the UI confirmation or as cryptographic validation. The original ordered event stays immutable, and clients verify a candidate commit locally before applying it. If confirmation is absent or recovery fails, the group remains unchanged and recovery stays unresolved. This authority choice records the owner's response on 2026-11-17; the protocol/storage representation and its tests remain implementation work under P04-014/P04-064.
+
 ## Recovery must not silently weaken PCS
 
 RFC 9750 §5.3.4–§5.3.5 warns that automatic rejoin via external commit on an invalid commit makes the client trust DS-supplied `GroupInfo`, which may be an earlier state containing a compromised leaf. A malicious DS can *deliberately* trigger the condition, and a malicious member can post a corrupted `GroupInfo` to block rejoining.

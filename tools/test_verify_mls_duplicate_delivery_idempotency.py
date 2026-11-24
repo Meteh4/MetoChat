@@ -171,7 +171,7 @@ class HonestMovesStayGreen(Case):
         _write(root, guard.STORAGE, "// added by an unrelated change\n"
                + (root / guard.STORAGE).read_text(encoding="utf-8"))
         bump_cites(root, "storage.rs", 1)
-        self.has(root, "no longer carries `storage.rs:352-372`")
+        self.has(root, "no longer carries `storage.rs:434-439`")
 
         # …and with the gate's pins shifted by the same line, the page is exactly as true as it was.
         moved = {(rel, a + (1 if rel == guard.STORAGE else 0), b + (1 if rel == guard.STORAGE else 0)): needle
@@ -355,9 +355,13 @@ class HopTable(Case):
         self.has(root, "F4: hop 14 names `keepSealed`")
 
     def test_a_pinned_comment_that_moves_is_a_finding(self):
+        # P04-014 replaced the epoch cursor with a DS sequence, so the quoted sentence is now the
+        # one that explains why the in-call cursor is not durable MLS state.
         root = stage()
-        edit(root, guard.COORD, "// `return true` here is how an unsyncable member looks healthy.",
-             "// `return true` here would let the round look settled.")
+        edit(root,
+             guard.COORD,
+             "        // The catch-up cursor is independent from the durable MLS epoch. A rejected event advances",
+             "        // The catch-up cursor tracks the durable MLS epoch. A rejected event advances")
         self.has(root, "F4: MlsDeviceLifecycleCoordinator.kt no longer carries")
 
     def test_a_quoted_intent_comment_that_moves_is_a_finding(self):

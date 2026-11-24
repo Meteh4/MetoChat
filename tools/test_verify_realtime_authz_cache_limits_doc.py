@@ -23,7 +23,7 @@ SPEC.loader.exec_module(guard)
 
 ROOT = Path(__file__).resolve().parents[1]
 MESSAGING = "supabase/migrations/20261008200000_messaging.sql"
-HARDENING = "supabase/migrations/20261114144144_mls_group_lifecycle_runtime_hardening.sql"
+HARDENING = "supabase/migrations/20270118131700_mls_group_commit_sequence.sql"
 GROUP_EVENTS = "supabase/migrations/20261015120800_group_photos_and_membership_events.sql"
 REL = [guard.DOC, guard.ADR002, guard.ROADMAP, MESSAGING, HARDENING, GROUP_EVENTS]
 STAGED: list[Path] = []
@@ -196,14 +196,14 @@ class Case(unittest.TestCase):
     def test_the_boxes_have_to_move_with_the_page(self):
         root = edit(stage(), guard.ROADMAP, "- [x] **P04-020", "- [ ] **P04-020")
         self.assertTrue(any("D5:" in f and "unchecked" in f for f in guard.findings(root)), guard.findings(root))
-        other = edit(stage(), guard.ROADMAP, "- [ ] **P04-068", "- [x] **P04-068")
-        self.assertTrue(any("D5:" in f and "P04-068 is checked" in f for f in guard.findings(other)),
+        other = edit(stage(), guard.ROADMAP, "- [ ] **P04-010", "- [x] **P04-010")
+        self.assertTrue(any("D5:" in f and "P04-010 is checked" in f for f in guard.findings(other)),
                         guard.findings(other))
         third = stage()
         path = third / guard.ROADMAP
-        lines = [l for l in path.read_text(encoding="utf-8").split("\n") if not l.startswith("- [ ] **P04-068")]
+        lines = [l for l in path.read_text(encoding="utf-8").split("\n") if not l.startswith("- [ ] **P04-010")]
         path.write_text("\n".join(lines), encoding="utf-8")
-        self.assertTrue(any("D5:" in f and "lost P04-068" in f for f in guard.findings(third)),
+        self.assertTrue(any("D5:" in f and "lost P04-010" in f for f in guard.findings(third)),
                         guard.findings(third))
 
     def test_layer_status_is_per_layer_and_accepts_real_evidence(self):

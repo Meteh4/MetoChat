@@ -25,8 +25,14 @@ internal data class KeyHistoryDecision(
  * 2. **An unapproved change does not advance it either.** The new fingerprint is reported to the caller and *not* stored; storing it would make the next answer look
  *    "unchanged" and the review would silently disappear.
  *
- * The store is in memory on purpose at this stage: what has to be reviewable first is the rule, and a Room table that nobody has written yet would hide it. The
- * persistence is one interface away (`docs/qa/e2ee-owner-handoff.md`, P02-016's note).
+ * The ledger itself is in memory; durability lives one layer up. [KeyHistoryRepository]
+ * writes accepted checkpoints through the [KeyHistoryStorage] port on every accepted
+ * observation, so what survives a restart is exactly the set of keys a person has
+ * accepted - never a pin nobody reviewed (P02-021).
+ *
+ * The persistence this comment used to call "one interface away" now exists; what is
+ * still absent is a *group scope* on the record, which is P04-034 and not a storage
+ * concern.
  */
 internal class KeyHistoryLedger {
 

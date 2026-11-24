@@ -5,9 +5,12 @@ package com.metoly.metochat.core.data.device
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.data.e2ee.MlsRemoteRejection
 import com.metoly.metochat.core.data.e2ee.MlsRpcAttempt
+import com.metoly.metochat.core.data.e2ee.MlsSelfUpdateRequest
 import com.metoly.metochat.core.domain.device.DeviceRevokeOutcome
 import com.metoly.metochat.core.domain.device.DeviceSecurityCenter
 import com.metoly.metochat.core.domain.device.DeviceSecuritySnapshot
+import com.metoly.metochat.core.domain.device.MlsCommitRecoverySummary
+import com.metoly.metochat.core.domain.device.MlsForkIncident
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -57,12 +60,70 @@ class DefaultDeviceSecurityCenterTest {
         accountId: String? = account,
         currentDeviceId: String? = null,
         repository: KeyHistoryRepository = KeyHistoryRepository(MemoryStorage()),
+        selfUpdateRequest: MlsSelfUpdateRequest? = null,
     ): DeviceSecurityCenter = DefaultDeviceSecurityCenter(
         source = source,
         repository = repository,
         accountId = { accountId },
         currentDeviceId = { currentDeviceId },
+        selfUpdateRequest = selfUpdateRequest,
     )
+
+    @Test
+    fun explicitCompromiseResponseDelegatesToTheJoinedGroupSelfUpdateRequest() = runTest {
+        var requests = 0
+        val request = object : MlsSelfUpdateRequest {
+            override suspend fun requestImmediate(conversationId: String): Boolean = false
+            override suspend fun requestImmediateForJoinedGroups(): Boolean {
+                requests++
+                return true
+            }
+        }
+        val center = center(
+            source = FakeSource(AppResult.Success(listOf(entry(mine, "SHA256:MINE")))),
+            selfUpdateRequest = request,
+        )
+
+        assertTrue(center.requestImmediateMlsSelfUpdateForJoinedGroups())
+        assertEquals(1, requests)
+    }
+
+    @Test
+    fun securitySnapshotIncludesPersistedForkSuspicion() = runTest {
+        val incident = MlsForkIncident("conversation-a", 9L, 2, 123L)
+        val request = object : MlsSelfUpdateRequest {
+            override suspend fun requestImmediate(conversationId: String): Boolean = false
+            override suspend fun requestImmediateForJoinedGroups(): Boolean = false
+            override suspend fun loadForkIncidents(): List<MlsForkIncident> = listOf(incident)
+        }
+        val center = center(
+            source = FakeSource(AppResult.Success(listOf(entry(mine, "SHA256:MINE")))),
+            selfUpdateRequest = request,
+        )
+
+        assertEquals(listOf(incident), center.load().mlsForkIncidents)
+    }
+
+    @Test
+    fun explicitRecoveryDelegatesAndPreservesItsMeasuredOutcome() = runTest {
+        val expected = MlsCommitRecoverySummary(eligibleGroups = 3, recovered = 1, noRejectedCommit = 1, refused = 1)
+        var requests = 0
+        val request = object : MlsSelfUpdateRequest {
+            override suspend fun requestImmediate(conversationId: String): Boolean = false
+            override suspend fun requestImmediateForJoinedGroups(): Boolean = false
+            override suspend fun recoverRejectedForJoinedGroups(): MlsCommitRecoverySummary {
+                requests++
+                return expected
+            }
+        }
+        val center = center(
+            source = FakeSource(AppResult.Success(listOf(entry(mine, "SHA256:MINE")))),
+            selfUpdateRequest = request,
+        )
+
+        assertEquals(expected, center.recoverRejectedMlsCommitsForJoinedGroups())
+        assertEquals(1, requests)
+    }
 
     @Test
     fun theCurrentDeviceIsFirstAndARevokedOneCannotReceive() = runTest {

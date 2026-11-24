@@ -30,7 +30,10 @@ _original_fail = guard.fail
 
 def _record(message: str) -> None:
     recorded.append(message)
-    _original_fail(message)
+    # Do NOT call the original: it prints `FAIL: ...`, and every fixture in this file builds a
+    # tree that is supposed to be refused. That expected line is indistinguishable from a real
+    # test failure when a discover run scans for `^FAIL`, which is how a green file can report
+    # red for years. Collect the message; the assertions read the collected list.
 
 
 guard.fail = _record

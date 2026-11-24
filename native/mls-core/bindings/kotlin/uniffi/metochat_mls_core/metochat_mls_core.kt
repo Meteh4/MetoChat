@@ -781,6 +781,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_group_epoch(
     ): Int
+    external fun uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_group_epoch_authenticator_fingerprint(
+    ): Int
     external fun uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_join_group(
     ): Int
     external fun uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_prepare_application_message(
@@ -788,6 +790,14 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_process_existing_group_commit(
     ): Int
     external fun uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_provision_device(
+    ): Int
+    external fun uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_self_update_count(
+    ): Int
+    external fun uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_self_update_group(
+    ): Int
+    external fun uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_sign_group_state_echo(
+    ): Int
+    external fun uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_verify_group_state_echo(
     ): Int
     external fun uniffi_metochat_mls_core_checksum_method_mlsstoragebackendbridge_read(
     ): Int
@@ -893,6 +903,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_group_epoch(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
+    external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_group_epoch_authenticator_fingerprint(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_join_group(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,`welcome`: RustBuffer.ByValue,`ratchetTree`: RustBuffer.ByValue,`acceptedEpoch`: Long,`acceptedCommit`: RustBuffer.ByValue,`acceptedCommitHash`: RustBuffer.ByValue,`expectedSenderAccountId`: RustBuffer.ByValue,`expectedSenderDeviceId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_prepare_application_message(`ptr`: Long,`accountId`: RustBuffer.ByValue,`conversationId`: RustBuffer.ByValue,`localDeviceId`: RustBuffer.ByValue,`clientMessageId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,`plaintext`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -901,6 +913,14 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_provision_device(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`keyVersion`: Long,`challenge`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_self_update_count(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_self_update_group(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_sign_group_state_echo(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,`acceptedEpoch`: Long,`commitSeq`: Long,`acceptedCommitHash`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_verify_group_state_echo(`ptr`: Long,`groupId`: RustBuffer.ByValue,`expectedAccountId`: RustBuffer.ByValue,`expectedDeviceId`: RustBuffer.ByValue,`expectedEpoch`: Long,`expectedCommitSeq`: Long,`expectedCommitHash`: RustBuffer.ByValue,`expectedEpochAuthenticatorFingerprint`: RustBuffer.ByValue,`trustedSigningKeyFingerprint`: RustBuffer.ByValue,`serializedEcho`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     external fun uniffi_metochat_mls_core_fn_clone_mlsstoragebackendbridge(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
     external fun uniffi_metochat_mls_core_fn_free_mlsstoragebackendbridge(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1086,6 +1106,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_group_epoch() and 0xFFFF) != 55616) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_group_epoch_authenticator_fingerprint() and 0xFFFF) != 6168) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_join_group() and 0xFFFF) != 60262) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1096,6 +1119,18 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_provision_device() and 0xFFFF) != 22601) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_self_update_count() and 0xFFFF) != 63904) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_self_update_group() and 0xFFFF) != 39671) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_sign_group_state_echo() and 0xFFFF) != 24589) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_verify_group_state_echo() and 0xFFFF) != 21015) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_metochat_mls_core_checksum_method_mlsstoragebackendbridge_read() and 0xFFFF) != 63961) {
@@ -1900,6 +1935,12 @@ public interface MlsNativeOutgoingProcessorInterface {
     fun `groupEpoch`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray): kotlin.Long
     
     /**
+     * Returns a one-way SHA-256 fingerprint of the current epoch authenticator for two-device
+     * verification. The raw shared authenticator is never exposed over UniFFI.
+     */
+    fun `groupEpochAuthenticatorFingerprint`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray): kotlin.ByteArray
+    
+    /**
      * Processes an approved Welcome only after the caller has matched its exact DS commit
      * receipt. The commit bytes are passed as well so native code can bind the receipt hash to the
      * Welcome's resulting epoch instead of trusting a caller-provided boolean.
@@ -1929,6 +1970,35 @@ public interface MlsNativeOutgoingProcessorInterface {
      * challenge-bound possession proof; private material remains in the protected provider.
      */
     fun `provisionDevice`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `keyVersion`: kotlin.Long, `challenge`: kotlin.String): kotlin.ByteArray
+    
+    /**
+     * Returns how many self-update commits this protected group has accepted. A rejected,
+     * discarded, or merely prepared commit never advances this counter.
+     */
+    fun `selfUpdateCount`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray): kotlin.Long
+    
+    /**
+     * Prepares a forced leaf self-update without flushing provider state. The exact commit remains
+     * pending until `commit_group` receives the matching DS-accepted epoch and SHA-256 hash.
+     */
+    fun `selfUpdateGroup`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray): kotlin.ByteArray
+    
+    /**
+     * Signs the local post-commit authenticator fingerprint for a DS-accepted event.
+     *
+     * The returned versioned frame contains public data and a device signature; it contains no
+     * raw authenticator or private key. The caller must publish it with the exact accepted event,
+     * and peers must compare signed echoes before treating the history as consistent.
+     */
+    fun `signGroupStateEcho`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray, `acceptedEpoch`: kotlin.Long, `commitSeq`: kotlin.Long, `acceptedCommitHash`: kotlin.ByteArray): kotlin.ByteArray
+    
+    /**
+     * Verifies a peer echo against the event identity and the trusted signing-key fingerprint
+     * supplied by the caller. This method does not fetch or validate that pin itself. A valid echo
+     * is evidence for one state, not proof that the Delivery Service showed every device the same
+     * history; callers must compare all available peers and fail closed on conflict.
+     */
+    fun `verifyGroupStateEcho`(`groupId`: kotlin.ByteArray, `expectedAccountId`: kotlin.String, `expectedDeviceId`: kotlin.String, `expectedEpoch`: kotlin.Long, `expectedCommitSeq`: kotlin.Long, `expectedCommitHash`: kotlin.ByteArray, `expectedEpochAuthenticatorFingerprint`: kotlin.ByteArray, `trustedSigningKeyFingerprint`: kotlin.String, `serializedEcho`: kotlin.ByteArray): kotlin.Boolean
     
     companion object
 }
@@ -2196,6 +2266,27 @@ open class MlsNativeOutgoingProcessor: Disposable, AutoCloseable, MlsNativeOutgo
 
     
     /**
+     * Returns a one-way SHA-256 fingerprint of the current epoch authenticator for two-device
+     * verification. The raw shared authenticator is never exposed over UniFFI.
+     */
+    @Throws(MlsNativeOutgoingException::class)override fun `groupEpochAuthenticatorFingerprint`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(MlsNativeOutgoingException) { _status ->
+    UniffiLib.uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_group_epoch_authenticator_fingerprint(
+        it,
+        
+        FfiConverterString.lower(`accountId`),
+        FfiConverterString.lower(`deviceId`),
+        FfiConverterByteArray.lower(`groupId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Processes an approved Welcome only after the caller has matched its exact DS commit
      * receipt. The commit bytes are passed as well so native code can bind the receipt hash to the
      * Welcome's resulting epoch instead of trusting a caller-provided boolean.
@@ -2295,6 +2386,104 @@ open class MlsNativeOutgoingProcessor: Disposable, AutoCloseable, MlsNativeOutgo
         FfiConverterString.lower(`deviceId`),
         FfiConverterLong.lower(`keyVersion`),
         FfiConverterString.lower(`challenge`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Returns how many self-update commits this protected group has accepted. A rejected,
+     * discarded, or merely prepared commit never advances this counter.
+     */
+    @Throws(MlsNativeOutgoingException::class)override fun `selfUpdateCount`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray): kotlin.Long {
+            return FfiConverterLong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(MlsNativeOutgoingException) { _status ->
+    UniffiLib.uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_self_update_count(
+        it,
+        
+        FfiConverterString.lower(`accountId`),
+        FfiConverterString.lower(`deviceId`),
+        FfiConverterByteArray.lower(`groupId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Prepares a forced leaf self-update without flushing provider state. The exact commit remains
+     * pending until `commit_group` receives the matching DS-accepted epoch and SHA-256 hash.
+     */
+    @Throws(MlsNativeOutgoingException::class)override fun `selfUpdateGroup`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(MlsNativeOutgoingException) { _status ->
+    UniffiLib.uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_self_update_group(
+        it,
+        
+        FfiConverterString.lower(`accountId`),
+        FfiConverterString.lower(`deviceId`),
+        FfiConverterByteArray.lower(`groupId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Signs the local post-commit authenticator fingerprint for a DS-accepted event.
+     *
+     * The returned versioned frame contains public data and a device signature; it contains no
+     * raw authenticator or private key. The caller must publish it with the exact accepted event,
+     * and peers must compare signed echoes before treating the history as consistent.
+     */
+    @Throws(MlsNativeOutgoingException::class)override fun `signGroupStateEcho`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray, `acceptedEpoch`: kotlin.Long, `commitSeq`: kotlin.Long, `acceptedCommitHash`: kotlin.ByteArray): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(MlsNativeOutgoingException) { _status ->
+    UniffiLib.uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_sign_group_state_echo(
+        it,
+        
+        FfiConverterString.lower(`accountId`),
+        FfiConverterString.lower(`deviceId`),
+        FfiConverterByteArray.lower(`groupId`),
+        FfiConverterLong.lower(`acceptedEpoch`),
+        FfiConverterLong.lower(`commitSeq`),
+        FfiConverterByteArray.lower(`acceptedCommitHash`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Verifies a peer echo against the event identity and the trusted signing-key fingerprint
+     * supplied by the caller. This method does not fetch or validate that pin itself. A valid echo
+     * is evidence for one state, not proof that the Delivery Service showed every device the same
+     * history; callers must compare all available peers and fail closed on conflict.
+     */
+    @Throws(MlsNativeOutgoingException::class)override fun `verifyGroupStateEcho`(`groupId`: kotlin.ByteArray, `expectedAccountId`: kotlin.String, `expectedDeviceId`: kotlin.String, `expectedEpoch`: kotlin.Long, `expectedCommitSeq`: kotlin.Long, `expectedCommitHash`: kotlin.ByteArray, `expectedEpochAuthenticatorFingerprint`: kotlin.ByteArray, `trustedSigningKeyFingerprint`: kotlin.String, `serializedEcho`: kotlin.ByteArray): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(MlsNativeOutgoingException) { _status ->
+    UniffiLib.uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_verify_group_state_echo(
+        it,
+        
+        FfiConverterByteArray.lower(`groupId`),
+        FfiConverterString.lower(`expectedAccountId`),
+        FfiConverterString.lower(`expectedDeviceId`),
+        FfiConverterLong.lower(`expectedEpoch`),
+        FfiConverterLong.lower(`expectedCommitSeq`),
+        FfiConverterByteArray.lower(`expectedCommitHash`),
+        FfiConverterByteArray.lower(`expectedEpochAuthenticatorFingerprint`),
+        FfiConverterString.lower(`trustedSigningKeyFingerprint`),
+        FfiConverterByteArray.lower(`serializedEcho`),_status)
 }
     }
     )

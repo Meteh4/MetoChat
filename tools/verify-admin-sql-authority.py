@@ -6,16 +6,17 @@
 The box asks for a server-side check of who may submit commits/proposals on behalf of the conversation, with the
 acceptance that "RLS/RPC prevents an ordinary member from forging an admin mutation, while clients still verify the
 MLS-level transition". Measured, the Delivery Service has **no admin concept on this path at all**: the commit RPC
-derives authority from participation plus the sender's own active device, binds the payload to its own hash, and
-accepts epochs strictly in `max + 1` order. That is a real answer to the box, and it is only defensible while the
-body still says so, so the rules read the body rather than a summary:
+derives authority from participation plus the sender's own active device and binds the payload to its own hash.
+It checks the sender-claimed prior-epoch/target adjacency as shape, but orders accepted rows only by the DS-assigned
+`commit_seq`; it must not hard-gate on uninspected event epochs. That is a real answer to the box, and it is only
+defensible while the body still says so, so the rules read the body rather than a summary:
 
 * R1 — each of the four commit-path functions must still be defined by a migration, SECURITY DEFINER with a pinned
   `search_path`, and `revoke … from anon` must appear for it (no anonymous path in).
 * R2 — the authority chain in `accept_mls_group_commit` is checked **inside its own body**: the membership test, the
-  own-device-active test, the sha256 binding, the `max(epoch) + 1` ordering, the 150-leaf ceiling and the size bound.
-  A gate that searched the whole file would pass while the checks sat in a *different* function (measured: three of
-  six needles do exactly that today, which is why this rule exists).
+  own-device-active test, the sha256 binding, sender-claim adjacency, DS sequence allocation, the 150-leaf ceiling
+  and the size bound. A gate that searched the whole file would pass while the checks sat in a *different* function.
+  The winning body must not compare a new claimed epoch against `max(e.epoch) + 1`.
 * R3 — the document may not claim a server-side admin/owner check: the tree contains no `users.role` or admin
   predicate on this path, and §0.1 forbids inferring a privilege from an account column. The honest sentence — that
   the DS is content-agnostic and the semantic decision is MLS-side — is required instead.
@@ -46,10 +47,12 @@ BODY_CHECKS = [
     ("membership", re.compile(r"conversation_participants\s+cp\b[\s\S]{0,400}?c\.group_e2ee_enabled")),
     ("own active device", re.compile(r"mls_devices\s+d\b[\s\S]{0,200}?d\.user_id\s*=\s*me[\s\S]{0,120}?lifecycle\s*=\s*'active'")),
     ("hash binding", re.compile(r"sha256\s*\(\s*decoded_commit\s*\)")),
-    ("epoch ordering", re.compile(r"max\s*\(\s*e\.epoch\s*\)\s*\+\s*1")),
+    ("sender-claim adjacency", re.compile(r"p_epoch\s*<>\s*p_claimed_prior_epoch\s*\+\s*1")),
+    ("DS sequence allocation", re.compile(r"max\s*\(\s*e\.commit_seq\s*\)\s*,\s*0\s*\)\s*\+\s*1")),
     ("leaf ceiling", re.compile(r">\s*150\b")),
     ("size bound", re.compile(r">\s*6000000\b")),
 ]
+UNINSPECTED_EPOCH_HARD_GATE = re.compile(r"max\s*\(\s*e\.epoch\s*\)", re.I)
 # Quoted from the live read-back of the same function (measured 2026-11-16, read-only catalog query).
 LIVE_PIN = {
     "mode": "read-only",
@@ -218,6 +221,11 @@ def check(root: Path) -> tuple[list[str], list[str]]:
             for other, other_body in fn_bodies.items():
                 if other != COMMIT_RPC and rx.search(other_body) and not rx.search(body):
                     notes.append(f"{label} now lives in `{other}` rather than `{COMMIT_RPC}`")
+    if body and UNINSPECTED_EPOCH_HARD_GATE.search(body):
+        findings.append(
+            f"R2: `public.{COMMIT_RPC}` again hard-gates on `max(e.epoch)` even though the DS cannot inspect "
+            "MLS validity; sender-claimed epochs must not replace the DS-assigned commit sequence as ordering truth"
+        )
 
     # R3 — no invented admin authority, and the honest sentence instead.
     role_words = re.compile(r"users\.role|role\s*=\s*'admin'|is_admin|admin_user_id", re.I)

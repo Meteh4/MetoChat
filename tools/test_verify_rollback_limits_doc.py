@@ -74,8 +74,8 @@ class Anchor(Gate):
 class Census(Gate):
     def test_a_stretched_number_is_a_finding(self):
         root = stage()
-        rewrite(root, doc_text(root).replace("orphans=97", "orphans=96"))
-        self.assertTrue(any("orphans=96" in f and "the tree gives 97" in f
+        rewrite(root, doc_text(root).replace("orphans=100", "orphans=99"))
+        self.assertTrue(any("orphans=99" in f and "the tree gives 100" in f
                             for f in guard.findings(root)), guard.findings(root))
 
     def test_a_missing_key_is_a_finding(self):
@@ -89,7 +89,7 @@ class Census(Gate):
             "create or replace function public.gate_fixture_fn() returns int language sql as $$ select 1 $$;\n",
             encoding="utf-8")
         found = guard.findings(root)
-        self.assertTrue(any("the tree gives 91" in f for f in found), found)
+        self.assertTrue(any("the tree gives 92" in f for f in found), found)
         self.assertTrue(any("no longer matches the tree" in f for f in found), found)
 
     def test_no_census_line_at_all(self):
@@ -125,7 +125,7 @@ class Table(Gate):
         totals, rows = guard.derive(ROOT)
         rendered = "\n".join(guard.render_table(rows))
         self.assertIn(rendered, doc_text(ROOT))
-        self.assertEqual(90, totals["files"])
+        self.assertEqual(91, totals["files"])
 
 
 class Prohibition(Gate):

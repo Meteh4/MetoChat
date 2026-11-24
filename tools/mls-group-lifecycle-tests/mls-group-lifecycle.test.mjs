@@ -24,10 +24,11 @@ create function public.sha256(value bytea) returns bytea language sql immutable 
 create function auth.uid() returns uuid language sql stable as $$
   select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
 $$;
+create type public.conversation_kind as enum ('direct', 'group');
 create table public.profiles(id uuid primary key);
 create table public.conversations(
   id uuid primary key,
-  kind text not null,
+  kind public.conversation_kind not null,
   group_e2ee_enabled boolean not null default true
 );
 create table public.conversation_participants(
@@ -47,13 +48,20 @@ grant select on public.profiles, public.conversations, public.conversation_parti
 
 async function loadMigration(name) {
   const path = fileURLToPath(new URL(`../../supabase/migrations/${name}`, import.meta.url));
-  await db.exec(await readFile(path, "utf8"));
+  const sql = await readFile(path, "utf8");
+  try {
+    await db.exec(sql);
+  } catch (error) {
+    throw new Error(`Migration ${name} failed: ${error.message}`);
+  }
 }
 
 await loadMigration("20261114143539_mls_key_package_mailbox.sql");
 await loadMigration("20261114143610_mls_group_lifecycle.sql");
 await loadMigration("20261114143626_mls_group_welcome_acknowledgements.sql");
 await loadMigration("20261114144144_mls_group_lifecycle_runtime_hardening.sql");
+await loadMigration("20270118124900_mls_canonical_messages.sql");
+await loadMigration("20270118131700_mls_group_commit_sequence.sql");
 
 const alice = "11111111-1111-4111-8111-111111111111";
 const bob = "22222222-2222-4222-8222-222222222222";
@@ -118,9 +126,66 @@ const accepted = await db.query(
 );
 assert.equal(accepted.rows.length, 1);
 assert.equal(accepted.rows[0].epoch, 1);
-const event = (await db.query("select * from get_mls_group_commit_events($1,0)", [group])).rows[0];
+assert.equal(accepted.rows[0].commit_seq, 1);
+assert.equal(accepted.rows[0].claimed_prior_epoch, 0);
+const event = (await db.query("select * from get_mls_group_commit_events($1,0,32,0)", [group])).rows[0];
 assert.deepEqual(event.recipient_device_ids, [bobDevice]);
 assert.equal(event.commit_hash, commitHash);
+assert.equal(event.commit_seq, 1);
+assert.equal(event.claimed_prior_epoch, 0);
+
+// A rejected candidate is immutable and a replacement from the same prior epoch gets a new DS
+// sequence. The DS accepts the opaque bytes and records only the explicit supersede pointer.
+const replacementBytes = Buffer.alloc(32, 8);
+const replacementText = replacementBytes.toString("base64");
+const replacementHash = createHash("sha256").update(replacementBytes).digest("hex");
+const replacement = await db.query(
+  "select * from accept_mls_group_commit($1,$2,1,$3,$4,'',$5,'{}',0,1)",
+  [group, groupId, replacementText, replacementHash, aliceDevice],
+);
+assert.equal(replacement.rows[0].commit_seq, 2);
+assert.equal(replacement.rows[0].claimed_prior_epoch, 0);
+assert.equal(replacement.rows[0].supersedes_seq, 1);
+assert.equal(replacement.rows[0].epoch, 1);
+const supersededEvents = await db.query(
+  "select commit_seq,superseded_by_seq from get_mls_group_commit_events($1,0,32,0) order by commit_seq",
+  [group],
+);
+assert.deepEqual(
+  supersededEvents.rows.map((row) => [row.commit_seq, row.superseded_by_seq]),
+  [[1, 2], [2, null]],
+);
+
+// The DS does not infer epoch truth from earlier events. A correctly shaped but future claim is
+// ordered and returned; local OpenMLS adjacency remains the clients' verification boundary.
+const futureBytes = Buffer.alloc(32, 9);
+const futureText = futureBytes.toString("base64");
+const futureHash = createHash("sha256").update(futureBytes).digest("hex");
+await fails(
+  db.query(
+    "select * from accept_mls_group_commit($1,$2,9,$3,$4,'',$5,'{}',8,1)",
+    [group, groupId, futureText, futureHash, aliceDevice],
+  ),
+  "mls_commit_conflict",
+);
+const future = await db.query(
+  "select * from accept_mls_group_commit($1,$2,9,$3,$4,'',$5,'{}',8,null)",
+  [group, groupId, futureText, futureHash, aliceDevice],
+);
+assert.equal(future.rows[0].commit_seq, 3);
+assert.equal(future.rows[0].claimed_prior_epoch, 8);
+assert.equal(future.rows[0].epoch, 9);
+const afterFirstSequence = await db.query(
+  "select * from get_mls_group_commit_events($1,0,32,1)",
+  [group],
+);
+assert.deepEqual(afterFirstSequence.rows.map((row) => row.commit_seq), [2, 3]);
+const futureEpochOnly = await db.query(
+  "select * from get_mls_group_commit_events($1,8,32,0)",
+  [group],
+);
+assert.deepEqual(futureEpochOnly.rows.map((row) => row.commit_seq), [3]);
+assert.equal(futureEpochOnly.rows[0].claimed_prior_epoch, 8);
 
 // The accepted receipt is a durable idempotency key: the exact request returns the same event,
 // while a same-epoch request with different public material is rejected as a conflict.
@@ -173,18 +238,6 @@ const retried = await db.query(
 assert.equal(retried.rows[0].acknowledged, true);
 await resetRole();
 await as(alice);
-
-await fails(
-  db.query("select * from accept_mls_group_commit($1,$2,3,$3,$4,$5,$6,'{}')", [
-    group,
-    groupId,
-    Buffer.alloc(32, 8).toString("base64"),
-    createHash("sha256").update(Buffer.alloc(32, 8)).digest("hex"),
-    "welcome-2",
-    aliceDevice,
-  ]),
-  "mls_epoch_conflict",
-);
 
 console.log("MLS group lifecycle isolated PostgreSQL tests passed");
 await db.close();

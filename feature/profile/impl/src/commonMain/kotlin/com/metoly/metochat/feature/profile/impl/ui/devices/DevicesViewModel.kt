@@ -8,6 +8,7 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.domain.device.DeviceRevokeOutcome
 import com.metoly.metochat.core.domain.device.DeviceSecurityCenter
 import com.metoly.metochat.core.domain.device.DeviceSecuritySnapshot
+import com.metoly.metochat.core.domain.device.MlsCommitRecoverySummary
 import com.metoly.metochat.core.domain.device.DeviceSecurityNotice
 import com.metoly.metochat.core.domain.user.usecase.ObserveDeviceSessionsUseCase
 import com.metoly.metochat.core.domain.user.usecase.RefreshDeviceSessionsUseCase
@@ -22,6 +23,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -84,8 +86,11 @@ internal class DevicesViewModel(
             isLoadErrorDismissed = current.isLoadErrorDismissed,
             securityRows = securitySnapshot?.rows.orEmpty().toImmutableList(),
             securityNotices = securitySnapshot?.notices.orEmpty().toImmutableList(),
+            mlsForkIncidents = securitySnapshot?.mlsForkIncidents?.toImmutableList(),
             securityLoadError = securitySnapshot?.failureMessage,
             isSecurityLoading = securitySnapshot == null || current.isSecurityLoading,
+            isRequestingMlsSelfUpdate = current.isRequestingMlsSelfUpdate,
+            isRecoveringMlsGroups = current.isRecoveringMlsGroups,
         )
     }.stateIn(
         viewModelScope,
@@ -105,6 +110,8 @@ internal class DevicesViewModel(
             // The error stays in the state: a dismissed banner must not turn "not updated" into
             // "current", so the list keeps a quiet marker until a refresh succeeds.
             DevicesAction.LoadErrorDismissed -> local.update { it.copy(isLoadErrorDismissed = true) }
+            DevicesAction.RequestImmediateMlsSelfUpdate -> requestImmediateMlsSelfUpdate()
+            DevicesAction.RecoverRejectedMlsCommitsClicked -> askToRecoverMlsGroups()
             is DevicesAction.ApproveSecurityNotice -> approveSecurityNotice(action.notice)
             is DevicesAction.RevokeDeviceClicked -> askToRevokeKeys(action.row)
         }
@@ -144,6 +151,52 @@ internal class DevicesViewModel(
         }
     }
 
+    private fun requestImmediateMlsSelfUpdate() {
+        if (local.value.isBusy) return
+        val center = deviceSecurityCenter
+        if (center == null) {
+            viewModelScope.launch { _effects.send(DevicesEffect.MlsSelfUpdateQueueFailed) }
+            return
+        }
+        local.update { it.copy(isRequestingMlsSelfUpdate = true) }
+        viewModelScope.launch {
+            val queued = try {
+                center.requestImmediateMlsSelfUpdateForJoinedGroups()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                false
+            } finally {
+                local.update { it.copy(isRequestingMlsSelfUpdate = false) }
+            }
+            _effects.send(
+                if (queued) DevicesEffect.MlsSelfUpdateQueued else DevicesEffect.MlsSelfUpdateQueueFailed,
+            )
+        }
+    }
+
+    private fun askToRecoverMlsGroups() {
+        if (local.value.isBusy) return
+        local.update { it.copy(confirmation = DeviceRevocationConfirmation.MlsCommitRecovery) }
+    }
+
+    private fun recoverRejectedMlsCommits() {
+        if (local.value.isBusy) return
+        local.update { it.copy(confirmation = null, isRecoveringMlsGroups = true) }
+        viewModelScope.launch {
+            val summary = try {
+                deviceSecurityCenter?.recoverRejectedMlsCommitsForJoinedGroups()
+                    ?: MlsCommitRecoverySummary(available = false, refused = 1)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                MlsCommitRecoverySummary(available = false, refused = 1)
+            }
+            local.update { it.copy(isRecoveringMlsGroups = false) }
+            _effects.send(DevicesEffect.MlsCommitRecoveryFinished(summary))
+        }
+    }
+
     private fun approveSecurityNotice(notice: DeviceSecurityNotice) {
         if (notice.isAlarm) return
         val center = deviceSecurityCenter ?: return
@@ -173,6 +226,7 @@ internal class DevicesViewModel(
             is DeviceRevocationConfirmation.One -> revoke(confirmation.device)
             is DeviceRevocationConfirmation.Others -> revokeOthers()
             is DeviceRevocationConfirmation.KeyPackage -> revokeKeys(confirmation.row)
+            DeviceRevocationConfirmation.MlsCommitRecovery -> recoverRejectedMlsCommits()
         }
     }
 
@@ -256,8 +310,10 @@ private data class LocalState(
     val isRevokingOthers: Boolean = false,
     val isLoadErrorDismissed: Boolean = false,
     val isSecurityLoading: Boolean = false,
+    val isRequestingMlsSelfUpdate: Boolean = false,
+    val isRecoveringMlsGroups: Boolean = false,
 ) {
-    val isBusy: Boolean get() = revokingDeviceId != null || isRevokingOthers
+    val isBusy: Boolean get() = revokingDeviceId != null || isRevokingOthers || isRequestingMlsSelfUpdate || isRecoveringMlsGroups
 }
 
 private fun DeviceSession.toUi(now: Instant, timeZone: TimeZone, today: LocalDate): DeviceUi = DeviceUi(

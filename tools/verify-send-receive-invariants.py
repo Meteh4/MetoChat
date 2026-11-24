@@ -234,32 +234,42 @@ def check(root: Path) -> tuple[list[str], list[str]]:
         if needle not in sender:
             errors.append(f"C3 {SENDER} lost `{needle}` ({label}): {why}.")
 
-    # ---- C4: the receive side refuses a stalled page --------------------------------------------
-    stall = _block(coordinator, "if (newest <= cursor) {")
-    if stall is None:
-        errors.append(
-            f"C4 {COORDINATOR} no longer contains the non-advancing-page branch `if (newest <= cursor) {{`. "
-            "Its counterpart on the send side is C2, and for the same reason: the refusal is what stops a "
-            "loop that cannot progress from being reported as finished."
-        )
+    # ---- C4: the receive side keeps the epoch and DS sequence cursors independent ----------------
+    sync = _function_body(coordinator, "private suspend fun synchronizeAcceptedEventsLocked(")
+    if sync is None:
+        errors.append(f"C4 {COORDINATOR} no longer has the sequence catch-up function to inspect.")
     else:
-        if "return false" not in stall:
+        stalled = _block(sync, "if (event.commitSeq <= lastSequence) {")
+        if stalled is None:
             errors.append(
-                "C4 the stalled catch-up branch no longer returns a refusal. Reading a page that cannot move "
-                "the cursor as 'caught up' makes an unsyncable member look healthy: it never joins the new "
-                "epoch, never decrypts, and reports nothing."
+                f"C4 {COORDINATOR} lost the non-advancing sequence branch `if (event.commitSeq <= lastSequence) {{`. "
+                "A page that cannot move the DS cursor must be refused, not reported as caught up."
             )
-        if "GroupCommitCatchUpStalled" not in stall:
-            errors.append(
-                "C4 the stall refusal no longer names `GroupCommitCatchUpStalled`, so the refusal cannot be "
-                "told apart from any other failure by the diagnostics that read this code."
-            )
-        if "loadGroupCommitEventPage(conversationId, cursor)" not in coordinator:
-            errors.append(
-                "C4 the catch-up loop no longer fetches from its derived cursor "
-                "(`loadGroupCommitEventPage(conversationId, cursor)`), which is the receiving-side half of "
-                "'the position is read, never stored'."
-            )
+        else:
+            if "return false" not in stalled:
+                errors.append(
+                    "C4 the non-advancing sequence branch no longer returns a refusal. A cursor that cannot "
+                    "move is not evidence that the group is synchronized."
+                )
+            if "GroupCommitCatchUpStalled" not in stalled:
+                errors.append(
+                    "C4 the sequence-stall refusal no longer names `GroupCommitCatchUpStalled`, so diagnostics "
+                    "cannot distinguish it from an unrelated failure."
+                )
+        for needle, label in (
+            ("var afterSequence = 0L", "in-call sequence cursor initialization"),
+            ("afterEpoch = localEpoch ?: 0L", "native-epoch page filter"),
+            ("MlsAcceptedGroupCommitResult.Rejected ->", "typed native rejection branch"),
+            ("hasUnresolvedRejectedCandidate = true", "unresolved rejection tracking"),
+            ("return !hasUnresolvedRejectedCandidate", "empty-page refusal after an unresolved rejection"),
+        ):
+            if needle not in sync:
+                errors.append(f"C4 catch-up lost its {label} (`{needle}`).")
+        if not re.search(
+            r"afterEpoch\s*=\s*localEpoch\s*\?:\s*0L,\s*afterSequence\s*=\s*afterSequence",
+            sync,
+        ):
+            errors.append("C4 sequence page cursor forwarding no longer uses the in-call derived cursor.")
     return errors, notes
 
 

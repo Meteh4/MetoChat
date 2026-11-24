@@ -16539,3 +16539,234 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 - **Kalan:** P04-007'nin iki sıfırı (flush hâlâ bir durable sınırın içinde değil), P04-004 (taşıyıcı 0), P04-010 ve
   sonrası; mükerrer teslim tarafında ise kapının açıkça bıraktığı tek keskin kenar, proposal sınıfı yönlendirildiği
   gün değişecek olan §4 cümlesi — o gün geldiğinde bu sayfanın sıfırı bir varlığa dönecek ve F3 bunu bulgu sayacak.
+
+### AUDIT-404 — P04-010 ölçüldü: ikinci kabul yarısı tutuyor, üç rotasyon tetikleyicisi sıfır olduğu için kutu bilerek AÇIK bırakıldı (2026-11-17)
+
+- **Kapsam ve durum:** Yol haritasındaki **P04-010** (`MetoChat_E2EE_Remediation_Roadmap.md:1434`) — üyelikten
+  çıkarma, cihaz iptali ve şüpheli ele geçirilme durumlarında update/commit rotasyonu — kaynak ağaç ve
+  `wflcfgmqwymgqnuuxwqc` projesi üzerinde iki tarihli `select`-only katalog okuması ile ölçüldü. Kutu **işaretlenmedi**
+  (`- [ ]` olarak kaldı); §1.3 sayımı değişmedi (`P04: 67 / 12 / 55`, `Total: 819 / 299 / 519`,
+  `python3 tools/count-roadmap-census.py` → PASS). Sayfa:
+  `docs/security/mls-rotation-on-removal-revocation-and-compromise.md`; 52. kapı:
+  `tools/verify-mls-rotation-on-removal-revocation-and-compromise.py` (`--report` tüm 10 sayıyı ve Rust `#[test]`
+  sayımını doğrudan dosyalardan yeniden üretir); mutasyon takımı:
+  `tools/test_verify_mls_rotation_on_removal_revocation_and_compromise.py` (**64** vaka).
+- **Dosyalardan ölçülen 10 sayı (`MEASURED:`):**
+  1. `production native Remove or Update commit sites = 0` (`native/mls-core/src/*.rs`, `#[cfg(test)]` ve yorum/dizge
+     maskeli — `.remove_members(`, `.propose_remove_member(`, `.self_update(`, `.propose_self_update(`,
+     `.commit_to_pending_proposals(`, `.leave_group(`, `.self_remove(` hiçbiri yok; `lifecycle.rs:866-888` içinde
+     `self_removed` dalı da **0**);
+  2. `production native Add commit sites advancing the key schedule = 1` (`lifecycle.rs:337` `.add_members(`,
+     gönderende `:392` `merge_pending_commit`, mevcut üyelerde `:843` `process_message` + `:882`
+     `merge_staged_commit` — epoch ilerler ama hiçbir mevcut yaprak ağaçtan silinmez);
+  3. `production client callers constructing a RemoveDevice or SelfUpdate proposal = 0` (`MlsConversationAdapter.kt`
+     ve `SerializedMlsConversationAdapter.kt:29-36` dışında sıfır `.propose(` / `RemoveDevice` / `SelfUpdate`
+     çağrısı);
+  4. `MLS group writes inside remove_group_member, leave_group_conversation, and revoke_mls_device = 0` (ilk ikisi
+     yalnız `conversation_participants` satırını siler, `20261015120800_group_photos_and_membership_events.sql:501-505`
+     ve `:545-563`; üçüncüsü yalnız `mls_devices.lifecycle = 'revoked'` + `mls_device_revocation_audit` yazar,
+     `20270118131400_mls_revocation_audit.sql:259-278`);
+  5. `server-side Add-only assumptions blocking a welcomeless Remove or Update commit = 3` (`welcome text not null` +
+     `mls_group_commit_events_welcome_nonempty` `20261114143610_mls_group_lifecycle.sql:27, 37`;
+     `accept_mls_group_commit` içinde `p_welcome is null or p_welcome = ''` → `EM016`
+     `20261114144144_mls_group_lifecycle_runtime_hardening.sql:44-50`; ve yalnız toplama yapan
+     `leaf_count = leaf_count + coalesce(array_length(p_key_packages, 1), 0)` `:165-167`, istemcide
+     `MlsDeviceLifecycleCoordinator.kt:293` `group.welcomes.size != 1` ile eşlenik);
+  6. `winning SQL predicates requiring an active device row on MLS RPCs = 5` (`accept_mls_group_commit` `:69` ve
+     `:144`, `acknowledge_mls_group_commit` `:68`, `get_mls_key_packages` `:63`, `get_mls_key_package_stock` `:49`;
+     ek olarak `publish_mls_key_package` `:48` `in ('pending_approval', 'active')` `EE022`);
+  7. `active-device predicates in commit_mls_message and send_mls_message = 0` (her ikisi `envelope_sender_device`
+     alanını çözer — `20270118125200_mls_message_conflict.sql:190` ve
+     `20270118124800_mls_message_attempt_binding.sql:222` — fakat `mls_devices` tablosuna bakmaz;
+     `get_mls_group_commit_events` `:75-91` de aktif cihaz yerine hesap üyeliğine bakar);
+  8. `production native outgoing message-creation sites enforcing a post-ratchet digest change = 1` (`send.rs:709`
+     `group.create_message`, önünde `:647-652` `past_epoch_deletion_policy()` kontrolü ve arkasında `:724-729`
+     `if pre_digest == post_digest` reddi; istemci retry yolu `MlsOutgoingMessageSender.kt:843` `submit()` içinde
+     **0** `native.prepare` çağrısı; sunucuda `commit_mls_message` `:322-329` eski epoch için `EM020`);
+  9. `maximum past MLS epochs retained for delayed decryption = 5` (`operational_policy.rs:16-22` + `KeepAll` ve
+     `usize::MAX` yasağı `:78-86`, `MlsLeafProcessingStore.kt:72` `5L`, foreground/`afterCatchUp` 7 gün temizliği);
+  10. `native group-deletion tombstone checks keyed on the opaque GroupId = 11` (`lifecycle.rs` 3, `receive.rs` 3,
+      `send.rs` 5 — buna karşılık `deleteConversationGroup` `MlsGroupStateDeletion.kt:150-151, 278-281` hâlâ 16
+      baytlık opak `GroupId` yerine 36 baytlık UTF-8 `conversationId` kodluyor).
+- **Kritik mimari bulgu (dürüst istemci davranışı):** Üyelikten çıkarma veya cihaz iptali sonrasında değiştirilmemiş
+  bir istemci, çıkarılan/iptal edilen yaprağa sessizce yeni mesaj şifrelemez; `resolveCommittedLeafSet`
+  (`MlsCommittedLeafSet.kt:108-116`) yereldeki yaprak kümesi `get_mls_conversation_devices`'ın `Active` satırlarından
+  geniş kaldığı anda `null` döner ve gönderimi `MlsOutgoingCommitResult.GroupUnresolved`
+  (`MlsOutgoingMessageSender.kt:329`) ile fail-closed kilitler (ancak aynı anda yeni bir aktif KeyPackage varsa
+  `MlsDeviceLifecycleCoordinator.kt:304-340` önce `add_members` commit'ini birleştirip eski yaprağı yeni epoch'a taşır,
+  ardından `:345`'te gönderimi yine reddeder). Bu bir gizlilik freni, anahtar çizelgesi rotasyonu değil — grupta
+  dürüst istemciler bir `Remove` yolu yazılana dek tekrar gönderim yapamaz.
+- **Canlı katalog doğrulaması (`2026-11-17`, `select`-only, `wflcfgmqwymgqnuuxwqc`):** 15 `public` fonksiyon gövdesi,
+  5 `mls_*` tablosunda 39 doğrulanmış kısıt ve 3 tabloda 26 sütun okundu; `mls_group_commit_events_welcome_nonempty`,
+  `mls_conversation_groups_leaf_count_bounded`, `commit_mls_message`'ın `EM020` kilidi ve sıfır `mls_devices` koşulu,
+  `accept_mls_group_commit`'in iki `d.lifecycle = 'active'` koşulu ve **0** `last_resort` sütunu migrasyonlarla bire
+  bir örtüştü.
+- **Yeşiller:** `python3 tools/verify-mls-rotation-on-removal-revocation-and-compromise.py` → `0` (10 ölçüm, 70 kaynak
+  pini, 10 zincir adımı); bu kutunun **64** mutasyon vakası OK; tam `python3 -m unittest discover -s tools -p
+  'test_*.py'` → `Ran 1125 tests`, OK (baseline `58` toplam giriş noktası / `52` `tools/verify-*.py` olarak
+  güncellendi, `1061` ve `1000` zincirde korundu); tüm **52** `tools/verify-*.py` kapısı `0`; `bash
+  scripts/verify-rich-push.sh` → `132 checks, 0 failure(s)`; `python3 tools/count-roadmap-census.py` → PASS.
+- **Koşulmayanlar:** `gradle` bu oturumda koşulmadı (sayfa AUDIT-398'in `TOTAL 584 tests 0 failed 0 errors 0 skipped
+  (76 classes)` kaydını tarihli alıntılar), `cargo` koşulmadı (ortamda kurulu değil; 36 `#[test]` dosyalardan sayıldı),
+  `device` bağlı donanım olmadığı için park halinde, `probe` (iki cihazlı `Remove`/`SelfUpdate` ve iptal edilmiş
+  cihazdan doğrudan `commit_mls_message` denemeleri) üretici kod kutularına (`P03-102`, `P04-068`) bırakıldı.
+- **Kalan:** P04-004, P04-007 ve P04-010 ölçülerek bilerek açık tutuldu; sıradaki açık kutu **P04-011**
+  (`MetoChat_E2EE_Remediation_Roadmap.md:1439`).
+
+### AUDIT-405 — P04-011 ölçümle kapandı: 3 ek grup/commit/Welcome tablosu izole, eski üyelik okunur (2026-11-17)
+
+- **Kutu:** **P04-011** (`MetoChat_E2EE_Remediation_Roadmap.md:1439`) kabul metni için **`[x]` işaretlendi**; §1.3 sayımı
+  `P04: 67/12/55 → 67/13/54` , `Total: 819/299/519 → 819/300/518` (satır kayması nedeniyle
+  `docs/security/mls-rotation-on-removal-revocation-and-compromise.md:18` 'deki `P04-068` referansı `:1507 → :1508`
+  güncellendi). Kanıt sayfası `docs/security/mls-group-commit-log-and-welcome-tables.md` (298 satır), 53. kapı
+  `tools/verify-mls-group-commit-log-and-welcome-tables.py` (1693 satır), mutasyon paketi
+  `tools/test_verify_mls_group_commit_log_and_welcome_tables.py` (**64** vaka).
+- **Ağaçtan her koşuda yeniden hesaplanan 10 `MEASURED:` sayı:** **3** ek (additive) MLS grup yaşam döngüsü tablosu
+  (`mls_conversation_groups` ve `mls_group_commit_events` `20261114143610_mls_group_lifecycle.sql:7-50` +
+  `20261114173908_mls_account_deletion_handoff.sql:24-86` ; `mls_group_commit_acknowledgements`
+  `20261114143626_mls_group_welcome_acknowledgements.sql:8-30` ), toplam **24** sütun (`5 + 12 + 7`), **11** doğrulanmış
+  `CHECK` kısıtı (`2 + 5 + 4`; ayrıca **6** tekil dahil **7** indeks ve **6** yürürlükteki dış anahtar), **0** RLS
+  politikası veya `anon` /`authenticated` tablo yetkisi, **0** sunucu tarafı proposal tablo/sütun/fonksiyonu, üç tabloya
+  dokunan tam **6** kazanan `SECURITY DEFINER` yordam (`get_or_create_mls_group`, `accept_mls_group_commit` ,
+  `get_mls_group_commit_events` , `acknowledge_mls_group_commit` , salt okunur `commit_mls_message` ve tetikleyici
+  `handoff_mls_group_creator_before_profile_delete` ), tüm `*mls*.sql` migrasyonlarında ve **6** yordam gövdesinde eski
+  üyelik (`conversation_participants`/`conversations`) üzerinde **0** mutasyon, `public.conversation_participants`
+  tablosunu doğrudan sorgulayan **48** kazanan MLS-dışı `public` fonksiyon (artı `signal_conversation_participants`
+  yardımcısını çağıran **8** `handle_*` tetikleyicisi, toplam **56** yordam), bu **48** MLS-dışı fonksiyon ve **4** Edge
+  Function içinde üç yeni tabloya **0** referans, ve `20270118120000_restore_qr_e2ee.sql` sonrasında üç tabloyu yeniden
+  kuran **0** `CREATE TABLE` ifadesi.
+- **Kabul kanıtı ve başlığın gizleyemeyeceği 3 sınır:** Eski üyelik okunurluğu koşulsuzdur — hem `conversations` hem
+  `conversation_participants` orijinal `SELECT` politikalarını (`20261008120000:336-362`), `authenticated` `SELECT`
+  hakkını, `ON DELETE CASCADE` yönünü ve MLS'e **0** referanslı **9** katılımcı tetikleyicisini korur; üç `core/network`
+  veri kaynağı ve katılımcı okuyan **3** Edge Function (`export-user-data`, `send-push` , `unfurl-link` ) yeni tablolardan
+  tamamen bağımsızdır. Buna karşılık: (1) sunucuda proposal kuyruğu yoktur (**0**; ADR 0068 §2, P04-009 §4); (2) Welcome
+  ayrı tek-kullanımlık kutu yerine `mls_group_commit_events.welcome` sütununda satır içi ve `not null` tutulur
+  (`Remove`/`SelfUpdate` gibi Welcome'sız commit'leri `P04-010` /`P04-068` çözülene dek reddeder),
+  `get_mls_group_commit_events` (`20270118130800:100-108`) cihaz bazlı maskelemenin yanında eski satırlar için
+  `cardinality(recipient_device_ids) = 0` dalını açık bırakır, `acknowledge_mls_group_commit` Welcome metnini silmez ve
+  sıralama ayrı bir DS sıra sütunu yerine doğrudan `epoch` üzerindendir (`P04-014` ve `P04-015` açık kalır); (3)
+  `20261114*` migrasyonları dosya adıyla `20270118120000_restore_qr_e2ee.sql:553-593` 'teki dinamik `drop table`
+  döngüsünden önce sıralanır — canlı veritabanında üç tablo eksiksizdir çünkü `db push` onları `20270118120000` 'den sonra
+  uygulamıştır, ancak sıfırdan `db reset` tekrarında ileri tarihli bir uzlaştırma migrasyonu yazılmadıkça düşerler.
+- **Canlı katalog doğrulaması (`2026-11-17`, `select` -only, `wflcfgmqwymgqnuuxwqc` ):** Üç tablonun 24 sütunu, 11
+  doğrulanmış `CHECK` 'i, 7 indeksi, 6 dış anahtarı, `relrowsecurity = true` + 0 politika + 0 istemci tablo yetkisi,
+  `proposal_relations = 0 / proposal_columns = 0 / proposal_functions = 0` , tam 6 definer yordam,
+  `direct_table_refs = 48` + `signal_helper_only = 8` = `ilike_total = 56` ve `legacy_funcs_touching_mls_group_tables = 0`
+  , eski üyelik politikaları ve `schema_migrations` başı `20270118131600` migrasyonlarla bire bir örtüştü.
+- **Kapı tekniği:** Kapının ilk koşusu kendi taslağımızdaki dört hatayı yakaladı:
+  `prosrc ilike '%conversation_participants%'` sorgusunun `signal_conversation_participants` çağıran 8 `handle_*`
+  tetikleyicisini de sayıp 48 yerine 56 vermesi (canlı katalogda `\mpublic\.conversation_participants\M` ile `48 + 8 = 56`
+  olarak doğrulandı), üç adet 1 satır kaymış alıntı (`20261114143610:90`, `20261114144144:130-150` ,
+  `SupabaseConversationRemoteDataSource.kt:49` ) ve `AUDIT-398` özetindeki virgül farkı. F3 çift yönlüdür (kabul
+  korkulukları bozulursa, üç sıfırdan biri değişirse veya açık kardeşler `P04-010` /`P04-014`/`P04-015`/`P04-068`
+  kapanırsa kırmızı verir).
+- **Yeşiller:** `python3 tools/verify-mls-group-commit-log-and-welcome-tables.py --report` → `0` (10 ölçüm, 92 kaynak
+  pini, 8 geçit adımı, 6 abartı kuralı); bu kutunun **64** mutasyon vakası OK; tam
+  `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 1189 tests` , OK (baseline `59` toplam giriş noktası /
+  `53` `tools/verify-*.py` olarak güncellendi, `1125, 1061, 1000, …` zinciri korundu);
+  `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` → OK; tüm **53** `tools/verify-*.py` kapısı `0` ; tüm
+  **5** `scripts/verify-*` betiği (`verify-rich-push.sh` → `132 checks, 0 failure(s)` dahil) `0` ;
+  `python3 tools/design-system-reuse-check.py` → `0` ; `python3 tools/count-roadmap-census.py` → PASS; `git diff --check`
+  → temiz.
+- **Koşulmayanlar:** `gradle` bu oturumda koşulmadı (sayfa `AUDIT-398` 'in
+  `TOTAL 584 tests 0 failed 0 errors 0 skipped (76 classes)` kaydını tarihli alıntılar), `cargo` koşulmadı (ortamda kurulu
+  değil; 36 `#[test]` dosyalardan sayıldı), `device` bağlı donanım olmadığı için park halinde, `probe` (canlı
+  commit/Welcome yazma ve sıfırdan `db reset` denemesi) koşulmadı.
+- **Kalan:** P04-012 zaten `[x]` (`:1441`); sıradaki açık kutu **P04-013** (`MetoChat_E2EE_Remediation_Roadmap.md:1442` —
+  sahnelenen grup commit'ini birleştirmeden önce commit gönderenin yaprak kimlik bilgisini ve oluşan üye kümesini istemci
+  tarafında doğrulama). P04-004, P04-007 ve P04-010 ölçülerek bilerek açık kalmaya devam ediyor.
+
+### AUDIT-406 — 2026-11-17 — P04-013 ölçülerek bilerek AÇIK bırakıldı (`[ ]`): gönderen imzası ve `(account_id, device_id)` korunuyor, ancak birleştirme öncesi `StagedCommit` incelemesi, akran `signature_key`->parmak izi bağı, alıcı `committedLeafSet`/dizin/`keyHistory` kontrolü ve alıcı testleri sıfır; yeni kapı + 64 mutasyon vakası
+
+- **Kutu ve karar:** `MetoChat_E2EE_Remediation_Roadmap.md:1442` (`P04-013 [IMPL]`) — sahnelenen bir grup commit'ini
+  birleştirmeden önce commit gönderenin yaprak kimlik bilgisini ve oluşan üye kümesini istemci tarafında doğrulama;
+  kabul ölçütü *"server acceptance alone cannot silently rewrite the cryptographic roster"*. Koddan ve canlı katalogdan
+  ölçüldü, **`[ ]` bilerek açık tutuldu**; §1.3 sayımı değişmeden `P04: 67 / 13 / 54` ve `Total: **819** / 300 / 518`
+  olarak kaldı (`P04-014` `:1444`, `P04-015` `:1445` ve `P04-068` `:1509` satır kaymaları `P04-010` ve `P04-011`
+  sayfalarında senkronlandı). Sayfa: `docs/security/mls-staged-commit-credential-and-roster-verification.md`; kapı:
+  `tools/verify-mls-staged-commit-credential-and-roster-verification.py` (54. `tools/verify-*.py` kapısı, 60. toplam
+  giriş noktası); mutasyon paketi: `tools/test_verify_mls_staged_commit_credential_and_roster_verification.py` (**64**
+  vaka).
+- **Ağaçta gerçekten tutan kısım:** `apply_existing_group_commit` (`native/mls-core/src/lifecycle.rs:786-929`)
+  `StagedMlsStorageBackend` (`receive.rs:601, 639, 724-754`) içinde çalışır; `merge_staged_commit` (`:882`) öncesinde
+  `Sha256(commit)`, `epoch + 1 == accepted_epoch`, `PublicMessage` + `ContentType::Commit`, `group_id`,
+  `Sender::Member(expected_sender_index)` ve `process_message` (`:843`) ile yerel ağaçtaki Ed25519 imzasını doğrular.
+  Toplam **4** gönderen bağlama noktası (Rust `lifecycle.rs:562, 751, 857` + Kotlin
+  `MlsDeviceLifecycleCoordinator.kt:675`), `parse_device_binding`'in **10** yapısal önkoşulunu ve
+  `binding_matches_sender`'ın **2** alan karşılaştırmasını (`account_id`, `device_id`) uygular. Toplam **5**
+  `encode_committed_leaf_set` çağrısından **3**'ü alıcı yollarındadır (`lifecycle.rs:593, 761, 908`) ve kalıcı `flush()`
+  (`:611, 926`) öncesinde `CredentialType::Basic`, `parse_device_binding`, `1..=64` yaprak sınırı ve tekil
+  `(account_id, device_id)` zorunluluğunu denetler. Pasif bir sunucu mevcut dürüst bir yaprak adına commit imzası
+  üretemez.
+- **Kutuyu açık tutan beş ölçülmüş sıfır ve kriptografik açık:** (1)
+  `pre-merge proposal or member inspections on StagedCommit = 0` — `merge_staged_commit` öncesinde yalnızca `epoch()` ve
+  `group_context().group_id()` okunur (`lifecycle.rs:874-875`), `add/update/remove/psk_proposals()` ve `self_removed()`
+  hiç çağrılmaz; `join_group` da `into_group` öncesinde `staged.members()` üzerinde yalnızca `.count()` bakar
+  (`:535-541`). (2) `commit-apply or Welcome-join consumers of committedLeafSet = 0` ve (3)
+  `commit-apply or Welcome-join directory or key-history reads = 0` — `joinAcceptedEventInternal`
+  (`MlsDeviceLifecycleCoordinator.kt:671-682`) `committedLeafSet`'i hiç okumadan `lifecycleResult.clear()` ile sıfırlar;
+  dizin ve `KeyHistoryRepository` kontrolü yalnızca gönderim yolundaki **2** noktada
+  (`resolveOutgoingConversationLocked` `:401-455` ve `validateCommittedLeafSet` `:459-498`) commit diske yazıldıktan
+  sonra çalışır, üstelik `accept_mls_group_commit` (`20261114144144:125-153`) yalnızca çağıranın `p_key_packages`
+  dizisine koyduğu paketleri denetler. (4) `peer signature-key-to-fingerprint checks = 0` — `fingerprint(&public)`
+  üretim kodunda yalnızca yerel cihaz kurulumunda (`lifecycle.rs:160`) çağrılır; `leaf_public_key` ve
+  `binding_signature` istemci tarafında hiçbir okuma sorgusunda seçilmez, sunucu ise Ed25519 imzası doğrulamaz. Bu
+  yüzden kötü niyetli bir DS, aktif bir cihazın tüketilmemiş `mls_key_packages` satırını kendi `K_ds` anahtarıyla
+  imzaladığı fakat `BasicCredential` içine o cihazın `(account_id, device_id, key_version, FP)` metnini kopyaladığı bir
+  `KeyPackage` ile değiştirdiğinde dürüst gönderenin `Add` commit'i, alıcıların `apply_existing_group_commit`'i,
+  `resolveCommittedLeafSet` ve doğrulanmış `KeyHistoryLedger` pinleri sessizce geçer. (5)
+  `unit tests invoking recipient commit or Welcome entry points = 0` — `process_existing_group_commit`,
+  `apply_existing_group_commit`, `already_applied_group_commit` ve `join_group`'u çağıran birim testi yoktur.
+- **Canlı katalog doğrulaması (`2026-11-17`, `select`-only, `wflcfgmqwymgqnuuxwqc`):** Üç salt-okunur sorgu
+  `get_mls_group_commit_events` (**10** sütun, `has_fp/has_leaf_pub/has_binding_sig = false`),
+  `get_mls_conversation_devices` (**6** sütun, `has_fp = true`, `has_leaf_pub/has_binding_sig = false`),
+  `get_mls_key_packages` (**5** sütun, üçü de `false`), `mls_devices` (**12** sütun), `mls_active_devices` (**8** sütun),
+  **15** cihaz/paket/commit yordamından yalnızca `register_mls_device` ve `mls_device_key_history_record`'un
+  `leaf_public_key`/`binding_signature`'a dokunduğunu, `register_mls_device` açıklamasındaki *"The signature is not
+  verified here — pgcrypto has no Ed25519 verifier and ADR 0077 puts the Authentication Service in the client."*
+  cümlesini ve `accept_mls_group_commit`'teki `if p_key_packages is not null then` korumasını bire bir doğruladı.
+- **Kapı tekniği:** Kapının ilk koşusu taslaktaki `KeyChangeClass.FirstSeen` / `KeyHistoryChangeKind.FirstSeen` isim
+  farkını, `MlsKeyPackageEntry.accountId` / `.userId` alan adını, üç adet 1 satır kaymış alıntıyı (`ADR 0077:26-33`,
+  `MlsCommittedLeafSet.kt:127`, `DeviceKeyHistory.kt:41-56` (classification) and `KeyHistoryLedger.kt:142` (ledger check)) ve §1.3 tablosundaki `N/A` + M-kapısı aritmetiğini
+  yakaladı. F3 çift yönlüdür (`[x]` erken işaretlenirse veya beş kapanış sıfırı + `64/150` yaprak sınırı çözülüp sayfa
+  açık bırakılırsa ya da açık kardeşler `P02-056`/`P02-059`/`P04-004`/`P04-010`/`P04-027` kapanırsa kırmızı verir).
+- **Yeşiller:** `python3 tools/verify-mls-staged-commit-credential-and-roster-verification.py --report` → `0` (10 ölçüm,
+  90 kaynak pini, 10 adım tablosu, 5 çift yönlü abartı kuralı); bu kutunun **64** mutasyon vakası OK; tam
+  `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 1253 tests`, OK (baseline `60` toplam giriş noktası /
+  `54` `tools/verify-*.py` olarak güncellendi, `1189, 1125, 1061, …` zinciri korundu);
+  `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` → OK; tüm **54** `tools/verify-*.py` kapısı `0`; tüm
+  **5** `scripts/verify-*` betiği (`verify-rich-push.sh` → `132 checks, 0 failure(s)` dahil) `0`;
+  `python3 tools/design-system-reuse-check.py` → `0`; `python3 tools/count-roadmap-census.py` → PASS; `git diff --check`
+  → temiz.
+- **Koşulmayanlar:** `gradle` bu oturumda koşulmadı (sayfa `AUDIT-398`'in
+  `TOTAL 584 tests 0 failed 0 errors 0 skipped (76 classes)` kaydını tarihli alıntılar), `cargo` koşulmadı (ortamda
+  kurulu değil; **36** `#[test]` dosyalardan sayıldı, bunlardan **2**'si `binding_matches_sender` birim testi), `device`
+  bağlı donanım olmadığı için park halinde, `probe` (canlı `KeyPackage` ikamesi ve duyurulmamış `Add` deneyi) koşulmadı.
+- **Kalan:** Sıradaki açık kutu **P04-014** (`MetoChat_E2EE_Remediation_Roadmap.md:1444` — grup başına kilit altında tek
+  yetkili commit sıra numarası ve commit gönderenin iddia ettiği önceki epoch'un ayrı kaydedilmesi; ADR 0077). P04-004,
+  P04-007, P04-010 ve P04-013 ölçülerek bilerek açık kalmaya devam ediyor.
+
+### AUDIT-407 — 2026-11-17 — P04-014 ölçümle bilerek AÇIK (`[ ]`): DS epoch cursor'ı commit sequence veya claimed prior epoch değil; 64 mutasyon vakası
+
+- **Kutu ve karar:** `MetoChat_E2EE_Remediation_Roadmap.md:1444` bilerek `[ ]` kalıyor. Grup satırı kilidi, append-only event kaydı, artan epoch sıralı replay ve client commit-before-epoch kontrolleri var; ancak `commit_seq` ile `claimed_prior_epoch` yok ve incelenmemiş epoch sonraki commit'leri ve uygulama mesajı ledger yazımlarını hard-gate ediyor.
+- **Kaynak ölçümleri:** Kazanan **4** SQL işlevi grup satırını kilitliyor; event tablosuna **1** insert, **0** update/delete; replay'de artan epoch'lu **3** sıralama; **2** client catch-up girişi; ayrı commit-sequence alanı **0**, claimed-prior-epoch alanı **0**, DS MLS framing/signature kontrolü **0**, `max(mls_group_commit_events.epoch)` kullanan hard-gate **2**, invalid-commit skip/supersede yolu **0**. Ek sayımlar: **25** kazanan MLS işlevi, **36** Rust `#[test]`, **3** catch-up Kotlin testi ve **5** remote-rejection Kotlin testi.
+- **Katalog ve tanık sınırları:** 2026-11-17'de Supabase üzerinde beş `select`-only katalog okuması sıfır yazma yaptı ve ölçülen şekli doğruladı. PGlite tanığı opak, MLS olmayan byte kullanıyor; fakat yerel `public.sha256` yardımcısı identity işlevi, dolayısıyla üretim PostgreSQL SHA-256 doğruluğuna kanıt değil. Canlı sisteme invalid commit yazılmadı.
+- **Kanıt ve kapı:** `docs/security/mls-group-commit-sequence-and-prior-epoch-ordering.md` kaynak zincirini, kapanış önkoşullarını, katalog sınırlarını ve katman sonuçlarını kaydediyor. `tools/verify-mls-group-commit-sequence-and-prior-epoch-ordering.py --report` → PASS; `tools/verify-mls-staged-commit-credential-and-roster-verification.py --report` → PASS. Yeni kapı `tools/test_verify_mls_group_commit_sequence_and_prior_epoch_ordering.py` içindeki **64** mutasyon vakasını da sayıyor.
+- **Yerel test sonucu:** `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 1317 tests`, OK. Yeni P04-014 suite'in 64 mutasyon vakası bu toplamın içindedir; static baseline 1253 önceki toplamı koruyup yeni toplamı kaydeder.
+- **Koşulmayan katmanlar ve sonraki kutu:** `gradle` ve `cargo` yeniden çalıştırılmadı; tarihli AUDIT-398 JVM sonucu ve önceki owner Rust sonucu alıntıdır, bu tur ölçümü değildir. `device`, `adb: no devices/emulators found` / `DeviceException: No connected devices!` nedeniyle koşulmadı; `probe` koşulmadı. Sıradaki açık yol **P04-015**, `MetoChat_E2EE_Remediation_Roadmap.md:1446`.
+
+### AUDIT-408 — 2026-11-17 — `MlsOutgoingMessageSender` uyarısı yapısal olarak giderildi; epoch ve checkpoint kapıları korundu, Gradle doğrulaması bekliyor
+
+- **Yama:** Kullanıcının önceki Gradle çıktısındaki `Condition is always 'true'` uyarısı, aday hazırlama yolunda artık gereksiz olan `if (existing == null)` sarmalayıcısının kaldırılmasıyla ele alındı. `existing != null` retry dalı `:348-423` boyunca her durumda dönüyor; yeni aday hazırlama yolu yalnız bu dalın sonrasına ulaşıyor. Böylece `candidate.epoch != conversation.checkpoint.epoch` reddi (`MlsOutgoingMessageSender.kt:466`) ve `lifecycle.validateCommittedLeafSet(...)` kontrolü (`:477-501`) koşulsuz biçimde aday için çalışıyor; hata, iptal ve `!checkpointValid` davranışları değişmedi, atomik outbox yazımından önceki iki koruma da duruyor.
+- **Satır iğneleri ve kaynak alıntıları:** P04-010 sayfası/yol haritasındaki `submit()` satırı `845 → 843`, aynı sayfadaki GroupId/AAD açıklaması `876-879 → 874-877`; P04-010 kapısındaki epoch/submit pinleri `467 → 466` ve `845 → 843`; P04-013 leaf-check pin/alıntısı `478 → 477`; P04-009 remote-error pin/alintısı `1089-1093 → 1087-1091`; P04-014 ledger RPC pinleri ve alıntıları `973/1011 → 971/1009` olarak yenilendi. P04-014 yol haritası kutusu bilerek `[ ]` kaldı.
+- **Kaynak kapıları:** P04-014 `--report` → kaynak ölçümleri/kayıtlar uyumlu; P04-010 → 10 ölçüm, 70 pin, 10 hop; P04-013 `--report` → exit 0 ve 10 canlı ölçüm; P04-009 gate → PASS. İlgili mutation testleri: P04-010 **64/64 OK**, P04-013 **64/64 OK**, P04-009 **61/61 OK**. P04-014 mutation çalıştırması 180 saniyelik sınırda **51 başarılı testten sonra** durdu; ayrı odaklı çalıştırmada kalan **13/13** (test 52–64) OK. Dolayısıyla bütün test gövdeleri geçti, ancak 64 testlik discover çağrısı tek seferde tamamlanmadı. `1317` tam tools unittest sonucu AUDIT-407'deki önceki koşudur; bu yamadan sonra tam tools suite yeniden çalıştırılmadı.
+- **Gradle sınırı:** `java -version` / `./gradlew --version` bu ortamda çalışmadı (`java: command not found`, `JAVA_HOME is not set`). Düzeltilmiş Kotlin derlenmiş sayılmıyor ve kullanıcının yamadan önce verdiği `BUILD SUCCESSFUL` yeni kaynak için test sonucu değil. Sahipten istenecek doğrulama:
+  `./gradlew :core:data:cleanJvmTest :core:data:jvmTest --tests '*MessageSendConfirmationTest' --tests '*MlsIncomingMessageProcessorTest' --tests '*OutgoingMlsRouteTest' --tests '*MlsAtomicCommitTest'`.
+- **Açık kalanlar:** P04-014'ün sequence/prior-epoch kabul maddesi, ölçümleri ve kutusu değişmedi; bu kozmetik derleyici uyarısı temizliği P04-014'ü kapatmaz. Derleyiciden post-edit sonuç gelene kadar “uyarı artık derleme çıktısında yok” veya “Kotlin testleri geçti” denmeyecek.
+
+### AUDIT-409 — 2026-11-17 — Açık kutular genel tarandı: araç suite'i yeşil, kabulü tamamlanmış açık kutu bulunmadı
+
+- **Sayım:** `tools/count-roadmap-census.py` → PASS, **819** task / **300** kapalı / **518** uygulanabilir açık. Satır düzeyinde **519** `[ ]` var: **230** `[IMPL]`, **289** `[OWNER]`; bunlardan biri P00-055'in açıkça onaylanmış N/A durumu, dolayısıyla uygulanabilir OWNER sayısı 288. N/A, 1.2 kuralı gereği `[x]` yapılmaz ve geçilmiş test sayılmaz.
+- **Genel araç testleri:** `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 1317 tests in 498.969s`, OK. `bash scripts/verify-rich-push.sh` → **132 checks, 0 failure(s)**; census tekrar PASS. Mutation testlerinin kasıtlı negatif örnekleri stderr'e `FAIL` tanıları yazdırıyor; unittest toplamı exit 0 / OK ile tamamlandı.
+- **Açık kutu taraması:** 519 satırın açık durum açıklamalarında “complete/landed/acceptance satisfied” benzeri işaretler arandı ve görünürde tamamlanmış adaylar kabul metinlerine göre incelendi. Kapatma nedeni bulunmadı: P00-028'in remediation notu tamam, ancak owner'ın P00-024/025/027 kanıt ratifikasyonu eksik; P03-016'nın tek kullanımlık claim mekanizması var, fakat iki eşzamanlı committer'ın aynı paketi alamadığını gösteren concurrency kanıtı yok; P03-020'nin standart KeyPackage yarısı tamam, last-resort rotasyonu başka kutularda eksik; P03-049'da doğrudan tablo erişimi kabulü sağlanmış olsa da mesaj okuma RPC'lerinin cihaz kapsamı ölçülmedi; P04-004/007/010/013/014 kendi ölçümlerinde açık kalan kabul boşlukları taşıyor. P01-003/004, P03-087/088 ve P06-010/038/070 gibi partial/compiled kutular da platform, cihaz veya gerçek akış gözlemi bekliyor.
+- **Sınır:** Araç suite'i mevcut Python doğrulayıcılarını ve mutasyon testlerini çalıştırır; 230 açık IMPL maddesinin her kabulünü veya 288 OWNER prosedürünü tek başına doğrulamaz. Bu ortamda `java`, `cargo` ve `adb` yok; Kotlin/Rust build/test, cihaz kabulü ve owner-only manuel işlemler koşulmadı. Bu nedenle bu turda **hiçbir checkbox değiştirilmedi**; 819/300/518 census'i aynı kaldı. Sonraki kapanışlar ilgili task'ın kendi kabul testi ve gerekiyorsa owner kanıtıyla tek tek yapılmalı.

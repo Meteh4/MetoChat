@@ -94,6 +94,24 @@ internal sealed interface MlsStorageListRead {
  * mutation runs through [transactions], and append's position allocation happens inside the same
  * write transaction as its row insert.
  */
+/** One mutation inside a staged flush. Mirrors the Rust `StorageMutation` enum. */
+internal data class MlsStorageBatchMutation(
+    val kind: MlsStorageBatchKind,
+    val label: ByteArray,
+    val key: ByteArray,
+    val value: ByteArray,
+)
+
+internal enum class MlsStorageBatchKind { Write, Append, Delete, DeleteItem }
+
+/** Batch addresses after binary-safe canonicalization for Room and protected-record context. */
+private data class CanonicalMlsStorageBatchMutation(
+    val kind: MlsStorageBatchKind,
+    val label: String,
+    val key: String,
+    val value: ByteArray,
+)
+
 internal class MlsStoragePrimitives(
     private val records: ProtectedRecordStore,
     private val dao: MlsStorageRecordDao,
@@ -262,6 +280,96 @@ internal class MlsStoragePrimitives(
             transactions.checkpointAfterProtectedDelete()
         }
         return result
+    }
+
+    /**
+     * Applies a whole staged flush inside one Room transaction (P04-007).
+     *
+     * Every other mutator on this class opens its own `transactions.write`. A staged flush issues many of them
+     * back to back - a `delete` then a `write` then a series of `append`s per dirty key - so replaying a flush
+     * through those methods means one committed transaction per record, and a process death between two of them
+     * leaves the group half-advanced. The recovery fence catches that, but catching it is not the same as not
+     * having it.
+     *
+     * This method takes the whole batch and commits it once. A refusal anywhere aborts the transaction, so the
+     * store either advances every record or none. The append-index allocation stays inside the same transaction
+     * for the same reason [append] documents: two writers must not pick the same index.
+     *
+     * Returns the first refusal, or [MlsStorageMutation.Applied] when the batch committed.
+     */
+    internal suspend fun applyBatch(mutations: List<MlsStorageBatchMutation>): MlsStorageMutation {
+        val owner = currentOwner() ?: return MlsStorageMutation.Refused(MlsStorageRefusal.OwnerUnavailable)
+        val canonical = mutations.map { mutation ->
+            CanonicalMlsStorageBatchMutation(
+                kind = mutation.kind,
+                label = canonicalMlsStorageComponent(mutation.label),
+                key = canonicalMlsStorageComponent(mutation.key),
+                value = mutation.value,
+            )
+        }
+        val containsDeletion = canonical.any { mutation ->
+            mutation.kind == MlsStorageBatchKind.Delete || mutation.kind == MlsStorageBatchKind.DeleteItem
+        }
+        // Sealing happens before the transaction: the vault is not the database, and sealing inside would hold
+        // the write lock across a key-store call.
+        val sealed = mutableListOf<Pair<CanonicalMlsStorageBatchMutation, ByteArray?>>()
+        for (mutation in canonical) {
+            if (mutation.kind == MlsStorageBatchKind.Delete) {
+                sealed += mutation to null
+                continue
+            }
+            val envelope = when (
+                val result = records.write(context(owner, mutation.label, mutation.key), mutation.value)
+            ) {
+                is ProtectedRecordSeal.Stored -> result.bytes
+                ProtectedRecordSeal.NoMasterKey -> return MlsStorageMutation.Refused(MlsStorageRefusal.NoMasterKey)
+                is ProtectedRecordSeal.Refused -> return MlsStorageMutation.Refused(MlsStorageRefusal.Vault(result.state))
+            }
+            sealed += mutation to envelope
+        }
+        return transactions.write {
+            var refusal: MlsStorageMutation.Refused? = null
+            for ((mutation, envelope) in sealed) {
+                when (mutation.kind) {
+                    MlsStorageBatchKind.Delete -> {
+                        dao.delete(owner, mutation.label, mutation.key)
+                    }
+                    MlsStorageBatchKind.Write -> {
+                        dao.delete(owner, mutation.label, mutation.key)
+                        dao.write(row(owner, mutation.label, mutation.key, itemIndex = 0, envelope!!))
+                    }
+                    MlsStorageBatchKind.Append -> {
+                        val index = dao.nextItemIndex(owner, mutation.label, mutation.key)
+                        dao.write(row(owner, mutation.label, mutation.key, index, envelope!!))
+                    }
+                    MlsStorageBatchKind.DeleteItem -> {
+                        val rows = dao.readList(owner, mutation.label, mutation.key)
+                        var matching: Long? = null
+                        for (row in rows) {
+                            when (val opened = openRow(owner, mutation.label, mutation.key, row)) {
+                                is Opened.Refused -> {
+                                    refusal = MlsStorageMutation.Refused(opened.reason)
+                                    break
+                                }
+                                is Opened.Value -> {
+                                    if (matching == null && opened.bytes.contentEquals(mutation.value)) {
+                                        matching = row.itemIndex
+                                    }
+                                    opened.bytes.fill(0)
+                                }
+                            }
+                        }
+                        if (refusal != null) break
+                        matching?.let { dao.deleteListItem(owner, mutation.label, mutation.key, it) }
+                    }
+                }
+            }
+            refusal ?: MlsStorageMutation.Applied
+        }.also { result ->
+            if (result is MlsStorageMutation.Applied && containsDeletion) {
+                transactions.checkpointAfterProtectedDelete()
+            }
+        }
     }
 
     private fun currentOwner(): String? = ownerId()?.takeIf { it.isNotBlank() }

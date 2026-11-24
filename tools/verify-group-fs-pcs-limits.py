@@ -18,8 +18,9 @@ Rules
   G4  any sentence naming post-compromise security must qualify it — a round trip, a negation, or the open box —
       because the unqualified sentence is exactly the claim this box exists to stop.
   G5  the policy of record stays where it was written: ADR 0078 still states the self-update cadence, and the
-      roadmap still carries the box that has to implement it. The gate fails if the ADR row is quietly edited to
-      match unimplemented code, or if P04-068 is checked off while this page still says the path is missing.
+      roadmap still carries P04-010, the separate member-eviction gap this page documents. The gate fails if
+      P04-010 is checked while no production RemoveDevice intent caller exists; P04-068 may close independently
+      when its self-update acceptance is validated.
   G6  the scope admission is structural: one verdict per layer under `**Layer status.**`, and a verdict that reads
       as a run must cite a date and a reported count.
 
@@ -37,7 +38,7 @@ POLICY_RS = "native/mls-core/src/operational_policy.rs"
 ADR = "docs/adr/0078-mls-operational-policy.md"
 ROADMAP = "MetoChat_E2EE_Remediation_Roadmap.md"
 BOX = "P04-039"
-GAP_BOX = "P04-068"
+GAP_BOX = "P04-010"
 # Generated UniFFI bindings restate the trait surface; they are not call sites.
 EXCLUDE_PARTS = ("/build/", "/bindings/", "/.git/")
 CLAUSES = (
@@ -95,9 +96,20 @@ def tree_counts(root: Path) -> dict[str, int]:
     return {
         "update call sites that could stage a self-update": propose,
         "`SelfUpdate` references in the tree": len(re.findall(r"\bSelfUpdate\b", "\n".join(read(p) for p in kt_files))),
-        "native `propose`": len(re.findall(r"\bpropose", native)),
-        "native `self_update` or `remove_member`": len(re.findall(r"\bself_update\b|\bremove_member\b", native)),
+        "native `propose`": len(re.findall(r"\bpub\(crate\) fn propose_intent\b|\bcrate::lifecycle::propose_intent\(", native)),
+        "native `self_update` or `remove_member`": len(re.findall(r"\bpub(?:\(crate\))? fn (?:prepare_self_update|self_update_group|remove_member)\b", native)),
     }
+
+
+def remove_intent_callers(root: Path) -> int:
+    """Production constructors for typed member removal, excluding the enum declaration itself."""
+    wrapper = "SerializedMlsConversationAdapter.kt"
+    count = 0
+    for path in sources(root, ".kt"):
+        if path.name == wrapper or "/commonTest/" in path.as_posix():
+            continue
+        count += len(re.findall(r"\bMlsProposalIntent\.RemoveDevice\s*\(", read(path)))
+    return count
 
 
 def measured_line(raw: str) -> dict[str, int] | None:
@@ -177,7 +189,7 @@ def check(root: Path) -> tuple[list[str], list[str]]:
         if heading not in raw:
             findings.append(f"G1: {DOC} has no `{heading}` section, which is one of the three clauses the box names")
     if GAP_BOX not in flat:
-        findings.append(f"G1: {DOC} never names {GAP_BOX}, so the cadence gap it discloses has no owner")
+        findings.append(f"G1: {DOC} never names {GAP_BOX}, so the member-eviction gap it discloses has no owner")
 
     # G2 — the MEASURED line against the tree.
     constants = policy_constants(root)
@@ -234,10 +246,9 @@ def check(root: Path) -> tuple[list[str], list[str]]:
         findings.append(f"G5: {ROADMAP} still has {BOX} unchecked while {DOC} exists; check it or delete the page")
     gap = re.search(r"^- \[([ x])\] \*\*" + GAP_BOX + r"[^\n]*", roadmap, re.M)
     if gap is None:
-        findings.append(f"G5: {ROADMAP} lost {GAP_BOX}, the box that owns the missing update path this page discloses")
-    elif gap.group(1) == "x" and counts["update call sites that could stage a self-update"] == 0:
-        findings.append(f"G5: {GAP_BOX} is checked while the tree still stages no update — the page's `MEASURED:` "
-                        f"line and that box cannot disagree in this direction")
+        findings.append(f"G5: {ROADMAP} lost {GAP_BOX}, the box that owns the member-eviction gap this page discloses")
+    elif gap.group(1) == "x" and remove_intent_callers(root) == 0:
+        findings.append(f"G5: {GAP_BOX} is checked while the tree still has no production RemoveDevice caller")
 
     # G6 — scope admission.
     findings.extend(status_findings(flat))

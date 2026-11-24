@@ -165,9 +165,22 @@ def check_client_loop(root: Path) -> None:
         fail(f"{COORDINATOR} still calls the unbounded loadGroupCommitEvents; the whole-history read was the defect")
     if "while (true) {" not in text:
         fail(f"{COORDINATOR} reads group commit events without a loop, so a capped page is a truncated history")
-    if "page.isEmpty()) return true" not in text:
+    # P04-014 tightened the empty-page arm: the loop now returns `!hasUnresolvedRejectedCandidate`, so an empty
+    # page stops *and* admits a preceding rejection it never resolved. Accept either shape, but require that an
+    # empty page is what ends the read — a loop that only exits on a non-empty page would spin forever, and one
+    # that returns a bare `true` would report a rejected candidate as caught up.
+    if "page.isEmpty()" not in text:
         fail(f"{COORDINATOR} does not stop on an empty page — the only response that may be read as 'caught up'")
-    if "loadGroupCommitEventPage(conversationId, 0" in text:
+    elif "page.isEmpty()) return true" in text:
+        fail(f"{COORDINATOR} treats an empty page as an unconditional success; after P04-014 an empty page is "
+             "caught up only when no rejected candidate was left unresolved")
+    elif "return !hasUnresolvedRejectedCandidate" not in text:
+        fail(f"{COORDINATOR} stops on an empty page without consulting `hasUnresolvedRejectedCandidate`, so a "
+             "rejected Commit that no later candidate replaced is reported as caught up")
+    # P04-014 moved the page call to named arguments (`afterEpoch = …`, `afterSequence = …`), so the old
+    # positional `loadGroupCommitEventPage(conversationId, 0` needle stopped matching while the hazard it names —
+    # asking from epoch zero — is still expressible. Read the argument, not the call shape.
+    if re.search(r"afterEpoch\s*=\s*0L?\b", text):
         fail(f"{COORDINATOR} asks for a page starting at epoch 0, which is the whole-history read wearing a cap")
     if "GroupCommitCatchUpStalled" not in text:
         fail(f"{COORDINATOR} cannot tell a page that advanced its cursor from one that did not, so a stuck "
@@ -223,7 +236,11 @@ def check_projection_resolves(root: Path) -> None:
     42703. This happened while writing P03-096, which is why the rule exists.
     """
     _, _, body = current_definition(root)
-    inner = re.search(r"from\s*\(\s*select(.*?)from\s+public\.mls_group_commit_events", body, re.IGNORECASE | re.DOTALL)
+    inner = re.search(
+        r"from\s*\(\s*select(.*?)from\s+public\.mls_group_commit_events\s+e\s+where\s+e\.conversation_id\s*=",
+        body,
+        re.IGNORECASE | re.DOTALL,
+    )
     outer = re.search(r"return\s+query\s+select(.*?)from\s*\(", body, re.IGNORECASE | re.DOTALL)
     if not inner or not outer:
         fail(f"the {RPC} body no longer has the inner-select/outer-projection shape R7 reads; update the rule "
@@ -232,6 +249,25 @@ def check_projection_resolves(root: Path) -> None:
     for token in re.findall(r"\b(?:e|o)\.([a-z_]+)\b|\bas\s+([a-z_]+)\b", inner.group(1)):
         produced.update(x for x in token if x)
     named = set(re.findall(r"\bo\.([a-z_]+)\b", outer.group(1)))
+    return_shape = re.search(r"returns\s+table\s*\((.*?)\)\s*language", body, re.IGNORECASE | re.DOTALL)
+    if return_shape and re.search(r"\bsuperseded_by_seq\s+bigint\b", return_shape.group(1), re.IGNORECASE):
+        if "superseded_by_seq" not in named:
+            fail(f"public.{RPC} declares superseded_by_seq but omits it from the outer result projection")
+    # The sequence reader's superseded_by_seq is a correlated scalar subquery, so the simple inner-select
+    # tokenizer above stops at that nested FROM. Count the marker only when the complete expression preserves
+    # its same-group and same-conversation link to the later supersedes_seq pointer.
+    marker = re.search(
+        r"\(\s*select\s+max\(e2\.commit_seq\)\s+from\s+public\.mls_group_commit_events\s+e2\s+"
+        r"where\s+e2\.conversation_id\s*=\s*e\.conversation_id\s+"
+        r"and\s+e2\.group_id\s*=\s*e\.group_id\s+"
+        r"and\s+e2\.supersedes_seq\s*=\s*e\.commit_seq\s*\)\s+as\s+superseded_by_seq",
+        body,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if marker:
+        produced.add("superseded_by_seq")
+    elif "superseded_by_seq" in named:
+        fail(f"public.{RPC} no longer derives superseded_by_seq from its same-group successor pointer")
     missing = sorted(named - produced)
     if missing:
         fail(f"public.{RPC} projects o.{', o.'.join(missing)} but the inner select does not produce it — the "

@@ -282,9 +282,9 @@ ANCHORS = (
         13,
         "shape, not provenance",
     ),
-    ("docs/adr/0077-mls-as-ds-split-and-commit-ordering.md", 87, 95, "explicitly rejected as the sole signal"),
+    ("docs/adr/0077-mls-as-ds-split-and-commit-ordering.md", 99, 99, "explicitly rejected as the sole signal"),
     ("docs/adr/0077-mls-as-ds-split-and-commit-ordering.md", 97, 101, "withhold proposals"),
-    ("docs/adr/0077-mls-as-ds-split-and-commit-ordering.md", 102, 102, "Strong consistency costs availability"),
+    ("docs/adr/0077-mls-as-ds-split-and-commit-ordering.md", 106, 106, "Strong consistency costs availability"),
 )
 
 

@@ -16,6 +16,7 @@ import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Order
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlin.io.encoding.Base64
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -86,10 +87,39 @@ internal data class MlsConversationDeviceEntry(
 )
 
 @Serializable
+internal data class MlsGroupStateEchoRowDto(
+    @SerialName("user_id") val userId: String,
+    @SerialName("device_id") val deviceId: String,
+    @SerialName("key_version") val keyVersion: Int,
+    @SerialName("signing_key_fingerprint") val signingKeyFingerprint: String,
+    @SerialName("epoch") val epoch: Long,
+    @SerialName("commit_seq") val commitSequence: Long,
+    @SerialName("commit_hash") val commitHash: String,
+    @SerialName("serialized_echo") val serializedEcho: String,
+    @SerialName("updated_at") val updatedAt: String,
+)
+
+/** An opaque server echo row. Metadata is only a lookup hint until native verifies the signed frame. */
+internal data class MlsGroupStateEchoEntry(
+    val accountId: String,
+    val deviceId: String,
+    val keyVersion: Int,
+    val signingKeyFingerprint: String,
+    val epoch: Long,
+    val commitSequence: Long,
+    val commitHash: String,
+    val serializedEcho: String,
+    val updatedAt: String,
+)
+
+@Serializable
 internal data class MlsGroupCommitReceiptDto(
     @SerialName("receipt_id") val receiptId: String,
     @SerialName("group_id") val groupId: String,
     @SerialName("epoch") val epoch: Long,
+    @SerialName("commit_seq") val commitSeq: Long,
+    @SerialName("claimed_prior_epoch") val claimedPriorEpoch: Long,
+    @SerialName("supersedes_seq") val supersedesSeq: Long? = null,
     @SerialName("commit_hash") val commitHash: String,
     @SerialName("accepted_at") val acceptedAt: String,
 )
@@ -98,6 +128,9 @@ internal data class MlsGroupCommitReceipt(
     val receiptId: String,
     val groupId: String,
     val epoch: Long,
+    val commitSeq: Long,
+    val claimedPriorEpoch: Long,
+    val supersedesSeq: Long?,
     val commitHash: String,
     val acceptedAt: String,
 )
@@ -107,6 +140,10 @@ internal data class MlsGroupCommitEventDto(
     @SerialName("receipt_id") val receiptId: String,
     @SerialName("group_id") val groupId: String,
     @SerialName("epoch") val epoch: Long,
+    @SerialName("commit_seq") val commitSeq: Long,
+    @SerialName("claimed_prior_epoch") val claimedPriorEpoch: Long,
+    @SerialName("supersedes_seq") val supersedesSeq: Long? = null,
+    @SerialName("superseded_by_seq") val supersededBySeq: Long? = null,
     @SerialName("commit") val commit: String,
     @SerialName("commit_hash") val commitHash: String,
     /** Null when the server redacted it: the event is not addressed to this caller (P03-096). */
@@ -120,7 +157,16 @@ internal data class MlsGroupCommitEventDto(
 internal data class MlsGroupCommitEvent(
     val receiptId: String,
     val groupId: String,
+    /** Sender-claimed target MLS epoch; never a server ordering cursor. */
     val epoch: Long,
+    /** Authoritative DS order assigned under the per-group row lock. */
+    val commitSeq: Long,
+    /** Untrusted sender claim for the MLS state from which this Commit was built. */
+    val claimedPriorEpoch: Long,
+    /** Explicit protocol link to the earlier rejected candidate, not proof of cryptographic validity. */
+    val supersedesSeq: Long?,
+    /** DS-derived marker: a later event explicitly supersedes this row; checked before any decoding. */
+    val supersededBySeq: Long? = null,
     val commit: String,
     val commitHash: String,
     val welcome: String,
@@ -153,6 +199,40 @@ internal data class DeviceKeyHistoryEntry(
  * so a smaller client request only adds round-trips and a larger one is refused with `EE029`.
  */
 internal const val MlsGroupCommitEventPageSize: Int = 32
+
+/** One extra result lets the caller detect and refuse a truncated/oversized echo roster. */
+internal const val MlsGroupStateEchoReadLimit: Int = 256
+
+private fun MlsGroupStateEchoRowDto.toGroupStateEchoEntry(): MlsGroupStateEchoEntry? {
+    if (
+        userId.isBlank() || userId.encodeToByteArray().size > 128 ||
+        deviceId.isBlank() || deviceId.encodeToByteArray().size > 128 ||
+        keyVersion < 1 || !signingKeyFingerprint.isSha256Fingerprint() ||
+        epoch < 1 || commitSequence < 1 || !commitHash.isSha256Hex() || updatedAt.isBlank() ||
+        serializedEcho.isBlank() || serializedEcho.length > 8192
+    ) return null
+    val frame = runCatching { Base64.Default.decode(serializedEcho) }.getOrNull() ?: return null
+    val frameValid = frame.size in 1..4096 && Base64.Default.encode(frame) == serializedEcho
+    frame.fill(0)
+    if (!frameValid) return null
+    return MlsGroupStateEchoEntry(
+        accountId = userId,
+        deviceId = deviceId,
+        keyVersion = keyVersion,
+        signingKeyFingerprint = signingKeyFingerprint,
+        epoch = epoch,
+        commitSequence = commitSequence,
+        commitHash = commitHash.lowercase(),
+        serializedEcho = serializedEcho,
+        updatedAt = updatedAt,
+    )
+}
+
+private fun String.isSha256Fingerprint(): Boolean =
+    startsWith("SHA256:") && drop(7).isSha256Hex()
+
+private fun String.isSha256Hex(): Boolean =
+    length == 64 && all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
 
 /**
  * Reads the MLS directory and its history from the server.
@@ -202,15 +282,20 @@ internal interface MlsDeviceDirectorySource {
         welcome: String,
         senderDeviceId: String,
         keyPackages: List<String>,
+        claimedPriorEpoch: Long = epoch - 1,
+        supersedesSeq: Long? = null,
     ): AppResult<MlsGroupCommitReceipt, String> = AppResult.Failure("MLS commit acceptance unavailable")
 
     /**
-     * One bounded page of the conversation's group Commit events above [afterEpoch], oldest epoch first.
+     * One bounded page of the conversation's group Commit events whose sender-claimed prior epoch
+     * is at least [afterEpoch], ordered by authoritative DS sequence. [afterSequence] advances the
+     * page within one unchanged local epoch after a rejected candidate; it never advances MLS state.
      *
-     * Empty means caught up; non-empty means ask again from the newest epoch you processed. Those are the only
-     * two readings. A page must never be read as a complete history, because the server caps a response by rows
-     * *and* by bytes and returns a lone oversized row to keep a reader's cursor moving — so a short page can mean
-     * "the cap was reached", not "there is nothing more" (P03-049).
+     * The sequence cursor advances through ordered events independently from the local MLS epoch. An empty page
+     * means no more rows match the supplied epoch/sequence filters; the coordinator may report caught up only when
+     * no rejected candidate remains unresolved. A page must never be read as a complete history, because the server
+     * caps a response by rows *and* by bytes and returns a lone oversized row to keep the cursor moving — so a
+     * short page can mean "the cap was reached", not "there is nothing more" (P03-049).
      *
      * A row this build cannot interpret fails the read as [MlsFailureCode.GroupCommitRowUnrecognized] rather than
      * being skipped: skipping is how a member ends up trusting a group state that never saw an intermediate
@@ -219,6 +304,7 @@ internal interface MlsDeviceDirectorySource {
     suspend fun loadGroupCommitEventPage(
         conversationId: String,
         afterEpoch: Long,
+        afterSequence: Long = 0,
     ): AppResult<List<MlsGroupCommitEvent>, String> = AppResult.Failure("MLS group commit events unavailable")
 
     /** Records recipient acknowledgement only after native OpenMLS has joined the exact event. */
@@ -229,6 +315,23 @@ internal interface MlsDeviceDirectorySource {
         commitHash: String,
         deviceId: String,
     ): AppResult<Unit, String> = AppResult.Failure("MLS Welcome acknowledgement unavailable")
+
+    /** Publishes an opaque signature only when its claimed tuple matches an accepted DS Commit. */
+    suspend fun publishGroupStateEcho(
+        conversationId: String,
+        groupId: String,
+        deviceId: String,
+        epoch: Long,
+        commitSequence: Long,
+        commitHash: String,
+        serializedEcho: String,
+    ): AppResult<Unit, String> = AppResult.Failure("MLS group-state echo publication unavailable")
+
+    /** Opaque active-device echo rows for one conversation/group; response is not complete-trust evidence. */
+    suspend fun loadGroupStateEchoes(
+        conversationId: String,
+        groupId: String,
+    ): AppResult<List<MlsGroupStateEchoEntry>, String> = AppResult.Failure("MLS group-state echo read unavailable")
 
     /** The registration RPCs are optional for non-Android targets and fail closed by default. */
     suspend fun requestChallenge(deviceId: String): AppResult<String, String> =
@@ -443,6 +546,8 @@ internal class SupabaseMlsDeviceDirectorySource(
         welcome: String,
         senderDeviceId: String,
         keyPackages: List<String>,
+        claimedPriorEpoch: Long,
+        supersedesSeq: Long?,
     ): AppResult<MlsGroupCommitReceipt, String> =
         suspendRunCatching {
             val rows = supabase.postgrest.rpc(
@@ -456,6 +561,8 @@ internal class SupabaseMlsDeviceDirectorySource(
                     put("p_welcome", welcome)
                     put("p_sender_device_id", senderDeviceId)
                     put("p_key_packages", buildJsonArray { keyPackages.forEach { add(JsonPrimitive(it)) } })
+                    put("p_claimed_prior_epoch", claimedPriorEpoch)
+                    supersedesSeq?.let { put("p_supersedes_seq", it) }
                 },
             ).decodeList<MlsGroupCommitReceiptDto>()
             rows.singleOrNull()?.let { row ->
@@ -463,6 +570,9 @@ internal class SupabaseMlsDeviceDirectorySource(
                     receiptId = row.receiptId,
                     groupId = row.groupId,
                     epoch = row.epoch,
+                    commitSeq = row.commitSeq,
+                    claimedPriorEpoch = row.claimedPriorEpoch,
+                    supersedesSeq = row.supersedesSeq,
                     commitHash = row.commitHash,
                     acceptedAt = row.acceptedAt,
                 )
@@ -478,6 +588,7 @@ internal class SupabaseMlsDeviceDirectorySource(
     override suspend fun loadGroupCommitEventPage(
         conversationId: String,
         afterEpoch: Long,
+        afterSequence: Long,
     ): AppResult<List<MlsGroupCommitEvent>, String> =
         suspendRunCatching {
             supabase.postgrest
@@ -486,6 +597,7 @@ internal class SupabaseMlsDeviceDirectorySource(
                     buildJsonObject {
                         put("p_conversation_id", conversationId)
                         put("p_after_epoch", afterEpoch)
+                        put("p_after_sequence", afterSequence)
                         put("p_limit", MlsGroupCommitEventPageSize)
                     },
                 ).decodeList<MlsGroupCommitEventDto>()
@@ -496,7 +608,12 @@ internal class SupabaseMlsDeviceDirectorySource(
                     val events = ArrayList<MlsGroupCommitEvent>(rows.size)
                     for (index in rows.indices) {
                         val event = toGroupCommitEvent(rows[index])
-                        if (event == null) {
+                        if (
+                            event == null ||
+                            event.commitSeq <= afterSequence ||
+                            event.claimedPriorEpoch < afterEpoch.coerceAtLeast(0) ||
+                            events.lastOrNull()?.commitSeq?.let { event.commitSeq <= it } == true
+                        ) {
                             return@let AppResult.Failure(
                                 "MLS group commit event row $index unrecognized code=" +
                                     MlsFailureCode.GroupCommitRowUnrecognized.value,
@@ -515,14 +632,18 @@ internal class SupabaseMlsDeviceDirectorySource(
         )
 
     private fun toGroupCommitEvent(row: MlsGroupCommitEventDto): MlsGroupCommitEvent? {
-        // `welcome` is deliberately NOT part of the validity test. The server sends NULL when the event is not
-        // addressed to this caller (P03-096), and existing members never read the field at all — treating a
-        // redaction as an unreadable row would fail every catch-up page for the majority of the group. The empty
-        // string is the marker the coordinator turns into a refusal if it *does* need the bytes.
+        // NULL Welcome is the server's deliberate recipient redaction (P03-096); an empty Welcome is also
+        // valid for a Commit that has no invitation. A missing Welcome only becomes an error if an unjoined
+        // target device actually needs those bytes. Neither shape may make the event row disappear.
         if (
             row.groupId.isBlank() || row.commit.isBlank() || row.commitHash.length != 64 ||
+            row.commitHash.any { it !in '0'..'9' && it !in 'a'..'f' && it !in 'A'..'F' } ||
             row.senderDeviceId.isBlank() || row.senderUserId.isBlank() || row.receiptId.isBlank() ||
-            (row.welcome != null && row.welcome.isBlank())
+            row.epoch < 1 || row.commitSeq < 1 || row.claimedPriorEpoch < 0 ||
+            row.claimedPriorEpoch == Long.MAX_VALUE || row.epoch != row.claimedPriorEpoch + 1 ||
+            row.supersedesSeq?.let { it < 1 || it >= row.commitSeq } == true ||
+            row.supersededBySeq?.let { it <= row.commitSeq } == true ||
+            row.acceptedAt.isBlank()
         ) {
             return null
         }
@@ -530,6 +651,10 @@ internal class SupabaseMlsDeviceDirectorySource(
             receiptId = row.receiptId,
             groupId = row.groupId,
             epoch = row.epoch,
+            commitSeq = row.commitSeq,
+            claimedPriorEpoch = row.claimedPriorEpoch,
+            supersedesSeq = row.supersedesSeq,
+            supersededBySeq = row.supersededBySeq,
             commit = row.commit,
             commitHash = row.commitHash,
             welcome = row.welcome.orEmpty(),
@@ -565,6 +690,72 @@ internal class SupabaseMlsDeviceDirectorySource(
             onFailure = { failure ->
                 log.w { "MLS Welcome acknowledgement failed code=${failure.mlsFailureCode().value}" }
                 AppResult.Failure("MLS Welcome acknowledgement failed")
+            },
+        )
+
+    override suspend fun publishGroupStateEcho(
+        conversationId: String,
+        groupId: String,
+        deviceId: String,
+        epoch: Long,
+        commitSequence: Long,
+        commitHash: String,
+        serializedEcho: String,
+    ): AppResult<Unit, String> =
+        suspendRunCatching {
+            supabase.postgrest.rpc(
+                "publish_mls_group_state_echo",
+                buildJsonObject {
+                    put("p_conversation_id", conversationId)
+                    put("p_group_id", groupId)
+                    put("p_device_id", deviceId)
+                    put("p_epoch", epoch)
+                    put("p_commit_seq", commitSequence)
+                    put("p_commit_hash", commitHash)
+                    put("p_serialized_echo", serializedEcho)
+                },
+            )
+        }.fold(
+            onSuccess = { AppResult.Success(Unit) },
+            onFailure = { failure ->
+                log.w { "MLS group-state echo publication failed code=${failure.mlsFailureCode().value}" }
+                AppResult.Failure("MLS group-state echo publication failed")
+            },
+        )
+
+    override suspend fun loadGroupStateEchoes(
+        conversationId: String,
+        groupId: String,
+    ): AppResult<List<MlsGroupStateEchoEntry>, String> =
+        suspendRunCatching {
+            supabase.postgrest.rpc(
+                "get_mls_group_state_echoes",
+                buildJsonObject {
+                    put("p_conversation_id", conversationId)
+                    put("p_group_id", groupId)
+                },
+            ).decodeList<MlsGroupStateEchoRowDto>()
+        }.fold(
+            onSuccess = { rows ->
+                if (rows.size > MlsGroupStateEchoReadLimit) {
+                    log.w { "MLS group-state echo response exceeded bound code=${MlsFailureCode.InvalidInput.value}" }
+                    return@fold AppResult.Failure("MLS group-state echo response exceeded bound")
+                }
+                val entries = ArrayList<MlsGroupStateEchoEntry>(rows.size)
+                val seen = mutableSetOf<Pair<String, String>>()
+                for ((index, row) in rows.withIndex()) {
+                    val entry = row.toGroupStateEchoEntry()
+                    if (entry == null || !seen.add(entry.accountId to entry.deviceId)) {
+                        log.w { "MLS group-state echo row $index unrecognized code=${MlsFailureCode.InvalidInput.value}" }
+                        return@fold AppResult.Failure("MLS group-state echo row unrecognized")
+                    }
+                    entries += entry
+                }
+                AppResult.Success(entries)
+            },
+            onFailure = { failure ->
+                log.w { "MLS group-state echo read failed code=${failure.mlsFailureCode().value}" }
+                AppResult.Failure("MLS group-state echo read failed")
             },
         )
 

@@ -5,10 +5,13 @@ package com.metoly.metochat.core.data.e2ee
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.data.device.DeviceDirectoryEntry
 import com.metoly.metochat.core.data.device.DeviceKeyHistoryEntry
+import com.metoly.metochat.core.data.device.DeviceBindingFormat
+import com.metoly.metochat.core.data.device.DeviceBindingPayload
 import com.metoly.metochat.core.data.device.KeyHistoryRepository
 import com.metoly.metochat.core.data.device.KeyHistoryStorage
 import com.metoly.metochat.core.data.device.MlsDeviceDirectorySource
 import com.metoly.metochat.core.data.device.MlsGroupCommitEvent
+import com.metoly.metochat.core.data.device.MlsGroupCommitReceipt
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.user.DeviceIdentity
 import com.metoly.metochat.core.model.user.DevicePlatform
@@ -17,6 +20,7 @@ import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -47,95 +51,339 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
     private val conversationId = "conv-1"
     private val accountId = "0b9c1a2d-3e4f-4a5b-8c6d-7e8f90a1b2c3"
     private val myDeviceId = "3f2b9c1e-4d5a-4f6b-8c7d-90e1f2a3b4c5"
+    private val senderAccountId = "9a8b7c6d-5e4f-4a3b-8c1d-2e3f4a5b6c7d"
+    private val senderDeviceId = "8a7b6c5d-4e3f-4a2b-9c1d-0e1f2a3b4c5d"
+    private val nativeAppliedOutcome = MlsNativeGroupCommitOutcome.Applied(
+        MlsNativeGroupLifecycle(
+            kind = MlsNativeGroupLifecycle.Kind.Joined,
+            epoch = 6L,
+            operationId = "",
+            commit = ByteArray(0),
+            commitHash = ByteArray(0),
+            welcomes = emptyList(),
+            senderBinding = DeviceBindingFormat.encode(
+                DeviceBindingPayload(
+                    accountId = senderAccountId,
+                    deviceId = senderDeviceId,
+                    keyVersion = 1,
+                    ciphersuite = DeviceBindingFormat.SUPPORTED_CIPHERSUITES.single(),
+                    signingKeyFingerprint = "a".repeat(64),
+                ),
+            ),
+            committedLeafSet = byteArrayOf(1),
+        ),
+    )
 
     // ---------------------------------------------------------------------------------------------
     // The witness
     // ---------------------------------------------------------------------------------------------
 
     @Test
-    fun aPageThatCannotAdvanceTheCursorIsRefusedRatherThanReportedAsCaughtUp() = runTest {
-        // The server answers every request with the same row, at an epoch this device already holds. This
-        // is not a hypothetical: the projection can hand back an event at or below the vault's epoch (a
-        // redacted or re-delivered Commit), and the only correct reading of that is "I cannot move".
-        val stalled = listOf(commitEvent(epoch = 1L))
-        val h = harness(dispatcher = UnconfinedTestDispatcher(testScheduler)) { cursor -> stalled }
+    fun rejectedCommitMovesOnlyTheSequenceCursorAndStillReportsCatchUpFailure() = runTest {
+        val rejected = commitEvent(sequence = 1L, epoch = 6L, claimedPriorEpoch = 5L)
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            nativeOutcomes = listOf(MlsNativeGroupCommitOutcome.Rejected),
+        ) { afterEpoch, afterSequence ->
+            if (afterEpoch == 5L && afterSequence == 0L) listOf(rejected) else emptyList()
+        }
 
         assertFalse(
             h.coordinator.synchronizeAcceptedEvents(conversationId),
-            "a page that cannot move the cursor must not be reported as caught up",
+            "a rejected candidate must not be reported as caught up",
         )
-        // Exactly two reads: one at the derived start position, one more at the advanced cursor. Three would
-        // mean the loop is spinning — the failure mode the refusal exists to prevent — and one would mean it
-        // never reached the stall check at all, i.e. the page was rejected earlier for another reason.
-        assertEquals(listOf(0L, 1L), h.directory.requestedCursors)
-        // Once for the start position, once per event processed: both rows were handed to the join path, so
-        // the refusal below is the stall and not a rejected Commit.
-        assertEquals(3, h.native.epochReads)
+        assertEquals(listOf(5L to 0L, 5L to 1L), h.directory.requestedCursors)
+        assertEquals(5L, h.native.currentEpoch)
+        assertEquals(1, h.native.commitAttempts)
+        assertEquals(0, h.native.groupCommitAttempts, "ordinary catch-up must never initiate recovery")
+        assertEquals(null, h.directory.lastAcceptedReceipt)
     }
 
     @Test
-    fun theSamePageWithAMovingCursorIsFollowedToTheEndAndReportedAsCaughtUp() = runTest {
-        // The control case, and the reason the assertion above is worth anything. Identical fixture, one
-        // difference: each page carries a row above the cursor the client asked for. The loop must then walk
-        // every page and end `true` on the empty one.
-        val all = listOf(commitEvent(epoch = 1L), commitEvent(epoch = 2L))
-        val h = harness(dispatcher = UnconfinedTestDispatcher(testScheduler)) { cursor ->
-            all.filter { it.epoch > cursor }.take(1)
+    fun aUserConfirmedRecoveryPublishesOnlyAnOpenMlsRejectedCandidateAsSuperseded() = runTest {
+        val rejected = commitEvent(sequence = 7L, epoch = 6L, claimedPriorEpoch = 5L)
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            nativeOutcomes = listOf(MlsNativeGroupCommitOutcome.Rejected),
+        ) { afterEpoch, afterSequence ->
+            if (afterEpoch == 5L && afterSequence < rejected.commitSeq) listOf(rejected) else emptyList()
         }
 
-        assertTrue(
-            h.coordinator.synchronizeAcceptedEvents(conversationId),
-            "rows above the held epoch must be walked, not refused",
+        assertEquals(
+            MlsRejectedCommitRecoveryResult.Recovered,
+            h.coordinator.recoverRejectedCommitAfterUserConfirmation(conversationId),
         )
-        // One page per epoch plus the empty terminator: the cursor moved after each non-empty page.
-        assertEquals(listOf(0L, 1L, 2L), h.directory.requestedCursors)
+        val receipt = assertNotNull(h.directory.lastAcceptedReceipt)
+        assertEquals(7L, h.directory.acceptedSupersedesSeq)
+        assertEquals(8L, receipt.commitSeq)
+        assertEquals(7L, receipt.supersedesSeq)
+        assertEquals(5L, receipt.claimedPriorEpoch)
+        assertEquals(6L, receipt.epoch)
+        assertEquals("", h.directory.selfUpdateWelcome)
+        assertEquals(emptyList(), h.directory.selfUpdateKeyPackages)
+        assertEquals(6L, h.native.currentEpoch)
+        assertEquals(1, h.native.groupCommitAttempts)
     }
 
     @Test
-    fun theCatchUpStartsAtTheHeldEpochRatherThanAtZero() = runTest {
-        // P03-051's whole claim is that the position comes from committed local state. So the first page this
-        // device asks for must be bounded by the epoch the vault holds — never a full replay from 0, and
-        // never a stored cursor either.
+    fun recoveryRefusesIfTheRejectedEventWasSupersededBeforeSubmission() = runTest {
+        val rejected = commitEvent(sequence = 1L, epoch = 6L, claimedPriorEpoch = 5L)
+        var initialRead = true
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            nativeOutcomes = listOf(MlsNativeGroupCommitOutcome.Rejected),
+        ) { _, afterSequence ->
+            if (afterSequence > 0L) {
+                emptyList()
+            } else if (initialRead) {
+                initialRead = false
+                listOf(rejected)
+            } else {
+                listOf(rejected.copy(supersededBySeq = 2L))
+            }
+        }
+
+        assertEquals(
+            MlsRejectedCommitRecoveryResult.Refused,
+            h.coordinator.recoverRejectedCommitAfterUserConfirmation(conversationId),
+        )
+        assertEquals(null, h.directory.lastAcceptedReceipt)
+        assertEquals(0, h.native.groupCommitAttempts)
+        assertEquals(5L, h.native.currentEpoch)
+    }
+
+    @Test
+    fun confirmedRecoveryWithNoRejectedCandidateDoesNotCreateOrSubmitACommit() = runTest {
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+        ) { _, _ -> emptyList() }
+
+        assertEquals(
+            MlsRejectedCommitRecoveryResult.NoRejectedCommit,
+            h.coordinator.recoverRejectedCommitAfterUserConfirmation(conversationId),
+        )
+        assertEquals(null, h.directory.lastAcceptedReceipt)
+        assertEquals(0, h.native.groupCommitAttempts)
+    }
+
+    @Test
+    fun anOrderedReplacementCanApplyFromTheUnchangedEpochAfterARejectedCandidate() = runTest {
+        val rejected = commitEvent(sequence = 1L, epoch = 6L, claimedPriorEpoch = 5L)
+        val replacement = commitEvent(
+            sequence = 2L,
+            epoch = 6L,
+            claimedPriorEpoch = 5L,
+            supersedesSeq = rejected.commitSeq,
+        )
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            nativeOutcomes = listOf(
+                MlsNativeGroupCommitOutcome.Rejected,
+                nativeAppliedOutcome,
+            ),
+        ) { afterEpoch, afterSequence ->
+            listOf(rejected, replacement).filter {
+                it.claimedPriorEpoch >= afterEpoch && it.commitSeq > afterSequence
+            }
+        }
+
+        assertTrue(h.coordinator.synchronizeAcceptedEvents(conversationId))
+        assertEquals(listOf(5L to 0L, 6L to 2L), h.directory.requestedCursors)
+        assertEquals(6L, h.native.currentEpoch)
+        assertEquals(2, h.native.commitAttempts)
+    }
+
+    @Test
+    fun supersededWelcomeIsSkippedBeforeCommitOrWelcomeDecoding() = runTest {
+        val superseded = commitEvent(
+            sequence = 1L,
+            epoch = 1L,
+            claimedPriorEpoch = 0L,
+            supersededBySeq = 2L,
+        ).copy(
+            commit = "not-base64!",
+            welcome = "not-base64!",
+            recipientDeviceIds = listOf(myDeviceId),
+        )
+        val h = harness(dispatcher = UnconfinedTestDispatcher(testScheduler)) { _, _ -> emptyList() }
+
+        assertTrue(h.coordinator.joinAcceptedEvent(conversationId, superseded))
+        assertEquals(0, h.native.joinAttempts)
+        assertEquals(0, h.native.commitAttempts)
+    }
+
+    @Test
+    fun supersededStagedWelcomeReceiptIsDiscardedBeforeCatchUpRetries() = runTest {
+        val superseded = commitEvent(
+            sequence = 1L,
+            epoch = 1L,
+            claimedPriorEpoch = 0L,
+            supersedesSeq = null,
+            supersededBySeq = 2L,
+        ).copy(recipientDeviceIds = listOf(myDeviceId))
+        val replacement = commitEvent(
+            sequence = 2L,
+            epoch = 1L,
+            claimedPriorEpoch = 0L,
+            supersedesSeq = 1L,
+        )
+        val staged = MlsWelcomeAcknowledgement(
+            conversationId = conversationId,
+            receiptId = superseded.receiptId,
+            groupId = superseded.groupId,
+            epoch = superseded.epoch,
+            commitHash = superseded.commitHash,
+            deviceId = myDeviceId,
+        )
+        val acknowledgements = FakeAcknowledgementQueue(listOf(staged))
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            acknowledgements = acknowledgements,
+        ) { _, afterSequence ->
+            listOf(superseded, replacement).filter { it.commitSeq > afterSequence }
+        }
+
+        assertTrue(h.coordinator.synchronizeAcceptedEvents(conversationId))
+        assertTrue(acknowledgements.entries.isEmpty())
+        assertEquals(0, h.native.joinAttempts)
+        assertEquals(0, h.native.commitAttempts)
+    }
+
+    @Test
+    fun aPageWithNoTargetedWelcomeCanAdvanceAcrossSequencePages() = runTest {
+        // With no local group, an event whose Welcome belongs to another device is skipped without
+        // treating its sender-claimed epoch as an epoch transition for this installation.
+        val all = listOf(
+            commitEvent(sequence = 1L, epoch = 1L, claimedPriorEpoch = 0L),
+            commitEvent(sequence = 2L, epoch = 2L, claimedPriorEpoch = 1L),
+        )
+        val h = harness(dispatcher = UnconfinedTestDispatcher(testScheduler)) { afterEpoch, afterSequence ->
+            all.filter {
+                it.claimedPriorEpoch >= afterEpoch && it.commitSeq > afterSequence
+            }.take(1)
+        }
+
+        assertTrue(h.coordinator.synchronizeAcceptedEvents(conversationId))
+        assertEquals(listOf(0L to 0L, 0L to 1L, 0L to 2L), h.directory.requestedCursors)
+        assertEquals(0, h.native.commitAttempts)
+    }
+
+    @Test
+    fun theCatchUpStartsAtTheHeldEpochWithASeparateZeroSequenceCursor() = runTest {
         val held = 5L
         val h = harness(
             dispatcher = UnconfinedTestDispatcher(testScheduler),
             heldEpoch = MlsNativeGroupEpoch.Present(held),
-        ) {
-            emptyList()
-        }
+        ) { _, _ -> emptyList() }
 
         assertTrue(h.coordinator.synchronizeAcceptedEvents(conversationId))
-        assertEquals(listOf(held), h.directory.requestedCursors)
+        assertEquals(listOf(held to 0L), h.directory.requestedCursors)
+    }
+
+    @Test
+    fun probeSnapshotReportsOnlyAFixedCodeWhenTheNativeGroupIsMissing() = runTest {
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Missing,
+        ) { _, _ -> emptyList() }
+
+        assertEquals(
+            MlsSelfUpdateProbeResult.Refused("native_group_missing"),
+            h.coordinator.inspectSnapshot(conversationId),
+        )
+    }
+
+    @Test
+    fun selfUpdateUsesWelcomelessDsReceiptAndAdvancesCadenceOnlyAfterNativeCommit() = runTest {
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+        ) { _, _ -> emptyList() }
+
+        val before = assertNotNull(h.coordinator.snapshot(conversationId))
+        assertEquals(5L, before.epoch)
+        assertEquals(0L, before.acceptedUpdateCount)
+        assertEquals(64, before.epochAuthenticatorFingerprint.length)
+
+        val after = assertNotNull(h.coordinator.performSelfUpdate(conversationId))
+        assertEquals("", h.directory.selfUpdateWelcome)
+        assertEquals(emptyList(), h.directory.selfUpdateKeyPackages)
+        assertEquals(6L, h.directory.lastAcceptedReceipt?.epoch)
+        assertEquals(6L, after.epoch)
+        assertEquals(1L, after.acceptedUpdateCount)
+        assertTrue(before.epochAuthenticatorFingerprint != after.epochAuthenticatorFingerprint)
+        assertEquals(1, h.native.groupCommitAttempts)
     }
 
     // ---------------------------------------------------------------------------------------------
     // Fakes
     // ---------------------------------------------------------------------------------------------
 
-    /**
-     * A Commit addressed to a *different* installation. That is deliberate: with no local group, the join
-     * path short-circuits to a successful no-op, which is the only way to keep this witness about the
-     * cursor loop rather than about signature verification.
-     */
-    private fun commitEvent(epoch: Long) = MlsGroupCommitEvent(
-        receiptId = "receipt-$epoch",
+    private fun commitEvent(
+        sequence: Long,
+        epoch: Long,
+        claimedPriorEpoch: Long,
+        supersedesSeq: Long? = null,
+        supersededBySeq: Long? = null,
+    ) = MlsGroupCommitEvent(
+        receiptId = "receipt-$sequence",
         groupId = groupIdText,
         epoch = epoch,
-        commit = "commit-$epoch",
-        commitHash = "aa${epoch}bb",
+        commitSeq = sequence,
+        claimedPriorEpoch = claimedPriorEpoch,
+        supersedesSeq = supersedesSeq,
+        supersededBySeq = supersededBySeq,
+        commit = Base64.Default.encode("commit-$sequence".encodeToByteArray()),
+        commitHash = "ab".repeat(32),
         welcome = "",
-        senderAccountId = "9a8b7c6d-5e4f-4a3b-8c1d-2e3f4a5b6c7d",
-        senderDeviceId = "device-sender",
+        senderAccountId = senderAccountId,
+        senderDeviceId = senderDeviceId,
         recipientDeviceIds = listOf("device-someone-else"),
         acceptedAt = "2026-11-16T00:00:00Z",
     )
 
-    /** Records every cursor the coordinator asks for, which is what makes the two cases distinguishable. */
+    /** Records both protocol cursors and provides bounded sequence-ordered pages. */
     private class FakeDirectory(
         private val groupIdText: String,
-        private val pageFor: (Long) -> List<MlsGroupCommitEvent>,
+        private val pageFor: (Long, Long) -> List<MlsGroupCommitEvent>,
     ) : MlsDeviceDirectorySource {
-        val requestedCursors = mutableListOf<Long>()
+        val requestedCursors = mutableListOf<Pair<Long, Long>>()
+        var selfUpdateWelcome: String? = null
+        var selfUpdateKeyPackages: List<String>? = null
+        var acceptedSupersedesSeq: Long? = null
+        var lastAcceptedReceipt: MlsGroupCommitReceipt? = null
+
+        override suspend fun acceptGroupCommit(
+            conversationId: String,
+            groupId: String,
+            epoch: Long,
+            commit: String,
+            commitHash: String,
+            welcome: String,
+            senderDeviceId: String,
+            keyPackages: List<String>,
+            claimedPriorEpoch: Long,
+            supersedesSeq: Long?,
+        ): AppResult<MlsGroupCommitReceipt, String> {
+            selfUpdateWelcome = welcome
+            selfUpdateKeyPackages = keyPackages
+            acceptedSupersedesSeq = supersedesSeq
+            return MlsGroupCommitReceipt(
+                receiptId = "self-update-receipt",
+                groupId = groupId,
+                epoch = epoch,
+                commitSeq = (supersedesSeq ?: 0L) + 1L,
+                claimedPriorEpoch = claimedPriorEpoch,
+                supersedesSeq = supersedesSeq,
+                commitHash = commitHash,
+                acceptedAt = "2026-11-17T00:00:00Z",
+            ).also { lastAcceptedReceipt = it }.let { AppResult.Success(it) }
+        }
 
         override suspend fun loadDirectory(accountId: String): AppResult<List<DeviceDirectoryEntry>, String> =
             AppResult.Failure("not read by catch-up")
@@ -149,16 +397,30 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         override suspend fun loadGroupCommitEventPage(
             conversationId: String,
             afterEpoch: Long,
+            afterSequence: Long,
         ): AppResult<List<MlsGroupCommitEvent>, String> {
-            requestedCursors += afterEpoch
-            return AppResult.Success(pageFor(afterEpoch))
+            requestedCursors += afterEpoch to afterSequence
+            return AppResult.Success(pageFor(afterEpoch, afterSequence))
         }
     }
 
-    /** The vault epoch. Counted, so a witness can tell "processed two events" from "gave up on one". */
-    private class FakeNative(private val heldEpoch: MlsNativeGroupEpoch) : MlsNativeOutgoingAdapter {
+    /** Models the durable epoch separately from the in-call DS sequence cursor. */
+    private class FakeNative(
+        initialEpoch: Long?,
+        private val outcomes: List<MlsNativeGroupCommitOutcome>,
+    ) : MlsNativeOutgoingAdapter {
         var epochReads: Int = 0
             private set
+        var commitAttempts: Int = 0
+            private set
+        var joinAttempts: Int = 0
+            private set
+        var currentEpoch: Long? = initialEpoch
+            private set
+        var groupCommitAttempts: Int = 0
+            private set
+        private var acceptedSelfUpdateCount: Long = 0
+        private val selfUpdateHash = ByteArray(32) { 0xab.toByte() }
 
         override val enabled: Boolean get() = true
 
@@ -169,7 +431,102 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         ): MlsNativeGroupEpoch {
             epochReads++
             groupId.fill(0)
-            return heldEpoch
+            return currentEpoch?.let(MlsNativeGroupEpoch::Present) ?: MlsNativeGroupEpoch.Missing
+        }
+
+        override suspend fun currentEpochAuthenticatorFingerprint(
+            accountId: String,
+            deviceId: String,
+            groupId: ByteArray,
+        ): ByteArray? {
+            val fingerprint = currentEpoch?.let { epoch -> ByteArray(32) { epoch.toByte() } }
+            groupId.fill(0)
+            return fingerprint
+        }
+
+        override suspend fun ensureGroup(
+            accountId: String,
+            deviceId: String,
+            groupId: ByteArray,
+            memberKeyPackages: List<ByteArray>,
+        ): MlsNativeGroupLifecycle = MlsNativeGroupLifecycle(
+            kind = MlsNativeGroupLifecycle.Kind.AlreadyPresent,
+            epoch = currentEpoch ?: 0L,
+            operationId = "",
+            commit = ByteArray(0),
+            commitHash = ByteArray(0),
+            welcomes = emptyList(),
+            committedLeafSet = byteArrayOf(1),
+        )
+
+        override suspend fun selfUpdateGroup(
+            accountId: String,
+            deviceId: String,
+            groupId: ByteArray,
+        ): MlsNativeGroupLifecycle = MlsNativeGroupLifecycle(
+            kind = MlsNativeGroupLifecycle.Kind.SelfUpdated,
+            epoch = (currentEpoch ?: 0L) + 1,
+            operationId = "pending-self-update",
+            commit = "serialized self-update commit".encodeToByteArray(),
+            commitHash = selfUpdateHash,
+            welcomes = emptyList(),
+            committedLeafSet = byteArrayOf(1),
+        )
+
+        override suspend fun selfUpdateCount(
+            accountId: String,
+            deviceId: String,
+            groupId: ByteArray,
+        ): Long = acceptedSelfUpdateCount
+
+        override suspend fun commitGroup(
+            operationId: String,
+            acceptedEpoch: Long,
+            acceptedCommitHash: ByteArray,
+        ): Boolean {
+            groupCommitAttempts++
+            if (operationId != "pending-self-update" ||
+                !acceptedCommitHash.contentEquals(selfUpdateHash) || acceptedEpoch != (currentEpoch ?: 0L) + 1
+            ) return false
+            currentEpoch = acceptedEpoch
+            acceptedSelfUpdateCount++
+            return true
+        }
+
+        override suspend fun discardGroup(operationId: String): Boolean = true
+
+        override suspend fun processExistingGroupCommit(
+            accountId: String,
+            deviceId: String,
+            groupId: ByteArray,
+            acceptedEpoch: Long,
+            acceptedCommit: ByteArray,
+            acceptedCommitHash: ByteArray,
+            expectedSenderAccountId: String,
+            expectedSenderDeviceId: String,
+        ): MlsNativeGroupCommitOutcome {
+            commitAttempts++
+            groupId.fill(0)
+            val outcome = outcomes.getOrNull(commitAttempts - 1)
+                ?: MlsNativeGroupCommitOutcome.Unavailable
+            if (outcome is MlsNativeGroupCommitOutcome.Applied) currentEpoch = outcome.lifecycle.epoch
+            return outcome
+        }
+
+        override suspend fun joinGroup(
+            accountId: String,
+            deviceId: String,
+            groupId: ByteArray,
+            welcome: ByteArray,
+            ratchetTree: ByteArray,
+            acceptedEpoch: Long,
+            acceptedCommit: ByteArray,
+            acceptedCommitHash: ByteArray,
+            expectedSenderAccountId: String,
+            expectedSenderDeviceId: String,
+        ): MlsNativeGroupCommitOutcome {
+            joinAttempts++
+            return MlsNativeGroupCommitOutcome.Unavailable
         }
 
         override suspend fun prepare(
@@ -223,28 +580,56 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         }
     }
 
+    private class FakeAcknowledgementQueue(initial: List<MlsWelcomeAcknowledgement>) : MlsWelcomeAcknowledgementStore {
+        val entries = initial.toMutableList()
+
+        override suspend fun enqueue(entry: MlsWelcomeAcknowledgement): MlsWelcomeAcknowledgementMutation {
+            if (entries.any { it.sameReceipt(entry) }) return MlsWelcomeAcknowledgementMutation.AlreadyExists
+            entries += entry
+            return MlsWelcomeAcknowledgementMutation.Applied
+        }
+
+        override suspend fun markJoined(entry: MlsWelcomeAcknowledgement): MlsWelcomeAcknowledgementMutation {
+            val index = entries.indexOfFirst { it.sameReceipt(entry) }
+            if (index < 0) return MlsWelcomeAcknowledgementMutation.Conflict
+            entries[index] = entries[index].copy(joined = true)
+            return MlsWelcomeAcknowledgementMutation.Applied
+        }
+
+        override suspend fun pending(): MlsWelcomeAcknowledgementPending =
+            MlsWelcomeAcknowledgementPending.Available(entries.toList())
+
+        override suspend fun delete(entry: MlsWelcomeAcknowledgement): MlsWelcomeAcknowledgementMutation {
+            val index = entries.indexOfFirst { it.sameReceipt(entry) && it.joined == entry.joined }
+            if (index < 0) return MlsWelcomeAcknowledgementMutation.Conflict
+            entries.removeAt(index)
+            return MlsWelcomeAcknowledgementMutation.Applied
+        }
+    }
+
     /**
-     * `MlsDeviceLifecycleCoordinator` has never had a test of its own — the DI graph at
-     * `DataModule.kt:262` is its only construction site — so this harness is the first. It wires the
-     * narrowest set that keeps the catch-up loop reachable: a directory that records cursors, a vault
-     * with a chosen epoch, an empty acknowledgement queue, and no durable store beyond a scratch key
-     * history. The `UnavailableMlsLeafProcessingStore` default stays default: a store that cannot write
-     * must not change what the cursor loop decides, and if it ever does, this witness is the box to open.
+     * A narrow lifecycle harness with independent epoch and sequence fixtures. Accepted test outcomes
+     * still pass the coordinator's sender-binding check; rejected outcomes prove no epoch mutation.
      */
     private fun harness(
         dispatcher: CoroutineDispatcher,
         heldEpoch: MlsNativeGroupEpoch = MlsNativeGroupEpoch.Missing,
-        pageFor: (Long) -> List<MlsGroupCommitEvent>,
+        nativeOutcomes: List<MlsNativeGroupCommitOutcome> = emptyList(),
+        acknowledgements: MlsWelcomeAcknowledgementStore = EmptyAcknowledgementQueue,
+        pageFor: (Long, Long) -> List<MlsGroupCommitEvent>,
     ): Harness {
         val directory = FakeDirectory(groupIdText = groupIdText, pageFor = pageFor)
-        val native = FakeNative(heldEpoch)
+        val native = FakeNative(
+            initialEpoch = (heldEpoch as? MlsNativeGroupEpoch.Present)?.value,
+            outcomes = nativeOutcomes,
+        )
         val coordinator = MlsDeviceLifecycleCoordinator(
             source = directory,
             native = native,
             owner = FakeOwner(accountId),
             identity = FakeIdentity(myDeviceId),
             keyHistory = KeyHistoryRepository(InMemoryKeyHistoryStorage()),
-            acknowledgements = EmptyAcknowledgementQueue,
+            acknowledgements = acknowledgements,
             ioDispatcher = dispatcher,
         )
         return Harness(coordinator, directory, native)

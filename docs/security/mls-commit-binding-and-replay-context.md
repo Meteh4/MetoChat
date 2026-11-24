@@ -7,7 +7,7 @@ the membership track (`supabase/migrations`). **Guarded by:** `tools/verify-mls-
 
 MEASURED: native commit boundaries comparing the exact MLS group id=6; native sites enforcing prior-epoch
 adjacency=7; native sites binding the accepted commit to the pending record by hash=1; fields the DS compares
-byte-for-byte at an occupied cursor=6; distinct MLS error codes raised by the winning accept_mls_group_commit=10;
+byte-for-byte at an occupied cursor=8; distinct MLS error codes raised by the winning accept_mls_group_commit=9;
 roster digest columns the DS stores=0; Kotlin envelope arms refusing a foreign route=2
 
 ## 1. The three payloads, and what each of them is actually caught by
@@ -17,7 +17,7 @@ this page: two of the three are enforced twice (client *and* store), and one is 
 
 | the bind | where it is enforced | the refusal it produces |
 | --- | --- | --- |
-| exact group ID | `native/mls-core/src/lifecycle.rs:460, 535, 676, 819, 845, 875` and `supabase/migrations/20261114144144_mls_group_lifecycle_runtime_hardening.sql:73-78` | `MlsNativeOutgoingError::WrongGroup` / `raise exception 'wrong_mls_group'` **EM017** |
+| exact group ID | `native/mls-core/src/lifecycle.rs:460, 535, 676, 819, 845, 875` and `supabase/migrations/20270118131700_mls_group_commit_sequence.sql:152-158` | `MlsNativeOutgoingError::WrongGroup` / `raise exception 'wrong_mls_group'` **EM017** |
 | prior epoch | `lifecycle.rs:461, 482, 677, 690, 809, 826, 846` and the DS cursor at `:115-119` | `WrongGroup` / `raise exception 'mls_epoch_conflict'` **EM020** |
 | resulting roster | `lifecycle.rs:1259` (the projection may not be empty), `:535-541` (its size against the policy ceiling), and the DS counter at `:121-122` | `InvalidInput` / `WrongGroup` / `raise exception 'mls_group_leaf_limit'` **EM024** — and *nothing* compares the roster's contents at the store, because the store keeps no roster to compare (§5) |
 
@@ -29,7 +29,7 @@ The transport adds a fourth, independent catch: `MlsTransportEnvelope.kt:170-171
 `p_group_id` is compared against `mls_conversation_groups.group_id` for the conversation row the caller claims, under
 `for update` — so a commit sealed for group A cannot be accepted into group B's cursor even if the caller names B's
 conversation and B is otherwise healthy. The comparison is byte-for-byte on the text the client holds, and the
-client is explicitly forbidden from substituting the cheaper identifier: `MlsOutgoingMessageSender.kt:318-321`
+client is explicitly forbidden from substituting the cheaper identifier: `MlsOutgoingMessageSender.kt:327-330`
 carries the rule in a comment and the code next to it, *"never fall back to the 36-byte conversation UUID
 representation"*. That is why this box's first word ("exact") is measurable at all: had the client been allowed to
 present the conversation UUID as the group ID, the DS's equality check would have been a check on the routing key,
@@ -37,11 +37,15 @@ not on the MLS identity.
 
 ## 3. Replay and retry are different questions, and the store separates them by field
 
-The DS looks up the cursor row by `conversation_id`, `group_id` **and** `epoch`, with `for update`
-(`:92-97`). If that row exists, six fields of the incoming request must match it exactly:
+The DS takes three row locks before it appends: the owning `mls_conversation_groups` row (`152-155`), an existing
+event matched by `conversation_id`, `group_id` **and** `commit_hash` (`171-176`), and — when the caller supplies one
+— the `supersedes_seq` target (`199-205`). If that row exists, eight fields of the incoming request must match it exactly:
 
 ```sql
-if existing.commit_hash <> lower(p_commit_hash)
+if existing.epoch <> p_epoch
+   or existing.claimed_prior_epoch <> p_claimed_prior_epoch
+   or existing.supersedes_seq is distinct from p_supersedes_seq
+   or existing.commit_hash <> lower(p_commit_hash)
    or existing.commit <> p_commit
    or existing.welcome <> p_welcome
    or existing.sender_user_id <> me
@@ -51,18 +55,25 @@ then
     raise exception 'mls_commit_conflict' using errcode = 'EM019';
 ```
 
-Identical in all six → the existing receipt is returned (`:108`) and the caller's retry is satisfied without a
-second state mutation. Different in any one → **EM019**. So the *same* commit arriving twice is a retry, and a
-*different* commit arriving at an occupied cursor is a conflict, and either way nothing is overwritten. The epoch
-cursor that makes "occupied" meaningful is `:115-119`: the accepted epoch must be `max(e.epoch) + 1` scoped to the
-same `(conversation_id, group_id)` pair, defaulting to 1 for a group with no events — which is what removes the
-"skip an epoch" and "rewrite an accepted epoch" moves in one condition.
+Identical in all eight → the existing receipt is returned (`190-193`) and the caller's retry is satisfied without a
+second state mutation. Different in any one → **EM019**. So the *same* commit bytes arriving twice are a retry; the
+same bytes with any different claim, supersede pointer, or sender binding are a conflict, and either way nothing is
+overwritten.
+
+The ordering cursor is **not** the epoch. `p_epoch` and `p_claimed_prior_epoch` are sender claims: SQL rejects a
+negative or overflowed claim and a target that is not exactly one greater than it (`124-131`), then allocates
+`coalesce(max(e.commit_seq), 0) + 1` under the already-held group row (`212-216`). That sequence, not an epoch
+maximum, is what "occupied" now means, so a second candidate for the same claimed prior epoch is a distinct row at
+a later sequence rather than a conflict on an epoch slot. What binds a accepted commit to a *prior epoch context* at
+the store is therefore a shape check, not a decision about MLS validity: only the recipient's OpenMLS state (and
+`epoch + 1 == accepted_epoch` above it) can decide that. The DS no longer raises `mls_epoch_conflict`/`EM020` in
+this body, and no transaction here may be read as one that advances a server-side epoch cursor.
 
 Above the store, the client holds the mirror of this: an accepted commit must carry `epoch + 1 == accepted_epoch`
 (seven sites), and the DS's answer must match what the client staged — `accepted_epoch != pending.epoch ||
-accepted_commit_hash != pending.commit_hash.as_slice()` at `:382` — or the staged commit is discarded rather than
+accepted_commit_hash != pending.commit_hash.as_slice()` at `391` — or the staged commit is discarded rather than
 adopted. That last one is the direction a replay would prefer: it refuses an *acknowledgement*, which is the piece
-an attacker cannot reproduce without the digest the store recomputes at `:88-89`
+an attacker cannot reproduce without the digest the store recomputes at `97-98`
 (`encode(sha256(decoded_commit), 'hex') <> lower(p_commit_hash)` → **EM018**, with the digest computed from the
 bytes the store decoded, not from anything the caller hashed).
 

@@ -19,7 +19,7 @@ guard = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(guard)
 
 ROOT = Path(__file__).resolve().parents[1]
-RPC_FILE = "supabase/migrations/20261114144144_mls_group_lifecycle_runtime_hardening.sql"
+RPC_FILE = "supabase/migrations/20270118131700_mls_group_commit_sequence.sql"
 STAGED: list[Path] = []
 
 
@@ -56,10 +56,27 @@ class Case(unittest.TestCase):
         self.assertEqual([], guard.findings(ROOT))
 
     def test_body_scan_finds_the_winning_definition(self):
-        bodies = guard.bodies(ROOT)
-        self.assertEqual(6814, len(bodies[guard.COMMIT_RPC]))
+        body = guard.bodies(ROOT)[guard.COMMIT_RPC]
+        self.assertGreater(len(body), 5000)
+        self.assertIn("select coalesce(max(e.commit_seq), 0) + 1", body)
+        self.assertNotRegex(body, guard.UNINSPECTED_EPOCH_HARD_GATE)
         for label, rx in guard.BODY_CHECKS:
-            self.assertTrue(rx.search(bodies[guard.COMMIT_RPC]), label)
+            self.assertTrue(rx.search(body), label)
+
+    def test_a_hard_gate_on_uninspected_event_epoch_is_a_finding(self):
+        insertion = (
+            "if p_epoch <> coalesce((select max(e.epoch) + 1 "
+            "from public.mls_group_commit_events e), 1) then\n"
+            "        raise exception 'mls_epoch_conflict';\n"
+            "    end if;\n    "
+        )
+        root = mutate(
+            RPC_FILE,
+            "select coalesce(max(e.commit_seq), 0) + 1",
+            insertion + "select coalesce(max(e.commit_seq), 0) + 1",
+        )
+        found = guard.findings(root)
+        self.assertTrue(any("hard-gates on `max(e.epoch)`" in f for f in found), found)
 
     def test_a_weakened_hash_check_is_a_finding(self):
         # The file contains the hash comparison exactly once, inside the commit RPC; `pg_get_functiondef` prints the
@@ -169,7 +186,9 @@ class Case(unittest.TestCase):
         self.assertTrue(guard.findings(root)[0].endswith("has no written answer to check"))
         other = stage()
         for p in sorted((other / guard.MIG).glob("*.sql")):
-            if "mls_group_lifecycle" in p.name:
+            if "create or replace function public.accept_mls_group_commit(" in p.read_text(
+                encoding="utf-8", errors="ignore"
+            ).lower():
                 p.unlink()
         self.assertTrue(any("no migration defines" in f for f in guard.findings(other)), guard.findings(other))
 

@@ -32,7 +32,7 @@ SENDER = verifier.SENDER
 COORD = verifier.COORDINATOR
 
 #: Unique in the shipped file (measured), so a mutation cannot silently hit the wrong occurrence.
-STALL_RETURN = "                    return false\n                }\n                cursor = newest"
+STALL_RETURN = "return !hasUnresolvedRejectedCandidate"
 
 
 class Fixture(unittest.TestCase):
@@ -167,25 +167,33 @@ class Fixture(unittest.TestCase):
     # ---- C4: the receiving side, same discipline one epoch later ----------------------------
 
     def test_c4_a_stalled_page_may_not_become_caught_up(self):
-        self.mutate(COORD, STALL_RETURN, STALL_RETURN.replace("return false", "return true"))
+        self.mutate(COORD, STALL_RETURN, "return true")
         found = self.fired("C4")
-        self.assertTrue(any("returns a refusal" in e for e in found), found)
+        self.assertTrue(any("empty-page refusal" in e for e in found), found)
 
     def test_c4_removing_the_stall_branch_is_a_finding(self):
-        self.mutate(COORD, "if (newest <= cursor) {", "if (newest > cursor) {")
+        self.mutate(COORD, "if (event.commitSeq <= lastSequence) {", "if (event.commitSeq > lastSequence) {")
         found = self.fired("C4")
-        self.assertTrue(any("non-advancing-page branch" in e for e in found), found)
+        self.assertTrue(any("non-advancing sequence branch" in e for e in found), found)
 
     def test_c4_a_constant_fetch_position_is_a_finding(self):
-        # The stored-cursor failure mode, arriving from the other direction: a loop that always asks from 0
-        # looks like a derivation and behaves like a fixed position.
-        self.mutate(COORD, "loadGroupCommitEventPage(conversationId, cursor)",
-                    "loadGroupCommitEventPage(conversationId, 0L)")
+        # The stored-cursor failure mode, arriving from the other direction: the DS sequence must advance
+        # in-call, independently from the native epoch read.
+        self.mutate(
+            COORD,
+            "afterEpoch = localEpoch ?: 0L,\n                    afterSequence = afterSequence,",
+            "afterEpoch = localEpoch ?: 0L,\n                    afterSequence = 0L,",
+        )
         found = self.fired("C4")
-        self.assertTrue(any("derived cursor" in e for e in found), found)
+        self.assertTrue(any("sequence page cursor forwarding" in e for e in found), found)
 
     def test_c4_the_stall_refusal_has_to_be_named(self):
-        self.mutate(COORD, "MlsFailureCode.GroupCommitCatchUpStalled.value", "MlsFailureCode.Timeout.value")
+        self.mutate(
+            COORD,
+            "MlsFailureCode.GroupCommitCatchUpStalled.value",
+            "MlsFailureCode.Timeout.value",
+            count=3,
+        )
         found = self.fired("C4")
         self.assertTrue(any("names `GroupCommitCatchUpStalled`" in e for e in found), found)
 

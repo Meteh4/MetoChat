@@ -20,8 +20,8 @@ Rules
     D4  no sentence may let the transport boundary stand in for the cryptographic one — a sentence about
         policies/RLS/membership may not claim that a former member is prevented from deriving future keys.
         The page's own balancing sentence is required verbatim, so it cannot be quietly softened.
-    D5  roadmap coupling: the box is checked, the missing Remove path stays open as long as the measured count is
-        zero, and a checked P04-068 with zero producers is itself a finding.
+    D5  roadmap coupling: the page's own box stays checked; P04-010 remains open while the measured Remove-path
+        count is zero, and it cannot close merely because the separate self-update box P04-068 is checked.
     D6  the scope admission is structural: one verdict per layer under `**Layer status.**`, and a verdict that reads
         as a run must cite a date and a reported count.
 
@@ -42,7 +42,7 @@ ADR002 = "docs/adr/0002-messaging-architecture.md"
 HINTS_GATE = "tools/verify-realtime-hints-only.py"
 GROUP_DOC = "docs/security/group-fs-pcs-limits.md"
 BOX = "P04-020"
-GAP_BOX = "P04-068"
+GAP_BOX = "P04-010"
 COMMIT_FN = "accept_mls_group_commit"
 REMOVE_FN = "remove_group_member"
 MEMBERSHIP = "is_conversation_participant"
@@ -129,18 +129,18 @@ def kotlin_sources(root: Path) -> list[Path]:
 
 
 def remove_path_producers(root: Path) -> int:
-    """How many client call sites could stage a leaf-evicting (Remove) proposal.
+    """Count only production Remove intent constructors and native Remove implementation/call sites.
 
-    Counted the same way P04-039's gate counts the update half, and for the same reason: the wrapper forwards to a
-    delegate nothing constructs, so counting it would report the missing path as present.
+    Generic `.propose(...)` calls include ordinary Add and self-update commits; they cannot establish leaf
+    eviction. Likewise self-update symbols rotate only this device's leaf and are deliberately excluded.
     """
     call_sites = 0
     for path in kotlin_sources(root):
-        if path.name == WRAPPER:
+        if path.name == WRAPPER or "/commonTest/" in path.as_posix():
             continue
-        call_sites += len(re.findall(r"\.propose\(", read(path)))
+        call_sites += len(re.findall(r"MlsProposalIntent\.RemoveDevice\s*\(", read(path)))
     native = "\n".join(read(p) for p in sorted((root / "native/mls-core/src").glob("*.rs")))
-    natives = len(re.findall(r"\bremove_member\b|\bremove_members\b|\bself_update\b", native))
+    natives = len(re.findall(r"\bpub(?:\(crate\))?\s+fn\s+remove_member\b|\bremove_member\s*\(", native))
     return call_sites + natives
 
 

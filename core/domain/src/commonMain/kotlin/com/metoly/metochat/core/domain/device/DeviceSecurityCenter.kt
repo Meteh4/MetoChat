@@ -53,6 +53,8 @@ public data class DeviceSecuritySnapshot(
     public val rows: List<DeviceSecurityRow>,
     public val notices: List<DeviceSecurityNotice>,
     public val failureMessage: String? = null,
+    /** Persisted local observations; an incident is suspicion, never a server-side or cross-device verdict. */
+    public val mlsForkIncidents: List<MlsForkIncident>? = null,
 )
 
 /**
@@ -66,6 +68,22 @@ public data class DeviceSecuritySnapshot(
 public interface DeviceSecurityCenter {
 
     public suspend fun load(): DeviceSecuritySnapshot
+
+    /**
+     * Explicit user response to suspected compromise: request an immediate self-update for every locally
+     * joined MLS group. `true` means the request markers were durably queued, not that each server receipt
+     * and native flush has already succeeded; refused rotations retry on foreground. `false` means at least
+     * one group could not be queued, and some other groups may already be queued or accepted. This does not
+     * evict another device or establish post-compromise security.
+     */
+    public suspend fun requestImmediateMlsSelfUpdateForJoinedGroups(): Boolean = false
+
+    /**
+     * Explicit, separately confirmed recovery action. It may supersede only an ordered Commit that
+     * this device's local OpenMLS state rejects; no server-side cryptographic validity is implied.
+     */
+    public suspend fun recoverRejectedMlsCommitsForJoinedGroups(): MlsCommitRecoverySummary =
+        MlsCommitRecoverySummary(available = false, refused = 1)
 
     public suspend fun approve(deviceId: String, keyVersion: Int, signingKeyFingerprint: String): Boolean
 

@@ -38,7 +38,7 @@ so and the box's verdict stays what it honestly is — including "open", includi
 | Gradle / NDK / `cargo` / devices | **not runnable here.** The owner runs them and pastes output. Until output is pasted, say "not run" |
 | Python | `python3` (3.11). `unittest` only; no pytest, no pyflakes |
 | Supabase | the `supabase` connector is on, and `execute_query` is **select-only**. Project ref used by this series: `wflcfgmqwymgqnuuxwqc` |
-| Long commands | a `bash` call is killed at its timeout (default 30s). Run `python3 -m unittest discover …`, `scripts/verify-rich-push.sh` and the 51-gate sweep via `nohup bash -c '… > /tmp/X.log 2>&1'` and read the log in a later call |
+| Long commands | a `bash` call is killed at its timeout (default 30s). Run `python3 -m unittest discover …`, `scripts/verify-rich-push.sh` and the 54-gate sweep via `nohup bash -c '… > /tmp/X.log 2>&1'` and read the log in a later call |
 | Git | `git` and `gh` are authenticated. Push only to the session branch. Do not merge, close, or rebase anything |
 | Snapshots | only files under the repo root persist; `/tmp` is scratch. Cap ~128 MB / 10 000 files per turn — do not generate big artefacts |
 
@@ -62,13 +62,13 @@ git status --short                            # must now show only this box's fi
 | path | what lives there |
 | --- | --- |
 | `MetoChat_E2EE_Remediation_Roadmap.md` | the roadmap, **at the repo root**. There is no `docs/plans/roadmap.md` |
-| `MetoChat_E2EE_Remediation_Roadmap.md:84` / `:93` | the §1.3 census rows — P04 reads `67 / 12 / 55` and Total reads `**819** / 299 / 519` (columns: total, done, remaining) |
-| `MetoChat_E2EE_Remediation_Roadmap.md:1434` | the next open box at the time of writing (P04-010). P04-A starts at `:1419` (P04-001) and ends here; `### P04-B` opens at `:1436`, and the phase continues to `:1506` (P04-068) |
-| `docs/security/mls-*.md` | the series' pages. Newest first: `mls-duplicate-delivery-before-second-mutation.md` (P04-009), `mls-group-epoch-sender-authentication.md` (P04-008, the **template**), `mls-group-state-persistence-and-staged-flush.md` (P04-007), `mls-add-proposals-and-claimed-keypackages.md` (P04-006), `mls-commit-binding-and-replay-context.md` (P04-005), `mls-group-creation-config-and-binding.md` (P04-003) |
-| `tools/verify-*.py` | the gates (**51** at the time of writing). Template: `verify-mls-group-epoch-sender-authentication.py`; the newest and most complete: `verify-mls-duplicate-delivery-idempotency.py` |
-| `tools/test_verify_*.py` | mutation suites. Template: `test_verify_mls_group_epoch_sender_authentication.py` (53 cases); newest: `test_verify_mls_duplicate_delivery_idempotency.py` (61) |
-| `docs/qa/static-verification-baseline.md` | the registration table: §1's entry-point sentence, one row per gate in §2, and the `discover -s tools` row whose count every page pegs to |
-| `docs/qa/e2ee-owner-handoff.md` | AUDIT ledger (Turkish), appended at the end; newest is `AUDIT-403` |
+| `MetoChat_E2EE_Remediation_Roadmap.md:84` / `:93` | the §1.3 census rows — P04 reads `67 / 13 / 54` and Total reads `**819** / 300 / 518` (columns: total, done, remaining) |
+| `MetoChat_E2EE_Remediation_Roadmap.md:1448` | the current next open box: P04-015; P04-014 was measured and deliberately left open at `:1444` with its own evidence page and gate. P04-011 closed at `:1439`, P04-012 at `:1441`, and P04-013 remains open at `:1442`; P04-A ends at `:1434`, and the phase continues through P04-068 at `:1509` |
+| `docs/security/mls-*.md` | the series' pages. Newest first: `mls-group-commit-sequence-and-prior-epoch-ordering.md` (P04-014, deliberately open), `mls-staged-commit-credential-and-roster-verification.md` (P04-013, open on purpose), `mls-group-commit-log-and-welcome-tables.md` (P04-011), `mls-rotation-on-removal-revocation-and-compromise.md` (P04-010, open on purpose), `mls-duplicate-delivery-before-second-mutation.md` (P04-009), `mls-group-epoch-sender-authentication.md` (P04-008, the **template**), `mls-group-state-persistence-and-staged-flush.md` (P04-007), `mls-add-proposals-and-claimed-keypackages.md` (P04-006), `mls-commit-binding-and-replay-context.md` (P04-005), `mls-group-creation-config-and-binding.md` (P04-003) |
+| `tools/verify-*.py` | the gates (**55** now). Template: `verify-mls-group-epoch-sender-authentication.py`; newest closed-box gate: `verify-mls-group-commit-log-and-welcome-tables.py`; newest open-box gate: `verify-mls-group-commit-sequence-and-prior-epoch-ordering.py` |
+| `tools/test_verify_*.py` | mutation suites. Template: `test_verify_mls_group_epoch_sender_authentication.py` (53 cases); newest: `test_verify_mls_group_commit_sequence_and_prior_epoch_ordering.py` (64), preceded by `test_verify_mls_staged_commit_credential_and_roster_verification.py` (64), after `test_verify_mls_group_commit_log_and_welcome_tables.py` (64), `test_verify_mls_rotation_on_removal_revocation_and_compromise.py` (64) and `test_verify_mls_duplicate_delivery_idempotency.py` (61) |
+| `docs/qa/static-verification-baseline.md` | the registration table: §1's entry-point sentence (87 total / 81 `tools/verify-*.py`), one row per gate in §2, and the `discover -s tools` row (`1994` newest: 1253 prior + 64 P04-014 + 49 P04-015 + 48 P04-016 + 48 P04-017 + 46 P04-018 + 41 P04-019 + 48 P04-021 cases + 49 P04-022 cases + 49 P04-023 cases + 49 P04-024 cases + 49 P04-025 cases + 49 P04-026 cases) whose count every page pegs to |
+| `docs/qa/e2ee-owner-handoff.md` | AUDIT ledger (Turkish), appended at the end; newest is `AUDIT-409` |
 | `tools/count-roadmap-census.py` | recomputes §1.3 from the task lines and refuses a table that does not reproduce |
 | `scripts/verify-rich-push.sh` | the aggregate sweep (132 checks), and the script that compares the baseline's two entry-point numbers against the filesystem |
 | `docs/qa/p06-011-client-idempotency-measured.md` | the prose precedent for idempotency/dedup language — read it before writing a dedup page |
@@ -191,7 +191,7 @@ Run it alone and in combination:
 
 1. **Roadmap box line:** `- [ ] **P04-0NN …**` → `- [x]`, plus one `  * **MEASURED YYYY-MM-DD — …**` sub-bullet that
    states the figures and the limit, in the neighbours' voice (single long line, no wrap).
-2. **Census:** the phase row and the Total row move **together** — `67 / 12 / 55` and Total `**819** / 299 / 519`.
+2. **Census:** the phase row and the Total row move **together** — `67 / 13 / 54` and Total `**819** / 300 / 518`.
    Then `python3 tools/count-roadmap-census.py` must print
    `PASS: … §1.3 reproduced exactly`. The tool grades Total against the phase rows, so ticking one box means editing
    two table lines; nothing else in the file moves.
@@ -270,15 +270,32 @@ A green gate is **not** compile-proof: it grades text. Say "the gate passes", ne
 
 ## 10. State as of 2026-11-17
 
-- Closed by measurement with a page and a gate: P04-002…P04-006, P04-008, P04-009; P04-012, P04-030, P04-032,
-  P04-039, P04-020, P09-012/013/024/030, and earlier phases (see the census: **819 / 299 / 519**).
-- Deliberately **open**: P04-007 (0 transactions around a flush, 0 savepoints — its gate refuses the tick),
-  P04-004 (0 carriers, and the 64 vs 150 pair unreconciled).
-- **Next box:** P04-010 — update/commit rotation on membership removal, device revocation, suspected compromise;
-  acceptance "the removed leaf is excluded from the new epoch's key schedule and old secrets are not reused for new
-  messages". Its measured neighbours: `MlsDeviceLifecycleCoordinator.kt`, the revoke path
-  (`tools/verify-mls-revoke-claims.py`), `MlsLeafProcessingStore.kt`, and the epoch cursor in
-  `20261114143610_mls_group_lifecycle.sql`.
+- Closed by measurement with a page and a gate: P04-002…P04-006, P04-008, P04-009, P04-011, P04-012, P04-030, P04-032,
+  P04-039, P04-020, P09-012/013/024/030, and earlier phases (see the census: **819 / 300 / 518**).
+- Deliberately **open**:
+  - **P04-014:** measured and deliberately left `[ ]` open. **4** group locks, **1** event insert,
+    **0** event-row updates/deletes, **3** epoch-ascending replay clauses, and **2** client catch-up
+    entries hold. Separate sequence and claimed-prior-epoch fields remain **0**, DS MLS validators
+    remain **0**, epoch hard-gates are **2**, and skip/supersede paths are **0**; its gate has **64**
+    mutation cases. The invalid-row deadlock is a liveness finding, not a claim that clients merge an
+    unverified commit. Evidence: `docs/security/mls-group-commit-sequence-and-prior-epoch-ordering.md`.
+  - **P04-013:** sender signature + 4 `(account_id, device_id)` checks + 3 recipient
+    `encode_committed_leaf_set` gates hold, but 0 pre-merge `StagedCommit` inspections, 0 peer
+    `signature_key`-to-fingerprint checks, 0 inbound `committedLeafSet` or directory/`keyHistory` reads,
+    and 0 recipient commit/Welcome tests — its gate refuses the tick.
+  - **P04-010:** the second acceptance half holds, but all three rotation triggers measure 0, there are
+    3 server Add-only blockers, and `deleteConversationGroup` has the 36-byte vs 16-byte key mismatch —
+    its gate refuses the tick.
+  - **P04-007:** 0 transactions around a flush and 0 savepoints — its gate refuses the tick.
+  - **P04-004:** 0 carriers; the 64 vs 150 pair remains unreconciled.
+- **Next box:** P04-027 (`MetoChat_E2EE_Remediation_Roadmap.md:1478`) — require credential-change review before committing an Add/Update for a changed member identity; the P04-026 box before it stays open on purpose in `docs/security/mls-send-blocked-after-removal.md`, which measured the send RPC checking account membership but never device lifecycle, and the client mapping none of its four refusal codes.
+
+  commit-hardening and replay migrations, ADR 0077, plus the Kotlin catch-up coordinator.
+- **Current static-verification state:** 95 total verifier entry points, 89 `tools/verify-*.py`, and
+  1317 tools tests (1253 prior plus the new 64-case P04-014 suite); the full suite was rerun after the
+  AUDIT-408 sender edit and passed under AUDIT-409. AUDIT-407 remains the P04-014 evidence record; AUDIT-408
+  records the sender-warning cleanup and pending owner Gradle rerun; AUDIT-409 records this full suite and the
+  open-box triage, with no checkboxes closed. Roadmap census remains **819 / 300 / 518**.
 - **Owner layers still missing (do not fill them in):** `scripts/selftest` output and `native/mls-core/validate.sh`
   after P04-008's tree; pages keep quoting the dated AUDIT-398 (`TOTAL 584 tests … 76 classes`) and `36 passed`
   figures instead.

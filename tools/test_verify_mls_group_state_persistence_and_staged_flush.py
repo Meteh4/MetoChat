@@ -106,7 +106,7 @@ class Case(unittest.TestCase):
 
     def test_measured_values_are_the_nine_the_page_prints(self) -> None:
         got = keys()
-        self.assertEqual([6, 38, 18, 5, 6, 4, 2, 0, 0], [got[k] for k in guard.MEASURED_KEYS])
+        self.assertEqual([7, 38, 18, 5, 6, 4, 2, 0, 0], [got[k] for k in guard.MEASURED_KEYS])
 
     def test_the_gate_and_the_page_use_the_same_keys(self) -> None:
         raw = (ROOT / guard.DOC).read_text(encoding="utf-8")
@@ -143,9 +143,46 @@ class Case(unittest.TestCase):
 
     # ---- F2: stale figures -------------------------------------------------------------------------------------
 
+    def test_a_batch_the_binding_cannot_reach_is_a_finding(self) -> None:
+        # The seam that a green gate hid once already: Rust hands the flush to the generic `commit_batch`; the
+        # foreign callback trait and generated Kotlin binding have no batch method, so the adapter inherits the
+        # replay default and the flush still commits per record. The page's marker records that known defect.
+        root = stage()
+        doc = root / guard.DOC
+        text = doc.read_text(encoding="utf-8")
+        self.assertIn(guard.BINDING_MISSING_MARK, text)
+        _write(root, guard.DOC, text.replace(guard.BINDING_MISSING_MARK, "a stale binding"))
+        self.assertTrue(any("F4" in f and "commitBatch" in f for f in fnd(root)), fnd(root))
+
+    def test_foreign_uniffi_trait_cannot_gain_a_default_batch_body(self) -> None:
+        root = stage()
+        path = root / guard.STORAGE
+        text = path.read_text(encoding="utf-8")
+        marker = "\n}\n\n/// Adapts the UniFFI trait object to the generic OpenMLS provider backend."
+        self.assertIn(marker, text)
+        invalid_method = (
+            "\n    fn commit_batch(\n"
+            "        &self,\n"
+            "        _mutations: Vec<StorageMutation>,\n"
+            "    ) -> Result<StorageBatchOutcome, MlsStorageBridgeError> {\n"
+            "        Ok(StorageBatchOutcome::Replayed)\n"
+            "    }\n"
+        )
+        _write(root, guard.STORAGE, text.replace(marker, invalid_method + marker, 1))
+        self.assertTrue(any("foreign callback surface" in f and "default bodies" in f for f in fnd(root)), fnd(root))
+
+    def test_the_live_binding_is_checked_not_assumed(self) -> None:
+        # If the binding is ever regenerated the gate must say so, because the page's claim would then be stale.
+        binding = (ROOT / guard.BINDING).read_text(encoding="utf-8")
+        degraded = guard.BINDING_READY not in binding
+        marker_on_page = guard.BINDING_MISSING_MARK in " ".join(
+            (ROOT / guard.DOC).read_text(encoding="utf-8").split()
+        )
+        self.assertEqual(degraded, marker_on_page, "the page and the generated binding disagree")
+
     def test_a_stale_trait_arity_is_a_finding(self) -> None:
         root = stage()
-        doc_edit(root, "durable storage=6;", "durable storage=5;")
+        doc_edit(root, "durable storage=7;", "durable storage=6;")
         self.assertTrue(any("F2" in f and "storage trait" in f for f in fnd(root)), fnd(root))
 
     def test_a_stale_mutation_call_count_is_a_finding(self) -> None:
@@ -185,6 +222,8 @@ class Case(unittest.TestCase):
                      "- [x] **P04-007 [IMPL]** Persist group state, pending proposals, and staged commits "
                      "through the encrypted MLS storage provider. **Acceptance:** state and consumed-proposal "
                      "markers commit atomically.")
+        # The Kotlin `applyBatch` definition is not reachable from the current six-callback UniFFI bridge.
+        # A checked-in function body is not atomic host acceptance, so ticking P04-007 must fail.
         self.assertTrue(any("F3" in f and "per key" in f for f in fnd(root)), fnd(root))
 
     def test_wrap_token_moves_the_counts_and_finds_the_stale_page(self) -> None:
@@ -192,9 +231,11 @@ class Case(unittest.TestCase):
         insert_after(root, guard.BRIDGE, "    override fun delete(label: ByteArray, key: ByteArray) {",
                      "        database.withWriteTransaction { }")
         got = keys(root)
-        self.assertGreater(got[guard.MEASURED_KEYS[7]], 0)
+        # The reachable bridge transaction changes the measured count from 0 to 1; the page must not be able to
+        # retain its old zero. A transaction in the bridge is a meaningful boundary only if an actual batch
+        # callback can reach it, which the separate F4 binding checks continue to enforce.
+        self.assertEqual(1, got[guard.MEASURED_KEYS[7]])
         self.assertTrue(any("F2" in f and "wrapped" in f for f in fnd(root)), fnd(root))
-        self.assertTrue(any("F3" in f for f in fnd(root)), fnd(root))
 
     def test_missing_checkbox_is_a_finding(self) -> None:
         root = stage()
@@ -204,15 +245,17 @@ class Case(unittest.TestCase):
 
     # ---- F4: structural facts and absences ----------------------------------------------------------------------
 
-    def test_a_new_fourth_call_in_the_flush_loop_is_a_finding(self) -> None:
+    def test_a_host_call_back_in_the_flush_loop_is_a_finding(self) -> None:
+        # The flush used to issue one host call per key; that is what the batch replaced. A host call reappearing
+        # inside it is the regression, so the mutation adds one rather than expecting one to be there.
         root = stage()
         text = (root / guard.RECEIVE).read_text(encoding="utf-8")
-        needle = "            self.host.delete(&label, &key)?;"
+        needle = "        let _outcome = self.host.commit_batch(&mutations)?;"
         self.assertIn(needle, text)
-        _write(root, guard.RECEIVE, text.replace(needle,
-                 needle + "\n            self.host.write(&label, &key, Vec::new())?;", 1))
-        self.assertTrue(any("F2" in f and "mutation calls" in f or "F4" in f and "flush" in f
-                            for f in fnd(root)), fnd(root))
+        _write(root, guard.RECEIVE, text.replace(
+            needle,
+            "        self.host.delete(&label, &key)?;\n" + needle, 1))
+        self.assertTrue(any("F4" in f and "flush" in f for f in fnd(root)), fnd(root))
 
     def test_losing_the_in_progress_fence_is_a_finding(self) -> None:
         root = stage()
@@ -305,8 +348,8 @@ class Case(unittest.TestCase):
 
     def test_giving_the_bridge_a_wrapping_claim_is_a_finding(self) -> None:
         root = stage()
-        doc_edit(root, "(`:205`, `:389`) into one primitives call,\nwith no ambient transaction around the caller's sequence.",
-                 "(`:205`, `:389`) into one primitives call.\nThe bridge wraps the sequence in a transaction.")
+        doc_edit(root, "with no ambient transaction around the caller's sequence.",
+                 "The bridge wraps the sequence in a transaction.")
         self.assertTrue(any("F5" in f and "bridge" in f for f in fnd(root)), fnd(root))
 
     def test_claiming_a_rollback_for_a_torn_flush_is_a_finding(self) -> None:
@@ -361,11 +404,10 @@ class Case(unittest.TestCase):
         doc_edit(root, "`probe`: present, not run — ", "`probeX`: present, not run — ")
         self.assertTrue(any("F7" in f and "probe" in f for f in fnd(root)), fnd(root))
 
-    def test_a_cargo_ran_line_without_a_date_is_a_finding(self) -> None:
+    def test_a_cargo_failure_without_a_date_or_count_is_a_finding(self) -> None:
         root = stage()
-        doc_edit(root, "`cargo`: the last recorded run (2026-11-17) of `native/mls-core/validate.sh` is",
-                 "`cargo`: the recorded run of `native/mls-core/validate.sh` is")
-        self.assertTrue(any("F7" in f and "cargo" in f and "date" in f for f in fnd(root)), fnd(root))
+        doc_edit(root, "FAILED 2026-11-17 (1 error)", "FAILED")
+        self.assertTrue(any("F7" in f and "failure is not dated and counted" in f for f in fnd(root)), fnd(root))
 
     def test_a_moved_test_census_moves_the_page_or_fails(self) -> None:
         root = stage()

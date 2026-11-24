@@ -1,6 +1,28 @@
 # What one MLS state advance durably commits — and the window where a torn flush only blocks
 
-**Box:** P04-007 — **left open on purpose on 2026-11-17; this page does not tick it.** The title's demand
+**Box:** P04-007 — **left open on purpose on 2026-11-17; this page does not tick it.** The Rust callback correction was checked successfully; the atomic host batch is still not wired end to end. The
+batch described in §5 exists in Rust; user-supplied `cargo check --all-targets` runs completed successfully in **2.37s** and **0.46s**, each with zero errors and four `dead_code` warnings. Those warnings are not failures. That verifies compilation of the callback correction at those points, not atomic host acceptance: the figure `durable transactions wrapped around one staged flush=0` reflects that the only Kotlin `applyBatch` implementation is still unreachable.
+
+The other half is missing and the gate names it: the UniFFI foreign callback interface remains the six
+primitive methods; the generated Kotlin binding has no `commitBatch` callback. A foreign callback trait cannot
+define a default method body. `ForeignMlsStorageBackend` therefore inherits the generic Rust
+`MlsStorageBackend::commit_batch` replay default, which calls those six callbacks one at a time. The Android host
+opens a transaction per primitive. `MlsStoragePrimitives.applyBatch` — the method that opens the single
+`transactions.write` — is defined and **called from nowhere**.
+
+The owner's earlier `cargo check --all-targets` exposed why the attempted callback was not viable: UniFFI rejected the
+default method implementation at `storage.rs:204`. That method was removed from the foreign interface rather
+than weakening the boundary or pretending it was atomic. The owner subsequently reported a successful check in
+**2.37s**, with four `dead_code` warnings and zero errors; the warnings are not failures. The box remains open: the
+current Rust side can stage a batch but its foreign adapter replays it per key; the Kotlin atomic method is still
+unreachable.
+
+**What ends this state.** Provide a UniFFI-supported batch callback with exported mutation/result types (without a
+default body), regenerate the Kotlin binding, and implement the host callback so it applies every mutation plus
+the fence writes in one `transactions.write`. Then rerun `cargo check --all-targets` and the focused Gradle tests
+for `MlsStoragePrimitives` and `applyBatch`. Only after the generated binding has a real caller and those builds
+pass do the binding and uncompiled-change notes come out. The gate pins that seam rather than treating a Rust-side
+batch as end-to-end atomicity. The title's demand
 is fully in the tree: group state, pending proposals, and staged commits all persist through the
 encrypted MLS storage provider (§1, §2, §4). The acceptance clause is not. *"state and consumed-proposal
 markers commit atomically"* holds of the app rows (one Room transaction, §3) and of the in-memory staged
@@ -12,34 +34,33 @@ package (the atomic-commit coordinator and the crash journal). **Guarded by:**
 page from the files it cites — including the two that say something is absent — and keeps the checkbox
 open while a flush still commits per key.
 
-MEASURED: operations the storage trait answers between OpenMLS and durable storage=6; individual backend
+MEASURED: operations the storage trait answers between OpenMLS and durable storage=7; individual backend
 mutation calls issued by the provider implementation=38; labels the provider serializes under=18;
 proposal-queue functions on the provider=5; production flush sites pushing a staged view into the
 host=6; parts of the receive commit that share one Room transaction=4; parts of the outgoing commit that
 share one transaction=2; durable transactions wrapped around one staged flush=0; savepoint or
 begin-transaction tokens in the four files a flush crosses=0
 
-## 1. The provider surface: six operations, one record per call
+## 1. The provider surface: seven operations, and one of them takes a batch
 
 | # | Fact | Site |
 |---|------|------|
-| 1 | `MlsStorageBackend` is exactly `read`, `read_list`, `write`, `append`, `delete`, `delete_list` | `native/mls-core/src/storage.rs:31-52` |
+| 1 | the generic `MlsStorageBackend` has six primitives plus the `commit_batch` default; the UniFFI `MlsStorageBackendBridge` exposes only the six primitives | `native/mls-core/src/storage.rs:31-83,156-189` |
 | 2 | the `StorageProvider` impl issues **38** separate `self.write`/`append`/`delete`/`delete_list` calls | `storage.rs:349-966` |
 | 3 | **18** labels: `Tree`, `GroupContext`, `EpochSecrets`, `MessageSecrets`, `QueuedProposal`, `ProposalQueueRefs`, … | `storage.rs:315-332` |
 | 4 | the adapter "owns no database, file, memory, or plaintext fallback" | `storage.rs:6` |
 | 5 | the Kotlin side is six thin overrides over the primitives | `AndroidMlsProviderStateReaderFactory.kt:237-361` |
 
-Six is the whole crossing from OpenMLS into the phone's store, and the file itself explains why it is
-synchronous: "because OpenMLS's `StorageProvider` trait is synchronous" (`storage.rs:31`) — with
-"the host remains responsible for entering the same authenticated Room transaction domain used by
-messages and the outbox" (`:7`). That responsibility is this page's subject: the provider's 38 mutation
-calls are one backend round trip per record (`write_tree`, `write_context`, `write_confirmation_tag`,
-message secrets, epoch key pairs), with no batching layer anywhere between; the 18 labels mean "the
-group state" is not one row to commit but that many keys; and because there is no alternate store (row
-4), there is nowhere else for atomicity to come from but the bridge. The bridge on the Android side is
-exactly what its doc says — the "owner/device-bound implementation of all six OpenMLS storage
-primitives" (`:237`) — and each override is a `runBlocking` (`:205`, `:389`) into one primitives call,
-with no ambient transaction around the caller's sequence.
+The foreign callback crossing from Rust into the phone's store remains exactly six methods, and the file itself
+explains why it is synchronous: "because OpenMLS's `StorageProvider` trait is synchronous" (`storage.rs:31`) —
+with "the host remains responsible for entering the same authenticated Room transaction domain used by messages
+and the outbox" (`:7`). The generic Rust trait adds a seventh operation, `commit_batch`, but its default replays
+each mutation through the six primitives. The provider's 38 mutation calls therefore still become one backend
+round trip per record (`write_tree`, `write_context`, `write_confirmation_tag`, message secrets, epoch key pairs);
+the 18 labels mean "the group state" is not one row to commit but that many keys. Because there is no alternate
+store (row 4), atomicity must come from the host transaction. The Android bridge is exactly what its doc says —
+the "owner/device-bound implementation of all six OpenMLS storage primitives" (`:237`) — and each override is
+a `runBlocking` (`:205`, `:389`) into one primitives call, with no ambient transaction around the caller's sequence.
 
 ## 2. The staged view: one OpenMLS operation's worth of atomicity, in memory
 
@@ -137,13 +158,12 @@ application rows, but not enough to decrypt a message", and it "never creates or
 state snapshot" (`MlsCommitJournal.kt:23-28`); `RoomMlsCommitJournalStore.kt` opens 0 transactions of
 its own, because its row deletion belongs to the commit in §3.
 
-**What closes the box.** One fact, not a campaign: make the durable side of a staged flush what the
-app-side commit already is — one transaction the bridge enters for the whole dirty-key loop and the two
-fence writes. The shape already exists for exactly one caller (`MlsStoragePrimitives.kt:165`,
-`writeWithinTransaction`) and the six-primitive bridge has never used it. Re-measure; the last two zeroes
-above flip; the tick can then ride on them. Until then, leaving this box open is the measurement, like
-P04-004's — not a verdict on the code's recovery design, which §5 shows is deliberately block-instead-
-of-guess.
+**What closes the box.** One measured fact, not a campaign: a UniFFI-supported required callback must carry the
+whole mutation batch, and the host must apply it plus the fence writes in one transaction. The shape already exists
+for exactly one caller (`MlsStoragePrimitives.kt:165`, `writeWithinTransaction`), but the six-primitive bridge has
+never used it. Re-measure; the last two zeroes above flip; the tick can then ride on them. Until then, leaving this
+box open is the measurement, like P04-004's — not a verdict on the code's recovery design, which §5 shows is
+deliberately block-instead-of-guess.
 
 ## 6. Layer verdicts and measured absences
 
@@ -159,12 +179,14 @@ this box, same batch, all `0 failed`: `MlsAtomicCommitTest 30`, `RoomMlsAtomicCo
 `RoomMlsCommitJournalStoreTest 4`, `MlsStoragePrimitivesTest 12`, `MlsGroupStateDeletionTest 11`;
 `MlsCommitJournalTest` adds the 7 recovery cases §5 quotes. **None of them executes a real partial flush
 under process death** — the divergent-state case is a faked digest, and the probe that could make it
-real is unrun. `cargo`: the last recorded run (2026-11-17) of `native/mls-core/validate.sh` is
-`test result: ok. 36 passed; 0 failed`, also recorded in the handoff; 36 is what this gate re-counts as
-the `#[test]` census across the crate. Of `storage.rs`'s 4 unit tests exactly **1** names the queue
-(`proposal_queue_uses_authenticated_item_deletion_and_hard_deletes_proposal`) and pins the call sequence,
-not durable atomicity; of `receive.rs`'s 5 exactly **1** (`restart_fence_rejects_in_progress_and_unknown_markers`)
-touches §5's fence. So `36 passed` does not certify the flush boundary. `unit-test`: ran on 2026-11-17 —
+real is unrun. `cargo`: **initial check FAILED 2026-11-17 (1 error)** because UniFFI does not allow a default implementation
+on the foreign callback trait (`storage.rs:204`). The attempted callback was removed; `ForeignMlsStorageBackend`
+now inherits the generic trait's replay default. The user then reported successful `cargo check --all-targets` runs on
+2026-11-17 in **2.37s** and **0.46s**, each with zero errors and four `dead_code` warnings. The warnings are not failures. This verifies
+the correction at those points; it does not verify atomic host batching, nor the later P04-068 self-update edits. The user subsequently reported `native/mls-core/validate.sh` **passed** on 2026-11-17: Rust formatting passed; Cargo reported `test result: ok. 37 passed; 0 failed` (matching the current source census of **37** `#[test]` functions); default build and default/bindgen feature audits passed, and UniFFI Kotlin binding generation completed. Four `dead_code` warnings were emitted by the build and are not failures; optional ktlint auto-formatting was unavailable (warning only). This validates the current Rust compilation/test path, but not atomic host acceptance. Of `storage.rs`'s 4 unit tests exactly **1** names the queue
+(`proposal_queue_uses_authenticated_item_deletion_and_hard_deletes_proposal`) and pins the call sequence, not durable
+atomicity; of `receive.rs`'s 5 exactly **1** (`restart_fence_rejects_in_progress_and_unknown_markers`) touches §5's
+fence. So `37 passed` does not certify the flush boundary. `unit-test`: ran on 2026-11-17 —
 `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 946 tests`, OK, which counts this
 gate's own cases inside the run that shows them passing rather than asserting them beside it. `device`:
 none — the experiment this box would want is a kill between the first and last host call of

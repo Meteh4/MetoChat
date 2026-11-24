@@ -175,7 +175,8 @@ class Case(unittest.TestCase):
         joined = " ".join(notes)
         self.assertIn("flag mutators: set_group_e2ee_enabled", joined)
         self.assertIn("client-granted: (none)", joined)
-        self.assertIn("356 function definitions", joined)
+        # 359 since 20270118131700_mls_group_commit_sequence.sql added three definitions.
+        self.assertIn("359 function definitions", joined)
 
     # ---- B3: one suite, three layers -------------------------------------------------------------------------
 

@@ -52,8 +52,8 @@ the two halves do not touch the same rows.
 | track | function | defined by | writes | refuses |
 | --- | --- | --- | --- | --- |
 | MLS | `get_or_create_mls_group` | `20261114143610_mls_group_lifecycle.sql` | `mls_conversation_groups` | `EE007`, `EE401` |
-| MLS | `accept_mls_group_commit` | `20261114144144_mls_group_lifecycle_runtime_hardening.sql` | `mls_conversation_groups`, `mls_group_commit_events`, `mls_key_packages` | `EE007`, `EE024`, `EE025`, `EE401`, `EM016`, `EM017`, `EM018`, `EM019`, `EM020`, `EM024` |
-| MLS | `get_mls_group_commit_events` | `20270118130800_mls_group_commit_welcome_redaction.sql` | — | `EE007`, `EE029`, `EE401` |
+| MLS | `accept_mls_group_commit` | `20270118131700_mls_group_commit_sequence.sql` | `mls_conversation_groups`, `mls_group_commit_events`, `mls_key_packages` | `EE007`, `EE024`, `EE025`, `EE401`, `EM016`, `EM017`, `EM018`, `EM019`, `EM024` |
+| MLS | `get_mls_group_commit_events` | `20270118131700_mls_group_commit_sequence.sql` | — | `EE007`, `EE029`, `EE401` |
 | MLS | `acknowledge_mls_group_commit` | `20261114143626_mls_group_welcome_acknowledgements.sql` | `mls_group_commit_acknowledgements` | `EE007`, `EE025`, `EE401`, `EM021`, `EM022`, `EM023`, `EM026` |
 | membership | `add_group_members` | `20261015120800_group_photos_and_membership_events.sql` | `conversation_participants` | `MC006`, `MC007`, `MC013`, `MC015`, `MC401` |
 | membership | `remove_group_member` | `20261015120800_group_photos_and_membership_events.sql` | `conversation_participants` | `MC007`, `MC013`, `MC401` |
@@ -70,7 +70,7 @@ Reading of the four MLS-track rows:
 * **admit** — `accept_mls_group_commit` is the only cryptographic write path in the project. It recomputes
   `sha256(decoded commit)` rather than trusting a caller-supplied digest, replays an identical request instead of
   conflicting, consumes the exact KeyPackages in the same transaction, and moves the group's leaf counter. Its
-  authority chain is read out of this same body by `tools/verify-admin-sql-authority.py` (P04-012) — six checks, no
+  authority chain is read out of this same body by `tools/verify-admin-sql-authority.py` (P04-012) — seven checks, no
   role among them — and is not restated here.
 * **catch up** — `get_mls_group_commit_events` is the paged replay a device uses after being offline; the page bound
   is `EE029`, and `welcome` is redacted per *device*, not per account. The paging arithmetic and the redaction's byte
@@ -93,12 +93,12 @@ someone adds a second one.
 ## 2. Proposals: the Delivery Service has no proposal lane
 
 Measured across every migration file, comment-stripped: **0** define a proposal parameter, a proposal table, or a
-proposal RPC. The DS never sees an MLS Welcome-and-proposal intermediate; it sees one finished Commit per epoch, and
-that is the whole protocol surface it orders. On the client the vocabulary exists — `MlsProposalIntent` declares
+proposal RPC. The DS never sees an MLS Welcome-and-proposal intermediate; it sees opaque Commit candidates, ordered
+by its own sequence and not adjudicated as valid MLS epochs. On the client the vocabulary exists — `MlsProposalIntent` declares
 `AddDevice`, `RemoveDevice` and `SelfUpdate` (`core/crypto/…/MlsConversationAdapter.kt:130-142`) — but how many of
 those a caller can actually act on is a measurement this record does not own: `docs/security/realtime-authorization-cache-limits.md`
 and `docs/security/group-fs-pcs-limits.md` count the producers, and both count zero for the leaf-evicting and
-self-update halves. That is **P04-068**.
+leaf-eviction half remains P04-010; the self-update half is now implemented and closed as **P04-068**.
 
 Consequences the project has accepted, stated plainly:
 
@@ -108,25 +108,30 @@ Consequences the project has accepted, stated plainly:
    `native/mls-core/src/lifecycle.rs` persists an epoch-0 bootstrap but "never flush a group that contains an
    unaccepted Add commit", and keeps the staged provider until the DS receipt is checked. The absence of a proposal
    lane is therefore *not* an absence of pending-state discipline — it is discipline pushed entirely into the client.
-3. A commit conflict surfaces as a hard error (`EM019`, `EM020`), not as a merge. With no proposal queue, two members
-   who both add a device race, and exactly one of them is admitted; the loser re-reads and re-commits.
+3. The DS appends each candidate in `commit_seq` order but cannot decide which same-prior-epoch candidate is valid.
+   A hash/idempotency conflict is a hard error (`EM019`), not a merge; recipient OpenMLS state decides which candidate
+   it can apply. Recovery by a later same-prior candidate requires the explicit P04-064 policy and remains open.
 
-## 3. Epoch management: the MLS epoch and the DS cursor are one step apart, on purpose
+## 3. Epoch management: the DS sequence and the sender's MLS epoch claim are separate
 
-- MLS's epoch **0** is local. The native `prepare_group` result discriminates `kind = 1` for `epoch == 0`, with empty
+- MLS epoch **0** is local. The native `prepare_group` result discriminates `kind = 1` for `epoch == 0`, with empty
   commit, hash and welcomes: a fresh owner-only group "has no DS membership mutation to authorize". Nothing at epoch 0
   is ever admitted.
-- The DS cursor therefore starts at **1**, and admits strictly the next epoch: `p_epoch <> coalesce(max(e.epoch) + 1, 1)`
-  raises `EM020`, and `p_epoch < 1` is refused by the shape check. The DS does not *assign* epochs — ADR 0077 §Decision 4
-  forbids that, because conflating the two is what deadlocks a member who reorders — it *admits exactly the next one*.
-- Uniqueness is enforced by the schema, not by convention: `mls_group_commit_events` carries
-  `unique (conversation_id, group_id, epoch)` and `unique (conversation_id, group_id, commit_hash)`. Two rows at one
-  cursor is impossible; a retry of the identical commit returns the stored receipt.
-- The group's `leaf_count` is **increment-only**. Measured: the migration tree contains 0 decrements of that column and
-  2 increments (`leaf_count + coalesce(array_length(p_key_packages, 1), 0)`), one per definition of the accept RPC. So
-  the column is a high-water mark of *admissions*, not the current size of the tree, and the ceiling that
+- The DS order starts at `commit_seq = 1` and increments under the owning `mls_conversation_groups` row lock. The
+  committer supplies `claimed_prior_epoch`; SQL checks only nonnegative/overflow/shape constraints and that the target
+  `epoch` is one greater than that claim. It does not compare the claim with the maximum event epoch or decide that
+  the Commit is valid. This is ADR 0077 §Decision 4 in the schema: `commit_seq` is DS order, `prior_epoch` is an
+  untrusted claim.
+- Event uniqueness is by `unique (conversation_id, group_id, commit_seq)` and the existing unique commit hash, not
+  by target epoch. Multiple candidates may therefore carry the same claimed prior epoch. An optional
+  `supersedes_seq` points to an earlier same-group candidate with the same claim; it does not prove that candidate
+  was invalid or authorize a client recovery by itself. The page is ordered by `commit_seq`, while native OpenMLS
+  state decides which candidate a device applies.
+- The group's `leaf_count` is **increment-only**. Measured: the migration tree contains 0 decrements and 3 increments
+  (`leaf_count + coalesce(array_length(p_key_packages, 1), 0)`), one in each definition of the accept RPC. So the
+  column is a high-water mark of *admissions*, not the current size of the tree, and the ceiling that
   `tools/verify-leaf-ceiling-and-size-bounds.py` pins across four layers is compared against that counter. When
-  P04-068 lands a real Remove path, that counter has to start decrementing in the same commit, or a group that once
+  P04-010 lands a real Remove path, that counter has to start decrementing in the same commit, or a group that once
   reached the ceiling can never admit an Add again no matter how many members it lost. This record states the
   direction, not the number, because the number has an owner.
 - Retention and catch-up ceilings (how many past epochs stay decryptable) are **ADR 0078 §2**, pinned by
@@ -160,7 +165,7 @@ Two things follow that a reader will otherwise get wrong:
    client-callable group ownership-transfer RPCs, and there is no transfer RPC to add one to. The distinction is
    `20261114173908`'s own, which records that `sender_user_id` is *not* rewriteable for the same reason: rewriting it
    would make a stored commit claim a false sender.
-2. A UI that presents "admin" as the thing that removes a member **from the group** is describing P04-068. Admin
+2. A UI that presents "admin" as the thing that removes a member **from the group** is describing P04-010. Admin
    status moves rows; only a merged Remove commit moves the key schedule, and today nothing produces one.
 
 ## 5. Membership authenticity is not metadata confidentiality
@@ -173,14 +178,15 @@ in the clear by construction:
 | --- | --- | --- |
 | `conversation_participants` rows | membership track | who is in which group, and since when |
 | `mls_group_commit_events.sender_user_id`, `.sender_device_id` | admit stage | which account and which installation advanced the epoch |
-| `mls_group_commit_events.epoch`, `.accepted_at` | admit stage | how many membership changes a group made, and when |
+| `mls_group_commit_events.commit_seq`, `.claimed_prior_epoch`, `.accepted_at` | admit stage | DS append order, the sender-claimed prior epoch, and when the candidate was stored |
 | `mls_group_commit_events.key_packages`, `.recipient_device_ids` | admit stage | which devices were invited into which epoch |
 | `mls_group_commit_acknowledgements (receipt_id, user_id, device_id)` | confirm stage | which device actually merged which epoch — a read receipt for key material |
 | `commit`, `welcome` bytes | admit stage | ciphertext, plus exact lengths and hashes |
 
-What MLS does give the DS relationship is **authenticity**, not secrecy: the DS cannot forge a membership transition,
-because members verify signatures over the exact bytes it stored, and it cannot reorder them without `EM019`/`EM020`.
-That is a protection *against* the DS, and the same fact is what makes the table above harmless to store and
+What MLS gives the DS relationship is **cryptographic authenticity at the clients**, not secrecy: the DS cannot
+forge a membership transition that a client will accept, because clients verify the exact Commit bytes against their
+OpenMLS state. The DS-assigned sequence records append order; it neither validates the Commit nor proves that every
+member applied the same candidate. That is why the table above is described as stored metadata, not harmless or
 impossible to lie about.
 
 The one place the project deliberately narrows what the DS hands out is the Welcome column: `get_mls_group_commit_events`
@@ -202,7 +208,7 @@ record exists so the *protocol* claim is never used to imply a *metadata* claim,
 | A migration defines a proposal parameter or table | §2's "no proposal lane" is dead, and §2's race-and-retry consequence has to be rewritten as aggregation semantics |
 | A membership write appears inside `accept_mls_group_commit` | §4's separation of the tracks is false; read P04-020's page too, whose §3 claim dies with it |
 | A role or admin check is added to an MLS-track body | §4's second paragraph is wrong, and ADR 0077's "the DS does not adjudicate" needs re-deciding, not editing |
-| `leaf_count` gains a decrement | §3's high-water-mark consequence is discharged — land it *with* P04-068, not before |
+| `leaf_count` gains a decrement | §3's high-water-mark consequence is discharged — land it *with* P04-010, not before |
 | The Welcome redaction predicate disappears | §5's last paragraph describes a DS that no longer redacts, and P03-049's page becomes the finding |
 
 ## Layer status
@@ -213,8 +219,9 @@ sentence is read from `lifecycle.rs` source and its comments, not from an execut
 borrow another box's figure as its own. `unit-test`: the tools suite ran on 2026-11-17 (`Ran 743 tests`, OK) — that
 run covers the gates, including this file's, and is therefore evidence that this page stays honest, not evidence that
 the lifecycle works. `device`: none; the admin semantics in §4 render in UI owned by P04-044 and P04-046. `probe`:
-none; the experiment that would bear on §2 is two devices proposing against one group and observing which one gets
-`EM020`, which is P04-044's shape.
+none; the experiment that would bear on §2 is two devices submitting competing same-prior candidates and recording
+DS-assigned sequences plus recipient-side OpenMLS outcomes. Any same-prior replacement must follow the explicit
+P04-064 confirmation policy; this is still untested and remains open.
 
 ## What is deliberately not claimed
 

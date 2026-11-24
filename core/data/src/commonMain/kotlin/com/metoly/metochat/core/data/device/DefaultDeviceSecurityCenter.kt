@@ -4,6 +4,7 @@ package com.metoly.metochat.core.data.device
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.data.e2ee.MlsGroupStateDeletionCoordinator
+import com.metoly.metochat.core.data.e2ee.MlsSelfUpdateRequest
 import com.metoly.metochat.core.data.e2ee.MlsRemoteRejection
 import com.metoly.metochat.core.data.e2ee.MlsRpcAttempt
 import com.metoly.metochat.core.data.e2ee.accepted
@@ -26,6 +27,7 @@ internal class DefaultDeviceSecurityCenter(
     private val accountId: () -> String?,
     private val currentDeviceId: suspend () -> String?,
     private val groupStateDeletion: MlsGroupStateDeletionCoordinator? = null,
+    private val selfUpdateRequest: MlsSelfUpdateRequest? = null,
 ) : DeviceSecurityCenter {
 
     private val notices = KeyChangeNoticeQueue(repository.ledger)
@@ -110,8 +112,19 @@ internal class DefaultDeviceSecurityCenter(
             )
         }
 
-        return DeviceSecuritySnapshot(rows = rows, notices = notices.pending().map(::toNotice))
+        return DeviceSecuritySnapshot(
+            rows = rows,
+            notices = notices.pending().map(::toNotice),
+            mlsForkIncidents = selfUpdateRequest?.loadForkIncidents(),
+        )
     }
+
+    override suspend fun requestImmediateMlsSelfUpdateForJoinedGroups(): Boolean =
+        selfUpdateRequest?.requestImmediateForJoinedGroups() ?: false
+
+    override suspend fun recoverRejectedMlsCommitsForJoinedGroups() =
+        selfUpdateRequest?.recoverRejectedForJoinedGroups()
+            ?: com.metoly.metochat.core.domain.device.MlsCommitRecoverySummary(available = false, refused = 1)
 
     override suspend fun approve(deviceId: String, keyVersion: Int, signingKeyFingerprint: String): Boolean =
         run {
