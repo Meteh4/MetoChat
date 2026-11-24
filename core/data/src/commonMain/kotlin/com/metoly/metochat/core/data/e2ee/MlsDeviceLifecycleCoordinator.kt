@@ -887,7 +887,7 @@ internal class MlsDeviceLifecycleCoordinator(
         }
         var authenticatorFingerprint: ByteArray? = null
         var serializedEcho: ByteArray? = null
-        try {
+        return try {
             val epochGroupId = groupId.copyOf()
             val durableEpoch = try {
                 when (val current = native.currentGroupEpoch(accountId, deviceId, epochGroupId)) {
