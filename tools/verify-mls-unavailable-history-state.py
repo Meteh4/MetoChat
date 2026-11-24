@@ -7,7 +7,7 @@ gap: the ledger knows the reason precisely, the user gets the generic failure, a
 the code already names the box the state was deferred to.
 
 Figures pinned here (all verified against the tree):
-  REFUSAL_REASONS        3  - MlsLeafRefusalReason members (the precise ledger)
+  REFUSAL_REASONS        4  - MlsLeafRefusalReason members (the precise ledger)
   EPOCH_ACCESS_MEMBERS   4  - GroupEpochAccess members
   RETENTION_TO_ERROR     0  - comparisons against OutsideRetainedEpochs (the fix)
   HISTORY_ERROR_SEATS    2  - MessageError members for this family
@@ -35,7 +35,7 @@ CRYPTO = ROOT / "core/crypto/src/commonMain/kotlin/com/metoly/metochat/core/cryp
 PAGE = ROOT / "docs/security/mls-unavailable-history-state.md"
 ROADMAP = ROOT / "MetoChat_E2EE_Remediation_Roadmap.md"
 
-REFUSAL_REASONS = 3
+REFUSAL_REASONS = 4
 EPOCH_ACCESS_MEMBERS = 4
 RETENTION_TO_ERROR = 0
 HISTORY_ERROR_SEATS = 2

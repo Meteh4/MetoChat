@@ -15,7 +15,7 @@ A Commit event can lose a race to a later Commit that explicitly supersedes it. 
 
 The coordinator passes the accepted Commit and hash to native. The receipt/hash association is a checksum. It cannot detect a substitution by itself: it provides integrity and lookup, not authority to decide which concurrent Commit won. SQL's derived supersede marker and the client's pre-decode skip are the read-side authority in this path.
 
-Measured source figures remain pinned by the verifier: **13** `supersedes_seq` occurrences in the sequence migration, **4** within the reader, **1** supersede predicate/marker check, and **19** production Kotlin field references after the explicit P04-064 recovery caller was added. The focused defenses each measure **1** client pre-decode guard, **1** native confirmation-tag comparison, and **1** stale staged-receipt cleanup. The native binding is a second defense for a mismatched pair, not a substitute for the server ordering decision.
+Measured source figures remain pinned by the verifier: **13** `supersedes_seq` occurrences in the sequence migration, **4** within the reader, **1** supersede predicate/marker check, and **21** production Kotlin field references after the explicit P04-064 recovery caller was added. The focused defenses each measure **1** client pre-decode guard, **1** native confirmation-tag comparison, and **1** stale staged-receipt cleanup. The native binding is a second defense for a mismatched pair, not a substitute for the server ordering decision.
 
 The user-confirmed recovery initiator belongs to **P04-064** and is not implemented here. This work does not establish a production recovery initiator, peer eviction, post-compromise security, or automatic compromise detection.
 

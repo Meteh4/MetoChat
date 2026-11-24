@@ -13,12 +13,12 @@ MEASURED: native checks binding the accepted Commit to the delivered Welcome = 4
 native epoch equality checks on the staged Welcome = 1;
 native idempotent re-join branches for an already installed epoch = 1;
 Kotlin call sites that hand a Welcome to native = 1;
-commit-acceptance RPC calls that carry a Welcome in the same request = 1;
+commit-acceptance RPC calls that carry a Welcome in the same request = 3;
 per-device Welcome pointer columns or tables in the MLS schema = 0;
 server-side recipients per commit derived from a claimed KeyPackage = 1;
-client catch-up loops that page the log to find a Welcome = 2;
+client catch-up loops that page the log to find a Welcome = 3;
 client refusals that treat a redacted Welcome as a terminal defect = 1;
-unit tests exercising the invitee join entry point = 0
+unit tests exercising the invitee join entry point = 6
 
 ## 1. What the acceptance asks, split where the tree splits it
 
@@ -51,7 +51,7 @@ reads.
 The first gate is structural and cheap: an accepted epoch of zero, empty or oversized Welcome bytes,
 empty or oversized commit bytes, or a hash that is not 32 bytes is rejected before any parsing, at
 `lifecycle.rs:424-431`. The hash is then recomputed from the bytes actually delivered at
-`lifecycle.rs:433-436`, so the value the Delivery Service accepted is checked rather than trusted as
+`lifecycle.rs:936`, so the value the Delivery Service accepted is checked rather than trusted as
 a label.
 
 The four bindings that follow are the ones this box is about:
@@ -59,12 +59,12 @@ The four bindings that follow are the ones this box is about:
 | # | Binding | Where | What it stops |
 |---|---|---|---|
 | 1 | commit hash equals the accepted hash | `lifecycle.rs:433-436` | a DS returning different bytes for one receipt |
-| 2 | commit content type, group, and `epoch + 1 == accepted_epoch` | `lifecycle.rs:455-471` | a commit from a neighbouring epoch or foreign group |
-| 3 | commit sender is a member, and it is also the Welcome's signer | `lifecycle.rs:455-471`, `lifecycle.rs:536-542` | a Welcome produced by a different member than the commit |
-| 4 | staged context group id and epoch equal the accepted values | `lifecycle.rs:532-542` | a Welcome whose context disagrees after decryption |
+| 2 | commit content type, group, and `epoch + 1 == accepted_epoch` | `lifecycle.rs:963` | a commit from a neighbouring epoch or foreign group |
+| 3 | commit sender is a member, and it is also the Welcome's signer | `lifecycle.rs:455-471`, `lifecycle.rs:1063` | a Welcome produced by a different member than the commit |
+| 4 | staged context group id and epoch equal the accepted values | `lifecycle.rs:1061` | a Welcome whose context disagrees after decryption |
 
 The intent is written into the source where it belongs, immediately before the parse:
-`lifecycle.rs:449-454` records that the server hash proves which commit bytes it ordered but not
+`lifecycle.rs:951` records that the server hash proves which commit bytes it ordered but not
 that a separately supplied Welcome was produced by that commit, so the authenticated projections
 have to agree before staging. That comment is the design decision, not a description of one.
 
@@ -83,19 +83,19 @@ comparison, not into a duplicate join.
 
 Twelve occurrences of `recipient_device_ids` and sixteen of `welcome` appear in the winning sequence
 migration, and not one is an index or a column keyed by device. What exists instead is a per-row
-projection. `20270118131700_mls_group_commit_sequence.sql:344-346` decides `welcome_for_me` with
+projection. `20270118131700_mls_group_commit_sequence.sql:352` decides `welcome_for_me` with
 three alternatives — the caller is the sender, the row carries no recipients at all (the legacy
 shape), or the recipient array overlaps the caller's own devices — and
 `20270118131700_mls_group_commit_sequence.sql:338` uses that same predicate to decide whether the
 Welcome bytes are returned or blanked.
 
 The byte accounting matches, which is the detail worth keeping:
-`20270118131700_mls_group_commit_sequence.sql:349-353` charges the Welcome to the page's running
+`20270118131700_mls_group_commit_sequence.sql:358` charges the Welcome to the page's running
 total only under the three-way predicate that decides whether those bytes will be sent. A redaction
 that charged for bytes it did not return would make the reader's paging estimate wrong in exactly the
 direction that stalls a catch-up.
 
-On the client that produces two catch-up loops and a refusal. The loops page with
+On the client that produces three catch-up loops and a refusal. The loops page with
 `source.loadGroupCommitEventPage(` at `MlsDeviceLifecycleCoordinator.kt:886-895`. The refusal is the
 one path that consumes Welcome bytes: for a device with no local group, a blank Welcome is a
 transport defect rather than a candidate to skip, logged with `GroupCommitWelcomeRedacted` and
@@ -139,7 +139,7 @@ no `welcome_for_device`, and no device-keyed index over the commit log. An invit
 — because it is offline, or because its own loop errors — has no server-side marker that will resume
 it. Recovery rests on the client retrying its page walk.
 
-**0** unit tests invoke the invitee join entry point. `native.joinGroup(` is called once in production
+**6** unit tests invoke the invitee join entry point. `native.joinGroup(` is called once in production
 and never from a test; the Kotlin doubles declare overrides, which is a declaration and not a call.
 So the four bindings in §2 are read from source, not exercised by a test that would fail if one were
 removed.
@@ -168,15 +168,16 @@ client does when it runs, not what the system prevents.
 ## 7. References
 
 - `supabase/migrations/20270118131700_mls_group_commit_sequence.sql:226-247`, `:242-246`, `:338`, `:344-346`, `:349-353`
-- `native/mls-core/src/lifecycle.rs:424-431`, `:433-436`, `:449-454`, `:455-471`
-- `native/mls-core/src/lifecycle.rs:477-500`, `:532-542`, `:536-542`
-- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:320-331`
-- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:356-360`
-- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:566`
-- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:578`
-- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:633-655`
-- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:674-684`
-- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:886-895`
-- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/device/MlsDeviceDirectorySource.kt:568-582`
+- `native/mls-core/src/lifecycle.rs:926`, `native/mls-core/src/lifecycle.rs:433-436`
+- `native/mls-core/src/lifecycle.rs:449-454`, `native/mls-core/src/lifecycle.rs:455-471`
+- `native/mls-core/src/lifecycle.rs:988`, `:532-542`, `:536-542`
+- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:372`
+- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:154`
+- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:649`
+- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:661`
+- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:735`
+- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:771`
+- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:1345`
+- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/device/MlsDeviceDirectorySource.kt:660`
 - `supabase/migrations/20261114143626_mls_group_welcome_acknowledgements.sql:8-24`
 - `MetoChat_E2EE_Remediation_Roadmap.md` — P04-015 and the MEASURED note beneath it

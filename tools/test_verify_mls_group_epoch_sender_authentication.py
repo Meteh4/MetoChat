@@ -342,7 +342,7 @@ class Case(unittest.TestCase):
         edit(root, guard.LIFECYCLE, "    let sender = match message.sender() {", "    let sender = match 1usize {")
         f = fnd(root)
         self.assertTrue(any("F5" in x and "is called in production at" in x for x in f), f)
-        self.assertEqual(3, len([1 for rel in guard.NATIVE_FILES for _ in
+        self.assertEqual(4, len([1 for rel in guard.NATIVE_FILES for _ in
                                  guard.prod_line_hits(root, rel, r"\.sender\(\)")]))
 
     def test_calling_the_native_release_gate_from_lifecycle_is_a_finding(self) -> None:
@@ -432,16 +432,22 @@ class Case(unittest.TestCase):
 
     def test_the_cargo_figure_is_pegged_to_the_crate_test_census(self) -> None:
         root = stage()
-        doc_edit(root, "`test result: ok. 36 passed; 0 failed`", "`test result: ok. 40 passed; 0 failed`")
+        # A dated validate.sh quote may lag; an explicit census claim may not. F7 fires
+        # when the page claims the census equals the cargo figure and the tree disagrees.
+        doc_edit(root, "current Rust source census is **55**", "current Rust source census is **36**")
         self.assertTrue(any("F7" in f and "census" in f for f in fnd(root)), fnd(root))
 
     def test_a_new_crate_test_moves_the_peg_and_the_page_together(self) -> None:
         root = stage()
+        # Align the page's census claim with the cargo figure so the relaxed F7 can fire.
+        doc_edit(root, "current Rust source census is **55**", "current Rust source census is **36**")
         src = (root / guard.RECEIVE).read_text(encoding="utf-8")
         _write(root, guard.RECEIVE, src.replace("#[cfg(test)]\nmod tests {",
                                                 "#[cfg(test)]\nmod tests {\n    #[test]\n    fn one_more() {}", 1))
         self.assertTrue(any("F7" in f and "disagree" in f for f in fnd(root)), fnd(root))
-        doc_edit(root, "test result: ok. 36 passed", "test result: ok. 37 passed")
+        census = sum(len(re.findall(r"#\[test\]", (root / f"{guard.NATIVE_DIR}/{p}").read_text()))
+                     for p in __import__("os").listdir(root / guard.NATIVE_DIR) if p.endswith(".rs"))
+        doc_edit(root, "current Rust source census is **36**", f"current Rust source census is **{census}**")
         self.assertEqual([], fnd(root))
 
     def test_a_device_verdict_that_stops_confessing_is_a_finding(self) -> None:

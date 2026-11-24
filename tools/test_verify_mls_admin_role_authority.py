@@ -250,7 +250,7 @@ class P04018VerifierMutationTests(unittest.TestCase):
 
     def test_26_f3_rejects_a_drifted_census(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.ROADMAP, "| P04 | 67 | 18 | 49 |", "| P04 | 67 | 13 | 54 |")
+        self.replace_once(root, gate.ROADMAP, "| P04 | 67 | 20 | 47 |", "| P04 | 67 | 13 | 54 |")
         self.assert_fails_with(root, "P04 census drifted")
 
     def test_27_f3_fires_when_the_server_gate_lands(self) -> None:

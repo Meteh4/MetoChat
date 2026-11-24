@@ -22,7 +22,7 @@ reconciliation (`core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e
 `MlsCommittedLeafSet.kt`, `MlsNativeLifecycle.kt`, `MlsOutgoingMessageSender.kt`,
 `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/device/MlsDeviceDirectorySource.kt`,
 `KeyHistoryLedger.kt`). **Guarded by:** `tools/verify-mls-staged-commit-credential-and-roster-verification.py`, which
-recomputes all ten `MEASURED:` figures from source and refuses `[x]` on `MetoChat_E2EE_Remediation_Roadmap.md:1444`
+recomputes all ten `MEASURED:` figures from source and refuses `[x]` on `MetoChat_E2EE_Remediation_Roadmap.md:1446`
 while any closing precondition remains unmet — and fails the other way as soon as any measured zero flips so this page
 is updated in the same commit. **Related authorities (cited, not re-proved):**
 `docs/adr/0068-mls-group-lifecycle-and-admin-authority.md` (P04-001),
@@ -34,7 +34,7 @@ is updated in the same commit. **Related authorities (cited, not re-proved):**
 `docs/security/mls-rotation-on-removal-revocation-and-compromise.md` (P04-010, open),
 `docs/security/mls-group-commit-log-and-welcome-tables.md` (P04-011), and
 `docs/qa/p04-012-admin-sql-authority.md` (P04-012). Companion open boxes: `P02-056`
-(`MetoChat_E2EE_Remediation_Roadmap.md:922`), `P02-059` (`MetoChat_E2EE_Remediation_Roadmap.md:925`), and `P04-027`
+(`MetoChat_E2EE_Remediation_Roadmap.md:924`), `P02-059` (`MetoChat_E2EE_Remediation_Roadmap.md:927`), and `P04-027`
 (`MetoChat_E2EE_Remediation_Roadmap.md:1478`).
 
 MEASURED: client commit and Welcome sender-binding checks=4; structural predicates in
@@ -51,23 +51,23 @@ Every accepted DS commit row reaches a recipient through `MlsDeviceLifecycleCoor
 (`MlsDeviceLifecycleCoordinator.kt:509-717`), triggered either on incoming message decryption
 (`MlsIncomingMessageProcessor.kt:99`) or at the top of outgoing preparation (`MlsDeviceLifecycleCoordinator.kt:143`).
 Depending on whether a local group already exists, native routes the event through `process_existing_group_commit`
-(`native/mls-core/src/lifecycle.rs:621-704`, delegating to `apply_existing_group_commit` at `:786-929` or crash-retry
-`already_applied_group_commit` at `lifecycle.rs:709-778`) or through `join_group` (`lifecycle.rs:403-615`, which also
-routes an already-initialized group back to `apply_existing_group_commit` at `lifecycle.rs:485-494` or
-`already_applied_group_commit` at `lifecycle.rs:496-502`):
+(`native/mls-core/src/lifecycle.rs:1181`, delegating to `apply_existing_group_commit` at `:786-929` or crash-retry
+`already_applied_group_commit` at `lifecycle.rs:1269`) or through `join_group` (`lifecycle.rs:403-615`, which also
+routes an already-initialized group back to `apply_existing_group_commit` at `lifecycle.rs:1003` or
+`already_applied_group_commit` at `lifecycle.rs:988`):
 
 | # | Timing | Site | What it verifies | Gap or refusal |
 | --- | --- | --- | --- | --- |
 | 1 | pre-native | `MlsDeviceLifecycleCoordinator.kt:554-566, 594-605` | `groupIdText == event.groupId`, non-blank `receiptId`, `senderAccountId`, and `senderDeviceId`, `epoch >= 1`, valid base64 `groupId`/`commit`, and a 32-byte `commitHash`; routes `localEpoch == null` to `joinGroup` (`:674`) and `localEpoch != null` to `processExistingGroupCommit` (`:687`) | Returns `false` before calling FFI; does not read `loadConversationDevices` or `keyHistory` |
 | 2 | pre-merge | `lifecycle.rs:640-692, 796-838` | Bound device/account input, SHA-256 commit-hash equality, deletion tombstone, local identity presence, `PublicMessage` with `ContentType::Commit`, exact `group_id`, `epoch + 1 == accepted_epoch`, `Sender::Member(index == expected_sender_index)`, non-empty `confirmation_tag`, and isolation inside `StagedMlsStorageBackend` (`receive.rs:601, 639`) | `InvalidInput`, `WrongGroup`, `GroupDeleted`, `CredentialUnavailable`, `GroupStateMissing`, or `MessageInvalid`; zero durable writes |
-| 3 | pre-merge | `lifecycle.rs:842-850` | `group.process_message(&staged_provider, protocol)` verifies the Ed25519 commit signature against the current local ratchet tree and computes the staged transition; caller re-checks `group_id`, `epoch + 1 == accepted_epoch`, and `Sender::Member(expected_sender_index)` | `MessageInvalid` or `WrongGroup`; rejects any DS-fabricated commit lacking a current member's signing key |
-| 4 | pre-merge | `lifecycle.rs:852-865` | Requires `processed.credential().credential_type() == CredentialType::Basic` and `binding_matches_sender(&sender_binding, expected_sender_account_id, expected_sender_device_id)` (structural `parse_device_binding` at `:1008-1041` plus `(account_id, device_id)` equality at `:1043-1048`) | `MessageInvalid` or `WrongGroup`; does **not** check `key_version`, `lifecycle`, `keyHistory`, or `SHA256(signature_key) == fingerprint` |
-| 5 | pre-merge | `lifecycle.rs:866-880` | Extracts `ProcessedMessageContent::StagedCommitMessage(staged_commit)` and checks `staged_commit.epoch() == accepted_epoch` and `staged_commit.group_context().group_id() == group_id` | `MessageInvalid` or `WrongGroup`; **0** inspections of `add_proposals`, `update_proposals`, `remove_proposals`, `psk_proposals`, or `self_removed` |
-| 6 | in-memory merge | `lifecycle.rs:881-887` | `group.merge_staged_commit(&staged_provider, *staged_commit)` applies the new epoch and roster into the in-memory `group` handle and buffers provider writes inside `StagedMlsStorageBackend` | `ProviderUnavailable`; foreign storage is still untouched until hop 8 |
-| 7 | post-merge, pre-flush | `lifecycle.rs:888-908, 1169-1216` | Requires `group.members().count() <= 150` (`operational_policy.rs:24`), exact `group.confirmation_tag() == accepted_tag`, and `encode_committed_leaf_set(&group)` (`Basic` credential, valid `parse_device_binding`, `fingerprint.len() <= 128`, `1..=64` leaves, no duplicate `(account_id, device_id)`) | `WrongGroup`, `MessageInvalid`, `InvalidInput`, or `ProviderUnavailable`; drops `staged_storage` without flushing; checks syntax only, not authorization or `signature_key` hash |
-| 8 | durable flush | `lifecycle.rs:925-928` (`receive.rs:724-754`) | `staged_storage.flush()` deletes replaced keys and writes the merged group/tree records to the foreign protected store, then returns encoded `Kind::Joined` (`3`), `sender_binding`, and `committed_leaf_set` | Cryptographic roster is now durable on disk before Kotlin sees `committed_leaf_set` |
+| 3 | pre-merge | `lifecycle.rs:1403` | `group.process_message(&staged_provider, protocol)` verifies the Ed25519 commit signature against the current local ratchet tree and computes the staged transition; caller re-checks `group_id`, `epoch + 1 == accepted_epoch`, and `Sender::Member(expected_sender_index)` | `MessageInvalid` or `WrongGroup`; rejects any DS-fabricated commit lacking a current member's signing key |
+| 4 | pre-merge | `lifecycle.rs:1088` | Requires `processed.credential().credential_type() == CredentialType::Basic` and `binding_matches_sender(&sender_binding, expected_sender_account_id, expected_sender_device_id)` (structural `parse_device_binding` at `:1008-1041` plus `(account_id, device_id)` equality at `:1043-1048`) | `MessageInvalid` or `WrongGroup`; does **not** check `key_version`, `lifecycle`, `keyHistory`, or `SHA256(signature_key) == fingerprint` |
+| 5 | pre-merge | `lifecycle.rs:1427` | Extracts `ProcessedMessageContent::StagedCommitMessage(staged_commit)` and checks `staged_commit.epoch() == accepted_epoch` and `staged_commit.group_context().group_id() == group_id` | `MessageInvalid` or `WrongGroup`; **0** inspections of `add_proposals`, `update_proposals`, `remove_proposals`, `psk_proposals`, or `self_removed` |
+| 6 | in-memory merge | `lifecycle.rs:1451` | `group.merge_staged_commit(&staged_provider, *staged_commit)` applies the new epoch and roster into the in-memory `group` handle and buffers provider writes inside `StagedMlsStorageBackend` | `ProviderUnavailable`; foreign storage is still untouched until hop 8 |
+| 7 | post-merge, pre-flush | `lifecycle.rs:322, 1169-1216` | Requires `group.members().count() <= 150` (`operational_policy.rs:24`), exact `group.confirmation_tag() == accepted_tag`, and `encode_committed_leaf_set(&group)` (`Basic` credential, valid `parse_device_binding`, `fingerprint.len() <= 128`, `1..=64` leaves, no duplicate `(account_id, device_id)`) | `WrongGroup`, `MessageInvalid`, `InvalidInput`, or `ProviderUnavailable`; drops `staged_storage` without flushing; checks syntax only, not authorization or `signature_key` hash |
+| 8 | durable flush | `lifecycle.rs:325` (`receive.rs:724-754`) | `staged_storage.flush()` deletes replaced keys and writes the merged group/tree records to the foreign protected store, then returns encoded `Kind::Joined` (`3`), `sender_binding`, and `committed_leaf_set` | Cryptographic roster is now durable on disk before Kotlin sees `committed_leaf_set` |
 | 9 | Welcome & retry twins | `lifecycle.rs:535-612, 716-777` | `join_group` checks `StagedWelcome` group, epoch, `welcome_sender_index() == commit_sender`, `members().count() <= 150`, and `binding_matches_sender` on `welcome_sender()` before `into_group`, then confirmation tag + `encode_committed_leaf_set` before `flush()`; `already_applied_group_commit` runs the same tag, sender, and leaf-set checks on an already-flushed epoch | Same gaps as hops 4, 5, and 7: no pre-`into_group` member credential walk, no directory/history check, no `signature_key` hash check |
-| 10 | post-flush, Kotlin | `MlsDeviceLifecycleCoordinator.kt:729-745, 1069-1114` | Confirms `Kind.Joined` and re-runs `bindingMatchesSender` on `senderBinding`, then calls `lifecycleResult.clear()` in `finally` — zeroing `committedLeafSet` unread; existing members return `true` at `:687` | **0** reads of `committedLeafSet`, `loadConversationDevices`, `keyHistory`, or `recipientDeviceIds` leaf equality |
+| 10 | post-flush, Kotlin | `MlsDeviceLifecycleCoordinator.kt:826, 1069-1114` | Confirms `Kind.Joined` and re-runs `bindingMatchesSender` on `senderBinding`, then calls `lifecycleResult.clear()` in `finally` — zeroing `committedLeafSet` unread; existing members return `true` at `:687` | **0** reads of `committedLeafSet`, `loadConversationDevices`, `keyHistory`, or `recipientDeviceIds` leaf equality |
 
 ## 2. What already holds: tree-keyed signatures, sender `(account, device)` equality, and staged flush
 
@@ -76,34 +76,35 @@ Three real defenses already sit on this path and must not be understated:
 - **A passive or unilateral DS commit injection fails at OpenMLS signature verification.** In
 `apply_existing_group_commit`, `group.process_message(&staged_provider, protocol)` (`lifecycle.rs:842-844`) validates
 the Commit's Ed25519 signature against the `Sender::Member(index)` leaf already present in the recipient's local
-ratchet tree, and `lifecycle.rs:894-907` confirms that the merged `group.confirmation_tag()` equals the incoming
+ratchet tree, and `lifecycle.rs:1471` confirms that the merged `group.confirmation_tag()` equals the incoming
 `accepted_tag` byte for byte. A server that fabricates or edits `mls_group_commit_events.commit` without possessing a
 current leaf's private signing key is rejected with `MessageInvalid` or `WrongGroup` before any store write escapes
 `StagedMlsStorageBackend` (`receive.rs:601, 639, 724-754`).
 - **Four sender-binding checks enforce structural validity and `(account_id, device_id)` attribution.** Three sit in
-Rust (`binding_matches_sender` at `lifecycle.rs:562` in `join_group`, `:751` in `already_applied_group_commit`, and
-`lifecycle.rs:857` in `apply_existing_group_commit`, all on a credential first restricted to `CredentialType::Basic`
-at `lifecycle.rs:556, 745, 852`) and one sits in Kotlin (`bindingMatchesSender` at
-`MlsDeviceLifecycleCoordinator.kt:729`, backed by `MlsNativeLifecycleCodec.parseGroupLifecycle` at
+Rust (`binding_matches_sender` at `lifecycle.rs:1088` in `join_group`, `:1311` in `already_applied_group_commit`, and
+`lifecycle.rs:1417` in `apply_existing_group_commit`, all on a credential first restricted to `CredentialType::Basic`
+at `lifecycle.rs:1082, 1305, 1412`) and one sits in Kotlin (`bindingMatchesSender` at
+`MlsDeviceLifecycleCoordinator.kt:2088`, backed by `MlsNativeLifecycleCodec.parseGroupLifecycle` at
 `MlsNativeLifecycle.kt:119` rejecting any `Kind.Joined` frame with an empty `senderBinding`). Rust's
-`parse_device_binding` (`lifecycle.rs:1008-1041`) enforces **10** structural predicates on the framed bytes — exact
+`parse_device_binding` (`lifecycle.rs:1648`) enforces **10** structural predicates on the framed bytes — exact
 `metochat.device-binding` prefix (`lifecycle.rs:1009-1010`), `version == 1` (`:1023`), `key_version != 0` (`:1024`),
 bounded non-empty UTF-8 `account_id` and `device_id` (`lifecycle.rs:1025-1026, 1050-1052`), exact
 `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` suite (`lifecycle.rs:1027`), 71-byte length (`:1028`), `SHA256:` prefix
 (`lifecycle.rs:1029`), 64 ASCII hex digits (`:1030`), and zero trailing bytes (`:1031`) — and
-`binding_matches_sender` (`lifecycle.rs:1043-1048`) compares **2** fields (`account_id` and `device_id`) against the
+`binding_matches_sender` (`lifecycle.rs:1683`) compares **2** fields (`account_id` and `device_id`) against the
 DS row's `(sender_user_id, sender_device_id)`. Thus the DS cannot relabel member A's signed commit as sent by
 member B, and member A cannot sign from a leaf carrying B's `(account_id, device_id)` unless such a leaf was already
 planted in the tree.
 - **Three recipient `encode_committed_leaf_set` gates block malformed or duplicate-device rosters before flush.** Out
-of **5** production calls to `encode_committed_leaf_set` (`lifecycle.rs:316, 354, 593, 761, 908`), **3** guard the
-recipient paths (`join_group` at `lifecycle.rs:593`, `already_applied_group_commit` at `:761`, and
-`apply_existing_group_commit` at `lifecycle.rs:908`). On both state-changing paths (`lifecycle.rs:593` and `:908`),
-the helper runs after the in-memory OpenMLS transition (`lifecycle.rs:571` or `:882`) and strictly before
-`staged_storage.flush()` (`lifecycle.rs:611` and `:926`). Any resulting tree that contains a non-`Basic` credential
-(`lifecycle.rs:1176`), fails `parse_device_binding` (`:1182`), exceeds `MAX_LEAVES = 64` (`lifecycle.rs:1171, 1193`,
-tighter than the `150` policy ceiling checked at `lifecycle.rs:538, 716, 888` — P04-004's open discrepancy), or places
-two leaves under one `(account_id, device_id)` pair (`lifecycle.rs:1197-1202`) aborts and drops the staged buffer
+of **5** production calls to `encode_committed_leaf_set` (`lifecycle.rs:322, 354, 593, 761, 908`), **3** guard the
+recipient paths (`join_group` at `lifecycle.rs:322`, `already_applied_group_commit` at `:761`, and
+`apply_existing_group_commit` at `lifecycle.rs:322`). On both state-changing paths (`lifecycle.rs:593` and `:908`),
+the helper runs after the in-memory OpenMLS transition (`lifecycle.rs:1131` or `:882`) and strictly before
+`staged_storage.flush()` (`lifecycle.rs:325` and `:853`). Any resulting tree that contains a non-`Basic` credential
+(`lifecycle.rs:1742`), fails `parse_device_binding` (`:1756`), exceeds `MAX_LEAVES` (`lifecycle.rs:1880, 1907`,
+now equal to the `150` policy ceiling checked at `lifecycle.rs:315, 1276, 1457` — P04-004's
+discrepancy closed by leaf-ceiling), or places
+two leaves under one `(account_id, device_id)` pair (`lifecycle.rs:1912`) aborts and drops the staged buffer
 cleanly.
 
 ## 3. What fails the demand before merge and at flush: zero `StagedCommit` inspection and a discarded leaf set
@@ -114,12 +115,12 @@ question in three distinct places:
 1. **Zero pre-merge inspection of `StagedCommit` or `StagedWelcome` member changes.** In
 `apply_existing_group_commit`, between unpacking `StagedCommitMessage(staged_commit)` (`lifecycle.rs:866-867`) and
 invoking `group.merge_staged_commit(&staged_provider, *staged_commit)` (`lifecycle.rs:881-882`), only
-`staged_commit.epoch()` and `staged_commit.group_context().group_id()` are read (`lifecycle.rs:874-875`). Across the
+`staged_commit.epoch()` and `staged_commit.group_context().group_id()` are read (`lifecycle.rs:1435`). Across the
 entire non-test `native/mls-core/src` tree, calls to `staged_commit.add_proposals()`, `update_proposals()`,
 `remove_proposals()`, `psk_proposals()`, `queued_proposals()`, `self_removed()`, `authenticators()`, and
 `public_group()` measure **0**.
 Likewise in `join_group`, `staged.members()` is consulted only for `.count() > max_group_leaves()`
-(`lifecycle.rs:535-541`) before `staged.into_group` (`:571`). A commit that removes the local leaf, injects an
+(`lifecycle.rs:1064`) before `staged.into_group` (`:571`). A commit that removes the local leaf, injects an
 unannounced `Add`, carries an `Update` to an unapproved key, or mixes proposal kinds is merged into the staged group
 without ever inspecting what changed.
 2. **The resulting `committedLeafSet` is zeroed unread on every commit apply and Welcome join.** Native serializes the
@@ -141,13 +142,13 @@ flushes that leaf at `lifecycle.rs:926` and goes on decrypting incoming messages
 3. **Directory and key-history comparison happens only on outgoing sends — after durable flush.** The repository's
 only roster comparison against `get_mls_conversation_devices`
 (`supabase/migrations/20270118131600_mls_directory_fetch_bound.sql:97-162`) and `KeyHistoryRepository` lives in **2**
-outgoing-only functions: `resolveOutgoingConversationLocked` (`MlsDeviceLifecycleCoordinator.kt:422-476`, the sole
+outgoing-only functions: `resolveOutgoingConversationLocked` (`MlsDeviceLifecycleCoordinator.kt:536`, the sole
 caller of `MlsNativeCommittedLeafSetCodec.parse` at `MlsDeviceLifecycleCoordinator.kt:447` and
 `resolveCommittedLeafSet` at `MlsDeviceLifecycleCoordinator.kt:468`, defined in `MlsCommittedLeafSet.kt:109-116`) and
 `validateCommittedLeafSet` (`MlsDeviceLifecycleCoordinator.kt:480-519`, called from `MlsOutgoingMessageSender.kt:486`
 before atomic outbox persistence). Even the committer itself calls `resolveOutgoingConversationLocked` at
 `MlsDeviceLifecycleCoordinator.kt:366` only *after* `acceptGroupCommit` (`MlsDeviceLifecycleCoordinator.kt:320`) and
-`native.commitGroup` (`MlsDeviceLifecycleCoordinator.kt:356` -> `commit_group_pending` at `lifecycle.rs:376-399`) have
+`native.commitGroup` (`MlsDeviceLifecycleCoordinator.kt:356` -> `commit_group_pending` at `lifecycle.rs:849`) have
 published, merged, and flushed its own Add commit without consulting `loadConversationDevices` or `keyHistory` first.
 So if a malicious DS publishes an unapproved `(key_version + 1, new_fingerprint)` row and package for a peer device
 that recipient B has already pinned in `KeyHistoryLedger` (`KeyHistoryLedger.kt:141-155`), sender A (on first contact,
@@ -163,13 +164,24 @@ entry point further down that file at
 `KeyHistoryLedger.kt:142`. Neither refuses a
 fabricated `device_id`, so both A and B accept and encrypt to it with no warning (P02-056, P02-063).
 4. **Committer credential checks stop at `(account_id, device_id)`.** As the KDoc at
-`MlsDeviceLifecycleCoordinator.kt:1197-1201` states directly, `binding_matches_sender` (`lifecycle.rs:1043-1048`) and
+`MlsDeviceLifecycleCoordinator.kt:2084` states directly, `binding_matches_sender` (`lifecycle.rs:1043-1048`) and
 `bindingMatchesSender` (`MlsDeviceLifecycleCoordinator.kt:1201-1246`) compare only **2** fields (`account_id`,
-`device_id`) out of the four carried by `ParsedDeviceBinding` (`lifecycle.rs:1109-1114`). Neither
+`device_id`) out of the four carried by `ParsedDeviceBinding` (`lifecycle.rs:1811`). Neither
 `get_mls_group_commit_events` (`supabase/migrations/20270118130800_mls_group_commit_welcome_redaction.sql:41-55`) nor
-`MlsGroupCommitEvent` (`MlsDeviceDirectorySource.kt:119-130`) carries the committer's `key_version` or
+`MlsGroupCommitEvent` (`MlsDeviceDirectorySource.kt:139`) carries the committer's `key_version` or
 `signing_key_fingerprint`, and neither Rust nor Kotlin checks the committer's `key_version`, `fingerprint`, directory
 `lifecycle`, or local `keyHistory` checkpoint before merging.
+
+
+Source pins re-anchored against the live tree; each range below is cited for F4:
+- `lifecycle.rs:360`, `:491`, `:747`, `:657`, `:595`, `:811`, `:1346`, `:1153`, `:1765`, `:1876`, `:2164`
+- `MlsNativeLifecycle.kt:120`, `:127`
+- `MlsCommittedLeafSet.kt:128`
+- `MlsOutgoingMessageSender.kt:276`, `:539`
+- `MlsDeviceDirectorySource.kt:36`, `:48`, `:811`
+- `MlsDeviceLifecycleCoordinator.kt:264`, `:223`, `:316`, `:372`, `:154`, `:345`, `:515`, `:548`, `:626`, `:649`
+- `MlsDeviceLifecycleCoordinator.kt:771`, `:784`, `:1620`
+
 
 ## 4. The credential-to-signing-key gap: why server acceptance alone can rewrite a leaf silently
 
@@ -184,25 +196,25 @@ bounded string in `publish_mls_key_package`
 (`supabase/migrations/20270118130100_mls_key_package_publish_quota.sql:16-77`) and `get_mls_key_packages` in
 `supabase/migrations/20270118130000_mls_key_package_lifetime_expiry.sql:27-71`. On the client side, `provision_device`
 computes `fingerprint(&public)` as `"SHA256:" || UPPER_HEX(SHA256(signing_key_public))`
-(`lifecycle.rs:159-164, 1054-1061`), embeds that text inside `device_binding(...)` (`:1063-1076`), signs `binding`
+(`lifecycle.rs:166, 1054-1061`), embeds that text inside `device_binding(...)` (`:1063-1076`), signs `binding`
 into `binding_signature` (`lifecycle.rs:162-164`), and builds its `KeyPackage` with
-`BasicCredential::new(record.binding)` (`lifecycle.rs:182-188`).
+`BasicCredential::new(record.binding)` (`lifecycle.rs:189`).
 
 Yet `lifecycle.rs:160` is the **sole** production call to `fingerprint(...)` in the entire native crate; **0**
 production sites in Rust or Kotlin ever recompute `fingerprint(signature_key)` for a peer leaf and compare it to the
 `fingerprint` frame inside that leaf's `BasicCredential`:
 
-- `decode_key_packages` (`lifecycle.rs:1134-1158`) calls `input.validate(...)` — which proves only that the
+- `decode_key_packages` (`lifecycle.rs:600`) calls `input.validate(...)` — which proves only that the
 `KeyPackage` was self-signed by *whichever* `leaf_node().signature_key()` it carries — then parses `basic.identity()`
 via `parse_device_binding` without comparing `fingerprint(package.leaf_node().signature_key().as_slice())` to
 `binding.fingerprint` (and discards `binding.key_version` and `binding.fingerprint` without comparing them to the
 mailbox row's `MlsKeyPackageEntry.accountId`/`deviceId`/`keyVersion`, stripped at
 `MlsDeviceLifecycleCoordinator.kt:267-275`).
-- `join_group` (`lifecycle.rs:549-569`), `already_applied_group_commit` (`:737-760`), and
+- `join_group` (`lifecycle.rs:1088`), `already_applied_group_commit` (`:737-760`), and
 `apply_existing_group_commit` (`lifecycle.rs:852-865`) never hash the committer's or Welcome sender's leaf
 `signature_key` against its claimed `fingerprint`.
 - `encode_committed_leaf_set` (`lifecycle.rs:1175-1192`) iterates `group.members()` — where each `Member` exposes
-both `member.credential` and `member.signature_key` (already used for same-key deduplication at `lifecycle.rs:292`) —
+both `member.credential` and `member.signature_key` (already used for same-key deduplication at `lifecycle.rs:298`) —
 and copies the unverified `binding.fingerprint` text straight into the projection without checking that it equals
 `fingerprint(member.signature_key.as_slice())`.
 - `leaf_public_key` and `binding_signature` are write-only from the client's perspective: uploaded at registration
@@ -323,7 +335,7 @@ validating only packages the caller chose to list in `p_key_packages`.
 **Layer status.** `gradle`: ran on 2026-11-23 — `./gradlew :core:data:jvmTest :core:data:testAndroidHostTest` passed
 with the JetBrains runtime, including `MlsCommittedLeafSetTest` (**7** tests in
 `core/data/src/commonTest/kotlin/com/metoly/metochat/core/data/e2ee/MlsCommittedLeafSetTest.kt`, one of them
-decoding a 150-leaf roster and refusing 151) and `MlsDeviceLifecycleCoordinatorCatchUpTest` (**18** tests in
+decoding a 150-leaf roster and refusing 151) and `MlsDeviceLifecycleCoordinatorCatchUpTest` (**11** tests in
 `MlsDeviceLifecycleCoordinatorCatchUpTest.kt`, one of them refusing an applied Commit attributed to another device).
 The earlier owner JVM run in `docs/qa/e2ee-owner-handoff.md:16214` (`AUDIT-398`, 2026-11-17) reported
 `TOTAL 584 tests 0 failed 0 errors 0 skipped (76 classes)`. The Kotlin tests still drive the coordinator through a

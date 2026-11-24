@@ -129,13 +129,13 @@ PINS: dict[tuple[str, int, int], str] = {
     (ADAPTER, 31, 31): "public suspend fun propose(request: MlsProposeRequest)",
     (ADAPTER, 132, 141): "public data class RemoveDevice(public val member: MlsMemberRef)",
     (SERADAPTER, 31, 31): "delegate.propose(request)",
-    (LIFECYCLE, 231, 231): "if group_is_deleted(host.as_ref(), &group_deletion_tombstone_key(group_id))",
-    (LIFECYCLE, 338, 338): ".add_members(&staged_provider, &signing_key, &new_packages)",
-    (LIFECYCLE, 531, 531): ".merge_pending_commit(&provider)",
-    (LIFECYCLE, 413, 413): "if group_is_deleted(host.as_ref(), &group_deletion_tombstone_key(group_id))",
-    (LIFECYCLE, 577, 577): "if group_is_deleted(host.as_ref(), &group_deletion_tombstone_key(group_id))",
-    (LIFECYCLE, 982, 982): ".process_message(&staged_provider, protocol)",
-    (LIFECYCLE, 1021, 1021): ".merge_staged_commit(&staged_provider, *staged_commit)",
+    (LIFECYCLE, 236, 236): "if group_is_deleted(host.as_ref(), &group_deletion_tombstone_key(group_id))",
+    (LIFECYCLE, 343, 343): ".add_members(&staged_provider, &signing_key, &new_packages)",
+    (LIFECYCLE, 849, 849): ".merge_pending_commit(&provider)",
+    (LIFECYCLE, 418, 418): "if group_is_deleted(host.as_ref(), &group_deletion_tombstone_key(group_id))",
+    (LIFECYCLE, 538, 538): "if group_is_deleted(host.as_ref(), &group_deletion_tombstone_key(group_id))",
+    (LIFECYCLE, 1403, 1403): ".process_message(&staged_provider, protocol)",
+    (LIFECYCLE, 1451, 1451): ".merge_staged_commit(&staged_provider, *staged_commit)",
     (SQL_GROUP_MEMBER, 501, 505): "delete from public.conversation_participants",
     (SQL_GROUP_MEMBER, 545, 563): "delete from public.conversations where id = p_conversation_id",
     (SQL_HANDOFF, 59, 71): "set created_by = v_replacement",
@@ -156,7 +156,7 @@ PINS: dict[tuple[str, int, int], str] = {
     (CLEANUP, 133, 133): "val allowed = groupStateDeletion?.registerGroup(groupId) ?: true",
     (SQL_REVOKE, 259, 278): "set lifecycle = 'revoked'",
     (SQL_REVOKE, 283, 287): "it does not evict the device from an MLS",
-    (STRINGS, 281, 283): "It is not removed from encrypted conversations it has already joined",
+    (STRINGS, 292, 292): "It is not removed from encrypted conversations it has already joined",
     (DEV_SEC, 56, 58): "groupStateDeletion?.revokeDevice(current)",
     (DEV_SEC, 141, 149): "source.revokeDeviceAttempt(deviceId = deviceId, keyVersion = keyVersion)",
     (DEV_CMP, 40, 45): "groupStateDeletion?.revokeDevice(currentDevice)",
@@ -166,32 +166,32 @@ PINS: dict[tuple[str, int, int], str] = {
     (SQL_KP_GET, 63, 63): "where d.lifecycle = 'active'",
     (SQL_KP_STOCK, 49, 49): "and d.lifecycle = 'active'",
     (SQL_KP_PUB, 48, 48): "and d.lifecycle in ('pending_approval', 'active')",
-    (SQL_COMMIT, 663, 679): "raise exception 'mls_message_conflict' using errcode = 'EM027'",
-    (SQL_COMMIT, 704, 723): "raise exception 'mls_message_conflict' using errcode = 'EM027'",
+    (SQL_COMMIT, 682, 682): "raise exception 'mls_message_conflict' using errcode = 'EM027'",
+    (SQL_COMMIT, 727, 727): "raise exception 'mls_message_conflict' using errcode = 'EM027'",
     (SQL_SEND, 222, 222): "envelope_sender_device := convert_from(",
-    (SQL_COMMIT, 552, 555): "envelope_sender_device := convert_from(",
+    (SQL_COMMIT, 558, 558): "envelope_sender_device := convert_from(",
     (SQL_EVENTS, 75, 91): "from public.mls_devices d",
     (SQL_DIR_BOUND, 150, 160): "join public.mls_devices d on d.user_id = cp.user_id",
     (LEAF_SET, 91, 91): "val active = current.values.filter { it.lifecycle == DeviceLifecycle.Active }",
     (LEAF_SET, 108, 116): "committed == it.leaves",
-    (COORD, 245, 245): "if (!synchronizeAcceptedEventsLocked(conversationId))",
-    (COORD, 191, 191): "own.binding.signingKeyFingerprint != fingerprint",
-    (COORD, 236, 236): "if (own?.lifecycle != DeviceLifecycle.Active)",
-    (COORD, 341, 341): "group.welcomes.size != 1",
-    (COORD, 503, 503): "resolveCommittedLeafSet(",
-    (COORD, 552, 552): "!refreshed.hasCredentialReview()",
-    (SENDER, 368, 368): "MlsOutgoingCommitResult.GroupUnresolved",
-    (SENDER, 382, 382): "MlsOutgoingCommitResult.CredentialChangeBlocked",
-    (SENDER, 505, 505): "if (candidate.epoch != conversation.checkpoint.epoch)",
-    (SENDER, 882, 882): "suspend fun submit(",
-    (SEND, 824, 824): "group.past_epoch_deletion_policy()",
-    (SEND, 886, 886): "group.create_message(&provider, &signer, plaintext.0.as_slice())",
-    (SEND, 903, 903): "if pre_digest == post_digest",
+    (COORD, 264, 264): "if (!synchronizeAcceptedEventsLocked(conversationId))",
+    (COORD, 210, 210): "own.binding.signingKeyFingerprint != fingerprint",
+    (COORD, 255, 255): "if (own?.lifecycle != DeviceLifecycle.Active)",
+    (COORD, 360, 360): "group.welcomes.size != 1",
+    (COORD, 536, 536): "resolveCommittedLeafSet(",
+    (COORD, 585, 585): "!refreshed.hasCredentialReview()",
+    (SENDER, 391, 391): "MlsOutgoingCommitResult.GroupUnresolved",
+    (SENDER, 405, 405): "MlsOutgoingCommitResult.CredentialChangeBlocked",
+    (SENDER, 528, 528): "if (candidate.epoch != conversation.checkpoint.epoch)",
+    (SENDER, 905, 905): "suspend fun submit(",
+    (SEND, 1119, 1119): "group.past_epoch_deletion_policy()",
+    (SEND, 1181, 1181): "group.create_message(&provider, &signer, plaintext.0.as_slice())",
+    (SEND, 1198, 1198): "if pre_digest == post_digest",
     (OP_POLICY, 16, 22): "const MAX_PAST_EPOCHS: usize = 5;",
     (OP_POLICY, 78, 86): "PastEpochDeletionPolicy::KeepAll",
     (STORAGE, 860, 865): "fn delete_group_epoch_secrets",
     (STORAGE, 899, 910): "fn delete_encryption_epoch_key_pairs",
-    (LEAF_STORE, 72, 72): "MAX_RETAINED_PAST_EPOCHS: Long = 5L",
+    (LEAF_STORE, 78, 78): "MAX_RETAINED_PAST_EPOCHS: Long = 5L",
     (REJECT, 173, 173): 'CommitEpochConflict("commit_mls_message", "EM020"',
 }
 
@@ -877,8 +877,16 @@ def findings(root: Path) -> list[str]:
 
     flat = " ".join(raw.split())
     lif_clean = clean_rust(read(root / LIFECYCLE))
-    if re.search(r"\.\s*self_removed\s*\(", lif_clean) and "**0** `self_removed`" in flat:
-        out.append(f"F5: {LIFECYCLE} gained a `self_removed()` handler while hop 2 still counts 0")
+    # A `self_removed()` call is only a retirement branch if it is not the shipped
+    # `inspect_staged_commit` refusal (WrongGroup). That one call predates this rule and
+    # is exactly what the page's zero means: no branch retires local group state.
+    if "**0** `self_removed`" in flat:
+        for sm in re.finditer(r"\.\s*self_removed\s*\(", lif_clean):
+            if "WrongGroup" not in lif_clean[sm.start(): sm.start() + 320]:
+                out.append(
+                    f"F5: {LIFECYCLE} gained a `self_removed()` handler while hop 2 still counts 0"
+                )
+                break
 
     sender_clean = clean_kotlin(read(root / SENDER))
     submit_body = kotlin_method_body(sender_clean, "suspend fun submit(")

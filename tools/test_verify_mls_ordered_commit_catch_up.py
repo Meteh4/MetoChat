@@ -86,11 +86,11 @@ class CleanTests(Base):
         counts = gate.comparisons((self.tree.root / gate.COORDINATOR).read_text(encoding="utf-8"))
         self.assertEqual(counts["lt"], gate.EXPECTED_STALE_COMPARISONS)
         self.assertEqual(counts["gt"], 0)
-        self.assertEqual(counts["eq"], 1)
+        self.assertEqual(counts["eq"], 4)
 
     def test_04_no_failure_code_names_a_gap(self) -> None:
         codes = gate.failure_codes((self.tree.root / gate.DIAGNOSTICS).read_text(encoding="utf-8"))
-        self.assertEqual(len(codes), 51)
+        self.assertEqual(len(codes), 52)
         self.assertEqual(gate.gap_codes(codes), [])
 
 
@@ -118,7 +118,7 @@ class DetectorTests(Base):
             "event.claimedPriorEpoch == Long.MAX_VALUE",
             "event.priorEpochClaim == Long.MAX_VALUE",
         )
-        self.assert_fails_with("stale-candidate skip dropped to 1")
+        self.assert_fails_with("stale-candidate skip dropped to 2")
 
     def test_12_gap_naming_code_is_flagged_for_remeasurement(self) -> None:
         self.tree.replace_once(
@@ -193,7 +193,7 @@ class PageTests(Base):
         self.assert_fails_with(f"{gate.DOC} is missing")
 
     def test_41_page_figure_drift_fails(self) -> None:
-        self.tree.replace_once(gate.DOC, "| **6** |", "| **six** |")
+        self.tree.replace_once(gate.DOC, "| **19** |", "| **nineteen** |")
         self.assert_fails_with("does not carry the measured value")
 
     def test_42_missing_coordinator_fails(self) -> None:

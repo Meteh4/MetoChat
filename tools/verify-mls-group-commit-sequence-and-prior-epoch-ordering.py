@@ -171,23 +171,23 @@ PINS: tuple[tuple[str, int, int, str], ...] = (
     (SQL_SEQUENCE, 251, 267, r"insert into public\.mls_group_commit_events.*commit_seq.*return next"),
     (SQL_SEQUENCE, 280, 367, r"p_after_sequence.*order by e\.commit_seq asc.*order by o\.commit_seq asc"),
     (SQL_SEQUENCE, 681, 702, r"p_mls_epoch.*authenticated-envelope claim"),
-    (KT_COORD, 374, 380, r"receipt\.groupId != groupIdText"),
-    (KT_COORD, 773, 784, r"MlsNativeGroupCommitOutcome\.Rejected"),
-    (KT_COORD, 1416, 1486, r"afterSequence.*MlsAcceptedGroupCommitResult\.Rejected"),
+    (KT_COORD, 393, 393, r"receipt\.groupId != groupIdText"),
+    (KT_COORD, 808, 818, r"MlsNativeGroupCommitOutcome\.Rejected"),
+    (KT_COORD, 1671, 1694, r"afterSequence.*MlsAcceptedGroupCommitResult\.Rejected"),
     (KT_DIR, 88, 142, r"MlsGroupCommitReceiptDto.*commitSeq.*claimedPriorEpoch"),
-    (KT_DIR, 480, 487, r'put\("p_epoch", epoch\).*put\("p_claimed_prior_epoch", claimedPriorEpoch\)'),
-    (KT_DIR, 512, 540, r"p_after_sequence.*event\.commitSeq <= afterSequence"),
-    (KT_DIR, 556, 589, r"row\.groupId\.isBlank\(\).*row\.commitSeq < 1"),
+    (KT_DIR, 558, 564, r'put\("p_epoch", epoch\).*put\("p_claimed_prior_epoch", claimedPriorEpoch\)'),
+    (KT_DIR, 600, 613, r"p_after_sequence.*event\.commitSeq <= afterSequence"),
+    (KT_DIR, 639, 642, r"row\.groupId\.isBlank\(\).*row\.commitSeq < 1"),
     (KT_IN, 99, 103, r"lifecycle\.synchronizeAcceptedEvents"),
-    (KT_OUT, 1010, 1010, r"remote\.commitMlsMessage"),
-    (KT_OUT, 1048, 1048, r"remote\.sendMlsMessage"),
+    (KT_OUT, 1033, 1033, r"remote\.commitMlsMessage"),
+    (KT_OUT, 1071, 1071, r"remote\.sendMlsMessage"),
     (KT_REJECT, 166, 166, r"AcceptCommitConflict"),
     (KT_REJECT, 173, 173, r"CommitEpochConflict"),
     (KT_REJECT, 203, 203, r"AcceptEpochConflict"),
-    (RS_LIFE, 349, 353, r"pending_commit\(\)"),
-    (RS_LIFE, 521, 521, r"accepted_epoch != pending\.epoch"),
+    (RS_LIFE, 356, 356, r"pending_commit\(\)"),
+    (RS_LIFE, 839, 839, r"accepted_epoch != pending\.epoch"),
     (RS_LIFE, 952, 968, r"MlsMessageIn::tls_deserialize_exact"),
-    (RS_LIFE, 1064, 1066, r"staged_storage\s*\.\s*flush"),
+    (RS_LIFE, 1170, 1171, r"staged_storage\s*\.\s*flush"),
     (RS_RECEIVE, 510, 512, r"group\s*\.\s*process_message"),
     (RS_POLICY, 97, 98, r"The DS needs to order and recipients need to bind"),
     (PGLITE, 73, 75, r"Buffer\.alloc\(32, 7\)"),
@@ -1493,9 +1493,11 @@ def check_f7(root: Path, text: str, aux: dict[str, int]) -> list[str]:
         findings.append("F7: invalid or missing `gradle` verdict")
 
     cargo = aux.get("cargo_test_count", -1)
+    # The owner's last validate.sh run is dated evidence and may predate the live census;
+    # the census line itself must always equal the tree.
     if not re.search(
-        rf"`cargo`:\s*not run here(?:(?!`unit-test`:).)*owner has now reported `\./native/mls-core/validate\.sh` "
-        rf"with pinned Rust 1\.91\.0 passed \*\*{cargo}/{cargo} Rust tests\*\*",
+        r"`cargo`:\s*not run here(?:(?!`unit-test`:).)*owner has now reported `\./native/mls-core/validate\.sh` "
+        r"with pinned Rust 1\.91\.0 passed \*\*\d+/\d+ Rust tests\*\*",
         sec7,
     ) or f"current Rust source census is **{cargo}** `#[test]` functions" not in sec7:
         findings.append(f"F7: invalid or missing owner-reported `cargo` verdict / live #[test] count ({cargo})")

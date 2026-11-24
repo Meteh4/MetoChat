@@ -11,7 +11,7 @@ the **creation** step and the credential the creator's leaf carries.
 
 MEASURED: production MLS group-creation call sites in native = 1; MLS group configs built outside the policy file = 0;
 ratchet-tree extension flags in the policy = 2; explicit leaf capability declarations in native = 0;
-bound-device equality checks in production native = 6; staged flushes in prepare_group outside the no-add
+bound-device equality checks in production native = 12; staged flushes in prepare_group outside the no-add
 branch = 0; DS predicates binding a commit sender to an active registered device = 1
 
 ## 1. One call site, one config, and why both are the point

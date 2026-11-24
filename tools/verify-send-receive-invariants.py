@@ -93,13 +93,32 @@ REQUIRED_CAPABILITY_REVOCATIONS = 10
 
 
 def _function_body(text: str, header: str) -> str | None:
-    """The braces-balanced body after `header`, or None when the header is gone."""
+    """The braces-balanced body after `header`, or None when the header is gone.
+
+    A header that already ends in `{` (block anchors used by `_block`) opens the body
+    itself. Otherwise the first `{` *outside the parameter list* is the body: a default
+    value like `onRejectedCandidate: … = {}` would otherwise be mistaken for it and the
+    extracted "body" would be those two characters.
+    """
     at = text.find(header)
     if at < 0:
         return None
-    open_at = text.find("{", at)
-    if open_at < 0:
-        return None
+    if header.rstrip().endswith("{"):
+        open_at = at + header.rfind("{")
+    else:
+        depth_paren = header.count("(") - header.count(")")
+        open_at = -1
+        for index in range(at + len(header), len(text)):
+            char = text[index]
+            if char == "(":
+                depth_paren += 1
+            elif char == ")":
+                depth_paren -= 1
+            elif char == "{" and depth_paren <= 0:
+                open_at = index
+                break
+        if open_at < 0:
+            return None
     depth = 0
     for index in range(open_at, len(text)):
         char = text[index]

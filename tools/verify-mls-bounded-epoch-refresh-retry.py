@@ -79,10 +79,10 @@ PINS: dict[tuple[str, int, int], str] = {
     (KT_REPO, 1600, 1600): r"repeat\(MAX_COMMIT_ATTEMPTS\) \{ attempt ->",
     (KT_REPO, 1624, 1624): r"!error\.isAttachmentMissing\(\)",
     (KT_REPO, 2481, 2481): r"private const val MAX_COMMIT_ATTEMPTS = 2",
-    (KT_SENDER, 317, 317): r"lifecycle\.ensureConversation\(conversationId\)",
-    (KT_SENDER, 352, 352): r"MlsOutgoingCommitResult\.CredentialChangeBlocked",
-    (KT_SENDER, 475, 483): r"candidate\.epoch != conversation\.checkpoint\.epoch",
-    (KT_SENDER, 486, 486): r"lifecycle\.validateCommittedLeafSet\(",
+    (KT_SENDER, 370, 370): r"lifecycle\.ensureConversation\(conversationId\)",
+    (KT_SENDER, 405, 405): r"MlsOutgoingCommitResult\.CredentialChangeBlocked",
+    (KT_SENDER, 528, 528): r"candidate\.epoch != conversation\.checkpoint\.epoch",
+    (KT_SENDER, 539, 539): r"lifecycle\.validateCommittedLeafSet\(",
     (KT_REJECTION, 173, 173): r"CommitEpochConflict\(\"commit_mls_message\", \"EM020\"",
 }
 

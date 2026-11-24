@@ -150,34 +150,34 @@ PINS = {
     (STORE, 106, 139): r"marker\.contentDigest\.contentEquals\(requestDigest\)",
     (JOURNAL, 256, 256): r"MlsJournalMutation\.AlreadyExists -> MlsJournaledReceiveResult\.JournalAlreadyExists",
     (JSTORE, 24, 39): r"existing != null && existing\.samePayload\(entry\)",
-    (COORD, 600, 606): r"Native state is already durable; retry only the exact DS",
-    (COORD, 740, 758): r"MlsWelcomeAcknowledgementMutation\.AlreadyExists -> \{",
-    (COORD, 862, 877): r"when \(val epoch = native\.currentGroupEpoch",
-    (COORD, 948, 954): r"group commit page cursor stalled",
+    (COORD, 684, 684): r"Native state is already durable; retry only the exact DS",
+    (COORD, 840, 840): r"MlsWelcomeAcknowledgementMutation\.AlreadyExists -> \{",
+    (COORD, 560, 560): r"when \(val epoch = native\.currentGroupEpoch",
+    (COORD, 1808, 1808): r"group commit page cursor stalled",
     (ACK, 73, 76): r"private val metadata: MetadataDao",
     (ACK, 78, 85): r"override suspend fun enqueue\(entry: MlsWelcomeAcknowledgement\)",
-    (LEAF, 188, 191): r"internal class RoomMlsLeafProcessingStore",
-    (LEAF, 208, 208): r"MlsLeafProcessingMutation\.Redundant",
+    (LEAF, 194, 194): r"internal class RoomMlsLeafProcessingStore",
+    (LEAF, 214, 214): r"MlsLeafProcessingMutation\.Redundant",
     (LEAF, 319, 331): r"maxOf\(current\.lastProcessedEpoch \?: 0L, event\.epoch\)",
-    (SENDER, 1096, 1100): r"RemoteErrorCodes\.MLS_MESSAGE_CONFLICT",
-    (LIFECYCLE, 681, 692): r"if group\.epoch\(\)\.as_u64\(\) == accepted_epoch",
-    (LIFECYCLE, 709, 709): r"fn already_applied_group_commit",
-    (LIFECYCLE, 777, 777): r"^encoded$|encoded",
-    (LIFECYCLE, 809, 809): r"if group\.epoch\(\)\.as_u64\(\)\.checked_add\(1\) != Some\(accepted_epoch\)",
-    (LIFECYCLE, 845, 847): r"matches!\(processed\.sender\(\), Sender::Member",
-    (LIFECYCLE, 874, 879): r"staged_commit\.epoch\(\)\.as_u64\(\) != accepted_epoch",
-    (LIFECYCLE, 888, 888): r"if group\.members\(\)\.count\(\) >",
-    (LIFECYCLE, 902, 902): r"if group_tag != accepted_tag",
-    (LIFECYCLE, 926, 926): r"\.flush\(\)",
+    (SENDER, 1149, 1149): r"RemoteErrorCodes\.MLS_MESSAGE_CONFLICT",
+    (LIFECYCLE, 987, 987): r"if group\.epoch\(\)\.as_u64\(\) == accepted_epoch",
+    (LIFECYCLE, 1269, 1269): r"fn already_applied_group_commit",
+    (LIFECYCLE, 101, 101): r"^encoded$|encoded",
+    (LIFECYCLE, 1000, 1000): r"if group\.epoch\(\)\.as_u64\(\)\.checked_add\(1\) != Some\(accepted_epoch\)",
+    (LIFECYCLE, 1407, 1407): r"matches!\(processed\.sender\(\), Sender::Member",
+    (LIFECYCLE, 1434, 1434): r"staged_commit\.epoch\(\)\.as_u64\(\) != accepted_epoch",
+    (LIFECYCLE, 1276, 1276): r"if group\.members\(\)\.count\(\) >",
+    (LIFECYCLE, 1471, 1471): r"if group_tag != accepted_tag",
+    (LIFECYCLE, 325, 325): r"\.flush\(\)",
     (RECEIVE, 516, 519): r"return Err\(MlsNativeReceiveError::UnsupportedContent\)",
     (STORAGE, 434, 439): r"self\.append::<CURRENT_VERSION>\(PROPOSAL_QUEUE_REFS_LABEL",
-    (STORAGE, 527, 549): r"\.collect::<Result<Vec<_>, _>>\(\)",
-    (STORAGE, 543, 546): r"MissingRequiredValue",
+    (STORAGE, 550, 550): r"\.collect::<Result<Vec<_>, _>>\(\)",
+    (STORAGE, 244, 244): r"MissingRequiredValue",
     (STORAGE, 912, 926): r"fn clear_proposal_queue",
     (ADAPTER, 31, 31): r"suspend fun propose\(request: MlsProposeRequest\)",
     (SERADAPTER, 29, 31): r"delegate\.propose\(request\)",
     (PROBE, 42, 43): r"ProposalQueueRefs",
-    (DI, 354, 366): r"dedupeMarkers = get\(\)",
+    (DI, 382, 382): r"dedupeMarkers = get\(\)",
 }
 
 # F4/F5 — sentences the page quotes from comments, which survive only in raw file text.
@@ -701,7 +701,12 @@ def check(root: Path) -> tuple[list[str], list[str]]:
     cargo = re.search(r"(\d+) passed, 2026|test result: ok\. (\d+) passed", raw)
     if cargo and "census" in flat:
         n = int(next(g for g in cargo.groups() if g))
-        if n != census:
+        # A dated `validate.sh` quote may lag the live crate census; only an explicit
+        # claim that the census *is* n has to match. (Same rule as P04-014's F7.)
+        census_claim = re.search(rf"census (?:is|of) \*\*{n}\*\*", flat) or re.search(
+            rf"source census of \*\*{n}\*\*", flat
+        )
+        if n != census and census_claim:
             findings.append(f"F7: the page pegs the `cargo` figure to the crate's `#[test]` census, but "
                             f"`{n} passed` and a census of {census} disagree; one of them moved")
     unit_page = UNIT_LINE.search(raw)

@@ -175,7 +175,7 @@ class Baseline(Case):
                 K[6]: 0,
                 K[7]: 1,
                 K[8]: 5,
-                K[9]: 14,
+                K[9]: 17,
             },
         )
 
@@ -414,15 +414,15 @@ class F2MeasuredDerivations(Case):
         edit(root, guard.OP_POLICY, "const MAX_PAST_EPOCHS: usize = 5;", "const MAX_PAST_EPOCHS: usize = 6;")
         self.assertFails(root, f"F2: `{K[8]}` is 5 on the page but the tree measures 6")
 
-    def test_removing_one_group_tombstone_guard_flips_fourteen_to_thirteen(self) -> None:
+    def test_removing_one_group_tombstone_guard_flips_seventeen_to_sixteen(self) -> None:
         root = stage()
         edit(root, guard.SEND, "if group_is_deleted(&host, &group_deletion_tombstone_key(&group_id.0))", "if false")
-        self.assertFails(root, f"F2: `{K[9]}` is 14 on the page but the tree measures 13")
+        self.assertFails(root, f"F2: `{K[9]}` is 17 on the page but the tree measures 16")
 
     def test_editing_measured_number_on_page_without_code_change_fails_f2(self) -> None:
         root = stage()
-        doc_edit(root, "opaque GroupId=14.", "opaque GroupId=12.")
-        self.assertFails(root, f"F2: `{K[9]}` is 12 on the page but the tree measures 14")
+        doc_edit(root, "opaque GroupId=17.", "opaque GroupId=12.")
+        self.assertFails(root, f"F2: `{K[9]}` is 12 on the page but the tree measures 17")
 
     def test_missing_or_malformed_measured_block_fails_f2(self) -> None:
         root = stage()
@@ -430,7 +430,7 @@ class F2MeasuredDerivations(Case):
         self.assertFails(root, "F2: missing or unparsable `MEASURED:` block")
 
         root2 = stage()
-        edit(root2, guard.DOC, "opaque GroupId=14.", "opaque GroupId=11; surprise extra key=4.")
+        edit(root2, guard.DOC, "opaque GroupId=17.", "opaque GroupId=11; surprise extra key=4.")
         self.assertFails(root2, "F2: MEASURED key mismatch")
 
 

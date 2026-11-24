@@ -45,6 +45,7 @@ class GateTest(unittest.TestCase):
             "    BeforeThisLeafJoined,\n"
             "    OutsideRetainedEpochs,\n"
             "    GroupStateUnavailable,\n"
+            "    ForkSuspected,\n"
             "}\n",
         )
         self.write(

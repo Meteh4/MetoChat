@@ -10,7 +10,7 @@ consumer are P03-035's; the equality of the 150 ceiling across layers is
 `identity.binding` chain are `tools/verify-mls-group-creation-config.py`'s (P04-003); and the Kotlin side of the
 same AAD projection is `tools/verify-mls-group-identity-mapping.py`'s (P04-002). Those are cited, not re-proved.
 
-MEASURED: MLS group context extensions carried by this tree = 0; fields in the transport AAD projection = 6; policy or roster columns in the migration tree = 0; roster-shaped columns on the three MLS lifecycle tables = 1; leaves the committed projection may carry = 64; group leaves the product policy permits = 150; functions that compare a commit sender to an active registered device = 2
+MEASURED: MLS group context extensions carried by this tree = 0; fields in the transport AAD projection = 6; policy or roster columns in the migration tree = 0; roster-shaped columns on the three MLS lifecycle tables = 1; leaves the committed projection may carry = 150; group leaves the product policy permits = 150; functions that compare a commit sender to an active registered device = 2
 
 ## 1. The box asks for a carrier; the tree has three different ones
 
@@ -23,7 +23,7 @@ else**, and none of them rides in a group context extension:
 | --- | --- | --- | --- |
 | conversation ID | one of **6** AAD fields: account, conversation, GroupId, sender device, client message id, epoch | the application message's AEAD, per message (`group.set_aad(...)`, `send.rs:707`) | no — a rewritten tuple fails the receiver's own recomputation |
 | admin policy version | **nothing** — 0 `policy`/`roster` columns exist in the migration tree; authority is `conversation_participants.role`, checked inside the membership-track functions | SQL, at the moment of the membership RPC; no version number exists to compare | yes, in the sense that it is *never inside the ciphertext*: the DS's rows can change and no MLS message notices |
-| roster digest | `encode_committed_leaf_set` — version 1, the epoch, the leaf count, then sorted `(account, device, key_version, fingerprint)` frames, computed from `group.members()` | MLS group state (it is read out of the OpenMLS tree), capped at **64** leaves | not stored by the DS at all — see §4 |
+| roster digest | `encode_committed_leaf_set` — version 1, the epoch, the leaf count, then sorted `(account, device, key_version, fingerprint)` frames, computed from `group.members()` | MLS group state (it is read out of the OpenMLS tree), capped at **150** leaves | not stored by the DS at all — see §4 |
 
 So the honest sentence is not "implemented" nor "missing": **the policy is split**, and the part the box calls
 "authenticated by the group state" is authenticated per *message* rather than per *group*.
@@ -89,9 +89,10 @@ recomputed on every commit.
 
 Two measured limits sit on it, and both belong in the box's decision:
 
-* **It is capped at 64 leaves** (`const MAX_LEAVES: usize = 64`), while the product policy permits **150**
-  (`const MAX_GROUP_LEAVES: usize = 150`, pinned across four layers by P04-030's gate). Those two numbers are not
-  reconciled by any gate in `tools/`; the page records the mismatch rather than explaining it away, and admits that
+* **It is capped at 150 leaves** (`const MAX_LEAVES: usize = crate::operational_policy::MlsOperationalConfig::max_group_leaves()`),
+  which now equals the product policy's **150** (`const MAX_GROUP_LEAVES: usize = 150`, pinned across four layers by
+  P04-030's gate). Leaf-ceiling work reconciled the old 64/150 mismatch; the page records the equality rather than
+  a gap, and admits that
   whether it is reachable in a running app has not been observed here — `group.members()` on a group with a pending
   commit reflects the *committed* tree (P03-035's "excludes pending" clause), so the ceiling that bites is the
   committed roster's size, not the size after the adds.
@@ -127,7 +128,7 @@ by this gate, and the gate fails if the checkbox moves while they do not:
 | group context extensions carried: **0** | ≥ 1, and a policy field inside it | without a carrier there is nothing for the group state to authenticate |
 | `policy`/`roster` columns in the tree: **0** | a versioned policy field, or an explicit decision that the digest *is* the version | "admin policy version" currently has no representation to staleness-check |
 | roster columns on the lifecycle tables: **1** (`leaf_count`) | a digest column, or a documented client-only scope | a per-device comparison needs a server-visible value, otherwise "cannot be rewritten" stays an argument from absence |
-| the 64 / 150 pair | reconciled, by gate or by an ADR sentence | a roster carrier that cannot represent the permitted group size is a ceiling bug wearing a policy hat |
+| the 64 / 150 pair | reconciled — leaf-ceiling work now pins both layers at 150 | the historical mismatch is closed; a future cap change must move both layers together |
 
 ## Layer status
 
@@ -197,7 +198,7 @@ staying honest, not the protocol.
 
 No claim that this page closes P04-004, and no claim that it *should*: the acceptance's carrier does not exist.
 No claim that the per-message AAD is weak — it is the strongest binding in the tree; the claim is narrower, that it
-is not group-state authentication. No claim about whether the 64/150 mismatch is reachable at runtime, only that
+is not group-state authentication. No claim about whether a future cap/ceiling split is reachable at runtime, only that
 nothing in `tools/` reconciles the two numbers. No claim that `extensions-draft` could not be enabled, only that
 `validate.sh` currently forbids it. The live read-back below is schema evidence with a date and says nothing about
 behaviour.

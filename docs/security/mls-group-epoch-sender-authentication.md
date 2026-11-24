@@ -55,13 +55,13 @@ another ciphertext is admitted. Otherwise a stale/cross-process mutation could b
 pre-state").
 
 The commit path at the other admission site is stricter in one way the app path is not, and that contrast is this
-page's honest center. `lifecycle.rs:845-847` — *after* `process_message` has succeeded at `lifecycle.rs:843`, whose
-comment at `lifecycle.rs:840` names the division of labor ("`process_message` is the public OpenMLS verification
+page's honest center. `lifecycle.rs:1354` — *after* `process_message` has succeeded at `lifecycle.rs:1403`, whose
+comment at `lifecycle.rs:1400` names the division of labor ("`process_message` is the public OpenMLS verification
 boundary") — re-checks three things itself: `processed.group_id().as_slice() != group_id`;
 `processed.epoch().as_u64().checked_add(1) != Some(accepted_epoch)`, the commit must land on this leaf's next epoch,
 which is the adjacency P04-005 measured; and `!matches!(processed.sender(), Sender::Member(index) if *index ==
 expected_sender_index)`, the sender must be the exact member index whose commit was already authenticated against the
-receipt chain (`lifecycle.rs:824`). Any mismatch: `WrongGroup`, and the accepted tag is zeroed. The application path
+receipt chain (`lifecycle.rs:1384`). Any mismatch: `WrongGroup`, and the accepted tag is zeroed. The application path
 at hop 6 never calls `processed.sender()` at all — **0** occurrences in `receive.rs`. Membership is what makes an
 application message valid; there is no second identity check, because on that path there is no claim about identity
 for a check to fail against — which is §3.
@@ -72,15 +72,15 @@ The four nouns of the title land in three places, and each is measurable:
 
 | the box names | authenticated by | where |
 |---------------|------------------|-------|
-| sender leaf | OpenMLS tree signature at both admission sites; for commits, a second sender-index test | `receive.rs:511`, `lifecycle.rs:847` |
-| epoch | OpenMLS inside `process_message`; the row/parse/gate chain (hops 3, 4, 8); the commit path's `+1` adjacency | `MlsIncomingMessageProcessor.kt:107-125`, `lifecycle.rs:846` |
+| sender leaf | OpenMLS tree signature at both admission sites; for commits, a second sender-index test | `receive.rs:511`, `lifecycle.rs:1407` |
+| epoch | OpenMLS inside `process_message`; the row/parse/gate chain (hops 3, 4, 8); the commit path's `+1` adjacency | `MlsIncomingMessageProcessor.kt:107-125`, `lifecycle.rs:963` |
 | group | the message's own group binding inside `process_message`, `group_id` of the loaded group, the row↔envelope GroupId conjunction, the deletion tombstone | `receive.rs:441-492`, `MlsIncomingMessageProcessor.kt:150` |
-| client ID | at membership time only (`parse_device_binding`, `lifecycle.rs:1008`, is step 5 of P04-006's chain); at receive time the claim is authenticated, the identity behind it is not compared | `MlsTransportEnvelope.kt:66`, `MlsReceiveRecoveryStartup.kt:346` |
+| client ID | at membership time only (`parse_device_binding`, `lifecycle.rs:1648`, is step 5 of P04-006's chain); at receive time the claim is authenticated, the identity behind it is not compared | `MlsTransportEnvelope.kt:66`, `MlsReceiveRecoveryStartup.kt:346` |
 
 What "the claim is authenticated" means mechanically: the sender puts the six-field projection
 (`transport_aad.rs:23-38` — account, conversation, GroupId, sender device, client message id, epoch, each
 length-prefixed and framed by a domain separator and the version/ciphersuite bytes) into `set_aad` before encrypting
-(`send.rs:707`), so the AEAD of the MLS ciphertext covers those bytes; the receiver recomputes the projection from the
+(`send.rs:1179`), so the AEAD of the MLS ciphertext covers those bytes; the receiver recomputes the projection from the
 parsed envelope with the *row's* account (`MlsTransportEnvelope.kt:57-71`) and the candidate's AAD must be byte-equal
 to it (hop 8). A member that signs a message claiming a foreign sender device passes hop 8 only by passing it honestly
 — the bytes it signed *are* the claim, and the tree never asks whether that device string is the leaf's. The
@@ -94,7 +94,7 @@ the row.
 `transport_aad.rs` exports a native-side equivalent of hop 8's comparison — `require_expected_aad` and
 `release_application_plaintext(processed, &expected_aad)` (`transport_aad.rs:73-95`) — comparing `processed.aad()` to
 the expected projection inside native, before plaintext is returned. Its production call sites beyond its own file:
-**0**. The one call site elsewhere in the crate is `send.rs:1236`, inside the test module that opens at `send.rs:896`;
+**0**. The one call site elsewhere in the crate is `send.rs:1826`, inside the test module that opens at `send.rs:1368`;
 inside `transport_aad.rs` the only production use is `release_application_plaintext` calling `require_expected_aad`
 (`transport_aad.rs:86`), and `transport_aad.rs:95` is the test-module boundary itself. The crate's own test
 `openmls_authenticates_aad_and_moved_context_is_rejected_before_plaintext` (`transport_aad.rs:143`) is the witness
@@ -113,8 +113,8 @@ Three readings of "authenticate the client ID of every processed message" that t
 rather than argued:
 
 -  - **0** comparisons of `processed.sender()` against any expected identity on the application path. `.sender()`
-  appears **4** times in the crate's production code, all in `lifecycle.rs` (`lifecycle.rs:465`, `lifecycle.rs:671`,
-  `lifecycle.rs:824`, `lifecycle.rs:847`) — the membership side, which is P04-005's ground. - **0** production call
+  appears **5** times in the crate's production code, all in `lifecycle.rs` (`lifecycle.rs:967`, `lifecycle.rs:1231`,
+  `lifecycle.rs:1384`, `lifecycle.rs:1407`, `lifecycle.rs:1710`) — the membership side, which is P04-005's ground. - **0** production call
   sites of the native release gate beyond its own file (§4), counted over `receive.rs`, `lifecycle.rs` and `send.rs`
   with test modules stripped: `send.rs:1236` is the only call anywhere outside `transport_aad.rs`, and it is a test. -
   **0** places where a claimed sender device changes a decision on the receive path. `sender_device_id` appears **0**
@@ -160,7 +160,8 @@ at every step and `TOTAL 584 tests, 0 failed, 0 errors, 0 skipped (76 classes)`,
 (AUDIT-296, 2026-11-15), all `0 failed`: `MlsAtomicCommitTest` 30, `DecryptMessageUseCaseSecurityTest` 14,
 `MlsIncomingMessageProcessorTest` 6 — none of them sends a real ciphertext from a removed member; they cover the
 sealed-row refusals and the release gate's shapes. `cargo`: the last recorded run (2026-11-17) of
-`native/mls-core/validate.sh` is `test result: ok. 36 passed; 0 failed`; the crate's `#[test]` census is what this
+`native/mls-core/validate.sh` is `test result: ok. 36 passed; 0 failed` (dated 2026-11-17, predates later
+crate growth); the current Rust source census is **55** `#[test]` functions, and that census is what this
 gate re-counts behind that number, and of `transport_aad.rs`'s 2 tests exactly **1**
 (`openmls_authenticates_aad_and_moved_context_is_rejected_before_plaintext`) names this box. `unit-test`: ran on
 2026-11-17 — `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 1000 tests`, OK, which counts this gate's

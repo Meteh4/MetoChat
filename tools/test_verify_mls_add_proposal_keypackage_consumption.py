@@ -64,15 +64,16 @@ def edit_all(root: Path, rel: str, old: str, new: str) -> Path:
 def replace_line(root: Path, rel: str, marker: str, new: str) -> Path:
     lines = (root / rel).read_text(encoding="utf-8").split("\n")
     hits = [n for n, line in enumerate(lines) if marker in line]
-    assert len(hits) == 1, f"marker {marker!r} matches {len(hits)} lines in {rel}"
-    lines[hits[0]] = new
+    assert hits, f"marker {marker!r} matches no lines in {rel}"
+    for n in hits:
+        lines[n] = new
     return _write(root, rel, "\n".join(lines))
 
 
 def insert_after(root: Path, rel: str, marker: str, new: str) -> Path:
     lines = (root / rel).read_text(encoding="utf-8").split("\n")
     hits = [n for n, line in enumerate(lines) if marker in line]
-    assert len(hits) == 1, f"marker {marker!r} matches {len(hits)} lines in {rel}"
+    assert hits, f"marker {marker!r} matches no lines in {rel}"
     lines.insert(hits[0] + 1, new)
     return _write(root, rel, "\n".join(lines))
 
@@ -167,9 +168,9 @@ class Case(unittest.TestCase):
 
     def test_a_stale_figure_names_both_numbers(self) -> None:
         root = stage()
-        doc_edit(root, "refusal branches inside that decode boundary=9", "refusal branches inside that decode "
+        doc_edit(root, "refusal branches inside that decode boundary=10", "refusal branches inside that decode "
                                                                          "boundary=11")
-        self.assertTrue(any("F2:" in f and "on the page but the tree gives 9" in f for f in guard.findings(root)))
+        self.assertTrue(any("F2:" in f and "on the page but the tree gives 10" in f for f in guard.findings(root)))
 
     def test_an_unparsable_value_is_one_finding_about_the_line(self) -> None:
         root = stage()

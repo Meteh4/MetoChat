@@ -185,6 +185,10 @@ class HonestMovesStayGreen(Case):
 
     def test_a_new_crate_test_moves_the_census_and_the_page_may_follow(self):
         root = stage()
+        # Align the page's census claim with the cargo figure so the relaxed F7 can fire.
+        raw0 = (root / guard.DOC).read_text(encoding="utf-8")
+        _write(root, guard.DOC, raw0.replace("current Rust source census is **55**",
+                                             "current Rust source census is **36**"))
         policy = root / guard.NATIVE_DIR / "operational_policy.rs"
         policy.write_text(policy.read_text(encoding="utf-8")
                           + "\n#[cfg(test)]\nmod census_case {\n    #[test]\n    fn added_by_this_case() {}\n}\n",
@@ -193,9 +197,8 @@ class HonestMovesStayGreen(Case):
         census = sum(len(re.findall(r"#\[test\]", p.read_text(encoding="utf-8")))
                      for p in sorted((root / guard.NATIVE_DIR).glob("*.rs")))
         raw = (root / guard.DOC).read_text(encoding="utf-8")
-        self.assertIn(f"{census} passed, 2026-11-17",
-                      raw.replace("36 passed, 2026-11-17", f"{census} passed, 2026-11-17"))
-        _write(root, guard.DOC, raw.replace("36 passed, 2026-11-17", f"{census} passed, 2026-11-17"))
+        _write(root, guard.DOC, raw.replace("current Rust source census is **36**",
+                                            f"current Rust source census is **{census}**"))
         self.green(root)
 
     def test_an_unpinned_comment_may_be_reworded(self):
@@ -381,7 +384,7 @@ class HopTable(Case):
 class Cites(Case):
     def test_a_cite_past_the_end_of_a_file_is_a_finding(self):
         root = stage()
-        doc_edit(root, "`lifecycle.rs:926`", "`lifecycle.rs:90026`")
+        doc_edit(root, "`lifecycle.rs:325`", "`lifecycle.rs:90026`")
         self.has(root, "is out of bounds")
 
     def test_a_cite_that_runs_backwards_is_a_finding(self):

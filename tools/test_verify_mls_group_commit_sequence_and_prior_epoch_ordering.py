@@ -460,7 +460,7 @@ class P04014VerifierMutationTests(unittest.TestCase):
         root = self.stage_tree()
         life = (root / gate.RS_LIFE).read_text(encoding="utf-8")
         self.write_rel(root, gate.RS_LIFE, "// inserted line shifts every source pin\n" + life)
-        self.assert_fails_with(root, "pin native/mls-core/src/lifecycle.rs:521-521 no longer holds")
+        self.assert_fails_with(root, "pin native/mls-core/src/lifecycle.rs:839-839 no longer holds")
 
     def test_40_f4_rejects_a_citation_to_an_unresolved_file(self) -> None:
         root = self.stage_tree()
@@ -633,8 +633,8 @@ class P04014VerifierMutationTests(unittest.TestCase):
 
     def test_59_f7_pegs_the_cargo_verdict_to_the_live_rust_test_count(self) -> None:
         root = self.stage_tree()
-        self.replace_section(root, gate.DOC, 7, "current Rust source census is **38** `#[test]` functions", "current Rust source census is **35** `#[test]` functions")
-        self.assert_fails_with(root, "invalid or missing owner-reported `cargo` verdict / live #[test] count (38)")
+        self.replace_section(root, gate.DOC, 7, "current Rust source census is **55** `#[test]` functions", "current Rust source census is **35** `#[test]` functions")
+        self.assert_fails_with(root, "invalid or missing owner-reported `cargo` verdict / live #[test] count (55)")
 
     def test_60_f7_recounts_the_mutation_methods_in_the_registered_suite(self) -> None:
         root = self.stage_tree()

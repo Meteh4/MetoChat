@@ -79,8 +79,8 @@ class TestShippedTree(Fixture):
 
     def test_the_note_carries_the_measured_counts(self) -> None:
         _, notes = guard.check(self.root)
-        self.assertIn("C1 crypto 35 / session 39", notes[0])
-        self.assertIn("negation: 2", notes[0])
+        self.assertIn("C1 crypto 39 / session 50", notes[0])
+        self.assertIn("negation: 3", notes[0])
 
 
 class TestFamiliesAreTheOnesTheBoxNames(Fixture):
@@ -145,6 +145,13 @@ class TestVocabularyCrossover(Fixture):
             r"(?s)<string name=\"profile_e2ee_link_security_warning\">.*?</string>",
             "<string name=\"profile_e2ee_link_security_warning\">A linked device receives the account key and can "
             "read its encrypted message history.</string>",
+            stripped,
+        )
+        # The last remaining deletion verb in the crypto family lives in the self-update hint.
+        stripped = re.sub(
+            r"(?s)<string name=\"profile_devices_security_self_update_hint\">.*?</string>",
+            "<string name=\"profile_devices_security_self_update_hint\">If you suspect this device’s MLS leaf is "
+            "compromised, request an immediate self-update for joined groups.</string>",
             stripped,
         )
         self.assertNotEqual(text, stripped)

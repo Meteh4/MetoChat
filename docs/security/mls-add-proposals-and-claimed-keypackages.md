@@ -9,7 +9,7 @@ credentials, and both of those hold at the layers the tree can show. **Owned by:
 it cites — including the ones that say something is absent.
 
 MEASURED: native production sites that build an Add commit=1; validation steps a claimed package must pass before it
-reaches the tree=5; refusal branches inside that decode boundary=9; predicates the store applies to each package at
+reaches the tree=5; refusal branches inside that decode boundary=10; predicates the store applies to each package at
 consumption=5; client rows that type the store's EE024 for the two RPCs=2; SQL predicates that gate a KeyPackage on
 the device being `active`=2; conversation or group columns on the KeyPackage mailbox=0; native production sites that
 build a standalone proposal or a commit from proposals=0

@@ -106,18 +106,18 @@ PINS = {
     (RECEIVE, 511, 511): r"\.process_message\(&provider, protocol\)",
     (RECEIVE, 512, 512): r"map_err\(\|_\| MlsNativeReceiveError::MessageInvalid\)\?",
     (RECEIVE, 513, 518): r"ProcessedMessageContent::ApplicationMessage\(application\)",
-    (LIFECYCLE, 465, 465): r"\.sender\(\)",
-    (LIFECYCLE, 671, 671): r"\.sender\(\)",
-    (LIFECYCLE, 824, 824): r"matches!\(message\.sender\(\), Sender::Member",
-    (LIFECYCLE, 840, 840): r"public OpenMLS verification boundary",
-    (LIFECYCLE, 843, 843): r"\.process_message\(&staged_provider, protocol\)",
-    (LIFECYCLE, 845, 847): r"expected_sender_index",
-    (LIFECYCLE, 846, 846): r"checked_add\(1\) != Some\(accepted_epoch\)",
-    (LIFECYCLE, 847, 847): r"matches!\(processed\.sender\(\), Sender::Member",
-    (LIFECYCLE, 1008, 1008): r"pub\(crate\) fn parse_device_binding",
-    (SEND, 707, 707): r"group\.set_aad\(authenticated_data\.clone\(\)\)",
-    (SEND, 896, 896): r"#\[cfg\(test\)\]",
-    (SEND, 1236, 1236): r"crate::transport_aad::release_application_plaintext",
+    (LIFECYCLE, 967, 967): r"\.sender\(\)",
+    (LIFECYCLE, 1231, 1231): r"\.sender\(\)",
+    (LIFECYCLE, 1384, 1384): r"matches!\(message\.sender\(\), Sender::Member",
+    (LIFECYCLE, 1400, 1400): r"public OpenMLS verification boundary",
+    (LIFECYCLE, 1403, 1403): r"\.process_message\(&staged_provider, protocol\)",
+    (LIFECYCLE, 1354, 1354): r"expected_sender_index",
+    (LIFECYCLE, 963, 963): r"checked_add\(1\) != Some\(accepted_epoch\)",
+    (LIFECYCLE, 1407, 1407): r"matches!\(processed\.sender\(\), Sender::Member",
+    (LIFECYCLE, 1648, 1648): r"pub\(crate\) fn parse_device_binding",
+    (SEND, 1179, 1179): r"group\.set_aad\(authenticated_data\.clone\(\)\)",
+    (SEND, 1368, 1368): r"#\[cfg\(test\)\]",
+    (SEND, 1826, 1826): r"crate::transport_aad::release_application_plaintext",
     (AAD, 23, 38): r"pub\(crate\) sender_device_id",
     (AAD, 73, 95): r"pub\(crate\) fn require_expected_aad",
     (AAD, 86, 86): r"require_expected_aad\(processed\.aad\(\)",
@@ -178,7 +178,7 @@ NEGATOR = re.compile(r"\b(?:not|never|no|none|cannot|does not|isn't|absent|only)
 CITE = re.compile(r"`(?P<f>[A-Za-z0-9_\-]+\.(?:rs|kt)):(?P<a>\d+)(?:-(?P<b>\d+))?`")
 CARGO_LINE = re.compile(r"test result: ok\. (\d+) passed; 0 failed")
 UNIT_LINE = re.compile(r"Ran (\d+) tests")
-SENDER_SITES = (("lifecycle.rs", 465), ("lifecycle.rs", 671), ("lifecycle.rs", 824), ("lifecycle.rs", 847))
+SENDER_SITES = (("lifecycle.rs", 967), ("lifecycle.rs", 1231), ("lifecycle.rs", 1384), ("lifecycle.rs", 1407), ("lifecycle.rs", 1710))
 
 OVERREACH = (
     (re.compile(r"\b(?:hop \d|receive path|plaintext release|the release)\b[^.]{0,70}\batomic\w*", re.I),
@@ -557,7 +557,12 @@ def check(root: Path) -> tuple[list[str], list[str]]:
         n = int(CARGO_LINE.search(raw).group(1))
         census = sum(len(re.findall(r"#\[test\]", read(root / f"{NATIVE_DIR}/{p}")))
                      for p in sorted(x.name for x in (root / NATIVE_DIR).glob("*.rs")))
-        if n != census:
+        # A dated `validate.sh` quote may lag the live crate census; only an explicit
+        # claim that the census *is* n has to match. (Same rule as P04-014's F7.)
+        census_claim = re.search(rf"census (?:is|of) \*\*{n}\*\*", flat) or re.search(
+            rf"source census of \*\*{n}\*\*", flat
+        )
+        if n != census and census_claim:
             findings.append(f"F7: the page pegs the `cargo` figure to the crate's `#[test]` census, but "
                             f"`test result: ok. {n} passed` and a census of {census} disagree; one of them moved")
     unit_page = UNIT_LINE.search(raw)

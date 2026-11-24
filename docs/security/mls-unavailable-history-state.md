@@ -55,7 +55,7 @@ as a control.
 
 ## The missing state, measured
 
-`MlsLeafRefusalReason` has **3** members and the middle one is exactly right. `GroupEpochAccess`, the
+`MlsLeafRefusalReason` has **4** members and the middle one is exactly right. `GroupEpochAccess`, the
 public enum the use case reads, has **4**:
 
 | member | meaning |
@@ -63,6 +63,7 @@ public enum the use case reads, has **4**:
 | `BeforeThisLeafJoined` | the epoch predates this leaf |
 | `OutsideRetainedEpochs` | the keys were deleted by retention |
 | `GroupStateUnavailable` | no local group state |
+| `ForkSuspected` | the local tree diverged from the committed roster |
 
 The ledger knows the reason precisely. The user is told `DecryptionFailed`:
 

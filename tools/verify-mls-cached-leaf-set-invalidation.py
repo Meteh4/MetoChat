@@ -72,12 +72,12 @@ MEASURED_KEYS = (
 )
 
 PINS: dict[tuple[str, int, int], str] = {
-    (KT_SENDER, 316, 317): r"lifecycle\.ensureConversation\(conversationId\)",
-    (KT_SENDER, 475, 482): r"candidate\.epoch != conversation\.checkpoint\.epoch",
-    (KT_SENDER, 484, 502): r"lifecycle\.validateCommittedLeafSet\(",
-    (KT_SENDER, 503, 509): r"committed leaf checkpoint changed before atomic write",
-    (KT_COORD, 446, 454): r"takeIf \{ it\.epoch == nativeLifecycle\.epoch \}",
-    (KT_COORD, 468, 475): r"resolveCommittedLeafSet\(",
+    (KT_SENDER, 370, 370): r"lifecycle\.ensureConversation\(conversationId\)",
+    (KT_SENDER, 528, 528): r"candidate\.epoch != conversation\.checkpoint\.epoch",
+    (KT_SENDER, 539, 539): r"lifecycle\.validateCommittedLeafSet\(",
+    (KT_SENDER, 558, 558): r"committed leaf checkpoint changed before atomic write",
+    (KT_COORD, 516, 516): r"takeIf \{ it\.epoch == nativeLifecycle\.epoch \}",
+    (KT_COORD, 536, 536): r"resolveCommittedLeafSet\(",
     (KT_LEAF, 35, 39): r"internal class MlsCommittedLeafSetCheckpoint",
     (KT_LEAF, 45, 49): r"epoch == other\.epoch && leaves == other\.leaves",
     (KT_LEAF, 48, 49): r"epoch == native\.epoch && leaves == native\.leaves",

@@ -84,7 +84,7 @@ MEASURED_KEYS = (
 PINS: dict[tuple[str, int, int], str] = {
     (RS_POLICY, 15, 16): r"const MAX_PAST_EPOCHS: usize = 5;",
     (RS_POLICY, 62, 68): r"PastEpochDeletionPolicy::MaxEpochs\(MAX_PAST_EPOCHS\)",
-    (RS_LIFE, 424, 431): r"if accepted_epoch == 0",
+    (RS_LIFE, 926, 934): r"if accepted_epoch == 0",
     (SQL_REMOVE, 460, 465): r"create or replace function public\.remove_group_member",
     (SQL_REMOVE, 501, 505): r"delete from public\.conversation_participants",
     (SQL_SEQ, 318, 327): r"if not exists \(",

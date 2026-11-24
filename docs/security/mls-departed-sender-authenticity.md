@@ -30,7 +30,7 @@ mls_group_commit_events.sender_user_id          (DS row, attacker-controlled if 
 
 The value being "verified" is the value the DS supplied. A DS that wants to
 attribute a Commit to account A writes `sender_user_id = A` and the check passes
-as long as the *leaf* at that index carries A's binding. **7** call sites resolve a sender
+as long as the *leaf* at that index carries A's binding. **8** call sites resolve a sender
 credential from the current tree (`group.members()` or `processed.credential()`); **2** pass
 `expectedSenderAccountId = event.sender*` in Kotlin, and the binding comparison
 appears **9** times in `lifecycle.rs` — every one of them compares against the

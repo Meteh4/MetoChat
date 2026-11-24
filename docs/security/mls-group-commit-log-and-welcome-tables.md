@@ -36,7 +36,7 @@ MEASURED: additive MLS group-lifecycle server tables=3; total columns across the
   group-lifecycle tables=27; validated CHECK constraints across the three group-lifecycle
   tables=12; RLS policies or client table grants on the three group-lifecycle tables=0;
   server-side proposal tables columns or functions=0; winning public functions referencing
-  the three group-lifecycle tables=6; legacy membership mutations across MLS migrations and
+  the three group-lifecycle tables=8; legacy membership mutations across MLS migrations and
   group-lifecycle functions=0; winning non-MLS public functions referencing
   conversation_participants=48; winning non-MLS functions or Edge Functions referencing the
   three group-lifecycle tables=0; post-20270118120000 CREATE TABLE statements for the three
@@ -91,7 +91,7 @@ columns — `receipt_id`, `user_id`, `device_id`, `group_id`, `epoch`, `commit_h
 `mls_group_commit_ack_user_device_epoch_idx` (`20261114143626_mls_group_welcome_acknowledgements.sql:26-27`), and
 cascades cleanly on both event and profile deletion.
 
-## 2. Ordered commit log, Welcome delivery, and the six-function gateway
+## 2. Ordered commit log, Welcome delivery, and the eight-function gateway
 
 Exactly **6** winning `public` functions touch any of the three tables — four client-callable group-lifecycle RPCs,
 one application-message RPC that reads the latest committed epoch, and one non-callable erasure trigger helper —
@@ -106,7 +106,7 @@ matched on the client by four RPC bindings in `MlsDeviceDirectorySource.kt`.
 | 5 | confirm Welcome join | `20261114143626_mls_group_welcome_acknowledgements.sql:32-118` | `acknowledge_mls_group_commit` locks `mls_group_commit_events` by `p_receipt_id` (`EM022`), verifies `(group_id, epoch, commit_hash)` (`EM023`) and `p_device_id = any(event_recipient_devices)` when non-empty (`EM026`), verifies caller membership (`EE007`), and upserts `mls_group_commit_acknowledgements` |
 | 6 | fence message epoch | `20270118125200_mls_message_conflict.sql:89-98, 322-329` | `commit_mls_message` locks `mls_conversation_groups` `for update`, normalises `group_id` to unpadded base64url, and refuses any fresh canonical row whose `p_mls_epoch` differs from `coalesce(max(e.epoch), 0)` in `mls_group_commit_events` (`EM020`) |
 | 7 | hand off creator on account delete | `20261114173908_mls_account_deletion_handoff.sql:33-82` | `handoff_mls_group_creator_before_profile_delete` (revoked from `public, anon, authenticated`) reassigns `created_by` to a deterministic survivor or removes an unpopulated row in `mls_conversation_groups` |
-| 8 | client RPC bridge | `MlsDeviceDirectorySource.kt:596` | calls `get_or_create_mls_group`, `accept_mls_group_commit`, `get_mls_group_commit_events`, and `acknowledge_mls_group_commit` only via `.rpc(...)` — turning server `NULL` `welcome` into `""` for non-recipients (`MlsDeviceDirectorySource.kt:568-582`) and driving join receipts from `MlsDeviceLifecycleCoordinator.kt:641, 1144, 1465` |
+| 8 | client RPC bridge | `MlsDeviceDirectorySource.kt:679` | calls `get_or_create_mls_group`, `accept_mls_group_commit`, `get_mls_group_commit_events`, and `acknowledge_mls_group_commit` only via `.rpc(...)` — turning server `NULL` `welcome` into `""` for non-recipients (`MlsDeviceDirectorySource.kt:660`) and driving join receipts from `MlsDeviceLifecycleCoordinator.kt:686, 1345, 2000` |
 
 Authority checks inside hop 2 are owned by `docs/qa/p04-012-admin-sql-authority.md` and
 `tools/verify-admin-sql-authority.py`; paging bounds, byte-budget accounting, and client cursor rules inside hop 4
@@ -234,7 +234,7 @@ but contain **0** `create table` statements for `mls_conversation_groups`, `mls_
 `mls_group_commit_acknowledgements` (and do not redefine `get_or_create_mls_group`, `accept_mls_group_commit`,
 `acknowledge_mls_group_commit`, or `handoff_mls_group_creator_before_profile_delete`).
 
-On the deployed project `wflcfgmqwymgqnuuxwqc`, all three tables and all six functions are present and validated
+On the deployed project `wflcfgmqwymgqnuuxwqc`, all three tables and all eight functions are present and validated
 (§6) because `supabase db push` had already recorded `20270118120000` in `supabase_migrations.schema_migrations`
 before the `20261114*` files were pushed and never re-ran `20270118120000`. Likewise,
 `docs/qa/p09-013-rollback-limits.md` reports top-level `tabledrops=0` truthfully because the drop sits inside
@@ -289,7 +289,7 @@ group-key read RPCs (`is_conversation_participant`, `is_group_participant`, `get
 **Layer status.** `gradle`: not re-run in this session (no JDK/Gradle toolchain in this environment); the last
 recorded owner JVM suite in `docs/qa/e2ee-owner-handoff.md:16214` (`AUDIT-398`, 2026-11-17) reported
 `TOTAL 584 tests 0 failed 0 errors 0 skipped (76 classes)`, and no fresh Kotlin test result is claimed for this
-box. `cargo`: not re-run here (no Rust toolchain on `PATH`); the checked-in `native/mls-core/src` tree holds **37**
+box. `cargo`: not re-run here (no Rust toolchain on `PATH`); the checked-in `native/mls-core/src` tree holds **55**
 `#[test]` functions behind the owner's last recorded `validate.sh` run on 2026-11-17. `unit-test`: ran on 2026-11-17
 — `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 1189 tests`, OK, including this gate's **64**
 mutation cases in `tools/test_verify_mls_group_commit_log_and_welcome_tables.py`. `device`: not run, and blocked on

@@ -80,7 +80,7 @@ treat Room's `-1` from an `OnConflictStrategy.IGNORE` insert as `AlreadyExists` 
 `RoomMlsAtomicCommitStore.kt:92`), so the primary key is a live refusal path with a name, not a silent no-op. The
 store interface also carries a default `lookupDedupe` returning `Missing` (`MlsAtomicCommit.kt:260-261`) — **1**
 default a hand-written store could inherit; `RoomMlsAtomicCommitStore` overrides it, and the deployed coordinator is
-built with that store (`DataModule.kt:354-366`).
+built with that store (`DataModule.kt:382`).
 
 The two receive entry points differ by one write, and the page keeps them apart. The provider-backed path
 (`MlsAtomicCommit.kt:495-506`) commits **3** durable effects — event, marker, journal deletion — because "the native
@@ -94,7 +94,7 @@ provider-backed one its only durable effect is deleting the journal row it no lo
 answers anything about rows.
 
 - The client does not ask for a commit it already has. `synchronizeAcceptedEventsLocked` reads the local epoch from
-  the provider (`native.currentGroupEpoch`, `MlsDeviceLifecycleCoordinator.kt:862-877`) and pages the DS with
+  the provider (`native.currentGroupEpoch`, `MlsDeviceLifecycleCoordinator.kt:560`) and pages the DS with
   `loadGroupCommitEventPage(conversationId, afterEpoch, afterSequence)` (`MlsDeviceLifecycleCoordinator.kt:886-895`). The deployed page
   is `where e.epoch > greatest(coalesce(p_after_epoch, 0), 0) order by e.epoch asc`
   (`20261114143610_mls_group_lifecycle.sql:317-322`), so an already-merged epoch is not re-delivered by the query at
@@ -102,7 +102,7 @@ answers anything about rows.
   full-history read (P03-049).
 - A page that comes back with nothing above the cursor is *refused*, not skipped, and so is a page whose committed
   sequence stopped advancing: both log `GroupCommitCatchUpStalled` and return `false`
-  (`MlsDeviceLifecycleCoordinator.kt:896-904` for the empty page, `:948-954` for a stalled cursor). The empty-page
+  (`MlsDeviceLifecycleCoordinator.kt:896-904` for the empty page, `:1808` for a stalled cursor). The empty-page
   branch is guarded by `hasUnresolvedRejectedCandidate`, so a rejection that no later candidate replaces also fails
   closed (`:896-903`) rather than looking like a completed replay. A duplicate cannot quietly become a successful
   no-op at this hop.
@@ -110,27 +110,27 @@ answers anything about rows.
   by the epoch: `pending.entries.firstOrNull { … it.sameReceipt(expectedAcknowledgement) }` returns
   `acknowledgeWelcome(matching)` under the comment "*Native state is already durable; retry only the exact DS
   acknowledgement*" — the 2026-11-17 form of the same rule, which no longer re-joins natively
-  (`MlsDeviceLifecycleCoordinator.kt:600-606`). After native is called, only a `Joined` result whose epoch and sender
+  (`MlsDeviceLifecycleCoordinator.kt:684`). After native is called, only a `Joined` result whose epoch and sender
   binding check out is promoted: `MlsWelcomeAcknowledgementMutation.Applied`/`AlreadyExists` record the leaf join and
   retry the DS receipt, while `Conflict`/`InvalidInput`/`Unavailable` refuse the event
-  (`MlsDeviceLifecycleCoordinator.kt:740-758`); that store is the metadata table, not an MLS one
+  (`MlsDeviceLifecycleCoordinator.kt:840`); that store is the metadata table, not an MLS one
   (`MlsWelcomeAcknowledgementStore.kt:78-85`).
-- Inside native, an event at the epoch the group already sits on never reaches verification: `lifecycle.rs:681-692`
+- Inside native, an event at the epoch the group already sits on never reaches verification: `lifecycle.rs:987`
   routes `group.epoch() == accepted_epoch` to `already_applied_group_commit` and `group.epoch() + 1 != accepted_epoch`
   to `WrongGroup`. That is the whole "skip an epoch" answer for commits — an event two epochs behind is refused, an
   event at the current epoch is replayed.
-- `already_applied_group_commit` (`lifecycle.rs:709`) then refuses to *claim* a replay it cannot authenticate. It
+- `already_applied_group_commit` (`lifecycle.rs:1269`) then refuses to *claim* a replay it cannot authenticate. It
   bounds the member count, serialises the accepted message's confirmation tag and the group's, and returns
   `WrongGroup` unless `accepted_tag == group_tag`; it re-reads the sender leaf by index, requires
   `CredentialType::Basic`, and requires `binding_matches_sender`. It holds no `StagedMlsStorageBackend`, so the branch
-  flushes **0** times: the replay is a read whose tail expression is `encoded` (`lifecycle.rs:777`), returning the
+  flushes **0** times: the replay is a read whose tail expression is `encoded` (`lifecycle.rs:101`), returning the
   receipt of the state that already exists.
 - The merge that is *not* a replay is fenced the other way. `apply_existing_group_commit` requires `epoch + 1` twice
-  before verification (`lifecycle.rs:809` and `lifecycle.rs:826`), re-checks group, epoch and sender index after it
-  (`lifecycle.rs:845-847`), compares `staged_commit.epoch()` and the group id (`lifecycle.rs:874-879`), merges
-  (`lifecycle.rs:881-882`), re-checks the member ceiling (`lifecycle.rs:888`), and refuses with `WrongGroup` if the
-  merged group's own `confirmation_tag` differs from the accepted message's (`lifecycle.rs:902`). Only then does
-  `staged_storage.flush()` run (`lifecycle.rs:926`), so a duplicate cannot merge twice even if it is delivered twice:
+  before verification (`lifecycle.rs:1000` and `lifecycle.rs:826`), re-checks group, epoch and sender index after it
+  (`lifecycle.rs:1407`), compares `staged_commit.epoch()` and the group id (`lifecycle.rs:1434`), merges
+  (`lifecycle.rs:881-882`), re-checks the member ceiling (`lifecycle.rs:1276`), and refuses with `WrongGroup` if the
+  merged group's own `confirmation_tag` differs from the accepted message's (`lifecycle.rs:1471`). Only then does
+  `staged_storage.flush()` run (`lifecycle.rs:325`), so a duplicate cannot merge twice even if it is delivered twice:
   the second copy is refused at the tag with nothing flushed to lose.
 - The deployed ledger is the backstop when two installations race. `accept_mls_group_commit` locks
   `... where conversation_id = p_conversation_id and e.group_id = p_group_id and e.epoch = p_epoch for update`,
@@ -143,7 +143,7 @@ The leaf keeps its own half of the record, and a duplicate cannot rewrite it eit
 `Joined` epoch for a conversation (`if (current.joinedEpoch == null) … else current`) and moves `lastProcessedEpoch`
 with `maxOf(current.lastProcessedEpoch ?: 0L, event.epoch)` (`MlsLeafProcessingStore.kt:319-331`), so a stale replay
 cannot rewind the newest authenticated epoch and a second join cannot move the bound `reachFor` reads. A fold that
-changes nothing returns `MlsLeafProcessingMutation.Redundant` without a write (`MlsLeafProcessingStore.kt:208`).
+changes nothing returns `MlsLeafProcessingMutation.Redundant` without a write (`MlsLeafProcessingStore.kt:214`).
 
 ## 4. Proposals: the class the title deduplicates and the tree never receives
 
@@ -169,8 +169,8 @@ What the tree does have is the shape a future wiring would inherit. The provider
 `queue_proposal` writes the payload under the key `(group_id, proposal_ref)` — so re-queueing the same proposal
 overwrites the same value — and then `append`s the ref to the `ProposalQueueRefs` list for the group
 (`storage.rs:434-439`). The append has no membership test, `queued_proposals` maps over the list without
-de-duplicating (`storage.rs:527-549`), and the only cleanup is `clear_proposal_queue`, which deletes every ref
-(`storage.rs:912-926`). A ref queued twice therefore reads twice, and `MissingRequiredValue` (`storage.rs:543-546`) is
+de-duplicating (`storage.rs:550`), and the only cleanup is `clear_proposal_queue`, which deletes every ref
+(`storage.rs:912-926`). A ref queued twice therefore reads twice, and `MissingRequiredValue` (`storage.rs:244`) is
 what a half-cleared queue already returns. If proposals ever become an ingested class, "before a second state
 mutation" will need a key; today the queue has an identity for the payload and none for the list.
 
@@ -187,14 +187,14 @@ mutation" will need a key; today the queue has an identity for the payload and n
 - **0** per-epoch dedup table on the client. The MLS Room tables number **4** — `mls_commit_journal`,
   `mls_dedupe_markers`, `mls_incoming_events`, `mls_storage_records` — and neither the leaf ledger nor the
   welcome-acknowledgement ledger is one of them: both are JSON in the metadata table
-  (`MlsLeafProcessingStore.kt:188-191`, `MlsWelcomeAcknowledgementStore.kt:73-76`). Epoch identity for a replay is
+  (`MlsLeafProcessingStore.kt:194`, `MlsWelcomeAcknowledgementStore.kt:73-76`). Epoch identity for a replay is
   decided by comparing digests and tags, never by an epoch row.
 - **1** `lookupDedupe` default that answers `Missing` (`MlsAtomicCommit.kt:260-261`). A store that does not override
   it cannot detect a replay at all, and nothing in the types objects.
 - **0** typed arms for `EM027` in the remote-rejection table (`MlsRemoteRejection.kt`). That table carries **12**
   `(function, code)` pairs naming one of the two ledger RPCs — **10** for `accept_mls_group_commit`, **2** for
   `commit_mls_message` — and `EM019` and `EM020` each have one. The message-ledger conflict is mapped instead in
-  `MlsOutgoingMessageSender.mapMlsRemoteFailure` at `MlsOutgoingMessageSender.kt:1096-1100`, where an `EM027` or any
+  `MlsOutgoingMessageSender.mapMlsRemoteFailure` at `MlsOutgoingMessageSender.kt:1149`, where an `EM027` or any
   `EM` code becomes `MessagePreparationException(MessageError.ConfirmationUnknown)` and stops retrying: same verdict,
   different owner, and this page does not pretend the table covers it.
 
@@ -248,7 +248,8 @@ and `pg_proc.prosrc`. Nothing below is quoted from a migration file; where the t
 `scripts/selftest` run that would carry `MlsAtomicCommitTest` and the other JVM suites has not been re-supplied, so
 the last recorded figure remains the AUDIT-398 quote (`TOTAL 584 tests, 0 failed, 0 errors, 0 skipped (76 classes)`,
 2026-11-17) in `docs/qa/e2ee-owner-handoff.md`. `cargo`: not re-run here; the crate's `#[test]` census is what this
-gate re-counts behind the last recorded `validate.sh` figure (36 passed, 2026-11-17). `unit-test`: ran on 2026-11-17 —
+gate re-counts behind the last recorded `validate.sh` figure (36 passed, 2026-11-17, dated and
+now lagging); the current Rust source census is **55** `#[test]` functions. `unit-test`: ran on 2026-11-17 —
 `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 1061 tests`, OK, which counts this gate's own 61 cases
 inside the run that shows them passing. `device`: **not run, and blocked for the reason the owner recorded the same
 day** — the connected attempt stopped at `adb: no devices/emulators found` and Gradle's

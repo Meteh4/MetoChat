@@ -117,6 +117,10 @@ GATEWAY_RPCS = (
     "get_mls_group_commit_events",
     "acknowledge_mls_group_commit",
     "commit_mls_message",
+    # P04-058/059 echo RPCs: they read the three group-lifecycle tables under the same
+    # security-definer envelope, so they are winning gateway functions of this schema too.
+    "publish_mls_group_state_echo",
+    "get_mls_group_state_echoes",
 )
 HANDOFF_FN = "handoff_mls_group_creator_before_profile_delete"
 EXPECTED_GATEWAY = frozenset((*GATEWAY_RPCS, HANDOFF_FN))
@@ -147,7 +151,7 @@ PARTICIPANT_EDGE_FNS = ("export-user-data", "send-push", "unfurl-link")
 
 SECTIONS = (
     "## 1. The three additive tables and their deny-by-default envelope",
-    "## 2. Ordered commit log, Welcome delivery, and the six-function gateway",
+    "## 2. Ordered commit log, Welcome delivery, and the eight-function gateway",
     "## 3. Why legacy membership remains readable during expansion",
     "## 4. Three schema limits hidden behind the demand's wording",
     "## 5. The filename-order replay inversion between `20261114*` and `20270118120000`",
@@ -353,11 +357,11 @@ PINS: dict[tuple[str, int, int], str] = {
     (SQL_GROUPS, 460, 460): r"function public\.remove_group_member",
     (SQL_GROUPS, 508, 508): r"function public\.leave_group_conversation",
     (SQL_KP, 7, 7): r"create table if not exists public\.mls_key_packages",
-    (DIR_SRC, 596, 596): r'"acknowledge_mls_group_commit"',
-    (DIR_SRC, 568, 582): r"welcome = row\.welcome\.orEmpty\(\)",
-    (COORD, 641, 641): r"acknowledgeWelcome\(matching\)",
-    (COORD, 1144, 1144): r"loadGroupCommitEventPage\(",
-    (COORD, 1465, 1465): r"source\.acknowledgeGroupCommit\(",
+    (DIR_SRC, 679, 679): r'"acknowledge_mls_group_commit"',
+    (DIR_SRC, 660, 660): r"welcome = row\.welcome\.orEmpty\(\)",
+    (COORD, 686, 686): r"acknowledgeWelcome\(matching\)",
+    (COORD, 1345, 1345): r"loadGroupCommitEventPage\(",
+    (COORD, 2000, 2000): r"source\.acknowledgeGroupCommit\(",
     (CONV_NET, 30, 30): r'"get_my_conversations"',
     (CONV_NET, 49, 49): r'"search_my_conversations"',
     (CONV_NET, 63, 63): r'"get_my_conversations"',
@@ -577,7 +581,9 @@ _CREATE_FN_RE = re.compile(
     r"create\s+(?:or\s+replace\s+)?function\s+public\.([a-z0-9_]+)\s*\(",
     re.I,
 )
-_GROUP_TBL_SHAPE = re.compile(r"^mls_(?:conversation_groups|group_[a-z0-9_]*|.*welcome[a-z0-9_]*)$", re.I)
+# P04-011 owns the commit-log/Welcome triple; `mls_group_state_echoes` is P04-058/059's
+# fork-detection table and is tracked by its own gate, so it stays out of this set.
+_GROUP_TBL_SHAPE = re.compile(r"^mls_(?:conversation_groups|group_(?!state_echoes)[a-z0-9_]*|.*welcome[a-z0-9_]*)$", re.I)
 
 
 def collect_schema_facts(root: Path) -> SchemaFacts:
@@ -1404,7 +1410,7 @@ def f5_structural_contracts(root: Path, facts: SchemaFacts) -> list[str]:
     if "handoff_mls_group_creator_before_profile_delete" not in facts.profiles_triggers:
         out.append("F5: `public.profiles` lost trigger `handoff_mls_group_creator_before_profile_delete`")
 
-    # 2. Exact 6 gateway functions + security definer + search_path + execute grants + non-scrubbing ack
+    # 2. Exact 8 gateway functions + security definer + search_path + execute grants + non-scrubbing ack
     gateway = {fn for fn, (_, _, body) in facts.winning_fns.items() if touches_any_group_table(body)}
     if gateway != EXPECTED_GATEWAY:
         out.append(f"F5: winning gateway functions are {sorted(gateway)}, expected {sorted(EXPECTED_GATEWAY)}")

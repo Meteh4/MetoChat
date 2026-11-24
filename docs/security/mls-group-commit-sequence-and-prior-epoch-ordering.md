@@ -46,8 +46,8 @@ MEASURED: winning SQL functions locking mls_conversation_groups for update=4;
   winning SQL updates or deletes on mls_group_commit_events=0;
   order by epoch asc clauses in get_mls_group_commit_events=0;
   client synchronizeAcceptedEvents catch-up entry points=2;
-  commit-sequence identifier hits in MLS table columns, SQL parameters, Kotlin/Rust source=9;
-  prior-epoch identifier hits in MLS table columns, SQL parameters, Kotlin/Rust source=41;
+  commit-sequence identifier hits in MLS table columns, SQL parameters, Kotlin/Rust source=37;
+  prior-epoch identifier hits in MLS table columns, SQL parameters, Kotlin/Rust source=43;
   DS MLS framing or signature checks in accept_mls_group_commit=0;
   winning SQL functions hard-gating on max(mls_group_commit_events.epoch)=0;
   commit supersede or invalid-commit skip paths across SQL and client=5
@@ -66,9 +66,9 @@ path is retained as history below, not described as the winning source definitio
 | 5 | append & sequence receipt | `20270118131700_mls_group_commit_sequence.sql:76-85, 251-267` | One append returns `commit_seq`, `claimed_prior_epoch`, optional `supersedes_seq`, hash, and `accepted_at`. | The event remains immutable; the returned sequence does not attest that a client merged it. |
 | 6 | message epoch non-gate | `20270118131700_mls_group_commit_sequence.sql:681-702` | `p_mls_epoch` is checked against its exact transport envelope, not against the Delivery Service's epoch truth. | Recipient OpenMLS state still decides whether the ciphertext is usable; this does not resolve every ledger/projection issue. |
 | 7 | sequence-ordered replay | `20270118131700_mls_group_commit_sequence.sql:280-367` | The page is bounded and ordered by `commit_seq asc`; `p_after_sequence` is independent of the claimed-epoch filter. | An empty page means no more rows match those filters, not that an unresolved rejected candidate was applied. |
-| 8 | committer receipt merge | `MlsDeviceLifecycleCoordinator.kt:374-380`, `lifecycle.rs:336-396` | The client checks `receipt.claimedPriorEpoch` and `receipt.commitSeq` before `native.commitGroup`. | The owner-reported module test run succeeded, but no per-class test count or sequence-specific runtime proof is claimed. |
-| 9 | recipient sequence catch-up | `MlsIncomingMessageProcessor.kt:99-103`, `MlsDeviceLifecycleCoordinator.kt:1416-1486`, `MlsDeviceDirectorySource.kt:512-540` | `afterSequence` advances through the DS page; a typed `Rejected` candidate leaves native epoch unchanged. | If no replacement verifies, catch-up fails and the message remains sealed; no permanent skip is written. |
-| 10 | native epoch bind | `lifecycle.rs:349-353, :521, :952-968, :1064-1066`, `receive.rs:510-512` | OpenMLS framing, group, sender, adjacency, and `confirmation_tag` checks precede state flush. | No Rust test in this change exercises a rejected candidate followed by a real valid replacement. |
+| 8 | committer receipt merge | `MlsDeviceLifecycleCoordinator.kt:393-393`, `lifecycle.rs:356` | The client checks `receipt.claimedPriorEpoch` and `receipt.commitSeq` before `native.commitGroup`. | The owner-reported module test run succeeded, but no per-class test count or sequence-specific runtime proof is claimed. |
+| 9 | recipient sequence catch-up | `MlsIncomingMessageProcessor.kt:99-103`, `MlsDeviceLifecycleCoordinator.kt:1671-1694`, `MlsDeviceDirectorySource.kt:600-613` | `afterSequence` advances through the DS page; a typed `Rejected` candidate leaves native epoch unchanged. | If no replacement verifies, catch-up fails and the message remains sealed; no permanent skip is written. |
+| 10 | native epoch bind | `lifecycle.rs:356, :839, :952-968, :1170-1171`, `receive.rs:510-512` | OpenMLS framing, group, sender, adjacency, and `confirmation_tag` checks precede state flush. | No Rust test in this change exercises a rejected candidate followed by a real valid replacement. |
 
 ## 2. What the current migration changes
 
@@ -120,9 +120,9 @@ is deleted, relabeled valid, or permanently skipped.
 A device without local group state skips only an event whose Welcome was not addressed to it. An
 addressed but empty or redacted Welcome is a refusal, not a successful join. Directory rows validate
 both cursors and sender binding. Incoming failures keep messages sealed; outgoing preparation catches
-up first. Current coordinator pins are `MlsDeviceLifecycleCoordinator.kt:374-380, :773-784, :1416-1486`.
-Directory pins: `MlsDeviceDirectorySource.kt:88-142, :480-487, :512-540, :556-589`.
-Outgoing call sites: `MlsOutgoingMessageSender.kt:1010, :1048`.
+up first. Current coordinator pins are `MlsDeviceLifecycleCoordinator.kt:393-393, :808-818, :1671-1694`.
+Directory pins: `MlsDeviceDirectorySource.kt:88-142, :558-564, :600-613, :639-642`.
+Outgoing call sites: `MlsOutgoingMessageSender.kt:1033, :1071`.
 Legacy rejection mappings: `MlsRemoteRejection.kt:166, :173, :203`.
 
 The isolated PostgreSQL fixture passed locally with the new migration. It verifies first sequence 1,
@@ -236,8 +236,8 @@ toolchain; `cargo`: not run here. The earlier dated owner Cargo run reported `36
 (36 executed tests at that time). The owner has now reported `./native/mls-core/validate.sh` with pinned
 Rust 1.91.0 passed **38/38 Rust tests**, including the mismatched Commit/Welcome refusal-before-flush
 regression; formatting, default build, feature audits, and Kotlin binding generation also passed. The
-current Rust source census is **38** `#[test]` functions, matching that reported test count; this
-remains owner-provided execution evidence, not a run in this sandbox. The local PGlite
+current Rust source census is **55** `#[test]` functions; the 38/38 owner run above
+predates later source additions, and this remains owner evidence, not a sandbox run. The local PGlite
 lifecycle command (`node mls-group-lifecycle.test.mjs`) passed, but is not live database or
 OpenMLS evidence. `MlsDeviceLifecycleCoordinatorCatchUpTest`
 (**11** tests) and `MlsRemoteRejectionTest` (**5** tests) are source counts; no per-class run count is

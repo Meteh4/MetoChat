@@ -105,7 +105,7 @@ class Case(unittest.TestCase):
         self.assertEqual(6, want[guard.MEASURED_KEYS[1]])
         self.assertEqual(0, want[guard.MEASURED_KEYS[2]])
         self.assertEqual(1, want[guard.MEASURED_KEYS[3]])
-        self.assertEqual(64, want[guard.MEASURED_KEYS[4]])
+        self.assertEqual(150, want[guard.MEASURED_KEYS[4]])
         self.assertEqual(150, want[guard.MEASURED_KEYS[5]])
         self.assertEqual(2, want[guard.MEASURED_KEYS[6]])
 
@@ -153,8 +153,8 @@ class Case(unittest.TestCase):
 
     def test_a_stale_figure_names_both_numbers(self) -> None:
         root = stage()
-        doc_edit(root, "leaves the committed projection may carry = 64", "leaves the committed projection may carry = 96")
-        self.assertTrue(any("`leaves the committed projection may carry` reads 96 but the tree gives 64" in f
+        doc_edit(root, "leaves the committed projection may carry = 150", "leaves the committed projection may carry = 96")
+        self.assertTrue(any("`leaves the committed projection may carry` reads 96 but the tree gives 150" in f
                             for f in guard.findings(root)))
 
     def test_a_prose_value_is_one_finding_about_the_line(self) -> None:
@@ -220,7 +220,7 @@ class Case(unittest.TestCase):
 
     def test_a_missing_leaf_cap_on_the_projection_is_a_finding(self) -> None:
         root = stage()
-        edit_span(root, f"{guard.SRC}/lifecycle.rs", r"\n\s*const MAX_LEAVES: usize = 64;", "")
+        edit_span(root, f"{guard.SRC}/lifecycle.rs", r"\n\s*const MAX_LEAVES: usize = crate::operational_policy::MlsOperationalConfig::max_group_leaves\(\);", "")
         self.assertTrue(any("leaf cap is gone from lifecycle.rs" in f for f in guard.findings(root)))
 
     def test_an_unchecked_epoch_on_the_consumer_is_a_finding(self) -> None:

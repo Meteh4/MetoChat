@@ -148,7 +148,10 @@ def measured(root: Path) -> dict[str, int]:
             root, r"\bAlreadyCommitted\b|\balready_committed\b|\bALREADY_COMMITTED\b"
         ),
         "hash-equality dedupe sites": count_in_production(
-            root, r"commit_hash\s*=\s*lower\(p_commit_hash\)"
+            # Only the accept-path lookup that *returns* the existing row (`for update` after the
+            # hash predicate). The group-state-echo publish guards with the same predicate raises
+            # on mismatch instead, so it is a binding check, not a dedupe return site.
+            root, r"commit_hash\s*=\s*lower\(p_commit_hash\)\s*for\s+update"
         ),
         "commit-hash unique constraints": count_in_production(
             root, r"mls_group_commit_events_hash_unique"
@@ -293,8 +296,8 @@ def findings(root: Path, *, verbose: bool = False) -> list[str]:
     if census is None:
         if lines:
             out.append("F3: no P04 census row in the roadmap")
-    elif (int(census.group(1)), int(census.group(2)), int(census.group(3))) != (67, 17, 50):
-        out.append("F3: P04 census drifted from 67 total / 18 completed / 49 remaining")
+    elif (int(census.group(1)), int(census.group(2)), int(census.group(3))) != (67, 20, 47):
+        out.append("F3: P04 census drifted from 67 total / 20 completed / 47 remaining")
 
     # The closing condition must be an enumerated list inside its own section.
     closing = re.search(r"(?mis)^##\s*\d+\.[^\n]*clos[^\n]*\n(.*?)(?=^##\s|\Z)", doc)

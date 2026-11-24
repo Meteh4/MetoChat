@@ -20,7 +20,7 @@ Figures pinned here (verified against the tree):
   READING                1  - 057 (M04 review)
   EXTERNAL_REJOIN_PATHS  0  - external_commit / reinit / join_by_external in native
   SPLIT_VIEW_DETECTORS   0  - nothing compares what the DS told one leaf with what it told another
-  FORK_MERGE_SITES       3  - merge_pending_commit call sites
+  FORK_MERGE_SITES       4  - merge_pending_commit call sites (1 production + 3 test-backed)
   SUPERSEDE_SQL          1  - migration carrying the supersede column
   COMMIT_OUTCOMES        5  - MlsOutgoingCommitResult members (one is success)
   TOKEN_LIFETIME_CITED   1  - the runbook must name the measured one-hour bound
@@ -46,7 +46,7 @@ READING = 1
 
 EXTERNAL_REJOIN_PATHS = 0
 SPLIT_VIEW_DETECTORS = 0
-FORK_MERGE_SITES = 3
+FORK_MERGE_SITES = 4
 SUPERSEDE_SQL = 1
 COMMIT_OUTCOMES = 5
 TOKEN_LIFETIME_CITED = 1

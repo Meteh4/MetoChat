@@ -126,7 +126,7 @@ Four changes, in the order that makes them verifiable:
 Until 1 and 2 land, this gate fails in the direction that matters: it refuses to let the box be ticked, and it refuses a
 page that claims the refusals are preserved.
 
-MEASURED: production Kotlin occurrences of the six demand classes=5; distinct definitions among them=1; adapter contract error members=14; production implementations of the adapter interface=1; MlsResult mentions in core/data production=0; MlsAdapterError mentions outside its declaration file=0; MlsLeafRefusalReason values=3; message-boundary arms that fold a refusal into keepSealed=14; message-boundary arms that swallow an exception=2
+MEASURED: production Kotlin occurrences of the six demand classes=14; distinct definitions among them=2; adapter contract error members=14; production implementations of the adapter interface=1; MlsResult mentions in core/data production=0; MlsAdapterError mentions outside its declaration file=0; MlsLeafRefusalReason values=4; message-boundary arms that fold a refusal into keepSealed=14; message-boundary arms that swallow an exception=2
 
 **Layer status.**
 

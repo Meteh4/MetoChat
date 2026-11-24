@@ -262,7 +262,7 @@ to test yet", and those two must not be recorded as the same state.
 |---|---|---|
 | `P04-054` | **runnable** | Realtime hint/cache after a removal — the token and policy path exists |
 | `P04-056` | **runnable** | no legacy static-epoch fallback — the refusal paths exist |
-| `P04-061` | **runnable** | forced fork merge — `merge_pending_commit` is called at **3** sites |
+| `P04-061` | **runnable** | forced fork merge — `merge_pending_commit` is called at **4** sites |
 | `P04-066` | **runnable** | DS-ordered commit every client rejects — the supersede column exists |
 | `P04-062` | **NOT BUILT** | split-view detection — **0** detectors in the tree |
 | `P04-067` | **NOT BUILT** | external rejoin — **0** external-commit, reinit or join-by-external paths |
@@ -332,8 +332,9 @@ group cipher". Both are claims this scenario tests rather than trusts.
 
 **Prediction:** the fork is detected, reported, and recovered through the documented procedure.
 
-`merge_pending_commit` is called at **3** sites (`lifecycle.rs:392`, `send.rs:1148`,
-`transport_aad.rs:165`), so the mechanism that would resolve a conflict exists. What this scenario
+`merge_pending_commit` is called at **4** sites (`lifecycle.rs:849`, `send.rs:1738`,
+`send.rs:2932`, `transport_aad.rs:165` — the production merge is `commit_group_pending`, the
+others are test-backed call sites), so the mechanism that would resolve a conflict exists. What this scenario
 adds is whether it is reached when two devices actually race.
 
 1. Take two devices offline. 2. Have each commit a membership change from the same epoch.

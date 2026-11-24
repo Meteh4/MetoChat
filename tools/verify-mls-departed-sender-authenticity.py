@@ -5,7 +5,7 @@ The acceptance forbids one specific shortcut. This gate measures whether the
 codebases takes it, and keeps the page honest about the fact that it does.
 
 Figures pinned here (all verified against the tree):
-  SENDER_CREDENTIAL_SOURCES   7  - call sites that resolve a sender credential from
+  SENDER_CREDENTIAL_SOURCES   8  - call sites that resolve a sender credential from
                                    the current tree (group.members() / processed.credential())
   EXPECTED_FROM_EVENT         2  - Kotlin call sites passing expectedSenderAccountId
                                    straight from the DS-supplied event
@@ -36,7 +36,7 @@ NATIVE = ROOT / "native/mls-core/src"
 PAGE = ROOT / "docs/security/mls-departed-sender-authenticity.md"
 ROADMAP = ROOT / "MetoChat_E2EE_Remediation_Roadmap.md"
 
-SENDER_CREDENTIAL_SOURCES = 7
+SENDER_CREDENTIAL_SOURCES = 8
 EXPECTED_FROM_EVENT = 2
 BINDING_COMPARISONS = 9
 DEPARTED_STORES = 0
