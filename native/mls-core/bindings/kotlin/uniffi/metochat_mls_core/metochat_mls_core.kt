@@ -791,6 +791,12 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_provision_device(
     ): Int
+    external fun uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_readd_fork_group(
+    ): Int
+    external fun uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_reboot_fork_group(
+    ): Int
+    external fun uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_rejoin_forked_group(
+    ): Int
     external fun uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_self_update_count(
     ): Int
     external fun uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_self_update_group(
@@ -912,6 +918,12 @@ internal object UniffiLib {
     external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_process_existing_group_commit(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,`acceptedEpoch`: Long,`acceptedCommit`: RustBuffer.ByValue,`acceptedCommitHash`: RustBuffer.ByValue,`expectedSenderAccountId`: RustBuffer.ByValue,`expectedSenderDeviceId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_provision_device(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`keyVersion`: Long,`challenge`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_readd_fork_group(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,`memberKeyPackages`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_reboot_fork_group(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`oldGroupId`: RustBuffer.ByValue,`newGroupId`: RustBuffer.ByValue,`memberKeyPackages`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_rejoin_forked_group(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,`welcome`: RustBuffer.ByValue,`ratchetTree`: RustBuffer.ByValue,`acceptedEpoch`: Long,`acceptedCommit`: RustBuffer.ByValue,`acceptedCommitHash`: RustBuffer.ByValue,`expectedSenderAccountId`: RustBuffer.ByValue,`expectedSenderDeviceId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_self_update_count(`ptr`: Long,`accountId`: RustBuffer.ByValue,`deviceId`: RustBuffer.ByValue,`groupId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
@@ -1119,6 +1131,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_provision_device() and 0xFFFF) != 22601) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_readd_fork_group() and 0xFFFF) != 1207) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_reboot_fork_group() and 0xFFFF) != 3957) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_rejoin_forked_group() and 0xFFFF) != 27735) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_metochat_mls_core_checksum_method_mlsnativeoutgoingprocessor_self_update_count() and 0xFFFF) != 63904) {
@@ -1972,6 +1993,28 @@ public interface MlsNativeOutgoingProcessorInterface {
     fun `provisionDevice`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `keyVersion`: kotlin.Long, `challenge`: kotlin.String): kotlin.ByteArray
     
     /**
+     * Stages the ADR 0078 §2 `readd` fork recovery (P04-059): removes the leaves named by the fresh
+     * KeyPackages and re-adds them, so they rejoin from the returned Welcome. Like every membership
+     * mutation it stays pending until `commit_group` receives the exact DS epoch and commit hash.
+     */
+    fun `readdForkGroup`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray, `memberKeyPackages`: kotlin.ByteArray): kotlin.ByteArray
+    
+    /**
+     * Stages the ADR 0078 §2 `reboot` fork recovery (P04-059): a new group under `new_group_id`
+     * re-inviting every other current device from fresh KeyPackages. The old group is left as
+     * read-only history; the new one is flushed only by `commit_group` with the exact DS receipt.
+     */
+    fun `rebootForkGroup`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `oldGroupId`: kotlin.ByteArray, `newGroupId`: kotlin.ByteArray, `memberKeyPackages`: kotlin.ByteArray): kotlin.ByteArray
+    
+    /**
+     * P04-059 `readd` recipient: joins the recovery Welcome and replaces this device's stale
+     * forked state for the same GroupId in one staged write. Call only with an authorized fork
+     * verdict for this conversation; the Welcome, Commit hash, sender and confirmation-tag checks
+     * are exactly those of [Self::join_group].
+     */
+    fun `rejoinForkedGroup`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray, `welcome`: kotlin.ByteArray, `ratchetTree`: kotlin.ByteArray, `acceptedEpoch`: kotlin.Long, `acceptedCommit`: kotlin.ByteArray, `acceptedCommitHash`: kotlin.ByteArray, `expectedSenderAccountId`: kotlin.String, `expectedSenderDeviceId`: kotlin.String): kotlin.ByteArray
+    
+    /**
      * Returns how many self-update commits this protected group has accepted. A rejected,
      * discarded, or merely prepared commit never advances this counter.
      */
@@ -2386,6 +2429,83 @@ open class MlsNativeOutgoingProcessor: Disposable, AutoCloseable, MlsNativeOutgo
         FfiConverterString.lower(`deviceId`),
         FfiConverterLong.lower(`keyVersion`),
         FfiConverterString.lower(`challenge`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Stages the ADR 0078 §2 `readd` fork recovery (P04-059): removes the leaves named by the fresh
+     * KeyPackages and re-adds them, so they rejoin from the returned Welcome. Like every membership
+     * mutation it stays pending until `commit_group` receives the exact DS epoch and commit hash.
+     */
+    @Throws(MlsNativeOutgoingException::class)override fun `readdForkGroup`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray, `memberKeyPackages`: kotlin.ByteArray): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(MlsNativeOutgoingException) { _status ->
+    UniffiLib.uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_readd_fork_group(
+        it,
+        
+        FfiConverterString.lower(`accountId`),
+        FfiConverterString.lower(`deviceId`),
+        FfiConverterByteArray.lower(`groupId`),
+        FfiConverterByteArray.lower(`memberKeyPackages`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Stages the ADR 0078 §2 `reboot` fork recovery (P04-059): a new group under `new_group_id`
+     * re-inviting every other current device from fresh KeyPackages. The old group is left as
+     * read-only history; the new one is flushed only by `commit_group` with the exact DS receipt.
+     */
+    @Throws(MlsNativeOutgoingException::class)override fun `rebootForkGroup`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `oldGroupId`: kotlin.ByteArray, `newGroupId`: kotlin.ByteArray, `memberKeyPackages`: kotlin.ByteArray): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(MlsNativeOutgoingException) { _status ->
+    UniffiLib.uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_reboot_fork_group(
+        it,
+        
+        FfiConverterString.lower(`accountId`),
+        FfiConverterString.lower(`deviceId`),
+        FfiConverterByteArray.lower(`oldGroupId`),
+        FfiConverterByteArray.lower(`newGroupId`),
+        FfiConverterByteArray.lower(`memberKeyPackages`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * P04-059 `readd` recipient: joins the recovery Welcome and replaces this device's stale
+     * forked state for the same GroupId in one staged write. Call only with an authorized fork
+     * verdict for this conversation; the Welcome, Commit hash, sender and confirmation-tag checks
+     * are exactly those of [Self::join_group].
+     */
+    @Throws(MlsNativeOutgoingException::class)override fun `rejoinForkedGroup`(`accountId`: kotlin.String, `deviceId`: kotlin.String, `groupId`: kotlin.ByteArray, `welcome`: kotlin.ByteArray, `ratchetTree`: kotlin.ByteArray, `acceptedEpoch`: kotlin.Long, `acceptedCommit`: kotlin.ByteArray, `acceptedCommitHash`: kotlin.ByteArray, `expectedSenderAccountId`: kotlin.String, `expectedSenderDeviceId`: kotlin.String): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(MlsNativeOutgoingException) { _status ->
+    UniffiLib.uniffi_metochat_mls_core_fn_method_mlsnativeoutgoingprocessor_rejoin_forked_group(
+        it,
+        
+        FfiConverterString.lower(`accountId`),
+        FfiConverterString.lower(`deviceId`),
+        FfiConverterByteArray.lower(`groupId`),
+        FfiConverterByteArray.lower(`welcome`),
+        FfiConverterByteArray.lower(`ratchetTree`),
+        FfiConverterLong.lower(`acceptedEpoch`),
+        FfiConverterByteArray.lower(`acceptedCommit`),
+        FfiConverterByteArray.lower(`acceptedCommitHash`),
+        FfiConverterString.lower(`expectedSenderAccountId`),
+        FfiConverterString.lower(`expectedSenderDeviceId`),_status)
 }
     }
     )
