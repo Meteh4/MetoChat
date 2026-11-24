@@ -32,7 +32,7 @@ build a standalone proposal or a commit from proposals=0
 The round trip is the point: hop 8 does not send the store the rows it *asked for*, it sends the rows native says it
 *used* (`group.selectedKeyPackages`, packed at `:299-312`), and hop 9 refuses unless each of those is still
 claimable, right now, for a device that is still `active`. The codec on the way out
-(`MlsNativeLifecycle.kt:119-124`) adds four guards of its own: the kind must agree with the sender-binding presence,
+(`MlsNativeLifecycle.kt:122-127`) adds four guards of its own: the kind must agree with the sender-binding presence,
 the count must be `0..64`, no frame may be empty, and a `Joined` group may not report selected packages at all.
 
 ## 2. "every added leaf's credential is validated"

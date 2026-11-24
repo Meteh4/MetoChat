@@ -85,7 +85,7 @@ Rust (`binding_matches_sender` at `lifecycle.rs:1088` in `join_group`, `:1311` i
 `lifecycle.rs:1417` in `apply_existing_group_commit`, all on a credential first restricted to `CredentialType::Basic`
 at `lifecycle.rs:1082, 1305, 1412`) and one sits in Kotlin (`bindingMatchesSender` at
 `MlsDeviceLifecycleCoordinator.kt:2088`, backed by `MlsNativeLifecycleCodec.parseGroupLifecycle` at
-`MlsNativeLifecycle.kt:119` rejecting any `Kind.Joined` frame with an empty `senderBinding`). Rust's
+`MlsNativeLifecycle.kt:122` rejecting any `Kind.Joined` frame with an empty `senderBinding`). Rust's
 `parse_device_binding` (`lifecycle.rs:1648`) enforces **10** structural predicates on the framed bytes — exact
 `metochat.device-binding` prefix (`lifecycle.rs:1009-1010`), `version == 1` (`:1023`), `key_version != 0` (`:1024`),
 bounded non-empty UTF-8 `account_id` and `device_id` (`lifecycle.rs:1025-1026, 1050-1052`), exact
@@ -125,7 +125,7 @@ unannounced `Add`, carries an `Update` to an unapproved key, or mixes proposal k
 without ever inspecting what changed.
 2. **The resulting `committedLeafSet` is zeroed unread on every commit apply and Welcome join.** Native serializes the
 resulting roster into every `Kind::Joined` payload (`lifecycle.rs:593-603, 761-771, 908-918`), and Kotlin requires it
-to be non-empty when decoding (`MlsNativeLifecycle.kt:125-126`). Yet `joinAcceptedEventInternal` checks only `kind`
+to be non-empty when decoding (`MlsNativeLifecycle.kt:129`). Yet `joinAcceptedEventInternal` checks only `kind`
 and `bindingMatchesSender` and discards the rest in `finally { lifecycleResult.clear() }`
 (`MlsDeviceLifecycleCoordinator.kt:671-682`). Across `joinAcceptedEventInternal`, `synchronizeAcceptedEventsLocked`
 (`MlsDeviceLifecycleCoordinator.kt:750-824`), and `MlsIncomingMessageProcessor.kt`, references to `committedLeafSet`,
@@ -175,7 +175,7 @@ fabricated `device_id`, so both A and B accept and encrypt to it with no warning
 
 Source pins re-anchored against the live tree; each range below is cited for F4:
 - `lifecycle.rs:360`, `:491`, `:747`, `:657`, `:595`, `:811`, `:1346`, `:1153`, `:1765`, `:1876`, `:2164`
-- `MlsNativeLifecycle.kt:120`, `:127`
+- `MlsNativeLifecycle.kt:122`, `:129`
 - `MlsCommittedLeafSet.kt:128`
 - `MlsOutgoingMessageSender.kt:276`, `:539`
 - `MlsDeviceDirectorySource.kt:36`, `:48`, `:811`
