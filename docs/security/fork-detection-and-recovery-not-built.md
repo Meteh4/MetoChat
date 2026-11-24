@@ -18,7 +18,7 @@ MEASURED: native authenticator reads = **1** (`send.rs` fingerprint accessor); f
 - The publishing RPC cross-checks the exact event tuple against the server's accepted commit row. The participant-scoped read RPC returns opaque frames with current directory fingerprints; production checks those against the active conversation directory and only authenticates peer signers whose current key is explicitly approved in local key history. The comparator is called after a successful publication/read round-trip. Missing or rejected peers remain explicit incomplete evidence.
 - A publish failure does not undo a successfully applied Commit. The device can attempt publication again when the exact joined Welcome acknowledgement is retried, but there is not yet a durable publication retry queue.
 
-`accepted_commit_hash` appears **12** times in `lifecycle.rs`. It proves which incoming bytes were accepted; it is not the post-merge `epoch_authenticator` and cannot establish whether two devices arrived at the same state.
+`accepted_commit_hash` appears **14** times in `lifecycle.rs`. It proves which incoming bytes were accepted; it is not the post-merge `epoch_authenticator` and cannot establish whether two devices arrived at the same state.
 
 ## Remaining work and acceptance boundary
 

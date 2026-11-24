@@ -124,7 +124,8 @@ internal fun resolveCommittedLeafSet(
  */
 internal object MlsNativeCommittedLeafSetCodec {
     private const val VERSION = 1
-    private const val MAX_LEAVES = 64
+    /** Matches the native group ceiling (`MAX_GROUP_LEAVES`); a lower cap would brick a grown group. */
+    internal const val MAX_LEAVES = 150
     private const val MAX_FIELD_BYTES = 512
     private const val MAX_IDENTIFIER_BYTES = 128
     private const val MAX_FINGERPRINT_BYTES = 128

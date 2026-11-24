@@ -204,8 +204,8 @@ class GateTest(unittest.TestCase):
     def test_the_page_drifting_from_lifecycle_rs_is_caught(self) -> None:
         self.edit(
             "docs/security/fork-detection-and-recovery-not-built.md",
-            "`accepted_commit_hash` appears **12** times",
             "`accepted_commit_hash` appears **14** times",
+            "`accepted_commit_hash` appears **12** times",
         )
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)

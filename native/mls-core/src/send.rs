@@ -341,6 +341,159 @@ impl MlsNativeOutgoingProcessor {
         result
     }
 
+    /// Stages the ADR 0078 §2 `readd` fork recovery (P04-059): removes the leaves named by the fresh
+    /// KeyPackages and re-adds them, so they rejoin from the returned Welcome. Like every membership
+    /// mutation it stays pending until `commit_group` receives the exact DS epoch and commit hash.
+    pub fn readd_fork_group(
+        &self,
+        account_id: String,
+        device_id: String,
+        group_id: Vec<u8>,
+        member_key_packages: Vec<u8>,
+    ) -> Result<Vec<u8>, MlsNativeOutgoingError> {
+        let member_key_packages = ZeroizingBytes(member_key_packages);
+        let mut claimed_group = false;
+        let result = outgoing_boundary(|| {
+            if !valid_identifier(&self.bound_device_id)
+                || !valid_identifier(&account_id)
+                || !valid_identifier(&device_id)
+                || self.bound_device_id != device_id
+                || group_id.is_empty()
+                || group_id.len() > MAX_GROUP_ID_BYTES
+            {
+                return Err(MlsNativeOutgoingError::InvalidInput);
+            }
+            {
+                let mut active = self
+                    .active_groups
+                    .lock()
+                    .map_err(|_| MlsNativeOutgoingError::InternalFailure)?;
+                if active.iter().any(|active_group| active_group == &group_id) {
+                    return Err(MlsNativeOutgoingError::OperationUnavailable);
+                }
+                active.push(group_id.clone());
+                claimed_group = true;
+            }
+            let mut prepared = crate::lifecycle::prepare_fork_readd(
+                self.backend.clone(),
+                &self.bound_device_id,
+                &account_id,
+                &device_id,
+                &group_id,
+                &member_key_packages.0,
+            )?;
+            let operation_id = format!(
+                "{}-{}",
+                self.bound_device_id,
+                self.next_operation.fetch_add(1, Ordering::Relaxed)
+            );
+            let encoded = crate::lifecycle::encode_group_result(
+                prepared.kind,
+                prepared.epoch,
+                &operation_id,
+                &prepared.commit,
+                &prepared.commit_hash,
+                &prepared.welcomes,
+                &[],
+                &prepared.selected_key_packages,
+                &prepared.committed_leaf_set,
+            )?;
+            let pending = prepared
+                .pending
+                .take()
+                .ok_or(MlsNativeOutgoingError::ProviderUnavailable)?;
+            self.pending_group_commits
+                .lock()
+                .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
+                .insert(operation_id, pending);
+            Ok(encoded)
+        });
+        if result.is_err() && claimed_group {
+            self.release_group(&group_id);
+        }
+        result
+    }
+
+    /// Stages the ADR 0078 §2 `reboot` fork recovery (P04-059): a new group under `new_group_id`
+    /// re-inviting every other current device from fresh KeyPackages. The old group is left as
+    /// read-only history; the new one is flushed only by `commit_group` with the exact DS receipt.
+    pub fn reboot_fork_group(
+        &self,
+        account_id: String,
+        device_id: String,
+        old_group_id: Vec<u8>,
+        new_group_id: Vec<u8>,
+        member_key_packages: Vec<u8>,
+    ) -> Result<Vec<u8>, MlsNativeOutgoingError> {
+        let member_key_packages = ZeroizingBytes(member_key_packages);
+        let mut claimed_group = false;
+        let result = outgoing_boundary(|| {
+            if !valid_identifier(&self.bound_device_id)
+                || !valid_identifier(&account_id)
+                || !valid_identifier(&device_id)
+                || self.bound_device_id != device_id
+                || old_group_id.is_empty()
+                || old_group_id.len() > MAX_GROUP_ID_BYTES
+                || new_group_id.is_empty()
+                || new_group_id.len() > MAX_GROUP_ID_BYTES
+                || old_group_id == new_group_id
+            {
+                return Err(MlsNativeOutgoingError::InvalidInput);
+            }
+            {
+                let mut active = self
+                    .active_groups
+                    .lock()
+                    .map_err(|_| MlsNativeOutgoingError::InternalFailure)?;
+                if active.iter().any(|active_group| {
+                    active_group == &new_group_id || active_group == &old_group_id
+                }) {
+                    return Err(MlsNativeOutgoingError::OperationUnavailable);
+                }
+                active.push(new_group_id.clone());
+                claimed_group = true;
+            }
+            let mut prepared = crate::lifecycle::prepare_fork_reboot(
+                self.backend.clone(),
+                &self.bound_device_id,
+                &account_id,
+                &device_id,
+                &old_group_id,
+                &new_group_id,
+                &member_key_packages.0,
+            )?;
+            let operation_id = format!(
+                "{}-{}",
+                self.bound_device_id,
+                self.next_operation.fetch_add(1, Ordering::Relaxed)
+            );
+            let encoded = crate::lifecycle::encode_group_result(
+                prepared.kind,
+                prepared.epoch,
+                &operation_id,
+                &prepared.commit,
+                &prepared.commit_hash,
+                &prepared.welcomes,
+                &[],
+                &prepared.selected_key_packages,
+                &prepared.committed_leaf_set,
+            )?;
+            let pending = prepared
+                .pending
+                .take()
+                .ok_or(MlsNativeOutgoingError::ProviderUnavailable)?;
+            self.pending_group_commits
+                .lock()
+                .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
+                .insert(operation_id, pending);
+            Ok(encoded)
+        });
+        if result.is_err() && claimed_group {
+            self.release_group(&new_group_id);
+        }
+        result
+    }
+
     /// Returns how many self-update commits this protected group has accepted. A rejected,
     /// discarded, or merely prepared commit never advances this counter.
     pub fn self_update_count(
@@ -448,18 +601,22 @@ impl MlsNativeOutgoingProcessor {
 
     /// Drops a membership mutation that was not accepted by the Delivery Service.
     pub fn discard_group(&self, operation_id: String) -> Result<(), MlsNativeOutgoingError> {
-        if operation_id.as_bytes().is_empty() || operation_id.as_bytes().len() > 256 {
-            return Err(MlsNativeOutgoingError::InvalidInput);
-        }
-        let pending = self
-            .pending_group_commits
-            .lock()
-            .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
-            .remove(&operation_id)
-            .ok_or(MlsNativeOutgoingError::OperationUnavailable)?;
-        self.release_group(&pending.group_id);
-        drop(pending);
-        Ok(())
+        // Dropping a staged group runs OpenMLS and storage destructors; keep that inside the
+        // panic boundary like every other export (P03-087).
+        outgoing_boundary(|| {
+            if operation_id.as_bytes().is_empty() || operation_id.as_bytes().len() > 256 {
+                return Err(MlsNativeOutgoingError::InvalidInput);
+            }
+            let pending = self
+                .pending_group_commits
+                .lock()
+                .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
+                .remove(&operation_id)
+                .ok_or(MlsNativeOutgoingError::OperationUnavailable)?;
+            self.release_group(&pending.group_id);
+            drop(pending);
+            Ok(())
+        })
     }
 
     /// Returns a one-way SHA-256 fingerprint of the current epoch authenticator for two-device
@@ -711,6 +868,43 @@ impl MlsNativeOutgoingProcessor {
             &accepted_commit_hash,
             &expected_sender_account_id,
             &expected_sender_device_id,
+        )
+    }
+
+    /// P04-059 `readd` recipient: joins the recovery Welcome and replaces this device's stale
+    /// forked state for the same GroupId in one staged write. Call only with an authorized fork
+    /// verdict for this conversation; the Welcome, Commit hash, sender and confirmation-tag checks
+    /// are exactly those of [Self::join_group].
+    #[allow(clippy::too_many_arguments)]
+    pub fn rejoin_forked_group(
+        &self,
+        account_id: String,
+        device_id: String,
+        group_id: Vec<u8>,
+        welcome: Vec<u8>,
+        ratchet_tree: Vec<u8>,
+        accepted_epoch: i64,
+        accepted_commit: Vec<u8>,
+        accepted_commit_hash: Vec<u8>,
+        expected_sender_account_id: String,
+        expected_sender_device_id: String,
+    ) -> Result<Vec<u8>, MlsNativeOutgoingError> {
+        let accepted_epoch =
+            u64::try_from(accepted_epoch).map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
+        crate::lifecycle::join_group_with_mode(
+            self.backend.clone(),
+            &self.bound_device_id,
+            &account_id,
+            &device_id,
+            &group_id,
+            &welcome,
+            &ratchet_tree,
+            accepted_epoch,
+            &accepted_commit,
+            &accepted_commit_hash,
+            &expected_sender_account_id,
+            &expected_sender_device_id,
+            crate::lifecycle::JoinMode::ReplaceForkedState,
         )
     }
 
@@ -1723,6 +1917,1221 @@ mod tests {
         assert!(processor
             .confirm_application_message(group_id, post_marker)
             .expect("confirm committed candidate"));
+    }
+
+    /// P03-088: the record returned to managed memory carries a 34-byte fence marker and
+    /// digests, never an OpenMLS provider record such as a private key or epoch secret.
+    #[test]
+    fn the_outgoing_ffi_record_returns_no_provider_state_bytes() {
+        let bridge = Arc::new(MemoryBridge::default());
+        let group_id = seeded_group(&bridge);
+        let processor = MlsNativeOutgoingProcessor::new(bridge.clone(), "device-a".to_owned())
+            .expect("valid processor");
+        let result = processor
+            .prepare_application_message(
+                "account-a".to_owned(),
+                "conversation-a".to_owned(),
+                "device-a".to_owned(),
+                "client-ffi".to_owned(),
+                group_id.clone(),
+                b"crossing audit".to_vec(),
+            )
+            .expect("stage outbound message");
+        processor
+            .commit_application_message(result.operation_id.clone())
+            .expect("flush staged candidate");
+
+        assert_eq!(
+            34,
+            result.serialized_group_state.len(),
+            "fence marker, not group state"
+        );
+        assert_eq!(1, result.serialized_group_state[0], "fence marker version");
+        for digest in [
+            &result.pre_state_digest,
+            &result.post_state_digest,
+            &result.content_digest,
+        ] {
+            assert_eq!(32, digest.len());
+        }
+
+        let fence = bridge
+            .read(RECEIVE_FENCE_LABEL.to_vec(), receive_fence_key(&group_id))
+            .expect("read fence")
+            .expect("fence written");
+        let mut provider_records: Vec<Vec<u8>> = bridge
+            .singletons
+            .lock()
+            .expect("singletons")
+            .values()
+            .cloned()
+            .collect();
+        provider_records.extend(
+            bridge
+                .lists
+                .lock()
+                .expect("lists")
+                .values()
+                .flat_map(|items| items.iter().cloned()),
+        );
+        provider_records.retain(|record| record.len() >= 32 && record != &fence);
+        assert!(
+            !provider_records.is_empty(),
+            "the group did persist provider state"
+        );
+        let returned = [
+            &result.serialized_message,
+            &result.authenticated_data,
+            &result.serialized_group_state,
+            &result.pre_state_digest,
+            &result.post_state_digest,
+            &result.content_digest,
+        ];
+        for record in &provider_records {
+            for buffer in returned {
+                assert!(
+                    !buffer
+                        .windows(record.len())
+                        .any(|window| window == record.as_slice()),
+                    "a provider record crossed the FFI inside a returned buffer"
+                );
+            }
+        }
+    }
+
+    struct ParsedGroupResult {
+        kind: u8,
+        epoch: u64,
+        operation_id: String,
+        commit: Vec<u8>,
+        commit_hash: Vec<u8>,
+        welcomes: Vec<Vec<u8>>,
+    }
+
+    fn parse_group_result(encoded: &[u8]) -> ParsedGroupResult {
+        assert_eq!(2, encoded[0], "group result version");
+        let kind = encoded[1];
+        let epoch = u64::from_be_bytes(encoded[2..10].try_into().expect("epoch bytes"));
+        fn take_u32(encoded: &[u8], offset: &mut usize) -> usize {
+            let value = u32::from_be_bytes(encoded[*offset..*offset + 4].try_into().expect("u32"));
+            *offset += 4;
+            value as usize
+        }
+        fn frame(encoded: &[u8], offset: &mut usize) -> Vec<u8> {
+            let length = take_u32(encoded, offset);
+            let value = encoded[*offset..*offset + length].to_vec();
+            *offset += length;
+            value
+        }
+        let mut offset = 10;
+        let operation_id = String::from_utf8(frame(encoded, &mut offset)).expect("operation id");
+        let commit = frame(encoded, &mut offset);
+        let commit_hash = frame(encoded, &mut offset);
+        let welcome_count = take_u32(encoded, &mut offset);
+        let welcomes = (0..welcome_count)
+            .map(|_| frame(encoded, &mut offset))
+            .collect();
+        ParsedGroupResult {
+            kind,
+            epoch,
+            operation_id,
+            commit,
+            commit_hash,
+            welcomes,
+        }
+    }
+
+    fn key_package_batch_of(packages: &[Vec<u8>]) -> Vec<u8> {
+        let mut encoded = (packages.len() as u32).to_be_bytes().to_vec();
+        for package in packages {
+            encoded.extend_from_slice(&(package.len() as u32).to_be_bytes());
+            encoded.extend_from_slice(package);
+        }
+        encoded
+    }
+
+    fn load_members(bridge: &Arc<MemoryBridge>, group_id: &[u8]) -> (u64, Vec<Vec<u8>>, Vec<u8>) {
+        let provider = NativeOpenMlsProvider {
+            crypto: RustCrypto::default(),
+            storage: MlsStorageProvider::new(ForeignMlsStorageBackend::new(bridge.clone())),
+        };
+        let group = MlsGroup::load(provider.storage(), &GroupId::from_slice(group_id))
+            .expect("load group")
+            .expect("group exists");
+        let keys = group
+            .members()
+            .map(|member| member.signature_key.as_slice().to_vec())
+            .collect();
+        let tree = group
+            .export_ratchet_tree()
+            .tls_serialize_detached()
+            .expect("serialize ratchet tree");
+        (group.epoch().as_u64(), keys, tree)
+    }
+
+    /// A three-device group (owner plus two devices of another account) with the Add merged.
+    fn three_device_group() -> (
+        Arc<MlsNativeOutgoingProcessor>,
+        Arc<MemoryBridge>,
+        Arc<MemoryBridge>,
+        Arc<MemoryBridge>,
+        Vec<u8>,
+    ) {
+        let owner_bridge = Arc::new(MemoryBridge::default());
+        let device_b_bridge = Arc::new(MemoryBridge::default());
+        let device_c_bridge = Arc::new(MemoryBridge::default());
+        let processor =
+            MlsNativeOutgoingProcessor::new(owner_bridge.clone(), "device-a".to_owned())
+                .expect("owner processor");
+        processor
+            .provision_device(
+                "account-a".to_owned(),
+                "device-a".to_owned(),
+                1,
+                "fork-readd-test".to_owned(),
+            )
+            .expect("provision owner");
+        let group_id = vec![9; 16];
+        let package_b = provisioned_key_package(&device_b_bridge, "account-b", "device-b");
+        let package_c = provisioned_key_package(&device_c_bridge, "account-b", "device-c");
+        let added = parse_group_result(
+            &processor
+                .ensure_group(
+                    "account-a".to_owned(),
+                    "device-a".to_owned(),
+                    group_id.clone(),
+                    key_package_batch_of(&[package_b, package_c]),
+                )
+                .expect("stage the two-device Add"),
+        );
+        processor
+            .commit_group(
+                added.operation_id,
+                i64::try_from(added.epoch).expect("epoch"),
+                added.commit_hash,
+            )
+            .expect("merge the Add after its receipt");
+        (
+            processor,
+            owner_bridge,
+            device_b_bridge,
+            device_c_bridge,
+            group_id,
+        )
+    }
+
+    #[test]
+    fn fork_readd_replaces_only_the_forked_leaf_after_the_exact_ds_receipt() {
+        let (processor, owner_bridge, device_b_bridge, _device_c_bridge, group_id) =
+            three_device_group();
+        let (epoch_before, members_before, _) = load_members(&owner_bridge, &group_id);
+        assert_eq!(3, members_before.len());
+        let fresh_b = provisioned_key_package(&device_b_bridge, "account-b", "device-b");
+
+        let staged = parse_group_result(
+            &processor
+                .readd_fork_group(
+                    "account-a".to_owned(),
+                    "device-a".to_owned(),
+                    group_id.clone(),
+                    key_package_batch_of(&[fresh_b]),
+                )
+                .expect("stage the readd recovery"),
+        );
+        assert_eq!(crate::lifecycle::FORK_READD_KIND, staged.kind);
+        assert_eq!(epoch_before + 1, staged.epoch);
+        assert_eq!(
+            1,
+            staged.welcomes.len(),
+            "the re-added leaf rejoins from one Welcome"
+        );
+        assert_eq!(32, staged.commit_hash.len());
+        assert_eq!(
+            epoch_before,
+            load_members(&owner_bridge, &group_id).0,
+            "nothing is merged before the DS receipt"
+        );
+
+        processor
+            .commit_group(
+                staged.operation_id,
+                i64::try_from(staged.epoch).expect("epoch"),
+                staged.commit_hash.clone(),
+            )
+            .expect("merge the readd after its exact receipt");
+        let (epoch_after, members_after, tree) = load_members(&owner_bridge, &group_id);
+        assert_eq!(epoch_before + 1, epoch_after);
+        assert_eq!(
+            members_before.iter().collect::<BTreeSet<_>>(),
+            members_after.iter().collect::<BTreeSet<_>>(),
+            "the same three device credentials remain; only device-b's leaf was replaced"
+        );
+
+        let device_b = MlsNativeOutgoingProcessor::new(device_b_bridge, "device-b".to_owned())
+            .expect("device-b processor");
+        device_b
+            .join_group(
+                "account-b".to_owned(),
+                "device-b".to_owned(),
+                group_id.clone(),
+                staged.welcomes[0].clone(),
+                tree,
+                i64::try_from(staged.epoch).expect("epoch"),
+                staged.commit,
+                staged.commit_hash,
+                "account-a".to_owned(),
+                "device-a".to_owned(),
+            )
+            .expect("the re-added device joins the recovered epoch from the Welcome");
+        assert_eq!(
+            i64::try_from(epoch_after).expect("epoch"),
+            device_b
+                .group_epoch("account-b".to_owned(), "device-b".to_owned(), group_id)
+                .expect("joined epoch")
+        );
+    }
+
+    #[test]
+    fn a_forked_recipient_replaces_its_stale_state_from_the_readd_welcome() {
+        let owner_bridge = Arc::new(MemoryBridge::default());
+        let device_b_bridge = Arc::new(MemoryBridge::default());
+        let device_c_bridge = Arc::new(MemoryBridge::default());
+        let owner = MlsNativeOutgoingProcessor::new(owner_bridge.clone(), "device-a".to_owned())
+            .expect("owner processor");
+        owner
+            .provision_device(
+                "account-a".to_owned(),
+                "device-a".to_owned(),
+                1,
+                "fork-rejoin-test".to_owned(),
+            )
+            .expect("provision owner");
+        let device_b =
+            MlsNativeOutgoingProcessor::new(device_b_bridge.clone(), "device-b".to_owned())
+                .expect("device-b processor");
+        let group_id = vec![11; 16];
+        let package_b = provisioned_key_package(&device_b_bridge, "account-b", "device-b");
+        let package_c = provisioned_key_package(&device_c_bridge, "account-b", "device-c");
+        let added = parse_group_result(
+            &owner
+                .ensure_group(
+                    "account-a".to_owned(),
+                    "device-a".to_owned(),
+                    group_id.clone(),
+                    key_package_batch_of(&[package_b, package_c]),
+                )
+                .expect("stage the Add"),
+        );
+        owner
+            .commit_group(
+                added.operation_id.clone(),
+                i64::try_from(added.epoch).expect("epoch"),
+                added.commit_hash.clone(),
+            )
+            .expect("merge the Add");
+        let (_, _, initial_tree) = load_members(&owner_bridge, &group_id);
+        device_b
+            .join_group(
+                "account-b".to_owned(),
+                "device-b".to_owned(),
+                group_id.clone(),
+                added.welcomes[0].clone(),
+                initial_tree,
+                i64::try_from(added.epoch).expect("epoch"),
+                added.commit.clone(),
+                added.commit_hash.clone(),
+                "account-a".to_owned(),
+                "device-a".to_owned(),
+            )
+            .expect("device-b joins the original group");
+
+        // device-b merges a Commit the owner never sees: the two now hold different state at the
+        // same epoch number, which is exactly what the echo comparison reports as a fork.
+        let forked = parse_group_result(
+            &device_b
+                .self_update_group(
+                    "account-b".to_owned(),
+                    "device-b".to_owned(),
+                    group_id.clone(),
+                )
+                .expect("stage device-b's forked self-update"),
+        );
+        device_b
+            .commit_group(
+                forked.operation_id,
+                i64::try_from(forked.epoch).expect("epoch"),
+                forked.commit_hash,
+            )
+            .expect("device-b merges its forked Commit");
+
+        let fresh_b = provisioned_key_package(&device_b_bridge, "account-b", "device-b");
+        let readd = parse_group_result(
+            &owner
+                .readd_fork_group(
+                    "account-a".to_owned(),
+                    "device-a".to_owned(),
+                    group_id.clone(),
+                    key_package_batch_of(&[fresh_b]),
+                )
+                .expect("owner stages the readd"),
+        );
+        assert_eq!(
+            forked.epoch, readd.epoch,
+            "both partitions claim the same epoch number"
+        );
+        owner
+            .commit_group(
+                readd.operation_id.clone(),
+                i64::try_from(readd.epoch).expect("epoch"),
+                readd.commit_hash.clone(),
+            )
+            .expect("owner merges the readd after its receipt");
+        let (_, _, recovered_tree) = load_members(&owner_bridge, &group_id);
+        let fingerprint = |processor: &MlsNativeOutgoingProcessor, account: &str, device: &str| {
+            processor
+                .group_epoch_authenticator_fingerprint(
+                    account.to_owned(),
+                    device.to_owned(),
+                    group_id.clone(),
+                )
+                .expect("epoch authenticator fingerprint")
+        };
+        let owner_fingerprint = fingerprint(&owner, "account-a", "device-a");
+        assert_ne!(
+            owner_fingerprint,
+            fingerprint(&device_b, "account-b", "device-b"),
+            "the fork is real before recovery"
+        );
+
+        let rejoin = |hash: Vec<u8>| {
+            device_b.rejoin_forked_group(
+                "account-b".to_owned(),
+                "device-b".to_owned(),
+                group_id.clone(),
+                readd.welcomes[0].clone(),
+                recovered_tree.clone(),
+                i64::try_from(readd.epoch).expect("epoch"),
+                readd.commit.clone(),
+                hash,
+                "account-a".to_owned(),
+                "device-a".to_owned(),
+            )
+        };
+        assert!(
+            device_b
+                .join_group(
+                    "account-b".to_owned(),
+                    "device-b".to_owned(),
+                    group_id.clone(),
+                    readd.welcomes[0].clone(),
+                    recovered_tree.clone(),
+                    i64::try_from(readd.epoch).expect("epoch"),
+                    readd.commit.clone(),
+                    readd.commit_hash.clone(),
+                    "account-a".to_owned(),
+                    "device-a".to_owned(),
+                )
+                .is_err(),
+            "an ordinary join never overwrites existing state"
+        );
+        let mut tampered = readd.commit_hash.clone();
+        tampered[0] ^= 1;
+        assert!(matches!(
+            rejoin(tampered),
+            Err(MlsNativeOutgoingError::WrongGroup)
+        ));
+        assert_ne!(
+            owner_fingerprint,
+            fingerprint(&device_b, "account-b", "device-b"),
+            "a refused rejoin leaves the stale state untouched"
+        );
+
+        rejoin(readd.commit_hash.clone()).expect("device-b replaces its forked state");
+        assert_eq!(
+            owner_fingerprint,
+            fingerprint(&device_b, "account-b", "device-b"),
+            "both devices now hold the same group state"
+        );
+        rejoin(readd.commit_hash.clone()).expect("a repeated rejoin is idempotent");
+        assert_eq!(
+            owner_fingerprint,
+            fingerprint(&device_b, "account-b", "device-b")
+        );
+    }
+
+    fn group_exists(bridge: &Arc<MemoryBridge>, group_id: &[u8]) -> bool {
+        let provider = NativeOpenMlsProvider {
+            crypto: RustCrypto::default(),
+            storage: MlsStorageProvider::new(ForeignMlsStorageBackend::new(bridge.clone())),
+        };
+        MlsGroup::load(provider.storage(), &GroupId::from_slice(group_id))
+            .expect("load group")
+            .is_some()
+    }
+
+    #[test]
+    fn fork_reboot_creates_the_new_group_only_after_the_exact_ds_receipt() {
+        let (owner, owner_bridge, device_b_bridge, device_c_bridge, old_group_id) =
+            three_device_group();
+        let new_group_id = vec![10; 16];
+        let (old_epoch, _, _) = load_members(&owner_bridge, &old_group_id);
+        let fresh_b = provisioned_key_package(&device_b_bridge, "account-b", "device-b");
+        let fresh_c = provisioned_key_package(&device_c_bridge, "account-b", "device-c");
+
+        let staged = parse_group_result(
+            &owner
+                .reboot_fork_group(
+                    "account-a".to_owned(),
+                    "device-a".to_owned(),
+                    old_group_id.clone(),
+                    new_group_id.clone(),
+                    key_package_batch_of(&[fresh_b, fresh_c]),
+                )
+                .expect("stage the reboot"),
+        );
+        assert_eq!(crate::lifecycle::FORK_REBOOT_KIND, staged.kind);
+        assert_eq!(
+            1, staged.epoch,
+            "the new group's first Commit enters epoch 1"
+        );
+        assert_eq!(1, staged.welcomes.len());
+        assert!(
+            !group_exists(&owner_bridge, &new_group_id),
+            "the new group is not persisted before the DS receipt"
+        );
+
+        owner
+            .commit_group(
+                staged.operation_id,
+                i64::try_from(staged.epoch).expect("epoch"),
+                staged.commit_hash.clone(),
+            )
+            .expect("merge the reboot after its receipt");
+        let (new_epoch, new_members, new_tree) = load_members(&owner_bridge, &new_group_id);
+        assert_eq!(1, new_epoch);
+        assert_eq!(3, new_members.len(), "every device is re-invited");
+        assert_eq!(
+            old_epoch,
+            load_members(&owner_bridge, &old_group_id).0,
+            "the old group stays as read-only history"
+        );
+
+        let device_b = MlsNativeOutgoingProcessor::new(device_b_bridge, "device-b".to_owned())
+            .expect("device-b processor");
+        device_b
+            .join_group(
+                "account-b".to_owned(),
+                "device-b".to_owned(),
+                new_group_id.clone(),
+                staged.welcomes[0].clone(),
+                new_tree,
+                1,
+                staged.commit,
+                staged.commit_hash,
+                "account-a".to_owned(),
+                "device-a".to_owned(),
+            )
+            .expect("an invited device joins the rebooted group with an ordinary join");
+        assert_eq!(
+            owner
+                .group_epoch_authenticator_fingerprint(
+                    "account-a".to_owned(),
+                    "device-a".to_owned(),
+                    new_group_id.clone(),
+                )
+                .expect("owner fingerprint"),
+            device_b
+                .group_epoch_authenticator_fingerprint(
+                    "account-b".to_owned(),
+                    "device-b".to_owned(),
+                    new_group_id,
+                )
+                .expect("device-b fingerprint"),
+            "the rebooted group is one shared state"
+        );
+    }
+
+    #[test]
+    fn fork_reboot_refuses_partial_foreign_self_and_same_group_rosters() {
+        let (owner, owner_bridge, device_b_bridge, device_c_bridge, old_group_id) =
+            three_device_group();
+        let new_group_id = vec![10; 16];
+        let stranger_bridge = Arc::new(MemoryBridge::default());
+        let fresh = |bridge: &Arc<MemoryBridge>, account: &str, device: &str| {
+            provisioned_key_package(bridge, account, device)
+        };
+        let reboot = |new_id: Vec<u8>, packages: Vec<Vec<u8>>| {
+            owner.reboot_fork_group(
+                "account-a".to_owned(),
+                "device-a".to_owned(),
+                old_group_id.clone(),
+                new_id,
+                key_package_batch_of(&packages),
+            )
+        };
+
+        assert!(matches!(
+            reboot(
+                new_group_id.clone(),
+                vec![fresh(&device_b_bridge, "account-b", "device-b")]
+            ),
+            Err(MlsNativeOutgoingError::InvalidInput)
+        ));
+        assert!(matches!(
+            reboot(
+                new_group_id.clone(),
+                vec![
+                    fresh(&device_b_bridge, "account-b", "device-b"),
+                    fresh(&device_c_bridge, "account-b", "device-c"),
+                    fresh(&stranger_bridge, "account-c", "device-z"),
+                ]
+            ),
+            Err(MlsNativeOutgoingError::InvalidInput)
+        ));
+        assert!(matches!(
+            reboot(
+                new_group_id.clone(),
+                vec![
+                    fresh(&device_b_bridge, "account-b", "device-b"),
+                    fresh(&device_c_bridge, "account-b", "device-c"),
+                    fresh(&owner_bridge, "account-a", "device-a"),
+                ]
+            ),
+            Err(MlsNativeOutgoingError::InvalidInput)
+        ));
+        assert!(matches!(
+            reboot(
+                old_group_id.clone(),
+                vec![
+                    fresh(&device_b_bridge, "account-b", "device-b"),
+                    fresh(&device_c_bridge, "account-b", "device-c"),
+                ]
+            ),
+            Err(MlsNativeOutgoingError::InvalidInput)
+        ));
+        assert!(!group_exists(&owner_bridge, &new_group_id));
+        assert!(
+            reboot(
+                new_group_id,
+                vec![
+                    fresh(&device_b_bridge, "account-b", "device-b"),
+                    fresh(&device_c_bridge, "account-b", "device-c"),
+                ]
+            )
+            .is_ok(),
+            "refusals release the reservation and stage nothing"
+        );
+    }
+
+    /// Owner plus device-b (joined) and device-c (added, never joined), at epoch 1.
+    #[allow(clippy::type_complexity)]
+    fn owner_with_joined_device_b() -> (
+        Arc<MlsNativeOutgoingProcessor>,
+        Arc<MemoryBridge>,
+        Arc<MlsNativeOutgoingProcessor>,
+        Arc<MemoryBridge>,
+        Vec<u8>,
+    ) {
+        let (owner, owner_bridge, device_b_bridge, device_c_bridge, group_id) =
+            three_device_group_with_welcome(|added, tree, group_id, device_b| {
+                device_b
+                    .join_group(
+                        "account-b".to_owned(),
+                        "device-b".to_owned(),
+                        group_id.to_vec(),
+                        added.welcomes[0].clone(),
+                        tree,
+                        i64::try_from(added.epoch).expect("epoch"),
+                        added.commit.clone(),
+                        added.commit_hash.clone(),
+                        "account-a".to_owned(),
+                        "device-a".to_owned(),
+                    )
+                    .expect("device-b joins");
+            });
+        let device_b = MlsNativeOutgoingProcessor::new(device_b_bridge, "device-b".to_owned())
+            .expect("device-b processor");
+        (owner, owner_bridge, device_b, device_c_bridge, group_id)
+    }
+
+    fn three_device_group_with_welcome(
+        join_b: impl FnOnce(&ParsedGroupResult, Vec<u8>, &[u8], &MlsNativeOutgoingProcessor),
+    ) -> (
+        Arc<MlsNativeOutgoingProcessor>,
+        Arc<MemoryBridge>,
+        Arc<MemoryBridge>,
+        Arc<MemoryBridge>,
+        Vec<u8>,
+    ) {
+        let owner_bridge = Arc::new(MemoryBridge::default());
+        let device_b_bridge = Arc::new(MemoryBridge::default());
+        let device_c_bridge = Arc::new(MemoryBridge::default());
+        let owner = MlsNativeOutgoingProcessor::new(owner_bridge.clone(), "device-a".to_owned())
+            .expect("owner processor");
+        owner
+            .provision_device(
+                "account-a".to_owned(),
+                "device-a".to_owned(),
+                1,
+                "staged-commit-inspection".to_owned(),
+            )
+            .expect("provision owner");
+        let group_id = vec![12; 16];
+        let package_b = provisioned_key_package(&device_b_bridge, "account-b", "device-b");
+        let package_c = provisioned_key_package(&device_c_bridge, "account-b", "device-c");
+        let added = parse_group_result(
+            &owner
+                .ensure_group(
+                    "account-a".to_owned(),
+                    "device-a".to_owned(),
+                    group_id.clone(),
+                    key_package_batch_of(&[package_b, package_c]),
+                )
+                .expect("stage the Add"),
+        );
+        owner
+            .commit_group(
+                added.operation_id.clone(),
+                i64::try_from(added.epoch).expect("epoch"),
+                added.commit_hash.clone(),
+            )
+            .expect("merge the Add");
+        let (_, _, tree) = load_members(&owner_bridge, &group_id);
+        let device_b =
+            MlsNativeOutgoingProcessor::new(device_b_bridge.clone(), "device-b".to_owned())
+                .expect("device-b processor");
+        join_b(&added, tree, &group_id, &device_b);
+        (
+            owner,
+            owner_bridge,
+            device_b_bridge,
+            device_c_bridge,
+            group_id,
+        )
+    }
+
+    /// Runs `build` with the owner's real signing key on a copy of the owner's provider state,
+    /// outside the native policy, the way a compromised or buggy member client could.
+    fn with_owner_copy<T>(
+        owner_bridge: &Arc<MemoryBridge>,
+        group_id: &[u8],
+        build: impl FnOnce(
+            &mut MlsGroup,
+            &NativeOpenMlsProvider<ForeignMlsStorageBackend>,
+            &SignatureKeyPair,
+        ) -> T,
+    ) -> T {
+        let signer =
+            crate::lifecycle::device_signer_for_test(owner_bridge.clone(), "account-a", "device-a");
+        let copy = Arc::new(MemoryBridge::default());
+        for ((label, key), value) in owner_bridge.singletons.lock().expect("singletons").iter() {
+            copy.singletons
+                .lock()
+                .expect("copy")
+                .insert((label.clone(), key.clone()), value.clone());
+        }
+        for ((label, key), values) in owner_bridge.lists.lock().expect("lists").iter() {
+            copy.lists
+                .lock()
+                .expect("copy")
+                .insert((label.clone(), key.clone()), values.clone());
+        }
+        let provider = NativeOpenMlsProvider {
+            crypto: RustCrypto::default(),
+            storage: MlsStorageProvider::new(ForeignMlsStorageBackend::new(copy)),
+        };
+        let mut group = MlsGroup::load(provider.storage(), &GroupId::from_slice(group_id))
+            .expect("load")
+            .expect("owner group");
+        build(&mut group, &provider, &signer)
+    }
+
+    fn owner_commit(
+        owner_bridge: &Arc<MemoryBridge>,
+        group_id: &[u8],
+        build: impl FnOnce(
+            &mut MlsGroup,
+            &NativeOpenMlsProvider<ForeignMlsStorageBackend>,
+            &SignatureKeyPair,
+        ) -> MlsMessageOut,
+    ) -> Vec<u8> {
+        with_owner_copy(owner_bridge, group_id, |group, provider, signer| {
+            build(group, provider, signer)
+                .tls_serialize_detached()
+                .expect("serialize Commit")
+        })
+    }
+
+    /// A KeyPackage for `account/device` signed by a fresh key while its binding fingerprints a
+    /// different key: the DS-substitution shape a forged roster entry would take.
+    fn forged_key_package(account: &str, device: &str) -> KeyPackage {
+        let suite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
+        let provider = OpenMlsRustCrypto::default();
+        let signer = SignatureKeyPair::new(suite.signature_algorithm()).expect("signer");
+        let claimed = SignatureKeyPair::new(suite.signature_algorithm()).expect("claimed key");
+        let credential = CredentialWithKey {
+            credential: BasicCredential::new(crate::lifecycle::device_binding_for_test(
+                account,
+                device,
+                &claimed.to_public_vec(),
+            ))
+            .into(),
+            signature_key: signer.public().into(),
+        };
+        KeyPackage::builder()
+            .build(suite, &provider, &signer, credential)
+            .expect("forged KeyPackage")
+            .key_package()
+            .clone()
+    }
+
+    fn fingerprint_of(
+        processor: &MlsNativeOutgoingProcessor,
+        account: &str,
+        device: &str,
+        group_id: &[u8],
+    ) -> Vec<u8> {
+        processor
+            .group_epoch_authenticator_fingerprint(
+                account.to_owned(),
+                device.to_owned(),
+                group_id.to_vec(),
+            )
+            .expect("fingerprint")
+    }
+
+    #[test]
+    fn a_commit_shape_this_client_never_produces_is_refused_before_merge() {
+        let (_owner, owner_bridge, device_b, _device_b_bridge, group_id) =
+            owner_with_joined_device_b();
+        let before = fingerprint_of(&device_b, "account-b", "device-b", &group_id);
+        let epoch = device_b
+            .group_epoch(
+                "account-b".to_owned(),
+                "device-b".to_owned(),
+                group_id.clone(),
+            )
+            .expect("epoch");
+
+        let policy_change = owner_commit(&owner_bridge, &group_id, |group, provider, signer| {
+            group
+                .update_group_context_extensions(provider, Extensions::empty(), signer)
+                .expect("GroupContextExtensions Commit")
+                .0
+        });
+        let process = |commit: Vec<u8>| {
+            let hash = sha2::Sha256::digest(&commit).to_vec();
+            device_b.process_existing_group_commit(
+                "account-b".to_owned(),
+                "device-b".to_owned(),
+                group_id.clone(),
+                epoch + 1,
+                commit,
+                hash,
+                "account-a".to_owned(),
+                "device-a".to_owned(),
+            )
+        };
+        assert!(matches!(
+            process(policy_change),
+            Err(MlsNativeOutgoingError::MessageInvalid)
+        ));
+
+        let device_b_leaf = {
+            let provider = NativeOpenMlsProvider {
+                crypto: RustCrypto::default(),
+                storage: MlsStorageProvider::new(ForeignMlsStorageBackend::new(
+                    owner_bridge.clone(),
+                )),
+            };
+            MlsGroup::load(provider.storage(), &GroupId::from_slice(&group_id))
+                .expect("load")
+                .expect("group")
+                .members()
+                .find(|member| {
+                    BasicCredential::try_from(member.credential.clone())
+                        .ok()
+                        .and_then(|basic| crate::lifecycle::parse_device_binding(basic.identity()))
+                        .is_some_and(|binding| binding.device_id == b"device-b")
+                })
+                .expect("device-b leaf")
+                .index
+        };
+        let removal = owner_commit(&owner_bridge, &group_id, |group, provider, signer| {
+            group
+                .remove_members(provider, signer, &[device_b_leaf])
+                .expect("Remove Commit")
+                .0
+        });
+        assert!(matches!(
+            process(removal),
+            Err(MlsNativeOutgoingError::WrongGroup)
+        ));
+
+        assert_eq!(
+            epoch,
+            device_b
+                .group_epoch(
+                    "account-b".to_owned(),
+                    "device-b".to_owned(),
+                    group_id.clone()
+                )
+                .expect("epoch"),
+            "a refused Commit leaves the durable epoch unchanged"
+        );
+        assert_eq!(
+            before,
+            fingerprint_of(&device_b, "account-b", "device-b", &group_id)
+        );
+    }
+
+    #[test]
+    fn update_path_and_add_remove_commits_this_client_produces_are_applied_by_a_member() {
+        let (owner, _owner_bridge, device_b, device_c_bridge, group_id) =
+            owner_with_joined_device_b();
+        let apply_on_b = |staged: ParsedGroupResult| {
+            owner
+                .commit_group(
+                    staged.operation_id,
+                    i64::try_from(staged.epoch).expect("epoch"),
+                    staged.commit_hash.clone(),
+                )
+                .expect("owner merges its own Commit");
+            device_b.process_existing_group_commit(
+                "account-b".to_owned(),
+                "device-b".to_owned(),
+                group_id.clone(),
+                i64::try_from(staged.epoch).expect("epoch"),
+                staged.commit,
+                staged.commit_hash,
+                "account-a".to_owned(),
+                "device-a".to_owned(),
+            )
+        };
+
+        apply_on_b(parse_group_result(
+            &owner
+                .self_update_group(
+                    "account-a".to_owned(),
+                    "device-a".to_owned(),
+                    group_id.clone(),
+                )
+                .expect("owner self-update"),
+        ))
+        .expect("an update-path Commit passes inspection");
+        let fresh_c = provisioned_key_package(&device_c_bridge, "account-b", "device-c");
+        apply_on_b(parse_group_result(
+            &owner
+                .readd_fork_group(
+                    "account-a".to_owned(),
+                    "device-a".to_owned(),
+                    group_id.clone(),
+                    key_package_batch_of(&[fresh_c]),
+                )
+                .expect("owner stages an Add+Remove readd"),
+        ))
+        .expect("an Add+Remove Commit passes inspection");
+        assert_eq!(
+            fingerprint_of(&owner, "account-a", "device-a", &group_id),
+            fingerprint_of(&device_b, "account-b", "device-b", &group_id),
+            "the member applied both Commits into the owner's state"
+        );
+    }
+
+    #[test]
+    fn a_group_grown_past_64_leaves_still_commits_within_the_150_leaf_ceiling() {
+        let owner_bridge = Arc::new(MemoryBridge::default());
+        let owner = MlsNativeOutgoingProcessor::new(owner_bridge.clone(), "device-a".to_owned())
+            .expect("owner processor");
+        owner
+            .provision_device(
+                "account-a".to_owned(),
+                "device-a".to_owned(),
+                1,
+                "leaf-cap-test".to_owned(),
+            )
+            .expect("provision owner");
+        let group_id = vec![13; 16];
+        let packages = |range: std::ops::Range<usize>| {
+            range
+                .map(|index| {
+                    provisioned_key_package(
+                        &Arc::new(MemoryBridge::default()),
+                        "account-b",
+                        &format!("device-{index}"),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        // Two Commits stay inside the DS's 64-package batch; together they pass 64 leaves.
+        for batch in [packages(0..40), packages(40..70)] {
+            let added = parse_group_result(
+                &owner
+                    .ensure_group(
+                        "account-a".to_owned(),
+                        "device-a".to_owned(),
+                        group_id.clone(),
+                        key_package_batch_of(&batch),
+                    )
+                    .expect("stage an Add batch"),
+            );
+            owner
+                .commit_group(
+                    added.operation_id,
+                    i64::try_from(added.epoch).expect("epoch"),
+                    added.commit_hash,
+                )
+                .expect("merge the Add batch");
+        }
+        let (epoch, members, _) = load_members(&owner_bridge, &group_id);
+        assert_eq!(71, members.len(), "owner plus 70 added devices");
+        assert_eq!(2, epoch);
+        let updated = owner
+            .self_update_group("account-a".to_owned(), "device-a".to_owned(), group_id)
+            .expect("a 71-leaf group still produces a committed-leaf projection");
+        assert_eq!(4, updated[1]);
+    }
+
+    #[test]
+    fn a_welcome_carrying_a_forged_leaf_is_refused_before_any_group_state_exists() {
+        let owner_bridge = Arc::new(MemoryBridge::default());
+        let device_b_bridge = Arc::new(MemoryBridge::default());
+        let owner = MlsNativeOutgoingProcessor::new(owner_bridge.clone(), "device-a".to_owned())
+            .expect("owner processor");
+        owner
+            .provision_device(
+                "account-a".to_owned(),
+                "device-a".to_owned(),
+                1,
+                "welcome-inspection".to_owned(),
+            )
+            .expect("provision owner");
+        let group_id = vec![14; 16];
+        owner
+            .ensure_group(
+                "account-a".to_owned(),
+                "device-a".to_owned(),
+                group_id.clone(),
+                vec![0, 0, 0, 0],
+            )
+            .expect("owner-only bootstrap");
+        let genuine_b = KeyPackageIn::tls_deserialize_exact(&provisioned_key_package(
+            &device_b_bridge,
+            "account-b",
+            "device-b",
+        ))
+        .expect("decode")
+        .validate(&RustCrypto::default(), ProtocolVersion::Mls10)
+        .expect("valid package");
+        let invite = |packages: Vec<KeyPackage>| {
+            with_owner_copy(&owner_bridge, &group_id, |group, provider, signer| {
+                let (commit, welcome, _) = group
+                    .add_members(provider, signer, &packages)
+                    .expect("rogue Add bypassing native policy");
+                group
+                    .merge_pending_commit(provider)
+                    .expect("merge on the copy");
+                (
+                    commit.tls_serialize_detached().expect("commit"),
+                    welcome.tls_serialize_detached().expect("welcome"),
+                    group
+                        .export_ratchet_tree()
+                        .tls_serialize_detached()
+                        .expect("tree"),
+                )
+            })
+        };
+        let device_b = MlsNativeOutgoingProcessor::new(device_b_bridge, "device-b".to_owned())
+            .expect("device-b processor");
+        let join = |(commit, welcome, tree): (Vec<u8>, Vec<u8>, Vec<u8>)| {
+            let hash = sha2::Sha256::digest(&commit).to_vec();
+            device_b.join_group(
+                "account-b".to_owned(),
+                "device-b".to_owned(),
+                group_id.clone(),
+                welcome,
+                tree,
+                1,
+                commit,
+                hash,
+                "account-a".to_owned(),
+                "device-a".to_owned(),
+            )
+        };
+
+        assert!(matches!(
+            join(invite(vec![
+                genuine_b.clone(),
+                forged_key_package("account-b", "device-c")
+            ])),
+            Err(MlsNativeOutgoingError::MessageInvalid)
+        ));
+        assert!(
+            matches!(
+                device_b.group_epoch(
+                    "account-b".to_owned(),
+                    "device-b".to_owned(),
+                    group_id.clone()
+                ),
+                Err(MlsNativeOutgoingError::GroupStateMissing)
+            ),
+            "a refused Welcome leaves no group behind"
+        );
+
+        join(invite(vec![genuine_b])).expect("the same invitation without the forged leaf joins");
+        assert_eq!(
+            1,
+            device_b
+                .group_epoch("account-b".to_owned(), "device-b".to_owned(), group_id)
+                .expect("joined epoch")
+        );
+    }
+
+    #[test]
+    fn fork_readd_refuses_self_unknown_duplicate_and_empty_partitions() {
+        let (processor, owner_bridge, device_b_bridge, _device_c_bridge, group_id) =
+            three_device_group();
+        let stranger_bridge = Arc::new(MemoryBridge::default());
+        let stranger = provisioned_key_package(&stranger_bridge, "account-c", "device-z");
+        let fresh_b = provisioned_key_package(&device_b_bridge, "account-b", "device-b");
+        let fresh_b_again = provisioned_key_package(&device_b_bridge, "account-b", "device-b");
+        let readd = |batch: Vec<u8>| {
+            processor.readd_fork_group(
+                "account-a".to_owned(),
+                "device-a".to_owned(),
+                group_id.clone(),
+                batch,
+            )
+        };
+
+        assert!(matches!(
+            readd(key_package_batch_of(&[stranger])),
+            Err(MlsNativeOutgoingError::InvalidInput)
+        ));
+        assert!(matches!(
+            readd(key_package_batch_of(&[fresh_b, fresh_b_again])),
+            Err(MlsNativeOutgoingError::InvalidInput)
+        ));
+        assert!(matches!(
+            readd(vec![0, 0, 0, 0]),
+            Err(MlsNativeOutgoingError::InvalidInput)
+        ));
+        let own_package = provisioned_key_package(&owner_bridge, "account-a", "device-a");
+        assert!(matches!(
+            readd(key_package_batch_of(&[own_package])),
+            Err(MlsNativeOutgoingError::InvalidInput)
+        ));
+        assert!(
+            processor
+                .readd_fork_group(
+                    "account-a".to_owned(),
+                    "device-a".to_owned(),
+                    group_id.clone(),
+                    key_package_batch_of(&[provisioned_key_package(
+                        &device_b_bridge,
+                        "account-b",
+                        "device-b"
+                    )]),
+                )
+                .is_ok(),
+            "refusals release the group reservation and stage nothing"
+        );
+    }
+
+    #[test]
+    fn outgoing_and_lifecycle_boundaries_map_a_panic_to_a_payload_free_error() {
+        let outgoing: Result<(), MlsNativeOutgoingError> =
+            outgoing_boundary(|| panic!("synthetic outgoing panic with secret-ish text"));
+        assert!(matches!(
+            outgoing,
+            Err(MlsNativeOutgoingError::InternalFailure)
+        ));
+        let lifecycle: Result<(), MlsNativeOutgoingError> =
+            crate::lifecycle::lifecycle_boundary_for_test(|| panic!("synthetic lifecycle panic"));
+        assert!(matches!(
+            lifecycle,
+            Err(MlsNativeOutgoingError::InternalFailure)
+        ));
+    }
+
+    /// A storage callback that panics, standing in for any native fault behind an export.
+    #[derive(Debug, Default)]
+    struct PanickingBridge;
+
+    impl MlsStorageBackendBridge for PanickingBridge {
+        fn read(&self, _: Vec<u8>, _: Vec<u8>) -> Result<Option<Vec<u8>>, MlsStorageBridgeError> {
+            panic!("storage fault")
+        }
+        fn read_list(&self, _: Vec<u8>, _: Vec<u8>) -> Result<Vec<Vec<u8>>, MlsStorageBridgeError> {
+            panic!("storage fault")
+        }
+        fn write(&self, _: Vec<u8>, _: Vec<u8>, _: Vec<u8>) -> Result<(), MlsStorageBridgeError> {
+            panic!("storage fault")
+        }
+        fn append(&self, _: Vec<u8>, _: Vec<u8>, _: Vec<u8>) -> Result<(), MlsStorageBridgeError> {
+            panic!("storage fault")
+        }
+        fn delete(&self, _: Vec<u8>, _: Vec<u8>) -> Result<(), MlsStorageBridgeError> {
+            panic!("storage fault")
+        }
+        fn delete_list(
+            &self,
+            _: Vec<u8>,
+            _: Vec<u8>,
+            _: Vec<u8>,
+        ) -> Result<(), MlsStorageBridgeError> {
+            panic!("storage fault")
+        }
+    }
+
+    #[test]
+    fn a_panic_behind_real_exports_surfaces_as_a_typed_error() {
+        let processor =
+            MlsNativeOutgoingProcessor::new(Arc::new(PanickingBridge), "device-a".to_owned())
+                .expect("constructing does not touch storage");
+        let group_id = vec![3; 16];
+        let calls: Vec<Result<Vec<u8>, MlsNativeOutgoingError>> = vec![
+            processor.provision_device(
+                "account-a".to_owned(),
+                "device-a".to_owned(),
+                1,
+                "panic-test".to_owned(),
+            ),
+            processor.ensure_group(
+                "account-a".to_owned(),
+                "device-a".to_owned(),
+                group_id.clone(),
+                vec![0, 0, 0, 0],
+            ),
+            processor.readd_fork_group(
+                "account-a".to_owned(),
+                "device-a".to_owned(),
+                group_id.clone(),
+                vec![0, 0, 0, 0],
+            ),
+            processor.reboot_fork_group(
+                "account-a".to_owned(),
+                "device-a".to_owned(),
+                group_id.clone(),
+                vec![4; 16],
+                vec![0, 0, 0, 0],
+            ),
+            processor.group_epoch_authenticator_fingerprint(
+                "account-a".to_owned(),
+                "device-a".to_owned(),
+                group_id,
+            ),
+        ];
+        for result in calls {
+            assert!(
+                matches!(result, Err(MlsNativeOutgoingError::InternalFailure)),
+                "a native panic must never unwind into the host runtime"
+            );
+        }
+        assert!(matches!(
+            processor.discard_group("missing-operation".to_owned()),
+            Err(MlsNativeOutgoingError::OperationUnavailable)
+        ));
     }
 
     #[test]

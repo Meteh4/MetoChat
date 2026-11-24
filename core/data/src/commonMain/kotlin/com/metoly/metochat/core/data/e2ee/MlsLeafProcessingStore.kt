@@ -53,6 +53,12 @@ internal enum class MlsLeafRefusalReason {
 
     /** The row could not be authenticated, or group state, the directory, or recovery was not ready. */
     GroupStateUnavailable,
+
+    /**
+     * The conversation is paused by this device's recorded fork verdict (P04-058/P04-060); the row is
+     * held sealed until authorized recovery exists, not judged undecryptable.
+     */
+    ForkSuspected,
 }
 
 /**
