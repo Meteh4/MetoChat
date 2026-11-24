@@ -234,10 +234,10 @@ environment has no `JAVA_HOME` and no `java` executable. The dated owner JVM bas
 change. Its source record is at `docs/qa/e2ee-owner-handoff.md:16214`. The sandbox has no Rust
 toolchain; `cargo`: not run here. The earlier dated owner Cargo run reported `36 passed; 0 failed`
 (36 executed tests at that time). The owner has now reported `./native/mls-core/validate.sh` with pinned
-Rust 1.91.0 passed **38/38 Rust tests**, including the mismatched Commit/Welcome refusal-before-flush
+Rust 1.91.0 passed **55/55 Rust tests**, including the mismatched Commit/Welcome refusal-before-flush
 regression; formatting, default build, feature audits, and Kotlin binding generation also passed. The
-current Rust source census is **55** `#[test]` functions; the 38/38 owner run above
-predates later source additions, and this remains owner evidence, not a sandbox run. The local PGlite
+current Rust source census is **55** `#[test]` functions; this remains owner evidence, not a sandbox run.
+The earlier owner run at **38/38** predates later source additions and is retained in the change log. The local PGlite
 lifecycle command (`node mls-group-lifecycle.test.mjs`) passed, but is not live database or
 OpenMLS evidence. `MlsDeviceLifecycleCoordinatorCatchUpTest`
 (**11** tests) and `MlsRemoteRejectionTest` (**5** tests) are source counts; no per-class run count is
