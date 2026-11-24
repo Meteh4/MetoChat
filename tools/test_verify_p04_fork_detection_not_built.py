@@ -29,6 +29,8 @@ TOUCHED = (
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsGroupStateEchoComparison.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/device/MlsDeviceDirectorySource.kt",
+    "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt",
+    "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkSuspicionStore.kt",
 )
 
 

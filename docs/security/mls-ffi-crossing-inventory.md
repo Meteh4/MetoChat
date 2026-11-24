@@ -94,9 +94,9 @@ excluded by the `validate.sh` feature audit.
   `ByteArray` (or Swift `Data`). Rust zeroes what it owns; copies made by the generated bindings, the JVM
   garbage collector, or the host's own code are outside its control. Plaintext in `MlsNativeReceiveResult`
   and the provider records above share this limit.
-- **Not yet reviewed in generated code.** The generated Kotlin/Swift bindings were not regenerated for the
-  fork-recovery exports (`readd_fork_group`, `reboot_fork_group`, `rejoin_forked_group`) and no JVM/Swift
-  invocation has been inspected for extra copies.
+- **Generated Kotlin bindings now carry the fork-recovery exports** (`readdForkGroup`, `rebootForkGroup`,
+  `rejoinForkedGroup` — commit `34f26c8`, 2026-11-24), but no JVM/Swift invocation of those methods has
+  been inspected for extra copies, and Swift bindings were not regenerated here.
 
 P03-088 stays open until provider records are sealed natively or the residual above is accepted by the
 owner, and the generated bindings are reviewed against this inventory.

@@ -20,13 +20,13 @@ Figures pinned here:
   AUTHENTICATOR_ECHO_PUBLISHERS   14  - echo publisher declarations/call sites across inbound and local accepted Commit paths
   COMPARATOR_DEFINITIONS           1  - pure logic; not a production call path
   AUTHENTICATOR_ECHO_COMPARISONS   1  - production call to the comparison helper
-  FORK_HELPERS                     0  - readd/reboot call sites
+  FORK_HELPERS                     2  - readd/reboot call sites (orchestration only; native executor unavailable)
   COMMIT_LOG_RPC_CALLS             1  - get_mls_group_commit_events, the catch-up read
   STALE_CURSOR_SKIPS               1  - skips a stale event; does NOT surface divergence
   DIVERGENCE_SURFACED              4  - internal fork result/diagnostic branches, not controlled recovery
   DURABLE_INCIDENT_WRITES          1  - persisted by the protected local status store
   INCIDENT_UI_RENDERERS            1  - Devices security screen
-  RETRY_BOUND                      0  - fork-recovery attempt counters
+  RETRY_BOUND                      4  - fork-recovery attempt limit constant + comparisons
   FORK_FEATURE_ENABLED            1  - Cargo.toml
 """
 
@@ -46,13 +46,13 @@ AUTHENTICATOR_ECHO_PUBLISHERS = 14
 COMPARATOR_DEFINITIONS = 1
 AUTHENTICATOR_ECHO_COMPARISONS = 1
 LOCAL_ACCEPTED_ECHO_CALLS = 6
-FORK_HELPERS = 0
+FORK_HELPERS = 2
 COMMIT_LOG_RPC_CALLS = 1
 STALE_CURSOR_SKIPS = 1
 DIVERGENCE_SURFACED = 4
 DURABLE_INCIDENT_WRITES = 1
 INCIDENT_UI_RENDERERS = 1
-RETRY_BOUND = 0
+RETRY_BOUND = 4
 FORK_FEATURE_ENABLED = 1
 NATIVE_SEND = ROOT / "native/mls-core/src/send.rs"
 NATIVE_ECHO = ROOT / "native/mls-core/src/group_state_echo.rs"
@@ -271,7 +271,7 @@ if surfaced != DIVERGENCE_SURFACED:
 
 # --- 4. the 2-attempt bound ------------------------------------------------
 
-bound_sites = len(re.findall(r"(?:fork|recover)\w*[Aa]ttempts?\s*[<>=]|MAX_FORK_ATTEMPTS", combined))
+bound_sites = len(re.findall(r"recoveryAttemptsStarted\s*[<>]=|MlsForkRecoveryAttemptLimit\s*=\s*", combined))
 if bound_sites != RETRY_BOUND:
     failures.append(
         f"fork-recovery attempt counters: measured {bound_sites}, pins {RETRY_BOUND}. "
@@ -327,7 +327,7 @@ else:
         "durable incident-record calls = **1**",
         "Devices-screen incident renderers = **1**",
         "internal divergence result/diagnostic branches = **4**",
-        "`readd`/`reboot` call sites = **0**",
+        "`readd`/`reboot` call sites = **2**",
     ):
         if claim not in page:
             failures.append(f"the page omits current partial-measurement claim: {claim}")
