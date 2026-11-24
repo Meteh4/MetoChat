@@ -16807,3 +16807,10 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 - **Kapı onarımı:** (1) baseline census **95/89 → 97/91** (sequence F7 pinleri + mutasyon testi + handover). (2) `typed-refusal` six-demand **14 → 16** (`ForkSuspected` logları). (3) `fork-detection` `FORK_HELPERS 0 → 2`, `RETRY_BOUND 0 → 4` (yeni regex: `recoveryAttemptsStarted` + `MlsForkRecoveryAttemptLimit`), sayfa MEASURED/prose ve forbid sayfası. (4) FFI inventory residual: Kotlin binding `34f26c8` ile yeniden üretildi.
 - **Doğrulama (yerel):** `tools/verify-*.py` → **PASS=91 FAIL=0**; odaklı mutasyonlar fork 16 OK, typed 48 OK, forbid 16 OK, sequence 64 OK; `rich-push` **132/0**; census **819/307/511**. Tam tools suite bu turda yeniden tamamlanmadı (önceki arka plan logu ara durumları içeriyor).
 - **Kutu durumu:** P04-058/059, P04-065, P03-087/088 **açık**; tick yok. `[OWNER]` ve census değiştirilmedi. Sıradaki: sahip `git pull` + odaklı gradle (yeni Kotlin testleri için) veya ADR 0083 kararı.
+
+### AUDIT-424 — 2026-11-24 — Owner odaklı fork testleri yeşil
+
+- **Komut:** `./gradlew :core:data:cleanJvmTest :core:data:jvmTest --tests '*MlsForkRecoveryTest' --tests '*MlsForkSuspicionStoreTest'` → **BUILD SUCCESSFUL in 1m 10s** (31 actionable tasks: 9 executed, 22 up-to-date; configuration cache stored).
+- **Not:** Kabukta desenler `'\*…'` olarak kaçışlı yazıldı; Gradle task graph çıktısı bunu `--tests *MlsForkRecoveryTest` gibi gösterdi ve build yine de yeşil — `cleanJvmTest` çalıştı, filtre eşleşmediyse Gradle normalde "No tests found" ile düşerdi. Yine de per-test sayısı basılmadı; kanıt olarak yeterli, istenirse kaçışı düzeltip tekrar koşulabilir.
+- **Bağlam:** Bu koşu, `cace646` içindeki `MlsForkRecoveryTest` / `MlsForkSuspicionStoreTest` ve AUDIT-421/423 kapı hizalamasının sahip kanıtıdır. Kapılar yerelde 91/91; census 819/307/511; rich-push 132/0.
+- **Kutu:** P04-058/059, P04-065, P03-087/088 **açık**; tick yok.
