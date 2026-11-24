@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""The three decision-shaped P04 boxes were decided on 2026-11-17 - keep the trail straight.
+"""The four decision-shaped P04 boxes were decided - keep the trail straight.
 
-ADR 0084, 0085 and 0086 were Proposed and are now Accepted, each with the option named
-and the cost recorded. P04-029 and P04-033 close on their decisions. P04-024 closes on a
-decision **plus code**, and that code is un-compiled here, so its box stays open until
-someone builds it.
+ADR 0084, 0085 and 0086 were decided on 2026-11-17; ADR 0083 (option A) on
+2026-11-24. Each is Accepted with the option named in its Status line and the cost
+recorded in its body. P04-029 and P04-033 close on their decisions. P04-024 and
+P04-004 close on a decision **plus code**, and that code is un-compiled here, so
+their boxes stay open until someone builds it.
 
 This gate replaced a "must still be Proposed" check. That check was correct while the
 choices were the owner's, and it would now be actively wrong: it would fail a decided ADR.
@@ -13,10 +14,10 @@ replaces it is the thing that was actually load-bearing all along - each ADR mus
 saying *which* option was taken and *what it cost*, and the boxes must agree with the ADRs.
 
 Figures pinned here:
-  ACCEPTED_ADRS        3  - 0084, 0085, 0086 all decided
-  DECIDED_OPTION       3  - each names its option in the Status line
+  ACCEPTED_ADRS        4  - 0083, 0084, 0085, 0086 all decided
+  DECIDED_OPTION       4  - each names its option in the Status line
   BOXES_CLOSED         2  - 029 and 033 close on the decision alone
-  BOXES_OPEN           1  - 024 waits on un-compiled code
+  BOXES_OPEN           2  - 024 and 004 wait on un-compiled code
 """
 
 from __future__ import annotations
@@ -27,13 +28,14 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-ACCEPTED_ADRS = 3
-DECIDED_OPTION = 3
+ACCEPTED_ADRS = 4
+DECIDED_OPTION = 4
 BOXES_CLOSED = 2
-BOXES_OPEN = 1
+BOXES_OPEN = 2
 
 # box -> (adr, must the box still be open?)
 OWNERS = {
+    "P04-004": ("docs/adr/0083-membership-policy-authentication-carrier.md", True),
     "P04-024": ("docs/adr/0084-editing-a-durable-outbox-message.md", True),
     "P04-033": ("docs/adr/0085-one-sentence-two-reasons-for-unopened-history.md", False),
     "P04-029": ("docs/adr/0086-what-the-server-enforces-as-commit-identity.md", False),
@@ -74,7 +76,7 @@ for box, (rel, must_be_open) in sorted(OWNERS.items()):
         accepted += 1
     elif "**Proposed**" in line:
         failures.append(
-            f"{rel} is back to **Proposed**; it was decided on 2026-11-17. "
+            f"{rel} is back to **Proposed**; it was decided. "
             "Re-opening a decision needs a new ADR, not a status edit."
         )
     else:
@@ -175,5 +177,5 @@ if failures:
 print(
     f"PASS: {ACCEPTED_ADRS} ADRs accepted with the option named and its cost recorded; "
     f"{BOXES_CLOSED} boxes closed on their decisions (029, 033); "
-    f"{BOXES_OPEN} stays open on un-compiled code (024)"
+    f"{BOXES_OPEN} stay open on un-compiled code (024, 004)"
 )

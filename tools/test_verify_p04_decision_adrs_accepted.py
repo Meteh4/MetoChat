@@ -1,6 +1,6 @@
 """Tests for tools/verify-p04-decision-adrs-accepted.py.
 
-The three ADRs are now Accepted, so the danger flipped: before, the risk was closing a
+The four ADRs are now Accepted, so the danger flipped: before, the risk was closing a
 box nobody decided. Now it is a decision being quietly reversed - a status edited back to
 Proposed, a cost paragraph deleted so the choice looks free, or an amended demand losing
 the caveat that stops the next reader restoring a dropped constraint.
@@ -19,6 +19,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 GATE = ROOT / "tools/verify-p04-decision-adrs-accepted.py"
 
 ADRS = {
+    "P04-004": "docs/adr/0083-membership-policy-authentication-carrier.md",
     "P04-024": "docs/adr/0084-editing-a-durable-outbox-message.md",
     "P04-029": "docs/adr/0086-what-the-server-enforces-as-commit-identity.md",
     "P04-033": "docs/adr/0085-one-sentence-two-reasons-for-unopened-history.md",
@@ -61,6 +62,17 @@ class GateTest(unittest.TestCase):
         self.edit(
             ADRS["P04-033"],
             "- **Status:** **Accepted** — option B, decided 2026-11-17.",
+            "- **Status:** **Proposed** — decision not made.",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("new ADR", result.stdout)
+
+    def test_reverting_0083_to_proposed_is_caught(self) -> None:
+        """ADR 0083 (option A, 2026-11-24) gets the same reversal protection as the rest."""
+        self.edit(
+            ADRS["P04-004"],
+            "- **Status:** **Accepted** — option A, decided 2026-11-24.",
             "- **Status:** **Proposed** — decision not made.",
         )
         result = self.run_gate()

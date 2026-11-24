@@ -1,7 +1,8 @@
 # ADR 0083: Where the membership policy is authenticated
 
-- **Status:** **Proposed — awaiting the owner's decision.** Nothing in this ADR has
-  been implemented. It exists because P04-004 has been recorded as waiting on
+- **Status:** **Accepted** — option A, decided 2026-11-24. Nothing in this ADR has
+  been implemented yet; the decision picks the carrier, and P04-004 stays open until
+  the code exists. It exists because P04-004 was recorded as waiting on
   ADR 0078, and ADR 0078 does not decide it.
 - **Date:** 2026-11-17
 - **Owners:** protocol-engineer, security-architect, backend-lead
@@ -85,7 +86,7 @@ Both options satisfy "the server cannot rewrite it". Option A makes it
 structurally impossible; Option B makes it detectable. The box's acceptance says
 "cannot be rewritten", which Option A meets more literally.
 
-## Recommendation, not decision
+## Recommendation
 
 The measurements point one way and the risk points the other.
 
@@ -113,12 +114,20 @@ the actual question, so the next session does not re-derive why the box is open.
 
 ## Decision
 
-**Not made.** To be filled in by the owner with one of:
+**Option A — taken 2026-11-24.** The membership policy (conversation ID, admin policy
+version, roster digest) rides a group context extension, because that is the only
+placement where "authenticated by the MLS group state" is true by construction: the
+context is part of the GroupContext hash, every Commit commits to it, and a DS edit
+breaks every member's epoch. Option B was not taken: it would add a signature scheme
+this project owns and must version, and its one advantage — opacity to the DS — does
+not buy the acceptance, which asks for authentication, not hiding.
 
-- *Option A, and lift the `extensions-draft` ban* — then P04-004 becomes buildable
-  and the ban change needs its own ADR section.
-- *Option B, and accept an app-level signed policy* — then P04-004 needs the
-  signing scheme specified before any code is written.
-- *Neither, and narrow the box* — if the current split (roster authenticated,
-  conversation ID and policy version not) is judged sufficient, the acceptance
-  text should be amended rather than left unmet.
+**Recorded with the decision, as this ADR required:** lifting the `extensions-draft`
+ban at `native/mls-core/validate.sh:59` is part of this decision, not a side effect of
+closing a box — it widens what a dependency may send the parser, and a draft feature
+can change shape between OpenMLS releases. The ban change therefore needs its own
+section here (§ "What happens either way" still holds: P04-004 cannot close from this
+page). What this decision costs in practice: a `cargo` build to prove the feature
+graph before the tree may carry the policy, all of which this environment cannot run,
+so P04-004 stays `[ ]` until the carrier exists — measured today at **0** group
+context extensions in production native.
