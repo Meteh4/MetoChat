@@ -271,6 +271,136 @@ impl MlsNativeOutgoingProcessor {
         result
     }
 
+    /// Prepares a forced leaf self-update without flushing provider state. The exact commit remains
+    /// pending until `commit_group` receives the matching DS-accepted epoch and SHA-256 hash.
+    pub fn self_update_group(
+        &self,
+        account_id: String,
+        device_id: String,
+        group_id: Vec<u8>,
+    ) -> Result<Vec<u8>, MlsNativeOutgoingError> {
+        let mut claimed_group = false;
+        let result = outgoing_boundary(|| {
+            if !valid_identifier(&self.bound_device_id)
+                || !valid_identifier(&account_id)
+                || !valid_identifier(&device_id)
+                || self.bound_device_id != device_id
+                || group_id.is_empty()
+                || group_id.len() > MAX_GROUP_ID_BYTES
+            {
+                return Err(MlsNativeOutgoingError::InvalidInput);
+            }
+            {
+                let mut active = self
+                    .active_groups
+                    .lock()
+                    .map_err(|_| MlsNativeOutgoingError::InternalFailure)?;
+                if active.iter().any(|active_group| active_group == &group_id) {
+                    return Err(MlsNativeOutgoingError::OperationUnavailable);
+                }
+                active.push(group_id.clone());
+                claimed_group = true;
+            }
+            let mut prepared = crate::lifecycle::propose_intent(
+                self.backend.clone(),
+                &self.bound_device_id,
+                &account_id,
+                &device_id,
+                &group_id,
+                crate::lifecycle::MlsProposalIntent::SelfUpdate,
+            )?;
+            let operation_id = format!(
+                "{}-{}",
+                self.bound_device_id,
+                self.next_operation.fetch_add(1, Ordering::Relaxed)
+            );
+            let encoded = crate::lifecycle::encode_group_result(
+                prepared.kind,
+                prepared.epoch,
+                &operation_id,
+                &prepared.commit,
+                &prepared.commit_hash,
+                &prepared.welcomes,
+                &[],
+                &prepared.selected_key_packages,
+                &prepared.committed_leaf_set,
+            )?;
+            let pending = prepared
+                .pending
+                .take()
+                .ok_or(MlsNativeOutgoingError::ProviderUnavailable)?;
+            self.pending_group_commits
+                .lock()
+                .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
+                .insert(operation_id, pending);
+            Ok(encoded)
+        });
+        if result.is_err() && claimed_group {
+            self.release_group(&group_id);
+        }
+        result
+    }
+
+    /// Returns how many self-update commits this protected group has accepted. A rejected,
+    /// discarded, or merely prepared commit never advances this counter.
+    pub fn self_update_count(
+        &self,
+        account_id: String,
+        device_id: String,
+        group_id: Vec<u8>,
+    ) -> Result<i64, MlsNativeOutgoingError> {
+        outgoing_boundary(|| {
+            if !valid_identifier(&self.bound_device_id)
+                || !valid_identifier(&account_id)
+                || !valid_identifier(&device_id)
+                || self.bound_device_id != device_id
+                || group_id.is_empty()
+                || group_id.len() > MAX_GROUP_ID_BYTES
+            {
+                return Err(MlsNativeOutgoingError::InvalidInput);
+            }
+            if self
+                .active_groups
+                .lock()
+                .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
+                .iter()
+                .any(|active_group| active_group == &group_id)
+            {
+                return Err(MlsNativeOutgoingError::OperationUnavailable);
+            }
+            let backend = ForeignMlsStorageBackend::new(self.backend.clone());
+            if group_is_deleted(&backend, &group_deletion_tombstone_key(&group_id))
+                .map_err(map_receive_error)?
+            {
+                return Err(MlsNativeOutgoingError::GroupDeleted);
+            }
+            let provider = NativeOpenMlsProvider {
+                crypto: openmls_rust_crypto::RustCrypto::default(),
+                storage: MlsStorageProvider::new(backend),
+            };
+            MlsGroup::load(
+                provider.storage(),
+                &openmls::prelude::GroupId::from_slice(&group_id),
+            )
+            .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?
+            .ok_or(MlsNativeOutgoingError::GroupStateMissing)?;
+            let value = provider
+                .storage()
+                .backend()
+                .read(crate::lifecycle::SELF_UPDATE_CADENCE_LABEL, &group_id)
+                .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?;
+            match value {
+                None => Ok(0),
+                Some(bytes) if bytes.len() == 8 => {
+                    let count =
+                        u64::from_be_bytes(bytes.try_into().expect("checked counter length"));
+                    i64::try_from(count).map_err(|_| MlsNativeOutgoingError::InvalidInput)
+                }
+                Some(_) => Err(MlsNativeOutgoingError::ProviderUnavailable),
+            }
+        })
+    }
+
     /// Commits one membership mutation only after the caller has checked the DS's exact receipt.
     pub fn commit_group(
         &self,
@@ -330,6 +460,154 @@ impl MlsNativeOutgoingProcessor {
         self.release_group(&pending.group_id);
         drop(pending);
         Ok(())
+    }
+
+    /// Returns a one-way SHA-256 fingerprint of the current epoch authenticator for two-device
+    /// verification. The raw shared authenticator is never exposed over UniFFI.
+    pub fn group_epoch_authenticator_fingerprint(
+        &self,
+        account_id: String,
+        device_id: String,
+        group_id: Vec<u8>,
+    ) -> Result<Vec<u8>, MlsNativeOutgoingError> {
+        outgoing_boundary(|| {
+            if !valid_identifier(&self.bound_device_id)
+                || !valid_identifier(&account_id)
+                || !valid_identifier(&device_id)
+                || self.bound_device_id != device_id
+                || group_id.is_empty()
+                || group_id.len() > MAX_GROUP_ID_BYTES
+            {
+                return Err(MlsNativeOutgoingError::InvalidInput);
+            }
+            if self
+                .active_groups
+                .lock()
+                .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
+                .iter()
+                .any(|active_group| active_group == &group_id)
+            {
+                return Err(MlsNativeOutgoingError::OperationUnavailable);
+            }
+            let backend = ForeignMlsStorageBackend::new(self.backend.clone());
+            if group_is_deleted(&backend, &group_deletion_tombstone_key(&group_id))
+                .map_err(map_receive_error)?
+            {
+                return Err(MlsNativeOutgoingError::GroupDeleted);
+            }
+            let provider = NativeOpenMlsProvider {
+                crypto: openmls_rust_crypto::RustCrypto::default(),
+                storage: MlsStorageProvider::new(backend),
+            };
+            let group = MlsGroup::load(
+                provider.storage(),
+                &openmls::prelude::GroupId::from_slice(&group_id),
+            )
+            .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?
+            .ok_or(MlsNativeOutgoingError::GroupStateMissing)?;
+            Ok(Sha256::digest(group.epoch_authenticator().as_slice()).to_vec())
+        })
+    }
+
+    /// Signs the local post-commit authenticator fingerprint for a DS-accepted event.
+    ///
+    /// The returned versioned frame contains public data and a device signature; it contains no
+    /// raw authenticator or private key. The caller must publish it with the exact accepted event,
+    /// and peers must compare signed echoes before treating the history as consistent.
+    pub fn sign_group_state_echo(
+        &self,
+        account_id: String,
+        device_id: String,
+        group_id: Vec<u8>,
+        accepted_epoch: i64,
+        commit_seq: i64,
+        accepted_commit_hash: Vec<u8>,
+    ) -> Result<Vec<u8>, MlsNativeOutgoingError> {
+        let accepted_epoch =
+            u64::try_from(accepted_epoch).map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
+        let commit_seq =
+            u64::try_from(commit_seq).map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
+        outgoing_boundary(|| {
+            if !valid_identifier(&self.bound_device_id)
+                || !valid_identifier(&account_id)
+                || !valid_identifier(&device_id)
+                || self.bound_device_id != device_id
+                || group_id.is_empty()
+                || group_id.len() > MAX_GROUP_ID_BYTES
+                || accepted_commit_hash.len() != 32
+            {
+                return Err(MlsNativeOutgoingError::InvalidInput);
+            }
+            if self
+                .active_groups
+                .lock()
+                .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
+                .iter()
+                .any(|active_group| active_group == &group_id)
+            {
+                return Err(MlsNativeOutgoingError::OperationUnavailable);
+            }
+            crate::lifecycle::sign_group_state_echo(
+                self.backend.clone(),
+                &self.bound_device_id,
+                &account_id,
+                &device_id,
+                &group_id,
+                accepted_epoch,
+                commit_seq,
+                &accepted_commit_hash,
+            )
+        })
+    }
+
+    /// Verifies a peer echo against the event identity and the trusted signing-key fingerprint
+    /// supplied by the caller. This method does not fetch or validate that pin itself. A valid echo
+    /// is evidence for one state, not proof that the Delivery Service showed every device the same
+    /// history; callers must compare all available peers and fail closed on conflict.
+    pub fn verify_group_state_echo(
+        &self,
+        group_id: Vec<u8>,
+        expected_account_id: String,
+        expected_device_id: String,
+        expected_epoch: i64,
+        expected_commit_seq: i64,
+        expected_commit_hash: Vec<u8>,
+        expected_epoch_authenticator_fingerprint: Vec<u8>,
+        trusted_signing_key_fingerprint: String,
+        serialized_echo: Vec<u8>,
+    ) -> Result<bool, MlsNativeOutgoingError> {
+        let expected_epoch =
+            u64::try_from(expected_epoch).map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
+        let expected_commit_seq =
+            u64::try_from(expected_commit_seq).map_err(|_| MlsNativeOutgoingError::InvalidInput)?;
+        outgoing_boundary(|| {
+            if group_id.is_empty()
+                || group_id.len() > MAX_GROUP_ID_BYTES
+                || !valid_identifier(&expected_account_id)
+                || !valid_identifier(&expected_device_id)
+                || expected_commit_hash.len() != 32
+                || expected_epoch_authenticator_fingerprint.len() != 32
+                || trusted_signing_key_fingerprint.len() > 80
+                || serialized_echo.is_empty()
+                || serialized_echo.len() > 4096
+            {
+                return Err(MlsNativeOutgoingError::InvalidInput);
+            }
+            let echo = crate::group_state_echo::decode(&serialized_echo)?;
+            crate::group_state_echo::verify(
+                &openmls_rust_crypto::RustCrypto::default(),
+                &echo,
+                &group_id,
+                &expected_account_id,
+                &expected_device_id,
+                expected_epoch,
+                expected_commit_seq,
+                &expected_commit_hash,
+                &expected_epoch_authenticator_fingerprint,
+                &trusted_signing_key_fingerprint,
+                crate::lifecycle::CIPHERSUITE.signature_algorithm(),
+            )
+        })
     }
 
     /// Reads the current durable OpenMLS epoch for lifecycle catch-up. A missing group is returned
@@ -1049,6 +1327,124 @@ mod tests {
         (package, public_key)
     }
 
+    fn provisioned_key_package(
+        backend: &Arc<MemoryBridge>,
+        account_id: &str,
+        device_id: &str,
+    ) -> Vec<u8> {
+        let encoded = crate::lifecycle::provision_device(
+            backend.clone(),
+            device_id,
+            account_id,
+            device_id,
+            1,
+            "welcome-binding-test",
+        )
+        .expect("provision device");
+        assert_eq!(encoded.first(), Some(&1), "provisioning result version");
+        let mut offset = 1;
+        let mut key_package = None;
+        for _ in 0..6 {
+            let length = u32::from_be_bytes(
+                encoded[offset..offset + 4]
+                    .try_into()
+                    .expect("provisioning frame length"),
+            ) as usize;
+            offset += 4;
+            let end = offset + length;
+            assert!(end <= encoded.len(), "provisioning frame is in bounds");
+            key_package = Some(encoded[offset..end].to_vec());
+            offset = end;
+        }
+        assert_eq!(offset, encoded.len(), "no trailing provisioning bytes");
+        key_package.expect("provisioned KeyPackage")
+    }
+
+    fn key_package_batch(package: &[u8]) -> Vec<u8> {
+        let mut encoded = 1_u32.to_be_bytes().to_vec();
+        encoded.extend_from_slice(&(package.len() as u32).to_be_bytes());
+        encoded.extend_from_slice(package);
+        encoded
+    }
+
+    #[test]
+    fn join_group_rejects_a_welcome_from_a_different_commit_without_flushing() {
+        let sender_backend = Arc::new(MemoryBridge::default());
+        crate::lifecycle::provision_device(
+            sender_backend.clone(),
+            "sender-device",
+            "sender-account",
+            "sender-device",
+            1,
+            "welcome-binding-test",
+        )
+        .expect("provision sender device");
+
+        let recipient_a_backend = Arc::new(MemoryBridge::default());
+        let recipient_b_backend = Arc::new(MemoryBridge::default());
+        let package_a = provisioned_key_package(
+            &recipient_a_backend,
+            "recipient-account-a",
+            "recipient-device-a",
+        );
+        let package_b = provisioned_key_package(
+            &recipient_b_backend,
+            "recipient-account-b",
+            "recipient-device-b",
+        );
+        let group_id = b"welcome-binding-group".to_vec();
+        let commit_a = crate::lifecycle::prepare_group(
+            sender_backend.clone(),
+            "sender-device",
+            "sender-account",
+            "sender-device",
+            &group_id,
+            &key_package_batch(&package_a),
+        )
+        .expect("prepare first independent Add commit");
+        let commit_b = crate::lifecycle::prepare_group(
+            sender_backend,
+            "sender-device",
+            "sender-account",
+            "sender-device",
+            &group_id,
+            &key_package_batch(&package_b),
+        )
+        .expect("prepare second independent Add commit");
+
+        assert_eq!(commit_a.epoch, 1);
+        assert_eq!(commit_b.epoch, 1);
+        assert_ne!(commit_a.commit, commit_b.commit);
+        assert_ne!(commit_a.welcomes[0], commit_b.welcomes[0]);
+        let commit_a_hash = Sha256::digest(&commit_a.commit).to_vec();
+        let result = crate::lifecycle::join_group(
+            recipient_b_backend.clone(),
+            "recipient-device-b",
+            "recipient-account-b",
+            "recipient-device-b",
+            &group_id,
+            &commit_b.welcomes[0],
+            &[],
+            commit_a.epoch,
+            &commit_a.commit,
+            &commit_a_hash,
+            "sender-account",
+            "sender-device",
+        );
+
+        assert!(matches!(result, Err(MlsNativeOutgoingError::WrongGroup)));
+        let recipient_provider = NativeOpenMlsProvider {
+            crypto: RustCrypto::default(),
+            storage: MlsStorageProvider::new(ForeignMlsStorageBackend::new(recipient_b_backend)),
+        };
+        assert!(MlsGroup::load(
+            recipient_provider.storage(),
+            &GroupId::from_slice(&group_id),
+        )
+        .expect("read recipient group state")
+        .is_none());
+    }
+
     #[test]
     fn outbound_input_requires_the_bound_device_and_bounded_identifiers() {
         assert!(validate_prepare_input(
@@ -1327,6 +1723,173 @@ mod tests {
         assert!(processor
             .confirm_application_message(group_id, post_marker)
             .expect("confirm committed candidate"));
+    }
+
+    #[test]
+    fn self_update_is_staged_and_cadence_advances_only_after_exact_ds_receipt() {
+        let bridge = Arc::new(MemoryBridge::default());
+        let processor = MlsNativeOutgoingProcessor::new(bridge.clone(), "device-a".to_owned())
+            .expect("valid processor");
+        let account_id = "account-a".to_owned();
+        let device_id = "device-a".to_owned();
+        let group_id = vec![7; 16];
+        processor
+            .provision_device(
+                account_id.clone(),
+                device_id.clone(),
+                1,
+                "self-update-test-challenge".to_owned(),
+            )
+            .expect("provision the owner credential");
+        processor
+            .ensure_group(
+                account_id.clone(),
+                device_id.clone(),
+                group_id.clone(),
+                vec![0, 0, 0, 0],
+            )
+            .expect("persist owner-only bootstrap");
+        assert_eq!(
+            0,
+            processor
+                .self_update_count(account_id.clone(), device_id.clone(), group_id.clone())
+                .expect("read initial cadence count")
+        );
+        let initial_authenticator_fingerprint = processor
+            .group_epoch_authenticator_fingerprint(
+                account_id.clone(),
+                device_id.clone(),
+                group_id.clone(),
+            )
+            .expect("read initial epoch authenticator fingerprint");
+        assert_eq!(32, initial_authenticator_fingerprint.len());
+
+        let encoded = processor
+            .self_update_group(account_id.clone(), device_id.clone(), group_id.clone())
+            .expect("stage forced self-update");
+        assert_eq!(4, encoded[1], "wire kind identifies a self-update");
+        let epoch = u64::from_be_bytes(encoded[2..10].try_into().expect("epoch bytes"));
+        let mut offset = 10;
+        let mut take_frame = || {
+            let length = u32::from_be_bytes(
+                encoded[offset..offset + 4]
+                    .try_into()
+                    .expect("frame length"),
+            ) as usize;
+            offset += 4;
+            let value = encoded[offset..offset + length].to_vec();
+            offset += length;
+            value
+        };
+        let operation_id = String::from_utf8(take_frame()).expect("operation id");
+        let commit = take_frame();
+        let commit_hash = take_frame();
+        assert!(!commit.is_empty());
+        assert_eq!(32, commit_hash.len());
+        assert_eq!(
+            0,
+            processor
+                .group_epoch(account_id.clone(), device_id.clone(), group_id.clone())
+                .expect("durable epoch unchanged")
+        );
+        assert!(matches!(
+            processor.group_epoch_authenticator_fingerprint(
+                account_id.clone(),
+                device_id.clone(),
+                group_id.clone()
+            ),
+            Err(MlsNativeOutgoingError::OperationUnavailable)
+        ));
+        assert_eq!(
+            None,
+            bridge
+                .read(
+                    crate::lifecycle::SELF_UPDATE_CADENCE_LABEL.to_vec(),
+                    group_id.clone()
+                )
+                .expect("unaccepted cadence row remains absent")
+        );
+        assert!(matches!(
+            processor.commit_group(operation_id.clone(), epoch as i64, vec![0; 32]),
+            Err(MlsNativeOutgoingError::WrongGroup)
+        ));
+        assert_eq!(
+            None,
+            bridge
+                .read(
+                    crate::lifecycle::SELF_UPDATE_CADENCE_LABEL.to_vec(),
+                    group_id.clone()
+                )
+                .expect("wrong receipt leaves cadence row absent")
+        );
+        processor
+            .commit_group(operation_id, epoch as i64, commit_hash.clone())
+            .expect("exact DS receipt flushes the staged update");
+        assert_eq!(
+            1,
+            processor
+                .group_epoch(account_id.clone(), device_id.clone(), group_id.clone())
+                .expect("updated durable epoch")
+        );
+        let updated_authenticator_fingerprint = processor
+            .group_epoch_authenticator_fingerprint(
+                account_id.clone(),
+                device_id.clone(),
+                group_id.clone(),
+            )
+            .expect("read updated epoch authenticator fingerprint");
+        assert_eq!(32, updated_authenticator_fingerprint.len());
+        assert_ne!(
+            initial_authenticator_fingerprint, updated_authenticator_fingerprint,
+            "accepted self-update changes the epoch authenticator"
+        );
+        let echo_bytes = processor
+            .sign_group_state_echo(
+                account_id.clone(),
+                device_id.clone(),
+                group_id.clone(),
+                epoch as i64,
+                1,
+                commit_hash.clone(),
+            )
+            .expect("sign state echo only after the accepted commit is durable");
+        let echo = crate::group_state_echo::decode(&echo_bytes).expect("decode signed state echo");
+        assert_eq!(
+            updated_authenticator_fingerprint,
+            echo.epoch_authenticator_fingerprint
+        );
+        assert!(processor
+            .verify_group_state_echo(
+                group_id.clone(),
+                account_id.clone(),
+                device_id.clone(),
+                epoch as i64,
+                1,
+                commit_hash.clone(),
+                updated_authenticator_fingerprint.clone(),
+                crate::group_state_echo::signing_key_fingerprint(&echo.signer_public_key),
+                echo_bytes.clone(),
+            )
+            .expect("verify pinned state echo"));
+        assert!(!processor
+            .verify_group_state_echo(
+                group_id.clone(),
+                account_id.clone(),
+                device_id.clone(),
+                epoch as i64 + 1,
+                1,
+                commit_hash,
+                updated_authenticator_fingerprint,
+                crate::group_state_echo::signing_key_fingerprint(&echo.signer_public_key),
+                echo_bytes,
+            )
+            .expect("mismatched epoch is an ordinary verification refusal"));
+        assert_eq!(
+            1,
+            processor
+                .self_update_count(account_id, device_id, group_id)
+                .expect("accepted update advances cadence exactly once")
+        );
     }
 
     #[test]

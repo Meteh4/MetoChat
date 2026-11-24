@@ -24,58 +24,102 @@ GUARD = REPO / "tools" / "verify-mls-group-commit-paging.py"
 MIGRATIONS = "supabase/migrations"
 LIFECYCLE = "20261114143610_mls_group_lifecycle.sql"
 PAGING = "20270118130700_mls_group_commit_event_paging.sql"
+SEQUENCE = "20270118131700_mls_group_commit_sequence.sql"
 SOURCE = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/device/MlsDeviceDirectorySource.kt"
 COORDINATOR = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt"
 REJECTION = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsRemoteRejection.kt"
 DIAGNOSTICS = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsFailureDiagnostics.kt"
-FILES = [f"{MIGRATIONS}/{LIFECYCLE}", f"{MIGRATIONS}/{PAGING}", SOURCE, COORDINATOR, REJECTION, DIAGNOSTICS]
+FILES = [
+    f"{MIGRATIONS}/{LIFECYCLE}",
+    f"{MIGRATIONS}/{PAGING}",
+    f"{MIGRATIONS}/{SEQUENCE}",
+    SOURCE,
+    COORDINATOR,
+    REJECTION,
+    DIAGNOSTICS,
+]
 
 # (file, old, new) — each `old` must occur exactly once in the shipped tree.
 EDITS: dict[str, tuple[str, str, str]] = {
-    "no_row_cap": (PAGING, "where o.page_row <= p_limit", "where true"),
-    "no_byte_cap": (PAGING, "and (o.running_bytes <= max_response_bytes or o.page_row = 1)", ""),
-    "no_first_row_exception": (PAGING, " or o.page_row = 1", ""),
-    "gate_lost": (PAGING, "and c.group_e2ee_enabled", "and 1 = 1"),
+    "no_row_cap": (SEQUENCE, "where o.page_row <= p_limit", "where true"),
+    "no_byte_cap": (SEQUENCE, "and (o.running_bytes <= max_response_bytes or o.page_row = 1)", ""),
+    "no_first_row_exception": (SEQUENCE, " or o.page_row = 1", ""),
+    "gate_lost": (SEQUENCE, "and c.group_e2ee_enabled", "and 1 = 1", 2),
     # P03-096: a rewrite that edits the inner select list and forgets the outer projection. plpgsql creates the
     # function happily; every call then fails 42703. This is the edit that bug class, and it is a real one.
     "projection_dropped": (
-        PAGING,
-        "\n               e.sender_user_id, e.sender_device_id, e.recipient_device_ids, e.accepted_at,",
+        SEQUENCE,
+        "o.superseded_by_seq, o.commit, o.commit_hash",
+        "o.commit, o.commit_hash",
+    ),
+    "superseded_marker_broken": (
+        SEQUENCE,
+        "and e2.supersedes_seq = e.commit_seq) as superseded_by_seq,",
+        "and e2.supersedes_seq = e.commit_seq) as successor_seq,",
+    ),
+    "not_definer": (SEQUENCE, "security definer\nset search_path = ''\n", "set search_path = ''\n", 3),
+    "drop_missing": (
+        SEQUENCE,
+        "drop function if exists public.get_mls_group_commit_events(uuid, bigint, integer), public.get_mls_group_commit_events(uuid, bigint, integer, bigint);",
         "",
     ),
-    "not_definer": (PAGING, "security definer\nset search_path = ''\n", "set search_path = ''\n"),
-    "drop_missing": (PAGING, "drop function if exists public.get_mls_group_commit_events(uuid, bigint);", ""),
-    "clamped": (PAGING, "raise exception 'group_commit_page_invalid' using errcode = 'EE029';", "p_limit := 64;"),
-    "uncoded": (PAGING, " using errcode = 'EE029'", ""),
-    "literal_cap": (PAGING, "max_page constant integer := 64;", ""),
-    "literal_in_predicate": (PAGING, "o.page_row <= p_limit", "o.page_row <= 64"),
-    "single_shot_read": (COORDINATOR, "var cursor = afterEpoch\n            while (true) {", "var cursor = afterEpoch\n            if (true) {"),
-    "no_empty_page_stop": (COORDINATOR, "if (page.isEmpty()) return true", "if (false) return true"),
+    "clamped": (SEQUENCE, "raise exception 'group_commit_page_invalid' using errcode = 'EE029';", "p_limit := 64;"),
+    "uncoded": (SEQUENCE, " using errcode = 'EE029'", ""),
+    "literal_cap": (SEQUENCE, "max_page constant integer := 64;", ""),
+    "literal_in_predicate": (SEQUENCE, "o.page_row <= p_limit", "o.page_row <= 64"),
+    # P04-014 replaced the single epoch-cursor loop with a DS sequence cursor plus a second bounded loop that
+    # walks staged Welcome receipts. Both loops are the client's paging; the catch-up loop is the one F3 reads.
+    "single_shot_read": (
+        COORDINATOR,
+        "        var afterSequence = 0L\n        var hasUnresolvedRejectedCandidate = false\n        while (true) {",
+        "        var afterSequence = 0L\n        var hasUnresolvedRejectedCandidate = false\n        if (true) {",
+    ),
+    "no_empty_page_stop": (
+        COORDINATOR,
+        "                return !hasUnresolvedRejectedCandidate",
+        "                return true",
+    ),
     "epoch_zero_page": (
         COORDINATOR,
-        "source.loadGroupCommitEventPage(conversationId, staged.epoch - 1)",
-        "source.loadGroupCommitEventPage(conversationId, 0L)",
+        "                    afterEpoch = localEpoch ?: 0L,",
+        "                    afterEpoch = 0L,",
+    ),
+    # The staged-receipt loop has the same shape and must not be the one that reads epoch 0 either.
+    "epoch_zero_page_staged": (
+        COORDINATOR,
+        "                            afterEpoch = staged.epoch - 1,",
+        "                            afterEpoch = 0L,",
     ),
     "unbounded_call_back": (
         COORDINATOR,
-        "source.loadGroupCommitEventPage(conversationId, cursor)",
-        "source.loadGroupCommitEvents(conversationId, cursor)",
+        "                val result = source.loadGroupCommitEventPage(\n                    conversationId = conversationId,",
+        "                val result = source.loadGroupCommitEvents(\n                    conversationId = conversationId,",
     ),
+    # Three catch-up arms now log GroupCommitCatchUpStalled (empty page after a rejection, a non-advancing
+    # sequence, and a stalled page cursor); blanking every one is the mutation that matters.
     "stall_unmeasured": (
         COORDINATOR,
         "MlsFailureCode.GroupCommitCatchUpStalled.value",
         "MlsFailureCode.UnexpectedFailure.value",
+        3,
     ),
     "silent_skip": (
         SOURCE,
         """                        val event = toGroupCommitEvent(rows[index])
-                        if (event == null) {
+                        if (
+                            event == null ||
+                            event.commitSeq <= afterSequence ||
+                            event.claimedPriorEpoch < afterEpoch.coerceAtLeast(0) ||
+                            events.lastOrNull()?.commitSeq?.let { event.commitSeq <= it } == true
+                        ) {
                             return@let AppResult.Failure(
                                 "MLS group commit event row $index unrecognized code=" +
                                     MlsFailureCode.GroupCommitRowUnrecognized.value,
                             )
                         }
 """,
+        # P04-014 widened the refusal from "unparseable" to "unparseable *or* out of sequence", so dropping the
+        # whole guard is the mutation; skipping just the null case would leave the ordering checks in place.
         "                        val event = toGroupCommitEvent(rows[index]) ?: continue\n",
     ),
     "oversized_page": (SOURCE, "MlsGroupCommitEventPageSize: Int = 32", "MlsGroupCommitEventPageSize: Int = 65"),
@@ -102,7 +146,12 @@ OLD_MAPPER = """                .let { rows ->
                     val events = ArrayList<MlsGroupCommitEvent>(rows.size)
                     for (index in rows.indices) {
                         val event = toGroupCommitEvent(rows[index])
-                        if (event == null) {
+                        if (
+                            event == null ||
+                            event.commitSeq <= afterSequence ||
+                            event.claimedPriorEpoch < afterEpoch.coerceAtLeast(0) ||
+                            events.lastOrNull()?.commitSeq?.let { event.commitSeq <= it } == true
+                        ) {
                             return@let AppResult.Failure(
                                 "MLS group commit event row $index unrecognized code=" +
                                     MlsFailureCode.GroupCommitRowUnrecognized.value,
@@ -138,14 +187,21 @@ def stage(root: Path, edits: list[str]) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(REPO / relative, target)
     for name in edits:
-        relative, old, new = EDITS[name]
+        entry = EDITS[name]
+        relative, old, new = entry[0], entry[1], entry[2]
+        # A few rules are enforced at more than one live site (P04-014 split the catch-up loop into three
+        # refusing arms). Blanking only one of them would leave the rule passing and the mutation meaningless,
+        # so those entries carry the count they require and every occurrence is rewritten.
+        expected = entry[3] if len(entry) > 3 else 1
         # Migration edits are keyed by filename for readability; the scratch root needs the directory too.
         relative = f"{MIGRATIONS}/{relative}" if relative.endswith(".sql") else relative
         path = root / relative
         text = path.read_text(encoding="utf-8")
-        if text.count(old) != 1:
-            raise AssertionError(f"edit {name} would apply {text.count(old)} times in {relative}, expected 1")  # noqa: E501
-        path.write_text(text.replace(old, new, 1), encoding="utf-8")
+        if text.count(old) != expected:
+            raise AssertionError(
+                f"edit {name} would apply {text.count(old)} times in {relative}, expected {expected}"
+            )
+        path.write_text(text.replace(old, new), encoding="utf-8")
 
 
 def run(root: Path) -> subprocess.CompletedProcess[str]:
@@ -190,7 +246,7 @@ def main() -> int:
         root = Path(raw) / "repo"
         stage(root, [])
         control = root / MIGRATIONS / "20279999000000_control.sql"
-        shipped = (root / MIGRATIONS / PAGING).read_text(encoding="utf-8")
+        shipped = (root / MIGRATIONS / SEQUENCE).read_text(encoding="utf-8")
         # Redefining the *same* signature is what `create or replace` exists for; R2 must not object.
         control.write_text(shipped.split("notify pgrst", 1)[0], encoding="utf-8")
         passed = run(root)
@@ -199,7 +255,7 @@ def main() -> int:
         print("  ok  same-signature redefinition is not an overload clash")
         control.unlink()
         # And the guard must refuse to certify a schema in which the RPC does not exist at all.
-        for relative in (LIFECYCLE, PAGING):
+        for relative in (LIFECYCLE, PAGING, SEQUENCE):
             (root / MIGRATIONS / relative).unlink()
         vacuous = run(root)
         if vacuous.returncode == 0 or "no object to read" not in vacuous.stderr:
@@ -208,7 +264,8 @@ def main() -> int:
 
     # R3 — a refusal that is coded, caps that are named
     # R7 — the projection must resolve against what the inner select produces
-    expect_fail("projection_dropped", "does not produce it")
+    expect_fail("projection_dropped", "omits it from the outer result projection")
+    expect_fail("superseded_marker_broken", "no longer derives superseded_by_seq")
 
     expect_fail("clamped", "clamps or ignores")
     expect_fail("uncoded", "not coded")

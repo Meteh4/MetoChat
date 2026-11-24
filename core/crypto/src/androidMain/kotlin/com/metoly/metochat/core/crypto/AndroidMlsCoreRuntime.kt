@@ -171,6 +171,10 @@ internal class MlsCoreInitializer(
 
 private object UniFFIMlsCoreBridge : MlsCoreNativeBridge {
     override fun ensureInitialized() {
+        // Resolve the APK-packaged library through Android's classloader before JNA direct
+        // registration. This also lets the targeted instrumentation test surface any raw linker
+        // or missing-dependency error instead of only the runtime's payload-free failure code.
+        System.loadLibrary("metochat_mls_core")
         uniffiEnsureInitialized()
     }
 

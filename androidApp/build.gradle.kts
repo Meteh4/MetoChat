@@ -37,6 +37,9 @@ dependencies {
     implementation(libs.kermit)
 
     androidTestImplementation(project(":core:crypto"))
+    // Direct UniFFI calls let the native smoke test report raw bootstrap/linker errors instead of
+    // only the production runtime's payload-free failure category.
+    androidTestImplementation(project(":core:crypto:mls-bindings"))
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.junit)
 }
@@ -44,6 +47,13 @@ dependencies {
 android {
     namespace = "com.metoly.metochat"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
+
+    // Keep debug-only probe Activities in the Android variant's Kotlin compilation inputs.
+    sourceSets {
+        getByName("debug") {
+            java.srcDir("src/debug/kotlin")
+        }
+    }
 
     defaultConfig {
         applicationId = "com.metoly.metochat"

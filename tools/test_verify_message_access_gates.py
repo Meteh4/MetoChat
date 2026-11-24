@@ -31,7 +31,10 @@ _original_fail = guard.fail
 
 def _record(message: str) -> None:
     failures.append(message)
-    _original_fail(message)
+    # Do NOT print through the original: every fixture here builds a tree that is supposed to
+    # be refused, and an expected `FAIL: ...` line is indistinguishable from a real test
+    # failure when a discover run scans for `^FAIL`. Keep the exit if the guard relied on it.
+    raise SystemExit(1)
 
 
 guard.fail = _record

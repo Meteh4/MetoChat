@@ -29,9 +29,9 @@ SPEC.loader.exec_module(guard)
 
 ROOT = Path(__file__).resolve().parents[1]
 LIFECYCLE = "supabase/migrations/20261114143610_mls_group_lifecycle.sql"
-HARDENING = "supabase/migrations/20261114144144_mls_group_lifecycle_runtime_hardening.sql"
+HARDENING = "supabase/migrations/20270118131700_mls_group_commit_sequence.sql"
 MEMBERSHIP = "supabase/migrations/20261015120800_group_photos_and_membership_events.sql"
-REDACTION = "supabase/migrations/20270118130800_mls_group_commit_welcome_redaction.sql"
+REDACTION = "supabase/migrations/20270118131700_mls_group_commit_sequence.sql"
 REL = [guard.DOC, guard.ROADMAP, LIFECYCLE, HARDENING, MEMBERSHIP, REDACTION]
 STAGED: list[Path] = []
 
@@ -239,14 +239,14 @@ class Case(unittest.TestCase):
     def test_a_redefinition_that_changes_a_refusal_code_moves_the_table(self) -> None:
         root = stage()
         edit_in_function(root, HARDENING, "accept_mls_group_commit",
-                         "raise exception 'mls_epoch_conflict' using errcode = 'EM020';",
-                         "raise exception 'mls_epoch_conflict' using errcode = 'EM027';")
+                         "raise exception 'wrong_mls_group' using errcode = 'EM017';",
+                         "raise exception 'wrong_mls_group' using errcode = 'EM027';")
         found = guard.findings(root)
         self.assertTrue(any("A2:" in f and "row(s) differ" in f for f in found), found)
 
     def test_the_page_may_not_keep_a_stale_row_after_a_redefinition(self) -> None:
         root = stage()
-        edit_span(root, guard.DOC, r"\| MLS \| `get_mls_group_commit_events` \| `20270118130800[^|]*\|",
+        edit_span(root, guard.DOC, r"\| MLS \| `get_mls_group_commit_events` \| `20270118131700[^|]*\|",
                   "| MLS | `get_mls_group_commit_events` | `20261114143610_mls_group_lifecycle.sql` |")
         found = guard.findings(root)
         self.assertTrue(any("A2:" in f and "row(s) differ" in f for f in found), found)
@@ -318,10 +318,10 @@ class Case(unittest.TestCase):
         edit(root, guard.ROADMAP, "`tools/verify-group-lifecycle-adr.py`", "`a gate`")
         self.assertTrue(any("must name both" in f for f in guard.findings(root)))
 
-    def test_p04_068_may_not_be_ticked_while_the_tree_has_no_remove_path(self) -> None:
+    def test_p04_010_may_not_be_ticked_while_the_tree_has_no_remove_path(self) -> None:
         root = stage()
-        edit(root, guard.ROADMAP, "- [ ] **P04-068", "- [x] **P04-068")
-        self.assertTrue(any("P04-068 is checked while the tree still produces no leaf-evicting commit" in f
+        edit(root, guard.ROADMAP, "- [ ] **P04-010", "- [x] **P04-010")
+        self.assertTrue(any("P04-010 is checked while the tree still produces no leaf-evicting commit" in f
                             for f in guard.findings(root)))
 
     # ---- A8: the live read-back has to be a read-back ----------------------------------------------------

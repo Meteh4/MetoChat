@@ -3,11 +3,12 @@
 
 The box asked for "resumable per-device sync cursors that advance only after local commit", with the hazard
 stated as: a crash before the commit must cause a safe refetch, not a permanent skip. Measured, the tree
-already refuses that hazard in a stronger way than a cursor row could: the message pager's read position is
+already refuses that hazard in a stronger way than a durable cursor row could: the message pager's read position is
 ``rows.take(shown).lastOrNull()?.let(keyOf)`` — a function of what is already in Room — and the page is
-applied inside ``transactions.write``; the group-commit stream starts from ``native.currentGroupEpoch(...)``,
-the epoch of the group the vault actually holds, and refuses ``GroupCommitCatchUpStalled`` when a page cannot
-move it. Nothing anywhere stores a cursor: no Room column, no preferences key, no second table to drift.
+applied inside ``transactions.write``. The group-commit stream starts from ``native.currentGroupEpoch(...)`` for the
+held MLS epoch, then uses a separate in-call DS ``afterSequence`` to page ordered events. It refuses a non-advancing
+sequence or an unresolved rejected candidate rather than persisting a skip. Nothing stores that sequence cursor:
+no Room column, no preferences key, no second table to drift.
 
 That is why a durable cursor row must not be "implemented" later as if the box were unfinished — a stored
 position is a value somebody can advance before the data lands, which is exactly the bug this acceptance
@@ -19,7 +20,8 @@ Rules
         no durable store named in the file;
     C2  no storage schema element carries a sync position — no ``cursor``/``syncPosition``/``lastEpoch``/
         ``readUpTo`` column or preference key anywhere in ``core/database`` (the set is scanned, not assumed);
-    C3  the group-commit read position is still the vault's epoch, and the stall refusal is still reachable;
+    C3  the catch-up reads its starting MLS epoch from native state, keeps DS ``afterSequence`` in-call, advances
+        only through strictly increasing pages, and refuses a stalled page or unresolved rejected candidate;
     C4  neither stream may gain a durable write (``preferences``/``DataStore``/``SharedPreferences``), because
         the failure mode is "position persisted, rows missing", and it is silent after a restore.
 """
@@ -59,6 +61,16 @@ def read(root: Path, rel: str) -> str:
 
 def line_of(text: str, needle: str) -> int | None:
     return next((i for i, line in enumerate(text.splitlines()) if needle in line), None)
+
+
+def named_function(text: str, header: str) -> str | None:
+    """Return one named Kotlin function through the next class-level private function."""
+    start = text.find(header)
+    if start < 0:
+        return None
+    match = re.search(r"(?m)^    private\s+(?:suspend\s+)?fun\s+", text[start + len(header):])
+    end = start + len(header) + match.start() if match else len(text)
+    return text[start:end]
 
 
 def check(root: Path) -> tuple[list[str], list[str]]:
@@ -149,25 +161,30 @@ def check(root: Path) -> tuple[list[str], list[str]]:
                      + ("findings above" if found else "none exists"))
 
     # ---- C3 / C4: the commit stream --------------------------------------------------------
-    for needle, label, why in (
-        ("native.currentGroupEpoch(", "vault-derived start",
-         "the stream must resume from the epoch the local group actually holds; anything else is a stored "
-         "position that can outlive the rows it describes"),
-        ("var cursor = afterEpoch", "cursor initialised from that epoch",
-         "starting the page loop anywhere else means the first read can jump past commits that were never applied"),
-        ("if (newest <= cursor)", "stall detection",
-         "a page that arrives at or below the held epoch must be refused, not reported as success — that "
-         "refusal is the difference between 'caught up' and 'silently behind'"),
-        ("GroupCommitCatchUpStalled", "stall refusal",
-         "the refusal is what P03-095 added; without it a stalled reader looks healthy to every caller"),
-    ):
-        if needle not in coord:
-            errors.append(f"C3 {COORDINATOR} lost `{needle}` ({label}): {why}.")
+    sync = named_function(coord, "private suspend fun synchronizeAcceptedEventsLocked(")
+    if sync is None:
+        errors.append(f"C3 {COORDINATOR} no longer has synchronizeAcceptedEventsLocked to inspect.")
+    else:
+        for needle, label, why in (
+            ("native.currentGroupEpoch(", "native-state epoch", "catch-up must resume from the group epoch the vault holds"),
+            ("var afterSequence = 0L", "in-call sequence initialization", "a fresh run must not begin at a persisted DS position"),
+            ("afterEpoch = localEpoch ?: 0L,\n                    afterSequence = afterSequence,", "independent page cursors", "the held MLS epoch and DS sequence must stay separate"),
+            ("if (event.commitSeq <= lastSequence)", "strict sequence advance", "a non-advancing page must be refused, not treated as caught up"),
+            ("GroupCommitCatchUpStalled", "stall refusal", "sequence stalls must remain diagnosable"),
+            ("MlsAcceptedGroupCommitResult.Rejected ->", "typed native rejection", "a native rejection is not an applied event"),
+            ("hasUnresolvedRejectedCandidate = true", "unresolved rejection tracking", "a rejected event cannot be durably skipped"),
+            ("return !hasUnresolvedRejectedCandidate", "fail-closed empty page", "no replacement means catch-up must still fail"),
+        ):
+            if needle not in sync:
+                errors.append(f"C3 {COORDINATOR} lost `{needle}` ({label}): {why}.")
+        stall_start = sync.find("if (event.commitSeq <= lastSequence)")
+        if stall_start >= 0 and "return false" not in sync[stall_start:stall_start + 500]:
+            errors.append("C3 the non-advancing sequence branch no longer refuses a stalled page.")
     if DURABLE_WRITES.search(coord):
         errors.append(
             f"C4 {COORDINATOR} now names a durable store (`{DURABLE_WRITES.search(coord).group(0).strip()}`). "
-            "The commit stream's position is the vault's epoch; persisting a second copy creates two answers to "
-            "'what have I applied', and after a restore they will not agree."
+            "The DS sequence is only an in-call page cursor; persisting a second copy creates two answers to "
+            "'what have I applied', and after a restore they may not agree."
         )
     return errors, notes
 
@@ -186,9 +203,9 @@ def main() -> int:
             print(f"FAIL: {error}", file=sys.stderr)
         return 1
     print(
-        "PASS: both streams read their position from committed local state (Room rows / the vault epoch), each "
-        "page lands inside one transaction, the stall is refused instead of reported as caught-up, and nothing in "
-        "the storage schema holds a sync position that could run ahead of the data."
+        "PASS: the message cursor is derived from committed Room rows, the group stream reads its held MLS epoch "
+        "from native state and uses a separate in-call DS sequence, rejected candidates fail closed, and no durable "
+        "sync position can run ahead of the data."
     )
     return 0
 

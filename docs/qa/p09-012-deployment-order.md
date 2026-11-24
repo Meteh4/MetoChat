@@ -50,8 +50,8 @@ Measured this turn from the tree (and, where marked live, from `wflcfgmqwymgqnuu
 - vault_secret_names = 6
 - app_version_floors = 0
 - app_version_checks = 1
-- ledger_head = 20270118131600
-- migration_count = 145
+- ledger_head = 20270118131700
+- migration_count = 146
 
 The `app_version` pair is the one that changes behaviour, so it is spelled out: the column exists
 (`20261101120000:57`), the client fills it (`register_device_session`'s `p_app_version`), and the only SQL

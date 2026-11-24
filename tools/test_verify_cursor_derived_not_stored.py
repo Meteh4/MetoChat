@@ -119,16 +119,36 @@ class Fixture(unittest.TestCase):
     # ---- C3 / C4: the commit stream -------------------------------------------------------
 
     def test_c3_stall_refusal_removed(self):
-        self.mutate(COORD, "if (newest <= cursor) {", "if (false) {")
+        self.mutate(COORD, "if (event.commitSeq <= lastSequence) {", "if (event.commitSeq > lastSequence) {")
         fired = self.fired("C3")
-        self.assertEqual(1, len(fired), fired)
-        self.assertIn("stall detection", fired[0])
+        self.assertTrue(any("strict sequence advance" in error for error in fired), fired)
 
     def test_c3_start_position_stops_being_the_vault_epoch(self):
-        self.mutate(COORD, "            var cursor = afterEpoch", "            var cursor = storedResumePoint")
+        self.mutate(
+            COORD,
+            "var localEpoch: Long? = try {\n            when (val epoch = native.currentGroupEpoch(accountId, deviceId, epochGroupId))",
+            "var localEpoch: Long? = try {\n            when (val epoch = native.storedResumePoint(accountId, deviceId, epochGroupId))",
+        )
         fired = self.fired("C3")
-        self.assertEqual(1, len(fired), fired)
-        self.assertIn("cursor initialised from that epoch", fired[0])
+        self.assertTrue(any("native-state epoch" in error for error in fired), fired)
+
+    def test_c3_rejected_candidate_must_not_be_reported_as_caught_up(self):
+        self.mutate(COORD, "return !hasUnresolvedRejectedCandidate", "return true")
+        fired = self.fired("C3")
+        self.assertTrue(any("fail-closed empty page" in error for error in fired), fired)
+
+    def test_c3_non_advancing_sequence_must_refuse(self):
+        self.mutate(
+            COORD,
+            '"[MLS-DIAG] group commit sequence did not advance " +\n'
+            '                            "code=${MlsFailureCode.GroupCommitCatchUpStalled.value}"\n'
+            '                    }\n                    return false',
+            '"[MLS-DIAG] group commit sequence did not advance " +\n'
+            '                            "code=${MlsFailureCode.GroupCommitCatchUpStalled.value}"\n'
+            '                    }\n                    return true',
+        )
+        fired = self.fired("C3")
+        self.assertTrue(any("no longer refuses a stalled page" in error for error in fired), fired)
 
     def test_c4_coordinator_persists_its_own_position(self):
         self.mutate(COORD, "    private suspend fun synchronizeAcceptedEventsLocked(",

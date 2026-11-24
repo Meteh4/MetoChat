@@ -108,7 +108,7 @@ The Delivery Service is strongly consistent and orders commits, and does not adj
   detect it; it can withhold proposals and commits indefinitely, surfacing divergence but never forcing delivery
   (`docs/adr/0077-mls-as-ds-split-and-commit-ordering.md:97-101`).
 - **Consistency is bought with availability.** During a backend incident commits are rejected rather than
-  accepted divergently (`docs/adr/0077-mls-as-ds-split-and-commit-ordering.md:102`).
+  accepted divergently (`docs/adr/0077-mls-as-ds-split-and-commit-ordering.md:106`).
 - **The cross-group check is a heuristic — and it is not shipped yet.** Cross-conversation client-set consistency,
   the RFC 9750 §4.8 malicious-AS heuristic, is roadmap **P02-063** and still open. So today's equivocation signal
   is checkpoint-local: strong for the device that made the comparison, silent for one that did not.

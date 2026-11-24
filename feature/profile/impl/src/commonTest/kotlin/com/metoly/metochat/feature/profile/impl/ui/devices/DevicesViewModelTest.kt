@@ -8,6 +8,8 @@ import com.metoly.metochat.core.domain.device.DeviceRevokeOutcome
 import com.metoly.metochat.core.domain.device.DeviceSecurityCenter
 import com.metoly.metochat.core.domain.device.DeviceSecuritySnapshot
 import com.metoly.metochat.core.domain.device.DeviceSecurityRow
+import com.metoly.metochat.core.domain.device.MlsCommitRecoverySummary
+import com.metoly.metochat.core.domain.device.MlsForkIncident
 import com.metoly.metochat.core.domain.user.repository.DeviceSessionRepository
 import com.metoly.metochat.core.domain.user.usecase.ObserveDeviceSessionsUseCase
 import com.metoly.metochat.core.domain.user.usecase.RefreshDeviceSessionsUseCase
@@ -84,6 +86,76 @@ class DevicesViewModelTest {
         advanceUntilIdle()
 
         assertEquals(1, harness.refreshCalls)
+    }
+
+    @Test
+    fun `suspected compromise requests joined group self-updates and reports queued not completed`() = runTest {
+        val center = FakeSecurityCenter(DeviceRevokeOutcome.Retired)
+        val harness = Harness().apply { securityCenter = center }
+        val viewModel = harness.createViewModel()
+        val effects = mutableListOf<DevicesEffect>()
+        collectState(viewModel)
+        backgroundScope.launch { viewModel.effects.collect { effects += it } }
+
+        viewModel.onAction(DevicesAction.RequestImmediateMlsSelfUpdate)
+        advanceUntilIdle()
+
+        assertEquals(1, center.selfUpdateRequests)
+        assertEquals<List<DevicesEffect>>(listOf(DevicesEffect.MlsSelfUpdateQueued), effects)
+        assertFalse(viewModel.state.value.isRequestingMlsSelfUpdate)
+    }
+
+    @Test
+    fun `persisted local fork suspicion is exposed in the security screen state`() = runTest {
+        val incident = MlsForkIncident("conversation-private-id", 9L, 2, 123L)
+        val center = FakeSecurityCenter(
+            outcome = DeviceRevokeOutcome.Retired,
+            mlsForkIncidents = listOf(incident),
+        )
+        val harness = Harness().apply { securityCenter = center }
+        val viewModel = harness.createViewModel()
+        collectState(viewModel)
+        viewModel.onAction(DevicesAction.Open)
+        advanceUntilIdle()
+
+        assertEquals(listOf(incident), viewModel.state.value.mlsForkIncidents)
+    }
+
+    @Test
+    fun `unreadable protected fork status remains unknown after security load`() = runTest {
+        val center = FakeSecurityCenter(outcome = DeviceRevokeOutcome.Retired, mlsForkIncidents = null)
+        val harness = Harness().apply { securityCenter = center }
+        val viewModel = harness.createViewModel()
+        collectState(viewModel)
+
+        viewModel.onAction(DevicesAction.Open)
+        advanceUntilIdle()
+
+        assertFalse(viewModel.state.value.isSecurityLoading)
+        assertNull(viewModel.state.value.securityLoadError)
+        assertNull(viewModel.state.value.mlsForkIncidents)
+    }
+
+    @Test
+    fun `recovery requires a separate confirmation before requesting supersede`() = runTest {
+        val summary = MlsCommitRecoverySummary(eligibleGroups = 2, recovered = 1, noRejectedCommit = 1)
+        val center = FakeSecurityCenter(DeviceRevokeOutcome.Retired, recoverySummary = summary)
+        val harness = Harness().apply { securityCenter = center }
+        val viewModel = harness.createViewModel()
+        val effects = mutableListOf<DevicesEffect>()
+        collectState(viewModel)
+        backgroundScope.launch { viewModel.effects.collect { effects += it } }
+
+        viewModel.onAction(DevicesAction.RecoverRejectedMlsCommitsClicked)
+        runCurrent()
+        assertEquals(DeviceRevocationConfirmation.MlsCommitRecovery, viewModel.state.value.confirmation)
+        assertEquals(0, center.recoveryRequests)
+
+        viewModel.onAction(DevicesAction.ConfirmationAccepted)
+        advanceUntilIdle()
+        assertEquals(1, center.recoveryRequests)
+        assertEquals<List<DevicesEffect>>(listOf(DevicesEffect.MlsCommitRecoveryFinished(summary)), effects)
+        assertFalse(viewModel.state.value.isRecoveringMlsGroups)
     }
 
     @Test
@@ -400,14 +472,29 @@ class DevicesViewModelTest {
     private class FakeSecurityCenter(
         private val outcome: DeviceRevokeOutcome,
         private val currentIsRevocable: Boolean = true,
+        private val recoverySummary: MlsCommitRecoverySummary = MlsCommitRecoverySummary(available = false, refused = 1),
+        private val mlsForkIncidents: List<MlsForkIncident>? = null,
     ) : DeviceSecurityCenter {
         val loadCalls = mutableListOf<Unit>()
         val revokeCalls = mutableListOf<Pair<String, Int>>()
         var lastDeviceId: String = "other"
+        var selfUpdateRequests: Int = 0
+        var recoveryRequests: Int = 0
+
+        override suspend fun requestImmediateMlsSelfUpdateForJoinedGroups(): Boolean {
+            selfUpdateRequests++
+            return true
+        }
+
+        override suspend fun recoverRejectedMlsCommitsForJoinedGroups(): MlsCommitRecoverySummary {
+            recoveryRequests++
+            return recoverySummary
+        }
 
         override suspend fun load(): DeviceSecuritySnapshot {
             loadCalls += Unit
             return DeviceSecuritySnapshot(
+            mlsForkIncidents = mlsForkIncidents,
             rows = listOf(
                 DeviceSecurityRow(
                     deviceId = "current",

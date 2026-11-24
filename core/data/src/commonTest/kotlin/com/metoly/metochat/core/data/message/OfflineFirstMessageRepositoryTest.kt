@@ -1782,7 +1782,59 @@ class OfflineFirstMessageRepositoryTest {
         assertEquals(quote, latest.messages.first { it.id.value == sent.id }.replyTo)
     }
 
+    /**
+     * ADR 0084 option A.
+     *
+     * A message whose exact ciphertext is still in the durable outbox must not be edited:
+     * re-sealing would queue a second envelope at the current epoch while the original is
+     * still retried, and P04-024 protects precisely the "retry the same bytes" path.
+     */
     @Test
+    fun editingIsRefusedWhileTheCiphertextIsStillInTheDurableOutbox() = runTest {
+        verifyDirectChat()
+        val repository = repository()
+        observe(repository)
+        val sendGate = CompletableDeferred<Unit>()
+        remote.sendGate = sendGate
+
+        repository.sendMessage(conversationId, MessageDraft.Text("Original"))
+        runCurrent()
+        val durableOutboxRow = assertNotNull(outboxDao.rows.value["client-1"], "ciphertext is durable")
+
+        // Model a server-confirmed message whose durable retry record has not yet been cleared.
+        // The edit policy must keep blocking until those exact bytes leave the outbox.
+        sendGate.complete(Unit)
+        runCurrent()
+        val stored = latest.messages.single()
+        remote.sendGate = null
+        outboxDao.upsert(durableOutboxRow)
+
+        val result = repository.editMessage(stored.id, "Changed")
+        runCurrent()
+
+        assertEquals(AppResult.Failure(MessageError.ActionNotAllowed), result)
+        assertEquals(listOf("Original"), latest.texts(), "the durable envelope was not re-sealed")
+        assertEquals(setOf("client-1"), outboxDao.rows.value.keys, "the original retry row remains intact")
+    }
+
+    @Test
+    fun editingWorksOnceTheDurableOutboxRowIsGone() = runTest {
+        verifyDirectChat()
+        val repository = repository()
+        observe(repository)
+
+        repository.sendMessage(conversationId, MessageDraft.Text("Original"))
+        runCurrent()
+        val stored = latest.messages.single()
+        assertTrue(outboxDao.rows.value.isEmpty(), "confirmed, nothing left to protect")
+
+        val result = repository.editMessage(stored.id, "Changed")
+        runCurrent()
+
+        assertEquals(AppResult.Success(Unit), result)
+        assertEquals(listOf("Changed"), latest.texts())
+    }
+
     fun editingUpdatesTheStoredMessage() = runTest {
         verifyDirectChat()
         val repository = repository()

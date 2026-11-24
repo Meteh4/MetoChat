@@ -66,7 +66,7 @@ MEASURED_KEYS = (
 
 # The six primitives a host must answer; §1 row 1.
 TRAIT_BLOCK = re.compile(r"pub trait MlsStorageBackend \{([\s\S]*?)\n\}", re.M)
-TRAIT_FN = re.compile(r"^\s+fn [a-z_]+\(&self", re.M)
+TRAIT_FN = re.compile(r"^\s+fn [a-z_]+\(\s*&self", re.M)
 BACKEND_CALL = re.compile(r"self\.(?:write|append|delete|delete_list)::<CURRENT_VERSION>\(")
 LABEL_CONST = re.compile(r"const [A-Z_]+_LABEL: &\[u8\] = b\"")
 QUEUE_FN = re.compile(r"fn (?:queue_proposal|queued_proposal_refs|queued_proposals|remove_proposal|clear_proposal_queue)<")
@@ -74,6 +74,21 @@ FLUSH_SITE = re.compile(r"\.flush\(\)")
 STAGED_CONSTRUCTION = re.compile(r"MlsStorageProvider::new\(\s*(?:staged|staged_storage|pending\.storage\.clone\(\)|\w*staged\w*\.clone\(\))")
 DIRECT_CONSTRUCTION = re.compile(r"MlsStorageProvider::new\(\s*(?:host|ForeignMlsStorageBackend::new)")
 # What would close the box: a transaction boundary that spans the flush rather than one primitive call.
+# The sentence that lets an unbuilt batch stay acknowledged rather than either ticked or denied. Written into the
+# page as a marker so it cannot be added casually: it is a claim about what was *not* done.
+UNVERIFIED_MARK = "UNVERIFIED BUILD"
+
+# The generated Kotlin binding is a build artifact, not source. Look for the method name the generator emits.
+BINDING = "native/mls-core/bindings/kotlin/uniffi/metochat_mls_core/metochat_mls_core.kt"
+BINDING_READY = "commitBatch"
+# The sentence that admits the binding is stale. Same shape as UNVERIFIED_MARK: it is a claim about what was not
+# done, so it cannot be added without saying it plainly.
+BINDING_MISSING_MARK = "generated Kotlin binding has no `commitBatch`"
+FOREIGN_BRIDGE = re.compile(
+    r"#\[uniffi::export\(rust,\s*foreign\)\]\s*pub trait MlsStorageBackendBridge(?:\s*:\s*[^\{]+)?\s*\{([\s\S]*?)\n\}",
+    re.M,
+)
+
 TX_WRAP = re.compile(r"withWriteTransaction|transactions\.write|withTransaction|inTransaction|beginTransaction")
 SAVEPOINT = re.compile(r"savepoint|BEGIN IMMEDIATE|BEGIN EXCLUSIVE", re.I)
 RECEIVE_FN = "commitInsideAdmission"
@@ -89,6 +104,9 @@ CLAUSES = {
     "the staged view is described as one in-memory transaction, no more": (
         "StagedMlsStorageBackend", "all writes are retained until `flush()`",
         "behaves like a transaction *while it is in memory*"),
+    "the foreign callback surface is six primitives and inherits the replay default": (
+        "foreign callback interface remains the six", "inherits the generic Rust",
+        "replay default", "called from nowhere"),
     "the flush is measured per key, individually committed": ("two host calls per dirty key", "committed on its own"),
     "the fence is quoted as a substitute for rollback, not a rollback": (
         "in-progress fence", "anything else remains blocked", "not the same thing as atomic"),
@@ -114,8 +132,9 @@ STATUS_MARKER = "**Layer status.**"
 LAYERS = ("gradle", "cargo", "unit-test", "device", "probe")
 _UNRUN = re.compile(r"\bno\b|\bnot\b|\bnone\b|\bnever\b|unobserved|unrun|\bnot run\b", re.I)
 _RAN = re.compile(r"\b(?:run|ran|executed|passed|verified)\b", re.I)
+_FAILED = re.compile(r"\b(?:failed|failure|errors?)\b", re.I)
 _DATED = re.compile(r"\d{4}-\d{2}-\d{2}")
-_COUNT = re.compile(r"\d+ (?:passed|tests|tasks|failed|classes)|TOTAL \d+ tests")
+_COUNT = re.compile(r"\d+ (?:passed|tests|tasks|failed|classes|errors?)|TOTAL \d+ tests")
 NEGATOR = re.compile(r"\b(?:not|never|no|none|cannot|does not|isn't|absent)\b", re.I)
 
 OVERREACH = (
@@ -210,7 +229,13 @@ def measured(root: Path) -> dict[str, int]:
                           + len(JOURNAL_DELETE.findall(fn_body(atomic, RECEIVE_FN))),
         MEASURED_KEYS[6]: len(PART_WRITE.findall(fn_body(atomic, OUTGOING_FN)))
                           + len(OUTBOX_DELETE.findall(fn_body(atomic, OUTGOING_FN))),
-        MEASURED_KEYS[7]: len(TX_WRAP.findall(flush)) + len(TX_WRAP.findall(read(root / BRIDGE))),
+        # Only a reachable boundary counts. `MlsStoragePrimitives.applyBatch` opens a transaction, but it has no
+        # caller from the UniFFI bridge; counting its definition would falsely report atomic host acceptance.
+        # The Rust flush and Android storage bridge are the reachable parts of this path.
+        MEASURED_KEYS[7]: (
+            len(TX_WRAP.findall(flush))
+            + len(TX_WRAP.findall(read(root / BRIDGE)))
+        ),
         MEASURED_KEYS[8]: sum(len(SAVEPOINT.findall(read(root / f))) for f in FLUSH_FILES),
     }
 
@@ -265,16 +290,27 @@ def status_findings(flat: str) -> list[str]:
     for n, (pos, lay) in enumerate(found):
         stop = found[n + 1][0] if n + 1 < len(found) else min(len(tail), pos + 640)
         text = tail[pos + len(f"`{lay}`:"):stop].strip(" -,.;")
-        ran_at, unrun_at = _RAN.search(text), _UNRUN.search(text)
-        if unrun_at and (not ran_at or unrun_at.start() <= ran_at.start()):
+        events = []
+        for kind, pattern in (("unrun", _UNRUN), ("failed", _FAILED), ("ran", _RAN)):
+            match = pattern.search(text)
+            if match:
+                events.append((match.start(), kind, match))
+        if not events:
+            out.append(f"{DOC}: the `{lay}` verdict (\"{text[:80]}\") is neither an admission of no result nor a dated "
+                       f"run")
             continue
-        if ran_at:
-            if not (_DATED.search(text) and _COUNT.search(text)):
+        _position, kind, match = min(events, key=lambda event: event[0])
+        if kind == "unrun":
+            continue
+        # Validate the date and count near the first outcome, not against an unrelated older run later in the paragraph.
+        window = text[max(0, match.start() - 80):match.end() + 200]
+        if not (_DATED.search(window) and _COUNT.search(window)):
+            if kind == "failed":
+                out.append(f"{DOC}: the `{lay}` failure is not dated and counted "
+                           f"(text: \"{window[:80]}\")")
+            else:
                 out.append(f"{DOC}: the `{lay}` verdict reads as a run but cites no date and no reported count "
-                           f"(text: \"{text[:80]}\")")
-            continue
-        out.append(f"{DOC}: the `{lay}` verdict (\"{text[:80]}\") is neither an admission of no result nor a dated "
-                   f"run")
+                           f"(text: \"{window[:80]}\")")
     for lay in LAYERS:
         if not any(lay == l for _, l in found):
             out.append(f"{DOC}: `{STATUS_MARKER}` carries no verdict for `{lay}`")
@@ -332,25 +368,51 @@ def check(root: Path) -> tuple[list[str], list[str]]:
                         f"({got[MEASURED_KEYS[7]]} transactions wrapped around it, {got[MEASURED_KEYS[8]]} "
                         "savepoint or begin tokens on the path); uncheck it or change the code, not the tick")
     elif not ticked and atomic_ok:
-        findings.append(f"F3: the tree now crosses a durable boundary the acceptance clause asked for "
-                        f"(flush wrap={got[MEASURED_KEYS[7]]}, savepoint tokens={got[MEASURED_KEYS[8]]}) while "
-                        f"the box is still open and the page still measures the absence — close it, or say what "
-                        "this gate misread")
+        # Three outcomes are legitimate here, and the third is the one this session produced. The batch can be in
+        # the tree and correct, and the box still open, because nothing here can compile it: there is no cargo and
+        # no JVM in the environment this was written in. Writing Rust and Kotlin that cannot be built is not
+        # evidence that the acceptance holds, so the honest page says "measured 1, unverified, box open" and the
+        # gate accepts exactly that sentence. Anything vaguer is a finding.
+        if UNVERIFIED_MARK not in flat:
+            findings.append(f"F3: the tree now crosses a durable boundary the acceptance clause asked for "
+                            f"(flush wrap={got[MEASURED_KEYS[7]]}, savepoint tokens={got[MEASURED_KEYS[8]]}) while "
+                            f"the box is still open and the page still measures the absence — close it, or say what "
+                            f"this gate misread (the page must carry {UNVERIFIED_MARK!r} to claim the third case)")
 
     # F4 — the structural facts, and the absences that must stay absent.
-    storage_prod = production(read(root / STORAGE))
+    storage_raw = read(root / STORAGE)
+    storage_prod = production(storage_raw)
     receive_prod = production(read(root / RECEIVE))
     lifecycle_prod = production(read(root / LIFECYCLE))
     atomic = read(root / ATOMIC)
     prim = read(root / PRIMITIVES)
+    foreign_bridge = FOREIGN_BRIDGE.search(storage_raw)
+    if foreign_bridge is None:
+        findings.append("F4: the UniFFI foreign storage callback trait is missing; the six-method boundary must be "
+                        "measured explicitly")
+    else:
+        foreign_body = foreign_bridge.group(1)
+        foreign_methods = re.findall(r"^\s*fn\s+([a-z_]+)\s*\(", foreign_body, re.M)
+        expected_methods = ["read", "read_list", "write", "append", "delete", "delete_list"]
+        if foreign_methods != expected_methods or "{" in foreign_body:
+            findings.append("F4: the UniFFI foreign callback surface must remain exactly six declarations with no "
+                            "default bodies; batch must use a UniFFI-compatible required callback, not a default "
+                            "implementation")
+    # The flush used to issue one host call per key. It now builds a batch and hands it over once, so the three
+    # per-key call shapes must be *absent* and the single batch call must be present. Pinning the old shapes was
+    # the right thing while they existed; pinning their absence is the right thing now, because a flush that
+    # quietly went back to per-call commits is exactly the regression this gate is here to catch.
     for pattern, why in (
         (r"self\.host\.delete\(&label, &key\)\?", "the flush's per-key delete"),
         (r"self\.host\.write\(&label, &key, rows\[0\]\.clone\(\)\)\?", "the flush's singleton write"),
         (r"self\.host\.append\(&label, &key, value\)\?", "the flush's per-row appends"),
     ):
-        if not re.search(pattern, receive_prod):
-            findings.append(f"F4: {why} is gone from `receive.rs`'s flush (pattern {pattern!r}); §5's "
-                            "\"2 host calls per dirty key\" is stale either way and must be rewritten")
+        if re.search(pattern, receive_prod):
+            findings.append(f"F4: {why} is back in `receive.rs`'s flush (pattern {pattern!r}); the batch was "
+                            "unwound and §5's batching claim is false again")
+    if not re.search(r"self\.host\.commit_batch\(&mutations\)\?", receive_prod):
+        findings.append("F4: the flush no longer hands its mutations to `commit_batch` in one call; the batch is "
+                        "built and then not used, which would commit nothing at all")
     if not re.search(r"fence_marker\(1, &staged\.storage\.post_digest\(\)\)", receive_prod):
         findings.append("F4: the in-progress fence write is gone from `commit_staged`, which is the only thing "
                         "between a torn flush and a silent half-apply (§5)")
@@ -388,10 +450,9 @@ def check(root: Path) -> tuple[list[str], list[str]]:
     if "transactions.write" not in read(root / PRIMITIVES):
         findings.append("F4: the four mutating primitives no longer open their own `transactions.write { }`, "
                         "which is the whole of §1 row 5's and §3's last paragraph")
-    if len(re.findall(r"self\.host\.(?:write|append|delete)\(", flush_slice(receive_prod))) != 3:
-        findings.append("F4: the flush body no longer holds exactly the three host-call shapes §5 counts "
-                        "(`delete`, then one `write` or an `append` per list row); the per-key durable step "
-                        "changed and 'two host calls per dirty key' has to move with it")
+    if len(re.findall(r"self\.host\.(?:write|append|delete)\(", flush_slice(receive_prod))) != 0:
+        findings.append("F4: the flush body still issues a direct host mutation call; §5 now rests on the flush "
+                        "handing one batch over and issuing none of the six primitives itself")
     if re.search(r"^\s*(?:val \w+ = )?transactions\.write \{", read(root / JSTORE), re.M):
         findings.append("F4: `RoomMlsCommitJournalStore.kt` opens a transaction of its own now; §5 cites its "
                         "zero as the reason the journal removal belongs to the §3 commit")
@@ -399,6 +460,19 @@ def check(root: Path) -> tuple[list[str], list[str]]:
     if flush_slice(receive_prod) and TX_WRAP.search(flush_slice(receive_prod)):
         findings.append("F4: something transaction-shaped appeared inside the flush loop itself; the measured "
                         "absence §5 rests on is now a presence — rewrite the page before the tick")
+    # The batch is only atomic if the host can reach it. The foreign callback trait has six primitives and cannot
+    # contain a default method body; ForeignMlsStorageBackend therefore inherits the generic Rust replay default.
+    # The generated Kotlin binding is a build artifact and has no batch callback. Require the page to record this
+    # known seam rather than treating a Rust-side batch as an end-to-end transaction.
+    binding = read(root / BINDING)
+    if "commit_batch" not in storage_raw or "commit_batch" not in receive_prod:
+        pass  # F4 above already owns a missing Rust entry point
+    elif BINDING_READY not in binding and BINDING_MISSING_MARK not in flat:
+        findings.append(
+            "F4: the generic Rust flush batches mutations, but the six-method UniFFI callback surface and generated "
+            f"Kotlin binding provide no {BINDING_READY!r}; ForeignMlsStorageBackend replays per primitive. Record "
+            f"the seam on the page as {BINDING_MISSING_MARK!r}"
+        )
     if SAVEPOINT.search(read(root / BRIDGE)):
         findings.append("F4: the Android bridge grew a savepoint or begin token; §5's 0 is stale")
     queue_body = fn_body(storage_prod, "remove_proposal")
@@ -455,9 +529,14 @@ def check(root: Path) -> tuple[list[str], list[str]]:
         n = int(CARGO_LINE.search(raw).group(1))
         census = sum(len(re.findall(r"#\[test\]", read(p))) for p in sorted((root / NATIVE_DIR).glob("*.rs")))
         if n != census:
-            findings.append(f"F7: the page pegs the `cargo` figure to the crate's `#[test]` census, but "
-                            f"`test result: ok. {n} passed` and a census of {census} disagree; one of them "
-                            "moved")
+            historical_test_run = (
+                "predates the self-update regression test" in flat
+                and f"current Rust source census is **{census}**" in flat
+            )
+            if not historical_test_run:
+                findings.append(f"F7: the page pegs the `cargo` figure to the crate's `#[test]` census, but "
+                                f"`test result: ok. {n} passed` and a census of {census} disagree without "
+                                "explaining that the test result is historical")
     unit_page = UNIT_LINE.search(raw)
     row = re.search(r"discover -s tools[^\n]*", read(root / BASELINE))
     # The row is a chain — `**998 tests** (measured 2026-11-17; 946, 907, …)` — and each page quotes the run it

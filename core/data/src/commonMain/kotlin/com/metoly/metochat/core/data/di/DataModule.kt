@@ -46,6 +46,11 @@ import com.metoly.metochat.core.data.e2ee.MlsNativeOutgoingAdapter
 import com.metoly.metochat.core.data.e2ee.MlsOutgoingMessageSender
 import com.metoly.metochat.core.data.e2ee.MlsOutgoingLifecycle
 import com.metoly.metochat.core.data.e2ee.MlsDeviceLifecycleCoordinator
+import com.metoly.metochat.core.data.e2ee.MlsSelfUpdateProbe
+import com.metoly.metochat.core.data.e2ee.MlsSelfUpdateCadenceStore
+import com.metoly.metochat.core.data.e2ee.ProtectedMlsSelfUpdateCadenceStore
+import com.metoly.metochat.core.data.e2ee.MlsSelfUpdateCadenceCoordinator
+import com.metoly.metochat.core.data.e2ee.MlsSelfUpdateRequest
 import com.metoly.metochat.core.data.e2ee.MlsIncomingLifecycle
 import com.metoly.metochat.core.data.e2ee.MlsWelcomeAcknowledgementStore
 import com.metoly.metochat.core.data.e2ee.RoomMlsWelcomeAcknowledgementStore
@@ -258,6 +263,21 @@ public val dataModule: Module = module {
             ownerId = { owner.userId.value },
         )
     }
+    single<MlsSelfUpdateCadenceStore> {
+        val owner = get<LocalDataOwner>()
+        val metadataForManifest = get<MetadataDao>()
+        ProtectedMlsSelfUpdateCadenceStore(
+            vault = get(),
+            ownerId = { owner.userId.value },
+            recordName = { ownerId, name ->
+                if (owner.userId.value != ownerId) false
+                else runCatching {
+                    recordVaultName(metadataForManifest, ownerId, name)
+                    true
+                }.getOrDefault(false)
+            },
+        )
+    }
     single<MlsDeviceLifecycleCoordinator> {
         MlsDeviceLifecycleCoordinator(
             source = get(),
@@ -268,10 +288,13 @@ public val dataModule: Module = module {
             acknowledgements = get(),
             ioDispatcher = get(named(IO_DISPATCHER)),
             leafProcessing = get(),
+            selfUpdateSchedules = get(),
+            nowMillis = { get<Clock>().now().toEpochMilliseconds() },
         )
     }
     single<MlsOutgoingLifecycle> { get<MlsDeviceLifecycleCoordinator>() }
     single<MlsIncomingLifecycle> { get<MlsDeviceLifecycleCoordinator>() }
+    single<MlsSelfUpdateProbe> { get<MlsDeviceLifecycleCoordinator>() }
     single<MlsDeviceComparisonRepository> {
         val owner = get<LocalDataOwner>()
         val identity = get<DeviceIdentity>()
@@ -303,6 +326,7 @@ public val dataModule: Module = module {
             // `deviceInfo()` may create and persist this installation's id on first use, so never call it from Compose's main dispatcher.
             currentDeviceId = { withContext(ioDispatcher) { identity.deviceInfo().deviceId } },
             groupStateDeletion = get(),
+            selfUpdateRequest = get(),
         )
     }
     // P01-030 / ADR 0082: the account's protected secrets are erased with its tables and files, verified by read-back.
@@ -392,6 +416,19 @@ public val dataModule: Module = module {
     }
     single { MlsReceiveRecoveryStartup(recovery = get()) }
     single<MlsPastEpochSecretCleanup> { get<MlsNativeReceiveAdapter>() }
+    single {
+        MlsSelfUpdateCadenceCoordinator(
+            owner = get(),
+            identity = get(),
+            leafProcessing = get(),
+            schedules = get(),
+            startup = get(),
+            lifecycle = get<MlsOutgoingLifecycle>(),
+            ioDispatcher = get(named(IO_DISPATCHER)),
+            nowMillis = { get<Clock>().now().toEpochMilliseconds() },
+        )
+    }
+    single<MlsSelfUpdateRequest> { get<MlsSelfUpdateCadenceCoordinator>() }
     single<MlsPastEpochSecretMaintenance>(createdAtStart = true) {
         MlsPastEpochSecretCleanupCoordinator(
             liveUpdates = get(),
@@ -403,6 +440,7 @@ public val dataModule: Module = module {
             ioDispatcher = get(named(IO_DISPATCHER)),
             groupStateDeletion = get(),
             keyPackageTopUp = { get<MlsDeviceLifecycleCoordinator>().replenishKeyPackagesOnForeground() },
+            selfUpdateDue = { get<MlsSelfUpdateCadenceCoordinator>().runDue() },
         )
     }
     // The platform module supplies the native state reader where the generated bridge exists; other

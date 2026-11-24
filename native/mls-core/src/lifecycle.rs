@@ -28,7 +28,8 @@ use std::sync::Arc;
 use tls_codec::{Deserialize as _, Serialize as _};
 
 const SUPPORTED_CIPHERSUITE: &str = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519";
-const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
+pub(crate) const CIPHERSUITE: Ciphersuite =
+    Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
 const MAX_IDENTIFIER_BYTES: usize = 128;
 const MAX_GROUP_ID_BYTES: usize = 255;
 const MAX_WELCOME_BYTES: usize = 4 * 1024 * 1024;
@@ -38,6 +39,7 @@ const MAX_CHALLENGE_BYTES: usize = 512;
 const MAX_OPERATION_ID_BYTES: usize = 256;
 
 const DEVICE_IDENTITY_LABEL: &[u8] = b"MetoChatMlsDeviceIdentity";
+pub(crate) const SELF_UPDATE_CADENCE_LABEL: &[u8] = b"MetoChatMlsSelfUpdateCadence";
 const DEVICE_BINDING_LABEL: &[u8] = b"metochat.device-binding";
 const DEVICE_IDENTITY_VERSION: [u8; 2] = [0, 1];
 
@@ -366,6 +368,144 @@ pub(crate) fn prepare_group(
             commit_hash,
             welcomes: vec![welcome_bytes],
             selected_key_packages,
+            committed_leaf_set,
+            pending: Some(pending),
+        })
+    })
+}
+
+/// Narrow native intent consumed by the production proposal dispatcher. Other membership intents
+/// remain owned by their existing staged paths; this intent must not accidentally consume queued proposals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MlsProposalIntent {
+    SelfUpdate,
+}
+
+/// Production native caller for the generic self-update intent. The resulting operation is a staged
+/// Commit (OpenMLS's public forced-update builder), not a standalone proposal message.
+pub(crate) fn propose_intent(
+    backend: Arc<dyn MlsStorageBackendBridge>,
+    bound_device_id: &str,
+    account_id: &str,
+    device_id: &str,
+    group_id: &[u8],
+    intent: MlsProposalIntent,
+) -> Result<PreparedGroupLifecycle, MlsNativeOutgoingError> {
+    match intent {
+        MlsProposalIntent::SelfUpdate => {
+            prepare_self_update(backend, bound_device_id, account_id, device_id, group_id)
+        }
+    }
+}
+
+/// Prepares a leaf self-update as an ordinary staged MLS Commit. The protected cadence counter is
+/// staged alongside OpenMLS state and advances only when `commit_group_pending` flushes this exact
+/// DS-accepted commit.
+pub(crate) fn prepare_self_update(
+    backend: Arc<dyn MlsStorageBackendBridge>,
+    bound_device_id: &str,
+    account_id: &str,
+    device_id: &str,
+    group_id: &[u8],
+) -> Result<PreparedGroupLifecycle, MlsNativeOutgoingError> {
+    lifecycle_boundary(|| {
+        validate_group_input(bound_device_id, account_id, device_id, group_id)?;
+        let host = Arc::new(ForeignMlsStorageBackend::new(backend.clone()));
+        if group_is_deleted(host.as_ref(), &group_deletion_tombstone_key(group_id)).map_err(
+            |error| match error {
+                crate::receive::MlsNativeReceiveError::ProviderUnavailable => {
+                    MlsNativeOutgoingError::ProviderUnavailable
+                }
+                _ => MlsNativeOutgoingError::GroupDeleted,
+            },
+        )? {
+            return Err(MlsNativeOutgoingError::GroupDeleted);
+        }
+        let direct_provider = NativeOpenMlsProvider {
+            crypto: openmls_rust_crypto::RustCrypto::default(),
+            storage: MlsStorageProvider::new(ForeignMlsStorageBackend::new(backend)),
+        };
+        let identity = read_identity(&direct_provider, account_id, device_id)?;
+        let signing_key = SignatureKeyPair::read(
+            direct_provider.storage(),
+            &identity.signing_key_public,
+            CIPHERSUITE.signature_algorithm(),
+        )
+        .ok_or(MlsNativeOutgoingError::SigningKeyMissing)?;
+
+        let staged = StagedMlsStorageBackend::new(host);
+        let staged_provider = NativeOpenMlsProvider {
+            crypto: openmls_rust_crypto::RustCrypto::default(),
+            storage: MlsStorageProvider::new(staged.clone()),
+        };
+        let openmls_group_id = GroupId::from_slice(group_id);
+        let mut group = MlsGroup::load(staged_provider.storage(), &openmls_group_id)
+            .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?
+            .ok_or(MlsNativeOutgoingError::GroupStateMissing)?;
+        let counter = staged
+            .read(SELF_UPDATE_CADENCE_LABEL, group_id)
+            .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?
+            .map(|bytes| {
+                if bytes.len() != 8 {
+                    return Err(MlsNativeOutgoingError::ProviderUnavailable);
+                }
+                u64::from_be_bytes(bytes.try_into().expect("checked cadence counter length"))
+                    .checked_add(1)
+                    .ok_or(MlsNativeOutgoingError::InvalidInput)
+            })
+            .transpose()?
+            .unwrap_or(1);
+
+        let bundle = group
+            .commit_builder()
+            .consume_proposal_store(false)
+            .force_self_update(true)
+            .load_psks(staged_provider.storage())
+            .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?
+            .build(
+                staged_provider.rand(),
+                staged_provider.crypto(),
+                &signing_key,
+                |_| true,
+            )
+            .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?
+            .stage_commit(&staged_provider)
+            .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?;
+        let commit_bytes = bundle
+            .commit()
+            .tls_serialize_detached()
+            .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?;
+        if commit_bytes.is_empty() || commit_bytes.len() > MAX_WELCOME_BYTES {
+            return Err(MlsNativeOutgoingError::InvalidInput);
+        }
+        let commit_hash = Sha256::digest(&commit_bytes).to_vec();
+        let epoch = group
+            .pending_commit()
+            .ok_or(MlsNativeOutgoingError::ProviderUnavailable)?
+            .epoch()
+            .as_u64();
+        let committed_leaf_set = encode_committed_leaf_set(&group)?;
+        staged
+            .write(
+                SELF_UPDATE_CADENCE_LABEL,
+                group_id,
+                counter.to_be_bytes().to_vec(),
+            )
+            .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?;
+        let pending = PendingGroupCommit {
+            group,
+            storage: staged,
+            group_id: group_id.to_vec(),
+            epoch,
+            commit_hash: commit_hash.clone(),
+        };
+        Ok(PreparedGroupLifecycle {
+            kind: 4,
+            epoch,
+            commit: commit_bytes,
+            commit_hash,
+            welcomes: Vec::new(),
+            selected_key_packages: Vec::new(),
             committed_leaf_set,
             pending: Some(pending),
         })
@@ -926,6 +1066,77 @@ fn apply_existing_group_commit(
         .flush()
         .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?;
     Ok(encoded)
+}
+
+/// Signs a one-way post-commit state echo with this device's protected MLS credential.
+///
+/// Callers must pass the exact DS-accepted sequence and commit hash. The signature binds the
+/// group, identity, epoch, sequence, commit bytes, and authenticator fingerprint; a remote caller
+/// still has to compare this with independently authenticated echoes to detect split views.
+pub(crate) fn sign_group_state_echo(
+    backend: Arc<dyn MlsStorageBackendBridge>,
+    bound_device_id: &str,
+    account_id: &str,
+    device_id: &str,
+    group_id: &[u8],
+    expected_epoch: u64,
+    commit_seq: u64,
+    commit_hash: &[u8],
+) -> Result<Vec<u8>, MlsNativeOutgoingError> {
+    lifecycle_boundary(|| {
+        validate_group_input(bound_device_id, account_id, device_id, group_id)?;
+        if expected_epoch == 0 || commit_seq == 0 || commit_hash.len() != 32 {
+            return Err(MlsNativeOutgoingError::InvalidInput);
+        }
+        let host = Arc::new(ForeignMlsStorageBackend::new(backend.clone()));
+        if group_is_deleted(host.as_ref(), &group_deletion_tombstone_key(group_id))
+            .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?
+        {
+            return Err(MlsNativeOutgoingError::GroupDeleted);
+        }
+        let provider = NativeOpenMlsProvider {
+            crypto: openmls_rust_crypto::RustCrypto::default(),
+            storage: MlsStorageProvider::new(ForeignMlsStorageBackend::new(backend)),
+        };
+        let group = MlsGroup::load(provider.storage(), &GroupId::from_slice(group_id))
+            .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)?
+            .ok_or(MlsNativeOutgoingError::GroupStateMissing)?;
+        if group.epoch().as_u64() != expected_epoch {
+            return Err(MlsNativeOutgoingError::WrongGroup);
+        }
+        let identity = read_identity(&provider, account_id, device_id)?;
+        let signing_key = SignatureKeyPair::read(
+            provider.storage(),
+            &identity.signing_key_public,
+            CIPHERSUITE.signature_algorithm(),
+        )
+        .ok_or(MlsNativeOutgoingError::SigningKeyMissing)?;
+        let authenticator_fingerprint =
+            Sha256::digest(group.epoch_authenticator().as_slice()).to_vec();
+        let payload = crate::group_state_echo::signed_payload(
+            group_id,
+            account_id,
+            device_id,
+            expected_epoch,
+            commit_seq,
+            commit_hash,
+            &authenticator_fingerprint,
+        )?;
+        let signature = signing_key
+            .sign(&payload)
+            .map_err(|_| MlsNativeOutgoingError::SigningKeyMissing)?;
+        crate::group_state_echo::encode(&crate::group_state_echo::GroupStateEcho {
+            group_id: group_id.to_vec(),
+            account_id: account_id.to_owned(),
+            device_id: device_id.to_owned(),
+            epoch: expected_epoch,
+            commit_seq,
+            commit_hash: commit_hash.to_vec(),
+            epoch_authenticator_fingerprint: authenticator_fingerprint,
+            signer_public_key: identity.signing_key_public,
+            signature,
+        })
+    })
 }
 
 fn read_identity<B: crate::storage::MlsStorageBackend>(

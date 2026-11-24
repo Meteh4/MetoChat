@@ -232,6 +232,68 @@ internal class AndroidMlsNativeOutgoingAdapter(
         }
     }
 
+    override suspend fun selfUpdateGroup(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+    ): MlsNativeGroupLifecycle? = withContext(ioDispatcher) {
+        operationMutex.withLock {
+            val ownerId = owner.userId.value ?: return@withLock null
+            if (ownerId != accountId || deviceId.isBlank()) return@withLock null
+            val bound = processorFor(ownerId, deviceId) ?: return@withLock null
+            if (!isCurrentBinding(bound)) return@withLock null
+            val nativeGroupId = groupId.copyOf()
+            var nativeResult: ByteArray? = null
+            try {
+                val result = bound.processor
+                    .selfUpdateGroup(accountId, deviceId, nativeGroupId)
+                    .also { nativeResult = it }
+                val parsed = MlsNativeLifecycleCodec.parseGroupLifecycle(result)
+                    ?.takeIf { it.kind == MlsNativeGroupLifecycle.Kind.SelfUpdated }
+                if (parsed != null && parsed.operationId.isNotBlank()) {
+                    lifecycleOperations[parsed.operationId] = bound
+                }
+                parsed
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                log.e {
+                    "[MLS-DIAG] native self-update preparation failed code=${error.androidMlsFailureCode().value}"
+                }
+                null
+            } finally {
+                nativeResult?.fill(0)
+                nativeGroupId.fill(0)
+            }
+        }
+    }
+
+    override suspend fun selfUpdateCount(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+    ): Long? = withContext(ioDispatcher) {
+        operationMutex.withLock {
+            val ownerId = owner.userId.value ?: return@withLock null
+            if (ownerId != accountId || deviceId.isBlank()) return@withLock null
+            val bound = processorFor(ownerId, deviceId) ?: return@withLock null
+            if (!isCurrentBinding(bound)) return@withLock null
+            val nativeGroupId = groupId.copyOf()
+            try {
+                bound.processor.selfUpdateCount(accountId, deviceId, nativeGroupId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                log.e {
+                    "[MLS-DIAG] native self-update cadence read failed code=${error.androidMlsFailureCode().value}"
+                }
+                null
+            } finally {
+                nativeGroupId.fill(0)
+            }
+        }
+    }
+
     override suspend fun commitGroup(
         operationId: String,
         acceptedEpoch: Long,
@@ -309,6 +371,148 @@ internal class AndroidMlsNativeOutgoingAdapter(
         }
     }
 
+    override suspend fun currentEpochAuthenticatorFingerprint(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+    ): ByteArray? = withContext(ioDispatcher) {
+        operationMutex.withLock {
+            val ownerId = owner.userId.value ?: return@withLock null
+            if (ownerId != accountId || deviceId.isBlank()) return@withLock null
+            val bound = processorFor(ownerId, deviceId)
+                ?: return@withLock null
+            if (!isCurrentBinding(bound)) return@withLock null
+            val nativeGroupId = groupId.copyOf()
+            var nativeFingerprint: ByteArray? = null
+            try {
+                val fingerprint = bound.processor
+                    .groupEpochAuthenticatorFingerprint(accountId, deviceId, nativeGroupId)
+                    .also { nativeFingerprint = it }
+                fingerprint.takeIf { it.size == 32 }?.copyOf()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                log.w {
+                    "[MLS-DIAG] epoch authenticator fingerprint unavailable " +
+                        "code=${error.androidMlsFailureCode().value}"
+                }
+                null
+            } finally {
+                nativeFingerprint?.fill(0)
+                nativeGroupId.fill(0)
+                groupId.fill(0)
+            }
+        }
+    }
+
+    override suspend fun signGroupStateEcho(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+        acceptedEpoch: Long,
+        commitSequence: Long,
+        acceptedCommitHash: ByteArray,
+    ): ByteArray? = withContext(ioDispatcher) {
+        try {
+            operationMutex.withLock {
+                val ownerId = owner.userId.value ?: return@withLock null
+                if (
+                    ownerId != accountId || deviceId.isBlank() || acceptedEpoch < 1 ||
+                    commitSequence < 1 || acceptedCommitHash.size != 32
+                ) return@withLock null
+                val bound = processorFor(ownerId, deviceId) ?: return@withLock null
+                if (!isCurrentBinding(bound)) return@withLock null
+                val nativeGroupId = groupId.copyOf()
+                val nativeHash = acceptedCommitHash.copyOf()
+                var nativeEcho: ByteArray? = null
+                try {
+                    bound.processor.signGroupStateEcho(
+                        accountId,
+                        deviceId,
+                        nativeGroupId,
+                        acceptedEpoch,
+                        commitSequence,
+                        nativeHash,
+                    ).also { nativeEcho = it }.copyOf()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    log.w { "[MLS-DIAG] state echo signing refused code=${error.androidMlsFailureCode().value}" }
+                    null
+                } finally {
+                    nativeEcho?.fill(0)
+                    nativeGroupId.fill(0)
+                    nativeHash.fill(0)
+                }
+            }
+        } finally {
+            groupId.fill(0)
+            acceptedCommitHash.fill(0)
+        }
+    }
+
+    override suspend fun verifyGroupStateEcho(
+        groupId: ByteArray,
+        accountId: String,
+        deviceId: String,
+        epoch: Long,
+        commitSequence: Long,
+        commitHash: ByteArray,
+        epochAuthenticatorFingerprint: ByteArray,
+        trustedSigningKeyFingerprint: String,
+        serializedEcho: ByteArray,
+    ): Boolean = withContext(ioDispatcher) {
+        try {
+            operationMutex.withLock {
+                val ownerId = owner.userId.value ?: return@withLock false
+                if (
+                    accountId.isBlank() || deviceId.isBlank() || epoch < 1 || commitSequence < 1 ||
+                    commitHash.size != 32 || epochAuthenticatorFingerprint.size != 32 ||
+                    !trustedSigningKeyFingerprint.startsWith("SHA256:") ||
+                    serializedEcho.isEmpty() || serializedEcho.size > 4096
+                ) return@withLock false
+                val localDeviceId = runCatching { identity.deviceInfo().deviceId }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: return@withLock false
+                val bound = processorFor(ownerId, localDeviceId) ?: return@withLock false
+                if (!isCurrentBinding(bound)) return@withLock false
+                val nativeGroupId = groupId.copyOf()
+                val nativeHash = commitHash.copyOf()
+                val nativeFingerprint = epochAuthenticatorFingerprint.copyOf()
+                val nativeEcho = serializedEcho.copyOf()
+                try {
+                    bound.processor.verifyGroupStateEcho(
+                        nativeGroupId,
+                        accountId,
+                        deviceId,
+                        epoch,
+                        commitSequence,
+                        nativeHash,
+                        nativeFingerprint,
+                        trustedSigningKeyFingerprint,
+                        nativeEcho,
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    log.w { "[MLS-DIAG] state echo verification refused code=${error.androidMlsFailureCode().value}" }
+                    false
+                } finally {
+                    nativeGroupId.fill(0)
+                    nativeHash.fill(0)
+                    nativeFingerprint.fill(0)
+                    nativeEcho.fill(0)
+                }
+            }
+        } finally {
+            groupId.fill(0)
+            commitHash.fill(0)
+            epochAuthenticatorFingerprint.fill(0)
+            serializedEcho.fill(0)
+        }
+    }
+
     override suspend fun processExistingGroupCommit(
         accountId: String,
         deviceId: String,
@@ -318,12 +522,12 @@ internal class AndroidMlsNativeOutgoingAdapter(
         acceptedCommitHash: ByteArray,
         expectedSenderAccountId: String,
         expectedSenderDeviceId: String,
-    ): MlsNativeGroupLifecycle? = withContext(ioDispatcher) {
+    ): MlsNativeGroupCommitOutcome = withContext(ioDispatcher) {
         operationMutex.withLock {
-            val ownerId = owner.userId.value ?: return@withLock null
-            if (ownerId != accountId || deviceId.isBlank() || acceptedCommitHash.size != 32) return@withLock null
-            val bound = processorFor(ownerId, deviceId) ?: return@withLock null
-            if (!isCurrentBinding(bound)) return@withLock null
+            val ownerId = owner.userId.value ?: return@withLock MlsNativeGroupCommitOutcome.Unavailable
+            if (ownerId != accountId || deviceId.isBlank() || acceptedCommitHash.size != 32) return@withLock MlsNativeGroupCommitOutcome.Unavailable
+            val bound = processorFor(ownerId, deviceId) ?: return@withLock MlsNativeGroupCommitOutcome.Unavailable
+            if (!isCurrentBinding(bound)) return@withLock MlsNativeGroupCommitOutcome.Unavailable
             val nativeGroupId = groupId.copyOf()
             val nativeCommit = acceptedCommit.copyOf()
             val nativeHash = acceptedCommitHash.copyOf()
@@ -341,15 +545,20 @@ internal class AndroidMlsNativeOutgoingAdapter(
                         expectedSenderDeviceId,
                     )
                     .also { nativeResult = it }
-                MlsNativeLifecycleCodec.parseGroupLifecycle(result)
+                MlsNativeLifecycleCodec.parseGroupLifecycle(result)?.let(MlsNativeGroupCommitOutcome::Applied)
+                    ?: MlsNativeGroupCommitOutcome.Unavailable
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (_: MlsNativeOutgoingException.MessageInvalid) {
+                MlsNativeGroupCommitOutcome.Rejected
+            } catch (_: MlsNativeOutgoingException.WrongGroup) {
+                MlsNativeGroupCommitOutcome.Rejected
             } catch (error: Throwable) {
                 log.e {
-                    "[MLS-DIAG] native existing-group commit failed " +
+                    "[MLS-DIAG] native existing-group commit unavailable " +
                         "code=${error.androidMlsFailureCode().value}"
                 }
-                null
+                MlsNativeGroupCommitOutcome.Unavailable
             } finally {
                 nativeResult?.fill(0)
                 nativeHash.fill(0)
@@ -373,12 +582,12 @@ internal class AndroidMlsNativeOutgoingAdapter(
         acceptedCommitHash: ByteArray,
         expectedSenderAccountId: String,
         expectedSenderDeviceId: String,
-    ): MlsNativeGroupLifecycle? = withContext(ioDispatcher) {
+    ): MlsNativeGroupCommitOutcome = withContext(ioDispatcher) {
         operationMutex.withLock {
-            val ownerId = owner.userId.value ?: return@withLock null
-            if (ownerId != accountId || deviceId.isBlank() || acceptedCommitHash.size != 32) return@withLock null
-            val bound = processorFor(ownerId, deviceId) ?: return@withLock null
-            if (!isCurrentBinding(bound)) return@withLock null
+            val ownerId = owner.userId.value ?: return@withLock MlsNativeGroupCommitOutcome.Unavailable
+            if (ownerId != accountId || deviceId.isBlank() || acceptedCommitHash.size != 32) return@withLock MlsNativeGroupCommitOutcome.Unavailable
+            val bound = processorFor(ownerId, deviceId) ?: return@withLock MlsNativeGroupCommitOutcome.Unavailable
+            if (!isCurrentBinding(bound)) return@withLock MlsNativeGroupCommitOutcome.Unavailable
             val nativeGroupId = groupId.copyOf()
             val nativeWelcome = welcome.copyOf()
             val nativeTree = ratchetTree.copyOf()
@@ -400,14 +609,19 @@ internal class AndroidMlsNativeOutgoingAdapter(
                         expectedSenderDeviceId,
                     )
                     .also { nativeResult = it }
-                MlsNativeLifecycleCodec.parseGroupLifecycle(result)
+                MlsNativeLifecycleCodec.parseGroupLifecycle(result)?.let(MlsNativeGroupCommitOutcome::Applied)
+                    ?: MlsNativeGroupCommitOutcome.Unavailable
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (_: MlsNativeOutgoingException.MessageInvalid) {
+                MlsNativeGroupCommitOutcome.Rejected
+            } catch (_: MlsNativeOutgoingException.WrongGroup) {
+                MlsNativeGroupCommitOutcome.Rejected
             } catch (error: Throwable) {
                 log.e {
-                    "[MLS-DIAG] native Welcome join failed code=${error.androidMlsFailureCode().value}"
+                    "[MLS-DIAG] native Welcome join unavailable code=${error.androidMlsFailureCode().value}"
                 }
-                null
+                MlsNativeGroupCommitOutcome.Unavailable
             } finally {
                 nativeResult?.fill(0)
                 nativeHash.fill(0)

@@ -96,6 +96,8 @@ internal enum class MlsFailureCode(
      * livelock visible rather than silent.
      */
     GroupCommitCatchUpStalled("group_commit_catch_up_stalled"),
+    /** A later DS event explicitly superseded this row; discard it before decoding its Welcome. */
+    GroupCommitSuperseded("group_commit_superseded"),
     /**
      * The server redacted a Welcome this device actually needs (P03-096). Distinct from a redaction working as
      * designed: existing members receive a blank `welcome` and never read it, so only an invitee's blank is a

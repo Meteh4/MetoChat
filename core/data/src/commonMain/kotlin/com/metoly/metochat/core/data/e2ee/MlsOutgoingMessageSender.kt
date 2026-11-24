@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.data.e2ee
 
 import co.touchlab.kermit.Logger
+import com.metoly.metochat.core.crypto.MlsProposalIntent
 import com.metoly.metochat.core.crypto.MlsProtocolBytes
 import com.metoly.metochat.core.crypto.MlsTransportContext
 import com.metoly.metochat.core.crypto.MlsTransportEnvelope
@@ -78,6 +79,15 @@ internal sealed interface MlsNativeGroupEpoch {
     data object Unavailable : MlsNativeGroupEpoch
 }
 
+/** A native verifier distinguishes an invalid remote Commit from local/provider unavailability. */
+internal sealed interface MlsNativeGroupCommitOutcome {
+    data class Applied(val lifecycle: MlsNativeGroupLifecycle) : MlsNativeGroupCommitOutcome
+    /** OpenMLS refused this candidate without flushing any group state. */
+    data object Rejected : MlsNativeGroupCommitOutcome
+    /** The candidate could not be assessed, for example because protected storage was unavailable. */
+    data object Unavailable : MlsNativeGroupCommitOutcome
+}
+
 internal interface MlsNativeOutgoingAdapter {
     /** True only on a target that has the approved native outbound processor installed. */
     val enabled: Boolean
@@ -116,6 +126,20 @@ internal interface MlsNativeOutgoingAdapter {
         memberKeyPackages: List<ByteArray>,
     ): MlsNativeGroupLifecycle? = null
 
+    /** Stages a forced self-update; its provider state and cadence count stay pending until receipt. */
+    suspend fun selfUpdateGroup(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+    ): MlsNativeGroupLifecycle? = null
+
+    /** Number of DS-accepted self-updates recorded for this protected group. */
+    suspend fun selfUpdateCount(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+    ): Long? = null
+
     /** Commits a pending membership mutation only after the exact DS receipt was persisted. */
     suspend fun commitGroup(
         operationId: String,
@@ -133,6 +157,36 @@ internal interface MlsNativeOutgoingAdapter {
         groupId: ByteArray,
     ): MlsNativeGroupEpoch = MlsNativeGroupEpoch.Unavailable
 
+    /** Returns only a SHA-256 fingerprint of the current epoch authenticator, never the raw value. */
+    suspend fun currentEpochAuthenticatorFingerprint(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+    ): ByteArray? = null
+
+    /** Signs the durable local state only after its DS receipt has been checked by the caller. */
+    suspend fun signGroupStateEcho(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+        acceptedEpoch: Long,
+        commitSequence: Long,
+        acceptedCommitHash: ByteArray,
+    ): ByteArray? = null
+
+    /** Verifies a serialized echo against metadata and a device-key fingerprint trusted by the caller. */
+    suspend fun verifyGroupStateEcho(
+        groupId: ByteArray,
+        accountId: String,
+        deviceId: String,
+        epoch: Long,
+        commitSequence: Long,
+        commitHash: ByteArray,
+        epochAuthenticatorFingerprint: ByteArray,
+        trustedSigningKeyFingerprint: String,
+        serializedEcho: ByteArray,
+    ): Boolean = false
+
     /** Processes an accepted Commit against an already-initialized local group. */
     suspend fun processExistingGroupCommit(
         accountId: String,
@@ -143,7 +197,7 @@ internal interface MlsNativeOutgoingAdapter {
         acceptedCommitHash: ByteArray,
         expectedSenderAccountId: String,
         expectedSenderDeviceId: String,
-    ): MlsNativeGroupLifecycle? = null
+    ): MlsNativeGroupCommitOutcome = MlsNativeGroupCommitOutcome.Unavailable
 
     /** Joins a Welcome after its exact DS commit receipt/hash and authenticated sender binding are checked. */
     suspend fun joinGroup(
@@ -157,7 +211,7 @@ internal interface MlsNativeOutgoingAdapter {
         acceptedCommitHash: ByteArray,
         expectedSenderAccountId: String,
         expectedSenderDeviceId: String,
-    ): MlsNativeGroupLifecycle? = null
+    ): MlsNativeGroupCommitOutcome = MlsNativeGroupCommitOutcome.Unavailable
 }
 
 /** Targets without the native OpenMLS producer fail closed; no legacy ciphertext fallback is exposed here. */
@@ -198,7 +252,7 @@ internal object UnavailableMlsNativeOutgoingAdapter : MlsNativeOutgoingAdapter {
         acceptedCommitHash: ByteArray,
         expectedSenderAccountId: String,
         expectedSenderDeviceId: String,
-    ): MlsNativeGroupLifecycle? = null
+    ): MlsNativeGroupCommitOutcome = MlsNativeGroupCommitOutcome.Unavailable
 }
 
 internal sealed interface MlsOutgoingCommitResult {
@@ -249,6 +303,14 @@ internal class MlsOutgoingMessageSender(
     private val lifecycle: MlsOutgoingLifecycle = UnavailableMlsOutgoingLifecycle,
 ) {
     val enabled: Boolean get() = native.enabled
+
+    /** Called by the cadence scheduler; no provider merge occurs without an exact DS receipt. */
+    suspend fun selfUpdateConversation(conversationId: String): Boolean =
+        lifecycle.propose(conversationId, MlsProposalIntent.SelfUpdate)
+
+    /** Cadence schedulers read only the native, protected accepted-update counter. */
+    suspend fun selfUpdateCountConversation(conversationId: String): Long? =
+        lifecycle.selfUpdateCountConversation(conversationId)
 
     private val mutex = Mutex()
     private val pending = mutableMapOf<String, PendingProviderCommit>()
@@ -463,43 +525,41 @@ internal class MlsOutgoingMessageSender(
                 if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
                 return@withLock MlsOutgoingCommitResult.Refused
             }
-            if (existing == null) {
-                if (candidate.epoch != conversation.checkpoint.epoch) {
-                    log.e {
-                        "[MLS-DIAG] native epoch differs from committed leaf checkpoint " +
-                            "code=${MlsFailureCode.StaleEpoch.value} operation=${candidate.operationId.mlsDiagId()} " +
-                            "candidateEpoch=${candidate.epoch} checkpointEpoch=${conversation.checkpoint.epoch}"
-                    }
-                    if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
-                    return@withLock MlsOutgoingCommitResult.Refused
+            if (candidate.epoch != conversation.checkpoint.epoch) {
+                log.e {
+                    "[MLS-DIAG] native epoch differs from committed leaf checkpoint " +
+                        "code=${MlsFailureCode.StaleEpoch.value} operation=${candidate.operationId.mlsDiagId()} " +
+                        "candidateEpoch=${candidate.epoch} checkpointEpoch=${conversation.checkpoint.epoch}"
                 }
-                val checkpointGroupId = groupId.copyOf()
-                val checkpointValid = try {
-                    lifecycle.validateCommittedLeafSet(
-                        conversationId = conversationId,
-                        groupId = checkpointGroupId,
-                        checkpoint = conversation.checkpoint,
-                        candidateEpoch = candidate.epoch,
-                    )
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Throwable) {
-                    log.w {
-                        "[MLS-DIAG] committed leaf checkpoint recheck failed " +
-                            "code=${error.mlsFailureCode().value} conversation=${conversationId.mlsDiagId()}"
-                    }
-                    false
-                } finally {
-                    checkpointGroupId.fill(0)
+                if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
+                return@withLock MlsOutgoingCommitResult.Refused
+            }
+            val checkpointGroupId = groupId.copyOf()
+            val checkpointValid = try {
+                lifecycle.validateCommittedLeafSet(
+                    conversationId = conversationId,
+                    groupId = checkpointGroupId,
+                    checkpoint = conversation.checkpoint,
+                    candidateEpoch = candidate.epoch,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                log.w {
+                    "[MLS-DIAG] committed leaf checkpoint recheck failed " +
+                        "code=${error.mlsFailureCode().value} conversation=${conversationId.mlsDiagId()}"
                 }
-                if (!checkpointValid) {
-                    log.e {
-                        "[MLS-DIAG] committed leaf checkpoint changed before atomic write " +
-                            "code=${MlsFailureCode.StaleEpoch.value} conversation=${conversationId.mlsDiagId()}"
-                    }
-                    if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
-                    return@withLock MlsOutgoingCommitResult.Refused
+                false
+            } finally {
+                checkpointGroupId.fill(0)
+            }
+            if (!checkpointValid) {
+                log.e {
+                    "[MLS-DIAG] committed leaf checkpoint changed before atomic write " +
+                        "code=${MlsFailureCode.StaleEpoch.value} conversation=${conversationId.mlsDiagId()}"
                 }
+                if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
+                return@withLock MlsOutgoingCommitResult.Refused
             }
 
             val transport = try {

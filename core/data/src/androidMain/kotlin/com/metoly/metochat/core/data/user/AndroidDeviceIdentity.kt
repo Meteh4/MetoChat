@@ -32,6 +32,14 @@ internal class AndroidDeviceIdentity(
         )
     }
 
+    override fun rotateInstallationIdForTest(): String? {
+        val previous = preferences.getString(DEVICE_ID_PREFERENCE_KEY)
+        val generated = Uuid.random().toString()
+        if (generated == previous) return null
+        preferences.putString(DEVICE_ID_PREFERENCE_KEY, generated)
+        return generated
+    }
+
     private fun deviceName(): String {
         val manufacturer = Build.MANUFACTURER
             .trim()

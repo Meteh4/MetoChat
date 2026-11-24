@@ -40,7 +40,7 @@ internal class MlsNativeGroupLifecycle(
     selectedKeyPackages: List<ByteArray> = emptyList(),
     committedLeafSet: ByteArray = ByteArray(0),
 ) {
-    enum class Kind { CreatedOrChanged, AlreadyPresent, Joined }
+    enum class Kind { CreatedOrChanged, AlreadyPresent, Joined, SelfUpdated }
 
     val commit: ByteArray = commit.copyOf()
     val commitHash: ByteArray = commitHash.copyOf()
@@ -102,6 +102,7 @@ internal object MlsNativeLifecycleCodec {
             1 -> MlsNativeGroupLifecycle.Kind.CreatedOrChanged
             2 -> MlsNativeGroupLifecycle.Kind.AlreadyPresent
             3 -> MlsNativeGroupLifecycle.Kind.Joined
+            4 -> MlsNativeGroupLifecycle.Kind.SelfUpdated
             else -> return null
         }
         val epoch = reader.long()
