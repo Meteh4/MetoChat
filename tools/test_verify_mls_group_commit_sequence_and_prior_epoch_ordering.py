@@ -387,8 +387,8 @@ class P04014VerifierMutationTests(unittest.TestCase):
 
     def test_30_f3_checks_both_roadmap_census_rows(self) -> None:
         mutations = (
-            ("| P04 | 67 | 20 | 47 |", "| P04 | 67 | 14 | 53 |", "P04 census differs"),
-            ("| **Total** | **819** | 307 | 511 |", "| **Total** | **819** | 301 | 517 |", "Total census differs"),
+            ("| P04 | 67 | 21 | 46 |", "| P04 | 67 | 14 | 53 |", "P04 census differs"),
+            ("| **Total** | **819** | 308 | 510 |", "| **Total** | **819** | 301 | 517 |", "Total census differs"),
         )
         for old, new, finding in mutations:
             with self.subTest(finding=finding):

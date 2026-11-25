@@ -206,7 +206,7 @@ def findings(root: Path) -> list[str]:
             if f"**{value}**" not in doc:
                 out.append(f"F5: {DOC} does not carry the measured value {value} for {label!r}")
 
-    # ---- F6: the box is not ticked while the guarantee stays behavioural ----
+    # ---- F6: the box line exists in either state; the tick is the owner's recorded decision (2026-11-24) ----
     roadmap = read(root, ROADMAP)
     box_line = re.search(r"(?m)^- \[([ xX])\] \*\*" + BOX + r" \[", roadmap)
     if not box_line:
@@ -238,7 +238,7 @@ def main() -> int:
         print(f"FAIL: {BOX} legacy-read-only invariants do not hold")
         return 1
     print(
-        f"PASS: {BOX} open-on-purpose invariants hold (legacy and MLS write disjoint column sets; "
+        f"PASS: {BOX} behavioural invariants hold (legacy and MLS write disjoint column sets; "
         "0 MLS UPDATE paths; 1 documented tombstone)"
     )
     return 0

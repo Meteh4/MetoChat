@@ -294,8 +294,8 @@ def findings(root: Path, *, verbose: bool = False) -> list[str]:
     if census is None:
         if lines:
             out.append("F3: no P04 census row in the roadmap")
-    elif (int(census.group(1)), int(census.group(2)), int(census.group(3))) != (67, 20, 47):
-        out.append("F3: P04 census drifted from 67 total / 20 completed / 47 remaining")
+    elif (int(census.group(1)), int(census.group(2)), int(census.group(3))) != (67, 21, 46):
+        out.append("F3: P04 census drifted from 67 total / 21 completed / 46 remaining")
 
     closing = re.search(r"(?mis)^##\s*\d+\.[^\n]*clos[^\n]*\n(.*?)(?=^##\s|\Z)", doc)
     if closing is None:

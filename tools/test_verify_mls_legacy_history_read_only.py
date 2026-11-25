@@ -219,7 +219,7 @@ class PageAndRoadmapTests(Base):
         self.assert_fails_with("does not carry the measured value")
 
     def test_52_missing_box_line_fails(self) -> None:
-        self.tree.replace_once(gate.ROADMAP, "- [ ] **P04-037 [IMPL]**", "- [ ] **P04-937 [IMPL]**")
+        self.tree.replace_once(gate.ROADMAP, "- [x] **P04-037 [IMPL]**", "- [x] **P04-937 [IMPL]**")
         self.assert_fails_with("has no P04-037 box line")
 
     def test_53_missing_migrations_directory_fails(self) -> None:

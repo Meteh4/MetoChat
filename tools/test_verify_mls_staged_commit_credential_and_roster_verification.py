@@ -546,7 +546,7 @@ class P04013VerifierMutationTests(unittest.TestCase):
 
     def test_41_f3_p04_census_drift_fails(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.ROADMAP, "| P04 | 67 | 20 | 47 |", "| P04 | 67 | 13 | 54 |")
+        self.replace_once(root, gate.ROADMAP, "| P04 | 67 | 21 | 46 |", "| P04 | 67 | 13 | 54 |")
         self.assert_fails_with(root, "F3: roadmap §1.3 P04 census drifted")
 
     def test_42_f3_total_census_drift_fails(self) -> None:
@@ -554,7 +554,7 @@ class P04013VerifierMutationTests(unittest.TestCase):
         self.replace_once(
             root,
             gate.ROADMAP,
-            "| **Total** | **819** | 307 | 511 |",
+            "| **Total** | **819** | 308 | 510 |",
             "| **Total** | **819** | 300 | 518 |",
         )
         self.assert_fails_with(root, "F3: roadmap §1.3 Total census drifted")
