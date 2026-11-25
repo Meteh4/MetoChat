@@ -37,9 +37,9 @@ It does not turn source inspection or PGlite into acceptance evidence for a nati
 - `docs/security/mls-staged-commit-credential-and-roster-verification.md` (P04-013, open).
 
 Companion open boxes include `P04-015` (`MetoChat_E2EE_Remediation_Roadmap.md:1450`). Their
-other references are `P04-063` (`MetoChat_E2EE_Remediation_Roadmap.md:1535`), `P04-064`
-(`MetoChat_E2EE_Remediation_Roadmap.md:1537`), `P04-065` (`MetoChat_E2EE_Remediation_Roadmap.md:1539`),
-and `P04-066` (`MetoChat_E2EE_Remediation_Roadmap.md:1541`).
+other references are `P04-063` (`MetoChat_E2EE_Remediation_Roadmap.md:1536`), `P04-064`
+(`MetoChat_E2EE_Remediation_Roadmap.md:1538`), `P04-065` (`MetoChat_E2EE_Remediation_Roadmap.md:1540`),
+and `P04-066` (`MetoChat_E2EE_Remediation_Roadmap.md:1542`).
 
 MEASURED: winning SQL functions locking mls_conversation_groups for update=4;
   winning SQL inserts into mls_group_commit_events=1;
@@ -106,7 +106,7 @@ not the current message-ledger gate.
 | Current sequence migration overview and schema | `20270118131700_mls_group_commit_sequence.sql:1-6, :39-53` | Sequence, claim, supersede constraints, and the explicit non-validation boundary. |
 | Current acceptance RPC | `20270118131700_mls_group_commit_sequence.sql:64-85, :152-158, :196-218, :251-267` | Separate receipt fields, group lock, optional supersede validation, next sequence, and append. |
 | Current replay/message RPCs | `20270118131700_mls_group_commit_sequence.sql:280-367, :681-702` | Sequence ordering/cursor and the removal of the max-event-epoch message gate. |
-| Roadmap dependencies | `MetoChat_E2EE_Remediation_Roadmap.md:1448, :1535-1541` | P04-063/064 are closed; P04-065/066 still block P04-014. |
+| Roadmap dependencies | `MetoChat_E2EE_Remediation_Roadmap.md:1448, :1536-1542` | P04-063/064 are closed; P04-065/066 still block P04-014. |
 
 ## 3. Catch-up and recovery semantics
 
@@ -151,7 +151,7 @@ profile JVM test tasks reported **BUILD SUCCESSFUL in 1m 56s** (78 actionable ta
 on this source/host-test evidence. No live invalid-Commit or controlled multi-device recovery was
 run; those limits remain assigned to P04-066. The owner policy is pinned at ADR 0077
 (`docs/adr/0077-mls-as-ds-split-and-commit-ordering.md:72-75`).
-The roadmap pin for P04-064 is `MetoChat_E2EE_Remediation_Roadmap.md:1537`.
+The roadmap pin for P04-064 is `MetoChat_E2EE_Remediation_Roadmap.md:1538`.
 
 ## 4. Remaining adjacent protocol discrepancies
 
@@ -202,8 +202,8 @@ changes are necessary but do not complete the acceptance criteria.
    amendment and its exposure analysis (P04-066).
 
 The P04-014 checkbox at `MetoChat_E2EE_Remediation_Roadmap.md:1448` remains open.
-P04-063 and P04-064 are closed at lines 1535 and 1537, independently of P04-014.
-P04-065 and P04-066 remain open at lines 1539 and 1541; both still block P04-014 closure.
+P04-063 and P04-064 are closed at lines 1536 and 1538, independently of P04-014.
+P04-065 and P04-066 remain open at lines 1540 and 1542; both still block P04-014 closure.
 P04-015 remains open at `MetoChat_E2EE_Remediation_Roadmap.md:1450`.
 
 ## 6. Last read-only corroboration against the deployed Supabase catalog

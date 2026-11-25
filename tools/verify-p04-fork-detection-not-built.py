@@ -9,9 +9,11 @@ The native echo primitive publishes a signature after a device applies an exact 
 Commit. A participant-scoped read RPC and locally pinned-key verifier feed one production
 comparison call. Same-epoch authenticated disagreement produces an internal fork result, a
 protected local incident record, and a Devices-screen warning; ordered catch-up fails closed.
-This is still not a complete recovery feature: locally originated Commits are already applied,
-partial/untrusted evidence remains inconclusive, and no fork-specific recovery is implemented.
-The DS commit log remains a catch-up stream.
+Recovery now runs only after explicit user confirmation through `NativeMlsForkRecoveryExecutor`
+(`available = native.enabled`), but this is still not a complete recovery feature: locally
+originated Commits are already applied, partial/untrusted evidence remains inconclusive, and
+the reboot half fails closed at the backend's EM017 rotation gap. The DS commit log remains a
+catch-up stream.
 
 Figures pinned here:
   NATIVE_AUTHENTICATOR_READS       1  - used by the native fingerprint accessor
@@ -20,7 +22,7 @@ Figures pinned here:
   AUTHENTICATOR_ECHO_PUBLISHERS   14  - echo publisher declarations/call sites across inbound and local accepted Commit paths
   COMPARATOR_DEFINITIONS           1  - pure logic; not a production call path
   AUTHENTICATOR_ECHO_COMPARISONS   1  - production call to the comparison helper
-  FORK_HELPERS                     2  - readd/reboot call sites (orchestration only; native executor unavailable)
+  FORK_HELPERS                     2  - readd/reboot call sites (orchestration; native executor wired, P04-059)
   COMMIT_LOG_RPC_CALLS             1  - get_mls_group_commit_events, the catch-up read
   STALE_CURSOR_SKIPS               1  - skips a stale event; does NOT surface divergence
   DIVERGENCE_SURFACED              4  - internal fork result/diagnostic branches, not controlled recovery
