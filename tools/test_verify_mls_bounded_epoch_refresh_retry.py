@@ -359,7 +359,7 @@ class P04023VerifierMutationTests(unittest.TestCase):
         self.replace_once(
             root,
             gate.DOC,
-            "- membership — `MlsOutgoingMessageSender.kt:539` calls `lifecycle.validateCommittedLeafSet(...)`",
+            "- membership — `MlsOutgoingMessageSender.kt:566` calls `lifecycle.validateCommittedLeafSet(...)`",
             "- membership — see `:999` for the other one",
         )
         self.assert_fails_with(root, "orphan bare cite")

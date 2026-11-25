@@ -212,10 +212,10 @@ class P04021VerifierMutationTests(unittest.TestCase):
         self.replace_once(
             root,
             gate.DOC,
-            "production Kotlin occurrences of the six demand classes=16",
             "production Kotlin occurrences of the six demand classes=17",
+            "production Kotlin occurrences of the six demand classes=16",
         )
-        self.assert_fails_with(root, "says 17 but the tree measures 16")
+        self.assert_fails_with(root, "says 16 but the tree measures 17")
 
     # ---- F3: the box is open, and must stay open until the demand is real ----
 

@@ -3,11 +3,16 @@
 package com.metoly.metochat.core.data.e2ee
 
 import co.touchlab.kermit.Logger
+import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.suspendRunCatching
+import com.metoly.metochat.core.data.device.MlsDeviceDirectorySource
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.user.DeviceIdentity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.io.encoding.Base64
+import kotlin.random.Random
 
 /** ADR 0078 §2: stop after this many failed attempts and require an explicit user decision. */
 internal const val MlsForkRecoveryAttemptLimit = 2
@@ -44,9 +49,10 @@ internal object MlsForkRecoveryPlanner {
 internal enum class MlsForkRecoveryOutcome { Recovered, Failed }
 
 /**
- * The native/DS side of `readd` and `reboot`. Both need OpenMLS `fork-resolution` helpers and DS
- * support that do not exist yet; [available] lets the coordinator refuse before spending an attempt.
- * Implementations must preserve old history read-only and must never perform an external rejoin.
+ * The native/DS side of `readd` and `reboot`. The OpenMLS `fork-resolution` helpers ship with the
+ * platform adapter ([NativeMlsForkRecoveryExecutor]); [available] lets the coordinator refuse
+ * before spending an attempt wherever no native adapter is bound. Implementations must preserve
+ * old history read-only and must never perform an external rejoin.
  */
 internal interface MlsForkRecoveryExecutor {
     val available: Boolean
@@ -61,7 +67,7 @@ internal interface MlsForkRecoveryExecutor {
     suspend fun reboot(accountId: String, deviceId: String, conversationId: String): MlsForkRecoveryOutcome
 }
 
-/** Production executor until the native helpers ship: nothing is attempted, nothing is counted. */
+/** Platform fallback where no native adapter is bound: nothing is attempted, nothing is counted. */
 internal object UnavailableMlsForkRecoveryExecutor : MlsForkRecoveryExecutor {
     override val available: Boolean = false
 
@@ -74,6 +80,260 @@ internal object UnavailableMlsForkRecoveryExecutor : MlsForkRecoveryExecutor {
 
     override suspend fun reboot(accountId: String, deviceId: String, conversationId: String): MlsForkRecoveryOutcome =
         MlsForkRecoveryOutcome.Failed
+}
+
+/**
+ * The real P04-059 helper: it drives the staged OpenMLS fork commits end to end — KeyPackage
+ * selection from the directory, native staging through [MlsNativeOutgoingAdapter.readdForkGroup]
+ * / [MlsNativeOutgoingAdapter.rebootForkGroup], the exact DS receipt match the membership path
+ * uses, and only then the provider flush. Old history is never written and nothing is ever
+ * re-joined from an external source.
+ *
+ * `reboot` stages its clean-slate group id faithfully, but today's DS accepts a commit only under
+ * the conversation's registered group id (`EM017 wrong_mls_group`) and no group-id rotation RPC
+ * exists yet — so that half fails closed at the receipt: the staging is discarded, the attempt is
+ * spent, and the conversation stays blocked rather than diverging further.
+ */
+internal class NativeMlsForkRecoveryExecutor(
+    private val native: MlsNativeOutgoingAdapter,
+    private val source: MlsDeviceDirectorySource,
+) : MlsForkRecoveryExecutor {
+    private val log = Logger.withTag("MlsForkRecoveryNative")
+    private val groupIdBase64 = Base64.Default
+    private val transportBase64 = Base64.Default
+
+    override val available: Boolean get() = native.enabled
+
+    override suspend fun readd(
+        accountId: String,
+        deviceId: String,
+        conversationId: String,
+        devices: Set<Pair<String, String>>,
+    ): MlsForkRecoveryOutcome = recover(
+        accountId = accountId,
+        deviceId = deviceId,
+        conversationId = conversationId,
+        requiredDevices = devices,
+        reboot = false,
+    )
+
+    override suspend fun reboot(accountId: String, deviceId: String, conversationId: String): MlsForkRecoveryOutcome =
+        recover(
+            accountId = accountId,
+            deviceId = deviceId,
+            conversationId = conversationId,
+            requiredDevices = emptySet(),
+            reboot = true,
+        )
+
+    private suspend fun recover(
+        accountId: String,
+        deviceId: String,
+        conversationId: String,
+        requiredDevices: Set<Pair<String, String>>,
+        reboot: Boolean,
+    ): MlsForkRecoveryOutcome {
+        val groupIdText = when (val result = source.loadOrCreateGroupId(conversationId)) {
+            is AppResult.Success -> result.data.takeIf { it.isNotBlank() }
+            is AppResult.Failure -> null
+        } ?: run {
+            log.w { "[MLS-DIAG] fork recovery stopped stage=group_id code=${MlsFailureCode.RemoteRefused.value}" }
+            return MlsForkRecoveryOutcome.Failed
+        }
+        val groupId = try {
+            groupIdBase64.decode(groupIdText)
+        } catch (_: IllegalArgumentException) {
+            log.w { "[MLS-DIAG] fork recovery stopped stage=group_id_decode code=${MlsFailureCode.InvalidInput.value}" }
+            return MlsForkRecoveryOutcome.Failed
+        }
+        if (groupId.isEmpty() || groupId.size > 255) {
+            groupId.fill(0)
+            log.w { "[MLS-DIAG] fork recovery stopped stage=group_id_validation code=${MlsFailureCode.InvalidInput.value}" }
+            return MlsForkRecoveryOutcome.Failed
+        }
+        var rebootGroupId: ByteArray? = null
+        var stagedGroup: MlsNativeGroupLifecycle? = null
+        try {
+            val packageBytes = selectRecoveryKeyPackages(conversationId, deviceId, requiredDevices, reboot)
+            if (packageBytes.isEmpty()) return MlsForkRecoveryOutcome.Failed
+            if (reboot) rebootGroupId = Random.Default.nextBytes(REBOOT_GROUP_ID_BYTES)
+            val staged = try {
+                if (rebootGroupId != null) {
+                    native.rebootForkGroup(accountId, deviceId, groupId, rebootGroupId, packageBytes)
+                } else {
+                    native.readdForkGroup(accountId, deviceId, groupId, packageBytes)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                null
+            } finally {
+                packageBytes.forEach { it.fill(0) }
+            }
+            if (staged == null) {
+                log.w { "[MLS-DIAG] fork recovery stopped stage=native_staging code=${MlsFailureCode.ProviderUnavailable.value}" }
+                return MlsForkRecoveryOutcome.Failed
+            }
+            stagedGroup = staged
+            return flushStagedForkCommit(
+                accountId = accountId,
+                deviceId = deviceId,
+                conversationId = conversationId,
+                groupIdText = groupIdText,
+                rebootGroupId = rebootGroupId,
+                staged = staged,
+            )
+        } finally {
+            stagedGroup?.clear()
+            groupId.fill(0)
+            rebootGroupId?.fill(0)
+        }
+    }
+
+    /**
+     * Exactly the fresh packages the plan needs: one per named divergent device for `readd`, or
+     * every other device's package for `reboot`. Coverage fails closed — a device the plan names
+     * but whose mailbox cannot supply a decodable package fails the attempt instead of silently
+     * dropping that leaf from the group.
+     */
+    private suspend fun selectRecoveryKeyPackages(
+        conversationId: String,
+        deviceId: String,
+        requiredDevices: Set<Pair<String, String>>,
+        reboot: Boolean,
+    ): List<ByteArray> {
+        val packageRows = when (val result = source.loadKeyPackages(conversationId)) {
+            is AppResult.Success -> result.data
+            is AppResult.Failure -> {
+                log.w { "[MLS-DIAG] fork recovery stopped stage=key_packages code=${MlsFailureCode.RemoteRefused.value}" }
+                return emptyList()
+            }
+        }
+        val required = requiredDevices.filter { it.second != deviceId }.toSet()
+        if (!reboot && required.isEmpty()) {
+            log.w { "[MLS-DIAG] fork recovery stopped stage=key_package_coverage code=${MlsFailureCode.KeyPackageUnavailable.value}" }
+            return emptyList()
+        }
+        val rowsByDevice = packageRows
+            .filter { row ->
+                row.deviceId != deviceId && (reboot || (row.accountId to row.deviceId) in required)
+            }
+            .distinctBy { it.accountId to it.deviceId }
+            .associateBy { it.accountId to it.deviceId }
+        if (!reboot && required.any { it !in rowsByDevice }) {
+            log.w { "[MLS-DIAG] fork recovery stopped stage=key_package_coverage code=${MlsFailureCode.KeyPackageUnavailable.value}" }
+            return emptyList()
+        }
+        if (rowsByDevice.isEmpty()) {
+            log.w { "[MLS-DIAG] fork recovery stopped stage=key_package_coverage code=${MlsFailureCode.KeyPackageUnavailable.value}" }
+            return emptyList()
+        }
+        val decoded = mutableListOf<ByteArray>()
+        for (row in rowsByDevice.values) {
+            try {
+                decoded += transportBase64.decode(row.keyPackage)
+            } catch (_: IllegalArgumentException) {
+                log.w { "[MLS-DIAG] fork recovery stopped stage=key_package_decode code=${MlsFailureCode.InvalidInput.value}" }
+                decoded.forEach { it.fill(0) }
+                return emptyList()
+            }
+        }
+        return decoded
+    }
+
+    /**
+     * The receipt-then-flush half shared by both helpers: claim exactly what native staged, require
+     * the DS receipt to match it under the same rules the membership path uses, and only then
+     * flush the staged provider writes. A refusal — including today's missing group-id rotation
+     * for `reboot` — discards the staging and fails the attempt closed.
+     */
+    private suspend fun flushStagedForkCommit(
+        accountId: String,
+        deviceId: String,
+        conversationId: String,
+        groupIdText: String,
+        rebootGroupId: ByteArray?,
+        staged: MlsNativeGroupLifecycle,
+    ): MlsForkRecoveryOutcome {
+        if (
+            staged.epoch < 1 ||
+            staged.commit.isEmpty() ||
+            staged.commitHash.size != 32 ||
+            staged.welcomes.size != 1 ||
+            staged.selectedKeyPackages.size > 64
+        ) {
+            log.w { "[MLS-DIAG] fork recovery stopped stage=commit_shape code=${MlsFailureCode.InvalidInput.value}" }
+            native.discardGroup(staged.operationId)
+            return MlsForkRecoveryOutcome.Failed
+        }
+        // A reboot claims its receipt under the NEW group id; the DS refuses any id other than
+        // the conversation's registered one until a rotation RPC ships (EM017), which is exactly
+        // the fail-closed point recorded with P04-059.
+        val receiptGroupId = rebootGroupId?.let { Base64.Default.encode(it) } ?: groupIdText
+        val localHash = staged.commitHash.copyOf()
+        try {
+            val receipt = when (
+                val result = source.acceptGroupCommit(
+                    conversationId = conversationId,
+                    groupId = receiptGroupId,
+                    epoch = staged.epoch,
+                    commit = transportBase64.encode(staged.commit),
+                    commitHash = localHash.toLowerHex(),
+                    welcome = transportBase64.encode(staged.welcomes.first()),
+                    senderDeviceId = deviceId,
+                    keyPackages = staged.selectedKeyPackages.map { transportBase64.encode(it) },
+                )
+            ) {
+                is AppResult.Success -> result.data
+                is AppResult.Failure -> {
+                    log.w { "[MLS-DIAG] fork recovery stopped stage=ds_receipt code=${MlsFailureCode.RemoteRefused.value}" }
+                    native.discardGroup(staged.operationId)
+                    return MlsForkRecoveryOutcome.Failed
+                }
+            }
+            if (
+                receipt.groupId != receiptGroupId ||
+                receipt.epoch != staged.epoch ||
+                receipt.claimedPriorEpoch != staged.epoch - 1 ||
+                receipt.commitSeq < 1 ||
+                receipt.supersedesSeq != null ||
+                receipt.acceptedAt.isBlank() ||
+                !receipt.commitHash.equals(localHash.toLowerHex(), ignoreCase = true)
+            ) {
+                log.w { "[MLS-DIAG] fork recovery stopped stage=receipt_mismatch code=${MlsFailureCode.ForkSuspected.value}" }
+                native.discardGroup(staged.operationId)
+                return MlsForkRecoveryOutcome.Failed
+            }
+            val committed = native.commitGroup(
+                operationId = staged.operationId,
+                acceptedEpoch = receipt.epoch,
+                acceptedCommitHash = localHash.copyOf(),
+            )
+            if (!committed) {
+                // The DS accepted the claim but the provider refused the flush. The membership
+                // path keeps such an accepted commit pending for a later retry; fork recovery
+                // has no retry store, so the attempt fails closed instead.
+                log.w { "[MLS-DIAG] fork recovery stopped stage=accepted_commit_flush code=${MlsFailureCode.ProviderUnavailable.value}" }
+                return MlsForkRecoveryOutcome.Failed
+            }
+            return MlsForkRecoveryOutcome.Recovered
+        } finally {
+            localHash.fill(0)
+        }
+    }
+}
+
+/** Opaque reboot group ids are 128 transport-level bits, matching the DS's own id shape. */
+private const val REBOOT_GROUP_ID_BYTES = 16
+
+private const val LOWER_HEX_DIGITS = "0123456789abcdef"
+
+private fun ByteArray.toLowerHex(): String = buildString(size * 2) {
+    for (byte in this@toLowerHex) {
+        val value = byte.toInt() and 0xFF
+        append(LOWER_HEX_DIGITS[value ushr 4])
+        append(LOWER_HEX_DIGITS[value and 0x0F])
+    }
 }
 
 internal sealed interface MlsForkRecoveryResult {

@@ -232,6 +232,85 @@ internal class AndroidMlsNativeOutgoingAdapter(
         }
     }
 
+    override suspend fun readdForkGroup(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+        memberKeyPackages: List<ByteArray>,
+    ): MlsNativeGroupLifecycle? = stageForkGroup(
+        accountId = accountId,
+        deviceId = deviceId,
+        groupIds = listOf(groupId),
+        memberKeyPackages = memberKeyPackages,
+    ) { bound, nativeGroupIds, encodedPackages ->
+        bound.processor.readdForkGroup(accountId, deviceId, nativeGroupIds[0], encodedPackages)
+    }
+
+    override suspend fun rebootForkGroup(
+        accountId: String,
+        deviceId: String,
+        oldGroupId: ByteArray,
+        newGroupId: ByteArray,
+        memberKeyPackages: List<ByteArray>,
+    ): MlsNativeGroupLifecycle? = stageForkGroup(
+        accountId = accountId,
+        deviceId = deviceId,
+        groupIds = listOf(oldGroupId, newGroupId),
+        memberKeyPackages = memberKeyPackages,
+    ) { bound, nativeGroupIds, encodedPackages ->
+        bound.processor.rebootForkGroup(accountId, deviceId, nativeGroupIds[0], nativeGroupIds[1], encodedPackages)
+    }
+
+    /**
+     * One owner-bound staging frame shared by both ADR 0078 §2 fork helpers: the caller's group ids
+     * and KeyPackages are copied in, the native result is parsed and its operation registered for
+     * the shared receipt/commit flow, and every byte field is zeroed on the way out — the same
+     * lifecycle [ensureGroup] follows, because a staged fork commit carries the same provider writes.
+     */
+    private suspend fun stageForkGroup(
+        accountId: String,
+        deviceId: String,
+        groupIds: List<ByteArray>,
+        memberKeyPackages: List<ByteArray>,
+        stage: suspend (BoundProcessor, List<ByteArray>, ByteArray) -> ByteArray?,
+    ): MlsNativeGroupLifecycle? = withContext(ioDispatcher) {
+        operationMutex.withLock {
+            val ownerId = owner.userId.value ?: return@withLock null
+            if (ownerId != accountId || deviceId.isBlank()) return@withLock null
+            val bound = processorFor(ownerId, deviceId) ?: return@withLock null
+            if (!isCurrentBinding(bound)) return@withLock null
+            val nativeGroupIds = groupIds.map { it.copyOf() }
+            val encodedPackages = try {
+                MlsNativeLifecycleCodec.encodeKeyPackages(memberKeyPackages)
+            } catch (_: IllegalArgumentException) {
+                nativeGroupIds.forEach { it.fill(0) }
+                return@withLock null
+            }
+            var nativeResult: ByteArray? = null
+            try {
+                val result = stage(bound, nativeGroupIds, encodedPackages) ?: return@withLock null
+                nativeResult = result
+                val parsed = MlsNativeLifecycleCodec.parseGroupLifecycle(result)
+                if (parsed != null && parsed.operationId.isNotBlank()) {
+                    lifecycleOperations[parsed.operationId] = bound
+                }
+                parsed
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                log.e {
+                    "[MLS-DIAG] native fork staging failed code=${error.androidMlsFailureCode().value}"
+                }
+                null
+            } finally {
+                nativeResult?.fill(0)
+                encodedPackages.fill(0)
+                nativeGroupIds.forEach { it.fill(0) }
+                memberKeyPackages.forEach { it.fill(0) }
+            }
+        }
+    }
+
     override suspend fun selfUpdateGroup(
         accountId: String,
         deviceId: String,

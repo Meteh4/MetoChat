@@ -29,7 +29,7 @@ The transport adds a fourth, independent catch: `MlsTransportEnvelope.kt:170-171
 `p_group_id` is compared against `mls_conversation_groups.group_id` for the conversation row the caller claims, under
 `for update` — so a commit sealed for group A cannot be accepted into group B's cursor even if the caller names B's
 conversation and B is otherwise healthy. The comparison is byte-for-byte on the text the client holds, and the
-client is explicitly forbidden from substituting the cheaper identifier: `MlsOutgoingMessageSender.kt:327-330`
+client is explicitly forbidden from substituting the cheaper identifier: `MlsOutgoingMessageSender.kt:354-357`
 carries the rule in a comment and the code next to it, *"never fall back to the 36-byte conversation UUID
 representation"*. That is why this box's first word ("exact") is measurable at all: had the client been allowed to
 present the conversation UUID as the group ID, the DS's equality check would have been a check on the routing key,

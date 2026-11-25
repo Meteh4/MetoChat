@@ -145,7 +145,7 @@ only roster comparison against `get_mls_conversation_devices`
 outgoing-only functions: `resolveOutgoingConversationLocked` (`MlsDeviceLifecycleCoordinator.kt:536`, the sole
 caller of `MlsNativeCommittedLeafSetCodec.parse` at `MlsDeviceLifecycleCoordinator.kt:447` and
 `resolveCommittedLeafSet` at `MlsDeviceLifecycleCoordinator.kt:468`, defined in `MlsCommittedLeafSet.kt:109-116`) and
-`validateCommittedLeafSet` (`MlsDeviceLifecycleCoordinator.kt:480-519`, called from `MlsOutgoingMessageSender.kt:486`
+`validateCommittedLeafSet` (`MlsDeviceLifecycleCoordinator.kt:480-519`, called from `MlsOutgoingMessageSender.kt:513`
 before atomic outbox persistence). Even the committer itself calls `resolveOutgoingConversationLocked` at
 `MlsDeviceLifecycleCoordinator.kt:366` only *after* `acceptGroupCommit` (`MlsDeviceLifecycleCoordinator.kt:320`) and
 `native.commitGroup` (`MlsDeviceLifecycleCoordinator.kt:356` -> `commit_group_pending` at `lifecycle.rs:849`) have
@@ -154,7 +154,7 @@ So if a malicious DS publishes an unapproved `(key_version + 1, new_fingerprint)
 that recipient B has already pinned in `KeyHistoryLedger` (`KeyHistoryLedger.kt:141-155`), sender A (on first contact,
 where `hasUnapprovedChange` returns `false` at `KeyHistoryLedger.kt:142`) commits the Add, the DS accepts it, and
 recipient B **merges and durably flushes the unapproved credential into its ratchet tree** during catch-up —
-discovering the violation only if and when B later tries to send (`MlsOutgoingMessageSender.kt:352-362`,
+discovering the violation only if and when B later tries to send (`MlsOutgoingMessageSender.kt:379-389`,
 `CredentialChangeBlocked`). For a brand-new ghost `device_id` fabricated by a malicious DS under an
 existing participant's account, `KeyChangeClass.FirstSeen`
 TOFU. The classification lives in
@@ -177,7 +177,7 @@ Source pins re-anchored against the live tree; each range below is cited for F4:
 - `lifecycle.rs:360`, `:491`, `:747`, `:657`, `:595`, `:811`, `:1346`, `:1153`, `:1765`, `:1876`, `:2164`
 - `MlsNativeLifecycle.kt:122`, `:129`
 - `MlsCommittedLeafSet.kt:128`
-- `MlsOutgoingMessageSender.kt:276`, `:539`
+- `MlsOutgoingMessageSender.kt:303`, `:566`
 - `MlsDeviceDirectorySource.kt:36`, `:48`, `:811`
 - `MlsDeviceLifecycleCoordinator.kt:264`, `:223`, `:316`, `:372`, `:154`, `:345`, `:515`, `:548`, `:626`, `:649`
 - `MlsDeviceLifecycleCoordinator.kt:771`, `:784`, `:1620`

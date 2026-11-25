@@ -159,7 +159,7 @@ PINS = {
     (LEAF, 194, 194): r"internal class RoomMlsLeafProcessingStore",
     (LEAF, 214, 214): r"MlsLeafProcessingMutation\.Redundant",
     (LEAF, 319, 331): r"maxOf\(current\.lastProcessedEpoch \?: 0L, event\.epoch\)",
-    (SENDER, 1149, 1149): r"RemoteErrorCodes\.MLS_MESSAGE_CONFLICT",
+    (SENDER, 1176, 1176): r"RemoteErrorCodes\.MLS_MESSAGE_CONFLICT",
     (LIFECYCLE, 987, 987): r"if group\.epoch\(\)\.as_u64\(\) == accepted_epoch",
     (LIFECYCLE, 1269, 1269): r"fn already_applied_group_commit",
     (LIFECYCLE, 101, 101): r"^encoded$|encoded",

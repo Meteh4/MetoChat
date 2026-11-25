@@ -30,7 +30,7 @@ bug yet. §2 and §3 give that reason.
 
 ## 2. The checkpoint is rebuilt on every send
 
-`MlsOutgoingMessageSender.kt:316-317` calls `lifecycle.ensureConversation(conversationId)` on every
+`MlsOutgoingMessageSender.kt:343-344` calls `lifecycle.ensureConversation(conversationId)` on every
 send, inside the send mutex. That call lands in the coordinator, which decodes native state and
 loads the directory from scratch: `MlsDeviceLifecycleCoordinator.kt:446-454` parses the committed
 leaf projection and **binds it to the epoch that native reports** (`takeIf { it.epoch ==
@@ -50,13 +50,13 @@ The absence in §2 is only safe because four checks stand where a cache would ha
 |---|---|---|---|
 | 1 | native epoch binds the decoded projection | `MlsDeviceLifecycleCoordinator.kt:446-454` | a projection decoded from a different epoch than native currently reports |
 | 2 | directory resolution at send time | `MlsDeviceLifecycleCoordinator.kt:468-475` | a roster that no longer matches the active directory |
-| 3 | candidate epoch equals checkpoint epoch | `MlsOutgoingMessageSender.kt:475-482` | a prepared candidate built against an epoch the group has left |
-| 4 | post-preparation revalidation | `MlsOutgoingMessageSender.kt:484-502` | a change landing *between* resolution and the atomic write |
+| 3 | candidate epoch equals checkpoint epoch | `MlsOutgoingMessageSender.kt:502-509` | a prepared candidate built against an epoch the group has left |
+| 4 | post-preparation revalidation | `MlsOutgoingMessageSender.kt:511-529` | a change landing *between* resolution and the atomic write |
 
 Guard 4 is the one that would have been the hard half of a cached design, and it is present anyway.
 `validateCommittedLeafSet` is called again after native preparation and before the durable write,
 and a failure logs `committed leaf checkpoint changed before atomic write` and returns `Refused`
-(`MlsOutgoingMessageSender.kt:503-509`). So the window a cache would have widened to "between
+(`MlsOutgoingMessageSender.kt:530-536`). So the window a cache would have widened to "between
 sends" is closed to "between preparation and write", and then closed again there.
 
 The checkpoint type makes the same choice at the data level. `MlsCommittedLeafSetCheckpoint`
@@ -106,10 +106,10 @@ demands the page be rewritten, because §2's central sentence would have become 
 
 ## 7. References
 
-- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt:370`
-- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt:528`
-- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt:539`
-- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt:558`
+- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt:397`
+- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt:555`
+- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt:566`
+- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt:585`
 - `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:516`
 - `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:536`
 - `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsCommittedLeafSet.kt:35-39`

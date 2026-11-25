@@ -17,7 +17,7 @@ Figures pinned here (all verified against the tree):
   CLIENT_PREDECODE_GUARD  1  - client skips a marked row before decoding bytes
   READER_SEQ_PREDICATES   2  - the reader's own window predicates (epoch, seq)
   ACK_HASH_CHECKS         1  - the receipt binding, which is a different thing
-  SUPERSEDE_PRODUCTION   21  - production Kotlin references naming supersedes_seq/supersedesSeq
+  SUPERSEDE_PRODUCTION   22  - production Kotlin references naming supersedes_seq/supersedesSeq
   NATIVE_WELCOME_BINDING  1  - confirmation tag equality between the DS commit and staged Welcome
   STAGED_RECEIPT_CLEANUP  1  - stale unjoined Welcome receipt is deleted before normal catch-up
 
@@ -49,7 +49,7 @@ SUPERSEDED_MARKERS = 1
 CLIENT_PREDECODE_GUARD = 1
 READER_SEQ_PREDICATES = 2
 ACK_HASH_CHECKS = 1
-SUPERSEDE_PRODUCTION = 21
+SUPERSEDE_PRODUCTION = 22
 NATIVE_WELCOME_BINDING = 1
 STAGED_RECEIPT_CLEANUP = 1
 

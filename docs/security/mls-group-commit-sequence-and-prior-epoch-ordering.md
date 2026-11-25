@@ -47,7 +47,7 @@ MEASURED: winning SQL functions locking mls_conversation_groups for update=4;
   order by epoch asc clauses in get_mls_group_commit_events=0;
   client synchronizeAcceptedEvents catch-up entry points=2;
   commit-sequence identifier hits in MLS table columns, SQL parameters, Kotlin/Rust source=37;
-  prior-epoch identifier hits in MLS table columns, SQL parameters, Kotlin/Rust source=43;
+  prior-epoch identifier hits in MLS table columns, SQL parameters, Kotlin/Rust source=44;
   DS MLS framing or signature checks in accept_mls_group_commit=0;
   winning SQL functions hard-gating on max(mls_group_commit_events.epoch)=0;
   commit supersede or invalid-commit skip paths across SQL and client=5
@@ -122,7 +122,7 @@ addressed but empty or redacted Welcome is a refusal, not a successful join. Dir
 both cursors and sender binding. Incoming failures keep messages sealed; outgoing preparation catches
 up first. Current coordinator pins are `MlsDeviceLifecycleCoordinator.kt:393-393, :808-818, :1671-1694`.
 Directory pins: `MlsDeviceDirectorySource.kt:88-142, :558-564, :600-613, :639-642`.
-Outgoing call sites: `MlsOutgoingMessageSender.kt:1033, :1071`.
+Outgoing call sites: `MlsOutgoingMessageSender.kt:1060, :1098`.
 Legacy rejection mappings: `MlsRemoteRejection.kt:166, :173, :203`.
 
 The isolated PostgreSQL fixture passed locally with the new migration. It verifies first sequence 1,

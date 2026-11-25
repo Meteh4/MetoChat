@@ -126,6 +126,33 @@ internal interface MlsNativeOutgoingAdapter {
         memberKeyPackages: List<ByteArray>,
     ): MlsNativeGroupLifecycle? = null
 
+    /**
+     * Stages ADR 0078 §2 `readd` for one recorded fork suspicion: the named divergent leaves are
+     * removed and re-added from the supplied fresh KeyPackages inside the existing group, so the
+     * whole local history stays untouched. Staged only — nothing reaches the provider until the DS
+     * receipt matches byte-for-byte and [commitGroup] flushes it (P04-059).
+     */
+    suspend fun readdForkGroup(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+        memberKeyPackages: List<ByteArray>,
+    ): MlsNativeGroupLifecycle? = null
+
+    /**
+     * Stages ADR 0078 §2 `reboot`: a clean-slate provider group under [newGroupId] re-invites every
+     * other leaf from fresh KeyPackages while the old group's history stays read-only. Same staging
+     * contract as [readdForkGroup] — the DS receipt and [commitGroup] flush decide whether the new
+     * group ever becomes authoritative (P04-059).
+     */
+    suspend fun rebootForkGroup(
+        accountId: String,
+        deviceId: String,
+        oldGroupId: ByteArray,
+        newGroupId: ByteArray,
+        memberKeyPackages: List<ByteArray>,
+    ): MlsNativeGroupLifecycle? = null
+
     /** Stages a forced self-update; its provider state and cadence count stay pending until receipt. */
     suspend fun selfUpdateGroup(
         accountId: String,
