@@ -82,6 +82,13 @@ internal class MlsDeviceLifecycleCoordinator(
     private val leafProcessing: MlsLeafProcessingStore = UnavailableMlsLeafProcessingStore,
     private val selfUpdateSchedules: MlsSelfUpdateCadenceStore = UnavailableMlsSelfUpdateCadenceStore,
     private val nowMillis: () -> Long = { kotlin.time.Clock.System.now().toEpochMilliseconds() },
+    /**
+     * Durable ADR 0078 §2 verdicts that the fork-recovery coordinator reads (P04-059). Recording
+     * is best-effort like the incident row in the echo comparison below: a store that cannot
+     * write leaves the detected divergence itself unchanged. The in-memory fallback exists for
+     * tests and unwired targets; Koin supplies the protected store in production.
+     */
+    private val suspicions: MlsForkSuspicionStore = InMemoryMlsForkSuspicionStore(),
 ) : MlsOutgoingLifecycle, MlsIncomingLifecycle, MlsSelfUpdateProbe {
 
     private val log = Logger.withTag("MlsLifecycle")
@@ -1077,6 +1084,26 @@ internal class MlsDeviceLifecycleCoordinator(
                     log.w {
                         "[MLS-DIAG] fork suspicion could not be persisted " +
                             "epoch=${comparison.epoch} code=${MlsFailureCode.ProviderUnavailable.value}"
+                    }
+                }
+                // Durable P04-059 verdict for this same detection: the store keeps the FIRST
+                // verdict (first-wins), so a repeat observation can neither rewrite it nor grow
+                // the attempt reserve. Best-effort like the incident row above — a write failure
+                // leaves the divergence itself unchanged and this coordinator's result untouched.
+                val recordedVerdict = suspendRunCatching {
+                    suspicions.record(
+                        deviceId,
+                        MlsForkSuspicion(
+                            conversationId = conversationId,
+                            epoch = comparison.epoch,
+                            divergentPeerDevices = comparison.divergentPeerDevices,
+                        ),
+                    )
+                }.getOrDefault(false)
+                if (!recordedVerdict) {
+                    log.w {
+                        "[MLS-DIAG] fork verdict could not be persisted " +
+                            "epoch=${comparison.epoch} code=${MlsFailureCode.StorageUnavailable.value}"
                     }
                 }
             }

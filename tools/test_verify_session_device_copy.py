@@ -79,7 +79,7 @@ class TestShippedTree(Fixture):
 
     def test_the_note_carries_the_measured_counts(self) -> None:
         _, notes = guard.check(self.root)
-        self.assertIn("C1 crypto 39 / session 50", notes[0])
+        self.assertIn("C1 crypto 39 / session 59", notes[0])
         self.assertIn("negation: 3", notes[0])
 
 

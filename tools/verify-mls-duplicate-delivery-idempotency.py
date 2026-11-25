@@ -150,10 +150,10 @@ PINS = {
     (STORE, 106, 139): r"marker\.contentDigest\.contentEquals\(requestDigest\)",
     (JOURNAL, 256, 256): r"MlsJournalMutation\.AlreadyExists -> MlsJournaledReceiveResult\.JournalAlreadyExists",
     (JSTORE, 24, 39): r"existing != null && existing\.samePayload\(entry\)",
-    (COORD, 684, 684): r"Native state is already durable; retry only the exact DS",
-    (COORD, 840, 840): r"MlsWelcomeAcknowledgementMutation\.AlreadyExists -> \{",
-    (COORD, 560, 560): r"when \(val epoch = native\.currentGroupEpoch",
-    (COORD, 1808, 1808): r"group commit page cursor stalled",
+    (COORD, 691, 691): r"Native state is already durable; retry only the exact DS",
+    (COORD, 847, 847): r"MlsWelcomeAcknowledgementMutation\.AlreadyExists -> \{",
+    (COORD, 567, 567): r"when \(val epoch = native\.currentGroupEpoch",
+    (COORD, 1835, 1835): r"group commit page cursor stalled",
     (ACK, 73, 76): r"private val metadata: MetadataDao",
     (ACK, 78, 85): r"override suspend fun enqueue\(entry: MlsWelcomeAcknowledgement\)",
     (LEAF, 194, 194): r"internal class RoomMlsLeafProcessingStore",
@@ -177,7 +177,7 @@ PINS = {
     (ADAPTER, 31, 31): r"suspend fun propose\(request: MlsProposeRequest\)",
     (SERADAPTER, 29, 31): r"delegate\.propose\(request\)",
     (PROBE, 42, 43): r"ProposalQueueRefs",
-    (DI, 382, 382): r"dedupeMarkers = get\(\)",
+    (DI, 411, 411): r"dedupeMarkers = get\(\)",
 }
 
 # F4/F5 — sentences the page quotes from comments, which survive only in raw file text.

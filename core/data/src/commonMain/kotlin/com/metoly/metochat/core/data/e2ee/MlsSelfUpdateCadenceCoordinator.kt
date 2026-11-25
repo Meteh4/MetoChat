@@ -6,6 +6,8 @@ import com.metoly.metochat.core.crypto.MlsProposalIntent
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.domain.device.MlsCommitRecoverySummary
 import com.metoly.metochat.core.domain.device.MlsForkIncident
+import com.metoly.metochat.core.domain.device.MlsForkRecoveryStatus
+import com.metoly.metochat.core.domain.device.MlsForkRecoverySummary
 import com.metoly.metochat.core.data.user.DeviceIdentity
 import co.touchlab.kermit.Logger
 import kotlinx.coroutines.CancellationException
@@ -34,6 +36,10 @@ internal interface MlsSelfUpdateRequest {
     /** Explicit user action; only locally rejected ordered candidates can cause a superseding Commit. */
     suspend fun recoverRejectedForJoinedGroups(): MlsCommitRecoverySummary = MlsCommitRecoverySummary(available = false, refused = 1)
 
+    /** User-confirmed ADR 0078 §2 fork recovery for one conversation; unavailable where unwired. */
+    suspend fun recoverMlsFork(conversationId: String): MlsForkRecoverySummary =
+        MlsForkRecoverySummary(status = MlsForkRecoveryStatus.Unavailable)
+
     /** Returns persisted local fork-suspicion observations; null means the protected read failed. */
     suspend fun loadForkIncidents(): List<MlsForkIncident>? = null
 }
@@ -47,6 +53,8 @@ internal class MlsSelfUpdateCadenceCoordinator(
     private val lifecycle: MlsOutgoingLifecycle,
     private val ioDispatcher: CoroutineDispatcher,
     private val nowMillis: () -> Long,
+    /** ADR 0078 §2 fork recovery wired by Koin; null keeps the interface's unavailable default. */
+    private val forkRecovery: MlsForkRecoveryCoordinator? = null,
 ) : MlsSelfUpdateRequest {
     private val mutex = Mutex()
     private val log = Logger.withTag("MlsLifecycle")
@@ -189,6 +197,29 @@ internal class MlsSelfUpdateCadenceCoordinator(
                 )
             }
         }
+
+    /**
+     * The Devices screen's explicit ADR 0078 §2 recovery action. An unwired collaborator reports
+     * [MlsForkRecoveryStatus.Unavailable] rather than claiming a verdict; every other status is
+     * the fork coordinator's measured result for this conversation.
+     */
+    override suspend fun recoverMlsFork(conversationId: String): MlsForkRecoverySummary {
+        val coordinator = forkRecovery ?: return MlsForkRecoverySummary()
+        return when (val result = coordinator.recoverAfterUserConfirmation(conversationId)) {
+            MlsForkRecoveryResult.NotSuspected ->
+                MlsForkRecoverySummary(status = MlsForkRecoveryStatus.NotSuspected)
+            is MlsForkRecoveryResult.Recovered ->
+                MlsForkRecoverySummary(status = MlsForkRecoveryStatus.Recovered)
+            is MlsForkRecoveryResult.Failed -> MlsForkRecoverySummary(
+                status = MlsForkRecoveryStatus.Failed,
+                attemptsStarted = result.attemptsStarted,
+            )
+            MlsForkRecoveryResult.Stopped ->
+                MlsForkRecoverySummary(status = MlsForkRecoveryStatus.Stopped)
+            MlsForkRecoveryResult.Unavailable ->
+                MlsForkRecoverySummary(status = MlsForkRecoveryStatus.Unavailable)
+        }
+    }
 
     private fun deviceIdOrNull(): String? = try {
         identity.deviceInfo().deviceId.takeIf { it.isNotBlank() }
