@@ -2,6 +2,10 @@
 
 - **Roadmap tasks:** P04-040 … P04-052 (thirteen `[OWNER]` boxes; **P04-053 does not exist**)
 - **Status:** Procedure. **No scenario has been run.** Nothing in this file is evidence.
+- **Scheduling (2026-11-24):** deferred — the owner has no third device on hand and no disk space
+  for an emulator, so the run waits until the owner returns home and equips another Android device.
+  No implementation task waits on this runbook; the only dependent box is itself a manual multi-device
+  scenario.
 - **Evidence handling:** follow `docs/qa/manual-evidence-workflow.md` — artefacts live outside the
   Git tree (e.g. `~/MetoChatEvidence/`), and only identifiers and results are committed.
 - **Configuration this runbook assumes:** `MAX_PAST_EPOCHS = 5` (`native/mls-core/src/operational_policy.rs:16`),
