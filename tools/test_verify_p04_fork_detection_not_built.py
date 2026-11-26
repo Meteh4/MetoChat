@@ -30,6 +30,7 @@ TOUCHED = (
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsSelfUpdateCadenceCoordinator.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkIncidentWrite.kt",
+    "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsObservedForkBarrier.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsGroupStateEchoComparison.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/device/MlsDeviceDirectorySource.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt",
@@ -96,8 +97,8 @@ class GateTest(unittest.TestCase):
     def test_preparation_refuses_unreadable_fork_verdict(self) -> None:
         self.edit(
             "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
-            ".getOrNull() != MlsForkSuspicionRead.None) return@withLifecycleLock null",
-            ".getOrNull() is MlsForkSuspicionRead.Suspected) return@withLifecycleLock null",
+            "!forkVerdictIsClear(accountId, deviceId, conversationId)) return@withLifecycleLock null",
+            "false) return@withLifecycleLock null",
         )
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
@@ -111,12 +112,12 @@ class GateTest(unittest.TestCase):
         )
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("outgoing preparation must refuse", result.stdout)
+        self.assertIn("fork verdict helper must check", result.stdout)
 
     def test_proposal_verdict_preflight_is_required(self) -> None:
         self.edit(
             "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
-            "suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() != MlsForkSuspicionRead.None) return@withLifecycleLock false\n            if (!retryPendingAcknowledgements())",
+            "!forkVerdictIsClear(accountId, deviceId, conversationId)) return@withLifecycleLock false\n            if (!retryPendingAcknowledgements())",
             "false) return@withLifecycleLock false\n            if (!retryPendingAcknowledgements())",
         )
         result = self.run_gate()
@@ -126,7 +127,7 @@ class GateTest(unittest.TestCase):
     def test_rejected_commit_recovery_verdict_preflight_is_required(self) -> None:
         self.edit(
             "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
-            "suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() != MlsForkSuspicionRead.None) return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused",
+            "!forkVerdictIsClear(accountId, deviceId, conversationId)) return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused",
             "false) return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused",
         )
         result = self.run_gate()
@@ -229,7 +230,7 @@ class GateTest(unittest.TestCase):
         self.edit(
             "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
             """                ?: return@withLifecycleLock false
-            if (suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() != MlsForkSuspicionRead.None) return@withLifecycleLock false
+            if (!forkVerdictIsClear(accountId, deviceId, conversationId)) return@withLifecycleLock false
             val epochGroupId""",
             """                ?: return@withLifecycleLock false
             val epochGroupId""",
@@ -289,6 +290,46 @@ class GateTest(unittest.TestCase):
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("fork-suspected recovery must count unresolved", result.stdout)
+
+    def test_incoming_catchup_requires_verdict_preflight(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "if (!forkVerdictIsClear(accountId, deviceId, conversationId)) return false",
+            "if (false) return false",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("incoming catch-up must refuse", result.stdout)
+
+    def test_incoming_join_requires_verdict_preflight(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "if (!forkVerdictIsClear(accountId, deviceId, conversationId)) return@withContext MlsAcceptedGroupCommitResult.Refused",
+            "if (false) return@withContext MlsAcceptedGroupCommitResult.Refused",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("direct incoming join must refuse", result.stdout)
+
+    def test_remembering_observed_divergence_is_required(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "observedForks.remember(accountId, deviceId, conversationId)",
+            "Unit",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("clock failure must not suppress", result.stdout)
+
+    def test_observed_barrier_overflow_must_fail_closed(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsObservedForkBarrier.kt",
+            "overflow = true else keys.add(key)",
+            "overflow = false else keys.add(key)",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("memory barrier must be bounded", result.stdout)
 
     def test_unready_readd_cannot_be_enabled_by_accident(self) -> None:
         self.edit(

@@ -196,6 +196,97 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
     }
 
     @Test
+    fun incomingCatchUpAndDirectJoinRefuseKnownUnreadableOrCancelledVerdict() = runTest {
+        val known = InMemoryMlsForkSuspicionStore()
+        assertTrue(known.record(myDeviceId, MlsForkSuspicion(conversationId, 5, setOf(senderAccountId to senderDeviceId))))
+        val unavailable = object : MlsForkSuspicionStore {
+            override suspend fun read(deviceId: String, conversationId: String) = MlsForkSuspicionRead.Unavailable
+            override suspend fun suspicions(deviceId: String): List<MlsForkSuspicion>? = null
+            override suspend fun record(deviceId: String, suspicion: MlsForkSuspicion) = false
+        }
+        val throwing = object : MlsForkSuspicionStore {
+            override suspend fun read(deviceId: String, conversationId: String): MlsForkSuspicionRead = error("verdict unreadable")
+            override suspend fun suspicions(deviceId: String): List<MlsForkSuspicion>? = null
+            override suspend fun record(deviceId: String, suspicion: MlsForkSuspicion) = false
+        }
+        val event = commitEvent(sequence = 1, epoch = 6, claimedPriorEpoch = 5)
+        for (store in listOf(known, unavailable, throwing)) {
+            val acks = FakeAcknowledgementQueue(emptyList())
+            val h = harness(dispatcher = UnconfinedTestDispatcher(testScheduler), heldEpoch = MlsNativeGroupEpoch.Present(5), suspicions = store, acknowledgements = acks) { _, _ -> emptyList() }
+            assertFalse(h.coordinator.synchronizeAcceptedEvents(conversationId))
+            assertFalse(h.coordinator.joinAcceptedEvent(conversationId, event))
+            assertEquals(0, acks.pendingCalls)
+            assertEquals(0, h.native.epochReads)
+            assertEquals(0, h.native.commitAttempts)
+            assertTrue(h.directory.requestedCursors.isEmpty())
+        }
+        val cancelled = object : MlsForkSuspicionStore {
+            override suspend fun read(deviceId: String, conversationId: String): MlsForkSuspicionRead = throw CancellationException("cancelled verdict")
+            override suspend fun suspicions(deviceId: String): List<MlsForkSuspicion>? = null
+            override suspend fun record(deviceId: String, suspicion: MlsForkSuspicion) = false
+        }
+        val h = harness(dispatcher = UnconfinedTestDispatcher(testScheduler), suspicions = cancelled) { _, _ -> emptyList() }
+        assertFailsWith<CancellationException> { h.coordinator.synchronizeAcceptedEvents(conversationId) }
+        assertFailsWith<CancellationException> { h.coordinator.joinAcceptedEvent(conversationId, event) }
+        assertEquals(0, h.native.epochReads)
+
+        val other = InMemoryMlsForkSuspicionStore()
+        assertTrue(other.record(myDeviceId, MlsForkSuspicion("other", 5, setOf(senderAccountId to senderDeviceId))))
+        val allowed = harness(dispatcher = UnconfinedTestDispatcher(testScheduler), heldEpoch = MlsNativeGroupEpoch.Present(5), suspicions = other) { _, _ -> emptyList() }
+        assertTrue(allowed.coordinator.synchronizeAcceptedEvents(conversationId))
+        val superseded = event.copy(supersededBySeq = 2)
+        assertTrue(allowed.coordinator.joinAcceptedEvent(conversationId, superseded))
+    }
+
+    @Test
+    fun failedVerdictWriteStillFencesTheObservedConversationInThisCoordinatorOnly() = runTest {
+        val verdicts = RefusingVerdictStore()
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5),
+            suspicions = verdicts,
+            schedules = ThrowingIncidentStore(),
+            echoMode = EchoMode.Divergent,
+            freshMembershipCommit = true,
+        ) { _, _ -> emptyList() }
+        assertEquals(null, h.coordinator.ensureConversation(conversationId))
+        assertEquals(1, verdicts.writes)
+        assertEquals(6L, h.native.currentEpoch)
+        val checkpoint = MlsCommittedLeafSetCheckpoint(epoch = 6, leaves = emptyList())
+        val event = commitEvent(sequence = 2, epoch = 7, claimedPriorEpoch = 6)
+        assertFalse(h.coordinator.synchronizeAcceptedEvents(conversationId))
+        assertFalse(h.coordinator.joinAcceptedEvent(conversationId, event))
+        assertEquals(null, h.coordinator.performSelfUpdate(conversationId))
+        assertEquals(MlsRejectedCommitRecoveryResult.Refused, h.coordinator.recoverRejectedCommitAfterUserConfirmation(conversationId))
+        assertFalse(h.coordinator.validateCommittedLeafSet(conversationId, byteArrayOf(1), checkpoint, 6))
+        assertFalse(h.coordinator.maySubmitPreparedMessage(conversationId, accountId, myDeviceId))
+        assertTrue(h.coordinator.maySubmitPreparedMessage("other", accountId, myDeviceId))
+        assertEquals(1, h.native.groupCommitAttempts)
+        assertEquals(0, h.native.discardGroupCalls)
+        // A different coordinator shares no memory barrier; the failed store returns None.
+        val restarted = harness(dispatcher = UnconfinedTestDispatcher(testScheduler), suspicions = verdicts) { _, _ -> emptyList() }
+        assertTrue(restarted.coordinator.maySubmitPreparedMessage(conversationId, accountId, myDeviceId))
+    }
+
+    @Test
+    fun observedDivergenceSurvivesCancellationBeforeVerdictWriteInThisCoordinator() = runTest {
+        val verdicts = RefusingVerdictStore()
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5),
+            suspicions = verdicts,
+            echoMode = EchoMode.Divergent,
+            freshMembershipCommit = true,
+            nowMillis = { throw CancellationException("clock cancelled") },
+        ) { _, _ -> emptyList() }
+        assertFailsWith<CancellationException> { h.coordinator.ensureConversation(conversationId) }
+        assertEquals(0, verdicts.writes)
+        assertEquals(6L, h.native.currentEpoch)
+        assertFalse(h.coordinator.maySubmitPreparedMessage(conversationId, accountId, myDeviceId))
+        assertFalse(h.coordinator.synchronizeAcceptedEvents(conversationId))
+    }
+
+    @Test
     fun rejectedCommitMovesOnlyTheSequenceCursorAndStillReportsCatchUpFailure() = runTest {
         val rejected = commitEvent(sequence = 1L, epoch = 6L, claimedPriorEpoch = 5L)
         val h = harness(
@@ -545,10 +636,10 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         assertEquals(1, verdicts.writes)
         assertEquals(0, h.directory.directoryReads) // stopped in this invocation
         assertEquals(0, h.native.discardGroupCalls)
-        // The failed verdict write means another call cannot be assumed blocked. It reaches the
-        // fake directory, but does not try to commit the already-merged operation again.
+        // This coordinator remembers the observed fork even when both writes failed. The memory
+        // barrier is process-local; it cannot guarantee protection after restart.
         assertEquals(null, h.coordinator.ensureConversation(conversationId))
-        assertEquals(1, h.directory.directoryReads)
+        assertEquals(0, h.directory.directoryReads)
         assertEquals(2, h.native.groupCommitAttempts)
     }
 

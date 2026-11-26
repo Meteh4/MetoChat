@@ -24,7 +24,7 @@ Figures pinned here:
   FORK_HELPERS                     2  - readd/reboot call sites (orchestration; native executor wired, P04-059)
   COMMIT_LOG_RPC_CALLS             1  - get_mls_group_commit_events, the catch-up read
   STALE_CURSOR_SKIPS               1  - skips a stale event; does NOT surface divergence
-  DIVERGENCE_SURFACED              9  - internal fork result/diagnostic branches, not controlled recovery
+  DIVERGENCE_SURFACED              10  - internal fork result/diagnostic branches, not controlled recovery
   DURABLE_INCIDENT_WRITES          1  - persisted by the protected local status store
   INCIDENT_UI_RENDERERS            1  - Devices security screen
   RETRY_BOUND                      4  - fork-recovery attempt limit constant + comparisons
@@ -50,7 +50,7 @@ LOCAL_ACCEPTED_ECHO_CALLS = 6
 FORK_HELPERS = 2
 COMMIT_LOG_RPC_CALLS = 1
 STALE_CURSOR_SKIPS = 1
-DIVERGENCE_SURFACED = 9
+DIVERGENCE_SURFACED = 10
 DURABLE_INCIDENT_WRITES = 1
 INCIDENT_UI_RENDERERS = 1
 RETRY_BOUND = 4
@@ -194,7 +194,7 @@ if incident_ui_renderers != INCIDENT_UI_RENDERERS:
 # acknowledgement retry and directory/native preparation. This does not fence submit or prove that
 # the best-effort verdict was durably recorded in a previous call.
 ensure = coordinator.partition("override suspend fun ensureConversation(")[2].partition("private fun observeDirectoryKeyHistory(")[0]
-preflight = "if (suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() != MlsForkSuspicionRead.None) return@withLifecycleLock null"
+preflight = "if (!forkVerdictIsClear(accountId, deviceId, conversationId)) return@withLifecycleLock null"
 verdict_refusal = ensure.find(preflight)
 ack_retry = ensure.find("retryPendingAcknowledgements()")
 if not (0 <= verdict_refusal < ack_retry):
@@ -206,7 +206,7 @@ if not (0 <= verdict_refusal < ack_retry):
 rejected_recovery = coordinator.partition("override suspend fun recoverRejectedCommitAfterUserConfirmation(")[2].partition("override suspend fun propose(")[0]
 propose = coordinator.partition("override suspend fun propose(")[2].partition("override suspend fun synchronizeAcceptedEvents(")[0]
 for label, body, result in (("rejected-Commit recovery", rejected_recovery, "MlsRejectedCommitRecoveryResult.Refused"), ("self-update proposal", propose, "false")):
-    check = f"if (suspendRunCatching {{ suspicions.read(deviceId, conversationId) }}.getOrNull() != MlsForkSuspicionRead.None) return@withLifecycleLock {result}"
+    check = f"if (!forkVerdictIsClear(accountId, deviceId, conversationId)) return@withLifecycleLock {result}"
     if not (0 <= body.find(check) < body.find("retryPendingAcknowledgements()")):
         failures.append(f"{label} must refuse suspected or unreadable fork verdict before side effects")
 
@@ -214,15 +214,29 @@ for label, body, result in (("rejected-Commit recovery", rejected_recovery, "Mls
 # Scoped preflights, not an atomic cross-process or network fence: checkpoint revalidation
 # and previously issued sender capabilities must re-read the fork verdict before new work.
 checkpoint = coordinator.partition("override suspend fun validateCommittedLeafSet(")[2].partition("/** Applies one already accepted DS event")[0]
-check = "suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() != MlsForkSuspicionRead.None"
+check = "if (!forkVerdictIsClear(accountId, deviceId, conversationId)) return@withLifecycleLock false"
 if not (0 <= checkpoint.find(check) < checkpoint.find("native.currentGroupEpoch(")):
     failures.append("leaf checkpoint revalidation must refuse known or unreadable fork verdict before native work")
 submit_preflight = coordinator.partition("override suspend fun maySubmitPreparedMessage(")[2].partition("private suspend fun retryPendingAcknowledgements(")[0]
 if not all(part in submit_preflight for part in (
     "owner.userId.value != accountId", "currentDevice != deviceId",
-    "suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() == MlsForkSuspicionRead.None",
+    "forkVerdictIsClear(accountId, deviceId, conversationId)",
 )):
     failures.append("submit preflight must bind owner/device and refuse known or unreadable fork verdict")
+verdict_helper = coordinator.partition("private suspend fun forkVerdictIsClear(")[2].partition("private suspend fun retryPendingAcknowledgements(")[0]
+if not (0 <= verdict_helper.find("observedForks.blocks(accountId, deviceId, conversationId)") < verdict_helper.find("suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() == MlsForkSuspicionRead.None")):
+    failures.append("fork verdict helper must check observed fork and refuse unreadable store")
+incoming = coordinator.partition("private suspend fun synchronizeAcceptedEventsLocked(")[2].partition("private suspend fun replenishOwnKeyPackagesLocked(")[0]
+join = coordinator.partition("private suspend fun joinAcceptedEventInternal(")[2].partition("private suspend fun publishAcceptedGroupStateEcho(")[0]
+if not (0 <= incoming.find("if (!forkVerdictIsClear(accountId, deviceId, conversationId)) return false") < incoming.find("source.loadOrCreateGroupId(")):
+    failures.append("incoming catch-up must refuse suspected or unreadable verdict before remote work")
+if not (0 <= join.find("if (!forkVerdictIsClear(accountId, deviceId, conversationId)) return@withContext MlsAcceptedGroupCommitResult.Refused") < join.find("source.loadOrCreateGroupId(")):
+    failures.append("direct incoming join must refuse suspected or unreadable verdict before remote work")
+barrier_path = ROOT / "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsObservedForkBarrier.kt"
+barrier = barrier_path.read_text(encoding="utf-8") if barrier_path.is_file() else ""
+if not all(p in barrier for p in ("keys.size >= capacity", "overflow = true", "overflow || Triple(accountId, deviceId, conversationId) in keys")):
+    failures.append("observed fork memory barrier must be bounded and fail closed on overflow")
+
 sender_path = ROOT / "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt"
 sender = sender_path.read_text(encoding="utf-8") if sender_path.is_file() else ""
 submit = sender.partition("suspend fun submit(")[2].partition("private data class SubmissionAuthorization")[0]
@@ -285,7 +299,7 @@ if "return comparison is MlsGroupStateEchoComparison.Divergent" not in helper:
 # cancellation-safe wrapping is source-shape coverage, not proof of persistence or real clocks.
 compare_echo = coordinator.partition("private suspend fun compareAcceptedGroupStateEcho(")[2].partition("private suspend fun recordLeafJoin(")[0]
 clock = "val now = suspendRunCatching { nowMillis() }.getOrNull()?.takeIf { it >= 0L }"
-if not (0 <= compare_echo.find(clock) < compare_echo.find("when (comparison)") < compare_echo.find("suspicions.record(")):
+if not (0 <= compare_echo.find("observedForks.remember(accountId, deviceId, conversationId)") < compare_echo.find(clock) < compare_echo.find("when (comparison)") < compare_echo.find("suspicions.record(")):
     failures.append("clock failure must not suppress comparison or skip fork verdict attempt")
 
 
@@ -376,7 +390,7 @@ if log_reads != COMMIT_LOG_RPC_CALLS:
     )
 
 # There is exactly one place that compares the local epoch to a log event's claimed
-# prior epoch: MlsDeviceLifecycleCoordinator.kt:920. It is a staleness skip inside the
+# prior epoch: MlsDeviceLifecycleCoordinator.kt:922. It is a staleness skip inside the
 # catch-up loop - a later event in the same page that claims an epoch behind local is
 # stepped over so the cursor can advance. The surrounding comment says plainly that
 # "advancing this DS cursor does not advance MLS". It never reports a disagreement.
@@ -475,7 +489,7 @@ else:
         "local accepted-Commit echo call sites = **6**",
         "durable incident-record calls = **1**",
         "Devices-screen incident renderers = **1**",
-        "internal divergence result/diagnostic symbols = **9**",
+        "internal divergence result/diagnostic symbols = **10**",
         "`readd`/`reboot` call sites = **2**",
     ):
         if claim not in page:

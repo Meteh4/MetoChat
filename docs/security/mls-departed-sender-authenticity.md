@@ -24,7 +24,7 @@ The second one is where the acceptance bites. Trace it:
 ```
 mls_group_commit_events.sender_user_id          (DS row, attacker-controlled if DS is)
   -> MlsDeviceDirectorySource.kt:578  senderAccountId = row.senderUserId
-  -> MlsDeviceLifecycleCoordinator.kt:683 expectedSenderAccountId = event.senderAccountId
+  -> MlsDeviceLifecycleCoordinator.kt:685 expectedSenderAccountId = event.senderAccountId
   -> lifecycle.rs:1043 binding_matches_sender(binding, expected_sender_account_id, ...)
 ```
 

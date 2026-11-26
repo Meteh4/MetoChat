@@ -96,6 +96,7 @@ internal class MlsDeviceLifecycleCoordinator(
     private val groupIdBase64 = Base64.Default
     /** Serializes catch-up, Welcome recovery, and owner-side membership preparation. */
     private val lifecycleMutex = Mutex()
+    private val observedForks = MlsObservedForkBarrier()
 
     private suspend fun <T> withLifecycleLock(block: suspend () -> T): T {
         lifecycleMutex.lock()
@@ -135,7 +136,7 @@ internal class MlsDeviceLifecycleCoordinator(
                 log.w { "[MLS-DIAG] conversation preparation stopped stage=device_identity code=${MlsFailureCode.DeviceIdentityUnavailable.value}" }
                 return@withLifecycleLock null
             }
-        if (suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() != MlsForkSuspicionRead.None) return@withLifecycleLock null
+        if (!forkVerdictIsClear(accountId, deviceId, conversationId)) return@withLifecycleLock null
         // A native join may already be durable while the previous process died before the DS ack
         // RPC returned. Retry that exact receipt before creating or advancing any new membership
         // state; never replay the Welcome to recover an acknowledgement.
@@ -571,7 +572,7 @@ internal class MlsDeviceLifecycleCoordinator(
             val accountId = owner.userId.value?.takeIf { it.isNotBlank() } ?: return@withLifecycleLock false
             val deviceId = suspendRunCatching { identity.deviceInfo().deviceId }.getOrNull()?.takeIf { it.isNotBlank() }
                 ?: return@withLifecycleLock false
-            if (suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() != MlsForkSuspicionRead.None) return@withLifecycleLock false
+            if (!forkVerdictIsClear(accountId, deviceId, conversationId)) return@withLifecycleLock false
             val epochGroupId = groupId.copyOf()
             val currentEpoch = try {
                 when (val epoch = native.currentGroupEpoch(accountId, deviceId, epochGroupId)) {
@@ -632,6 +633,7 @@ internal class MlsDeviceLifecycleCoordinator(
             ?: return@withContext MlsAcceptedGroupCommitResult.Refused
         val deviceId = suspendRunCatching { identity.deviceInfo().deviceId }.getOrNull()?.takeIf { it.isNotBlank() }
             ?: return@withContext MlsAcceptedGroupCommitResult.Refused
+        if (!forkVerdictIsClear(accountId, deviceId, conversationId)) return@withContext MlsAcceptedGroupCommitResult.Refused
         val groupIdText = when (val result = source.loadOrCreateGroupId(conversationId)) {
             is AppResult.Success -> result.data
             is AppResult.Failure -> return@withContext MlsAcceptedGroupCommitResult.Refused
@@ -1079,6 +1081,8 @@ internal class MlsDeviceLifecycleCoordinator(
                 missingPeerDevices = peerEvidence.missingPeerDevices,
                 rejectedPeerDevices = peerEvidence.rejectedPeerDevices,
             )
+        // Remember before any clock/store call can throw or cancel. Every caller holds lifecycleMutex.
+        if (comparison is MlsGroupStateEchoComparison.Divergent) observedForks.remember(accountId, deviceId, conversationId)
         val now = suspendRunCatching { nowMillis() }.getOrNull()?.takeIf { it >= 0L }
         when (comparison) {
             is MlsGroupStateEchoComparison.Divergent -> {
@@ -1315,7 +1319,7 @@ internal class MlsDeviceLifecycleCoordinator(
                 .getOrNull()
                 ?.takeIf { it.isNotBlank() }
                 ?: return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused
-            if (suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() != MlsForkSuspicionRead.None) return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused
+            if (!forkVerdictIsClear(accountId, deviceId, conversationId)) return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused
             if (!retryPendingAcknowledgements()) return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused
 
             var recoveredPendingCommit = false
@@ -1508,7 +1512,7 @@ internal class MlsDeviceLifecycleCoordinator(
                 .getOrNull()
                 ?.takeIf { it.isNotBlank() }
                 ?: return@withLifecycleLock false
-            if (suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() != MlsForkSuspicionRead.None) return@withLifecycleLock false
+            if (!forkVerdictIsClear(accountId, deviceId, conversationId)) return@withLifecycleLock false
             if (!retryPendingAcknowledgements()) return@withLifecycleLock false
             val accepted = acceptedPending
             if (accepted != null) {
@@ -1686,6 +1690,7 @@ internal class MlsDeviceLifecycleCoordinator(
             .getOrNull()
             ?.takeIf { it.isNotBlank() }
             ?: return false
+        if (!forkVerdictIsClear(accountId, deviceId, conversationId)) return false
         val groupIdText = when (val result = source.loadOrCreateGroupId(conversationId)) {
             is AppResult.Success -> result.data
             is AppResult.Failure -> return false
@@ -2048,8 +2053,14 @@ internal class MlsDeviceLifecycleCoordinator(
             if (owner.userId.value != accountId) return@withLifecycleLock false
             val currentDevice = suspendRunCatching { identity.deviceInfo().deviceId }.getOrNull()
             if (currentDevice != deviceId) return@withLifecycleLock false
-            suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() == MlsForkSuspicionRead.None
+            forkVerdictIsClear(accountId, deviceId, conversationId)
         }
+    }
+
+    /** Caller holds lifecycleMutex. None is not proof of consistency or of a past successful write. */
+    private suspend fun forkVerdictIsClear(accountId: String, deviceId: String, conversationId: String): Boolean {
+        if (observedForks.blocks(accountId, deviceId, conversationId)) return false
+        return suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() == MlsForkSuspicionRead.None
     }
 
     private suspend fun retryPendingAcknowledgements(): Boolean {
