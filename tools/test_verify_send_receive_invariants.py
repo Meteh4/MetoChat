@@ -91,9 +91,29 @@ class Fixture(unittest.TestCase):
         self.assertIn("not permission to serialize", found[0])
 
     def test_c1_an_uncited_section_cannot_be_checked(self):
-        self.mutate(ADR, "`MlsOutgoingMessageSender.kt:204-212`", "`the sender`")
+        self.mutate(ADR, "`MlsOutgoingMessageSender.kt:285-303`", "`the sender`")
         found = self.fired("C1")
         self.assertTrue(any("no longer cites" in e for e in found), found)
+
+    def test_c1_stale_outcome_line_range_is_a_finding(self):
+        self.mutate(ADR, "`MlsOutgoingMessageSender.kt:285-303`", "`MlsOutgoingMessageSender.kt:204-212`")
+        self.assertTrue(any("does not span" in e for e in self.fired("C1")))
+
+    def test_c1_outcome_source_shift_requires_citation_update(self):
+        self.mutate(SENDER, "internal sealed interface MlsOutgoingCommitResult {", "\ninternal sealed interface MlsOutgoingCommitResult {")
+        self.assertTrue(any("does not span" in e for e in self.fired("C1")))
+
+    def test_c1_an_overbroad_outcome_range_does_not_hide_drift(self):
+        self.mutate(ADR, "`MlsOutgoingMessageSender.kt:285-303`", "`MlsOutgoingMessageSender.kt:1-303`")
+        self.assertTrue(any("too broad" in e for e in self.fired("C1")))
+
+    def test_c1_mls_page_atomicity_cannot_be_claimed(self):
+        self.mutate(ADR, "No all-or-nothing transaction for an entire MLS Commit page is established here", "Each MLS Commit page is applied atomically")
+        self.assertTrue(any("receive-side limit" in e for e in self.fired("C1")))
+
+    def test_c1_claimed_epoch_is_not_server_truth(self):
+        self.mutate(ADR, "not that it equals\n  the real MLS current epoch", "and it equals the real MLS current epoch")
+        self.assertTrue(any("receive-side limit" in e for e in self.fired("C1")))
 
     def test_c1_the_pending_witness_must_stay_marked_pending(self):
         # The section must keep pointing at P03-038. A reader who thinks the restart case is already proven

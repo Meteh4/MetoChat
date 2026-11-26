@@ -55,7 +55,7 @@ REQUIRED_CLAIMS = (
     "Security refusals keep their own type",
     "The position is read, never stored",
     "Only an empty page means caught up",
-    "One page, one transaction",
+    "Separate message-page and MLS event boundaries",
     "Recorded limits",
 )
 
@@ -180,6 +180,33 @@ def check(root: Path) -> tuple[list[str], list[str]]:
                     f"C1 §2.3.2 no longer cites `{citation}`, so its line anchors cannot be checked against "
                     "the code that enforces the rule."
                 )
+        for boundary in (
+            "No all-or-nothing transaction for an entire MLS Commit page is established here",
+            "not that it equals\n  the real MLS current epoch",
+        ):
+            if boundary not in section:
+                errors.append(f"C1 §2.3.2 lost its receive-side limit `{boundary}`")
+        # Verify the one outcome-type citation refreshed in AUDIT-440, not all historical
+        # line anchors in this section. A filename alone previously let a stale range pass.
+        outcome_cites = re.findall(r"`MlsOutgoingMessageSender\.kt:(\d+)-(\d+)`", section)
+        if len(outcome_cites) != 1:
+            errors.append("C1 outcome-type citation must name exactly one sender line range")
+        else:
+            start, end = map(int, outcome_cites[0])
+            lines = sender.splitlines()
+            if start < 1 or end < start or end > len(lines) or end - start > 30:
+                errors.append("C1 outcome-type citation is invalid or too broad")
+            else:
+                cited = "\n".join(lines[start - 1:end])
+                if any(token not in cited for token in (
+                    "internal sealed interface MlsOutgoingCommitResult",
+                    "data class Committed(",
+                    "data class ProviderPending(",
+                    "data object Refused",
+                    "data object GroupUnresolved",
+                    "data object CredentialChangeBlocked",
+                )):
+                    errors.append("C1 outcome-type citation does not span the current sender declarations")
         if "P03-038" not in section:
             errors.append(
                 "C1 §2.3.2 dropped its limit clause naming P03-038. The restart witness (same bytes, same "
@@ -308,7 +335,7 @@ def main() -> int:
             print(f"FAIL: {error}", file=sys.stderr)
         return 1
     print(
-        "PASS: ADR 0048 §2.3.2 states the atomicity, epoch and retry invariants with their citations, the "
+        "PASS: ADR 0048 §2.3.2 states the selected boundaries, outcome citation and retry invariants; the "
         "submission step can only hand over already-fenced bytes, every fence and typed refusal it depends on "
         "is still consulted, and the receive side still refuses a page that cannot advance its derived cursor."
     )
