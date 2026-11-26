@@ -77,7 +77,10 @@ Legacy rows receive a sequence in their old ascending-epoch order. Their prior c
 a compatibility backfill of rows written under the former hard epoch gate. New sequence assignment
 is serialized by the owning group row. The prior-epoch field is a sender
 claim. The database checks its nonnegative shape and target adjacency, but does not infer whether
-that claim is true. The new schema has 15 effective event columns and 15 effective constraints.
+that claim is true. The new schema has 15 effective event columns and 14 effective constraints — the
+account-deletion handoff's sender-FK drop (`20261114173908:24-25`) is counted at its catalog name.
+The earlier 15-constraint figure included that already-dropped FK because the static replay used a
+synthetic name for inline references. This is a source-derived correction, not a live catalog read.
 
 The old uniqueness rule on `(conversation_id, group_id, epoch)` is replaced by sequence uniqueness,
 so multiple candidates can refer to the same claimed prior epoch. A supersede reference must point

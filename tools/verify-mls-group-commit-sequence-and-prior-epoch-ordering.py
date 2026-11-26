@@ -515,7 +515,13 @@ def table_state(root: Path, table: str) -> tuple[list[str], int]:
                     named = re.match(r"\s*constraint\s+([a-z_][a-z0-9_]*)\b", segment, re.I)
                     if named:
                         constraints.add(named.group(1).lower())
-                    elif re.search(r"\b(?:primary\s+key|references|unique|check)\b", segment, re.I):
+                    elif re.search(r"\breferences\b", segment, re.I):
+                        # Catalog truth: an inline FOREIGN KEY's default name is
+                        # `<table>_<column>_fkey`, so a later `drop constraint` by that name
+                        # (the account-deletion handoff drops the sender FK) must remove THIS
+                        # entry. The old synthetic name could never be dropped.
+                        constraints.add(f"{target}_{name}_fkey")
+                    elif re.search(r"\b(?:primary\s+key|unique|check)\b", segment, re.I):
                         constraints.add(f"inline_{name}_{ordinal}")
         if not columns:
             continue
@@ -1144,9 +1150,11 @@ def _table_shape_issues(root: Path) -> list[str]:
         columns, _ = table_state(root, table)
         if len(columns) != count:
             findings.append(f"F5: {table} expected {count} effective columns, found {len(columns)}")
+    # The account-deletion handoff really drops the sender-profile FK
+    # (20261114173908:24-25), which the synthetic inline name used to hide.
     _, constraints = table_state(root, "mls_group_commit_events")
-    if constraints != 15:
-        findings.append(f"F5: mls_group_commit_events expected 15 effective constraints, found {constraints}")
+    if constraints != 14:
+        findings.append(f"F5: mls_group_commit_events expected 14 effective constraints, found {constraints}")
     return findings
 
 

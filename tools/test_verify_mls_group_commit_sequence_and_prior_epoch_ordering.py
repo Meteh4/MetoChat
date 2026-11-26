@@ -513,6 +513,26 @@ class P04014VerifierMutationTests(unittest.TestCase):
         )
         self.assert_fails_with(root, "mls_group_commit_events expected 15 effective columns, found 16")
 
+        # Inline references have Postgres catalog names. Replay must see both the
+        # historical sender-FK drop and a later drop/re-add of the group-id FK.
+        root = self.stage_tree()
+        table = "mls_group_commit_events"
+        self.assertEqual(gate.table_state(root, table)[1], 14)
+        migration = "supabase/migrations/20991231235958_p04_014_test_fk.sql"
+        drop = "alter table public.mls_group_commit_events drop constraint mls_group_commit_events_group_id_fkey;\n"
+        add = ("alter table public.mls_group_commit_events add constraint "
+               "mls_group_commit_events_group_id_fkey foreign key (group_id) "
+               "references public.mls_conversation_groups (group_id);\n")
+        self.write_rel(root, migration, drop)
+        self.assertEqual(gate.table_state(root, table)[1], 13)
+        self.write_rel(root, migration, drop + add)
+        self.assertEqual(gate.table_state(root, table)[1], 14)
+        self.write_rel(root, migration, drop + add +
+                       "alter table public.mls_group_commit_events add constraint "
+                       "mls_group_commit_events_sender_user_id_fkey foreign key (sender_user_id) "
+                       "references public.profiles (id);\n")
+        self.assertEqual(gate.table_state(root, table)[1], 15)
+
     def test_44_f5_keeps_the_full_canonical_projection_join_width_visible(self) -> None:
         root = self.stage_tree()
         self.replace_once(
