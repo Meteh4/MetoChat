@@ -8,29 +8,32 @@ import com.metoly.metochat.core.data.device.DeviceKeyHistoryEntry
 import com.metoly.metochat.core.data.device.MlsDeviceDirectorySource
 import com.metoly.metochat.core.data.device.MlsGroupCommitReceipt
 import com.metoly.metochat.core.data.device.MlsKeyPackageEntry
+import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.user.DeviceIdentity
+import com.metoly.metochat.core.model.user.DevicePlatform
+import com.metoly.metochat.core.model.user.LocalDeviceInfo
 import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 
 /**
- * P04-059's native executor: the ADR 0078 §2 procedure end to end against fakes — KeyPackage
- * selection, native staging, the exact DS receipt match, and only then the provider flush.
+ * P04-059's native executor against fakes: readd KeyPackage selection, native staging,
+ * exact DS receipt match and provider flush, plus the unavailable reboot guard.
  *
  * The guarantee under test is fail-closed staging: a refused or mismatched receipt discards the
  * staged commit instead of flushing it, a plan the mailbox cannot cover is never executed
- * partially, and the reboot half surfaces today's missing DS group-id rotation as a failed
- * attempt rather than a half-applied new group.
+ * partially, and unavailable reboot never stages, contacts the DS, or spends an attempt.
  */
 class MlsForkRecoveryNativeExecutorTest {
     private val groupIdText = Base64.Default.encode(ByteArray(16) { (it + 1).toByte() })
     private val groupIdBytes = ByteArray(16) { (it + 1).toByte() }
     private val ownDevice = "device-a"
     private val peer = "account-b" to "device-b"
-    private val secondPeer = "account-c" to "device-c"
     private val conversation = "conversation-1"
 
     @Test
@@ -142,56 +145,58 @@ class MlsForkRecoveryNativeExecutorTest {
     }
 
     @Test
-    fun rebootStagesANewGroupIdAndCompletesWhenTheDsAcceptsTheRotation() = runTest {
+    fun directRebootRefusesBeforeReadingTheDirectoryOrStaging() = runTest {
         val adapter = FakeForkAdapter(staged = stagedLifecycle(MlsNativeGroupLifecycle.Kind.ForkRebooted))
-        val directory = FakeForkDirectory(
-            groupIdText,
-            listOf(
-                ownRow(),
-                packageRow(peer.first, peer.second, "tls-package-b"),
-                packageRow(secondPeer.first, secondPeer.second, "tls-package-c"),
-            ),
-        )
+        val directory = FakeForkDirectory(groupIdText, mailbox())
         val executor = NativeMlsForkRecoveryExecutor(adapter, directory)
 
-        val outcome = executor.reboot("account-a", ownDevice, conversation)
-
-        assertEquals(MlsForkRecoveryOutcome.Recovered, outcome)
-        assertEquals(1, adapter.rebootCalls)
-        assertEquals(0, adapter.readdCalls)
-        val stagedIds = adapter.lastGroupIds
-        assertEquals(2, stagedIds.size, "reboot stages old id plus clean-slate id")
-        assertContentEquals(groupIdBytes, stagedIds[0], "the old group id is preserved for the staging")
-        assertEquals(16, stagedIds[1].size, "the clean-slate id matches the DS's 128-bit id shape")
-        assertFalse(stagedIds[1].contentEquals(stagedIds[0]), "the clean-slate id is not a reuse of the old one")
-        // Both other devices are re-invited; the sender's own mailbox row is not offered.
-        assertEquals(
-            listOf("tls-package-b".encodeToByteArray().toList(), "tls-package-c".encodeToByteArray().toList()),
-            adapter.lastPackages.map { it.toList() },
-        )
-        assertEquals(
-            Base64.Default.encode(stagedIds[1]),
-            directory.acceptCalls.single().groupId,
-            "the receipt is claimed under the NEW group id, not the old one",
-        )
-        assertEquals(1, adapter.commitCalls)
+        assertFalse(executor.supports(MlsForkRecoveryPlan.Reboot))
+        assertEquals(MlsForkRecoveryOutcome.Failed, executor.reboot("account-a", ownDevice, conversation))
+        assertEquals(0, directory.groupReads)
+        assertEquals(0, directory.packageReads)
+        assertTrue(directory.acceptCalls.isEmpty())
+        assertEquals(0, adapter.rebootCalls)
+        assertEquals(0, adapter.commitCalls)
         assertEquals(0, adapter.discardCalls)
     }
 
     @Test
-    fun rebootFailsClosedWhileTheDsStillRefusesTheNewGroupId() = runTest {
-        // Today's DS raises EM017 (wrong_mls_group) until a group-id rotation RPC exists; the
-        // attempt must burn closed rather than half-apply a group the directory never accepted.
+    fun unavailableRebootDoesNotConsumeAttemptsOrClearTheSuspicion() = runTest {
         val adapter = FakeForkAdapter(staged = stagedLifecycle(MlsNativeGroupLifecycle.Kind.ForkRebooted))
-        val directory = FakeForkDirectory(groupIdText, mailbox(), accept = Accept.Refuse)
+        val directory = FakeForkDirectory(groupIdText, mailbox())
         val executor = NativeMlsForkRecoveryExecutor(adapter, directory)
+        val owner = object : LocalDataOwner { override val userId = MutableStateFlow<String?>("account-a") }
+        val identity = object : DeviceIdentity {
+            override fun deviceInfo() = LocalDeviceInfo(ownDevice, "recovery-test", DevicePlatform.ANDROID)
+        }
+        val sets = listOf(emptySet(), (0..MlsForkReaddMaxDevices).map { "account" to "device-$it" }.toSet())
+        for (devices in sets) {
+            for (attempts in 0..1) {
+                val vault = RecoveryFakeVault()
+                val original = MlsForkSuspicion(conversation, epoch = 6, divergentPeerDevices = devices, recoveryAttemptsStarted = attempts)
+                assertTrue(ProtectedMlsForkSuspicionStore(vault, ownerId = { "account-a" }).record(ownDevice, original))
 
-        val outcome = executor.reboot("account-a", ownDevice, conversation)
-
-        assertEquals(MlsForkRecoveryOutcome.Failed, outcome)
-        assertEquals(1, adapter.rebootCalls)
-        assertEquals(1, adapter.discardCalls, "the refused staging is discarded")
-        assertEquals(0, adapter.commitCalls, "an unaccepted clean-slate group is never flushed")
+                repeat(3) {
+                    val store = ProtectedMlsForkSuspicionStore(vault, ownerId = { "account-a" })
+                    val coordinator = MlsForkRecoveryCoordinator(store, executor, owner, identity)
+                    assertEquals(MlsForkRecoveryResult.Unavailable, coordinator.recoverAfterUserConfirmation(conversation))
+                    assertEquals(original, (store.read(ownDevice, conversation) as MlsForkSuspicionRead.Suspected).suspicion)
+                }
+            }
+        }
+        val spentStore = InMemoryMlsForkSuspicionStore()
+        val spent = MlsForkSuspicion(conversation, epoch = 6, divergentPeerDevices = emptySet(), recoveryAttemptsStarted = 2)
+        assertTrue(spentStore.record(ownDevice, spent))
+        assertEquals(
+            MlsForkRecoveryResult.Stopped,
+            MlsForkRecoveryCoordinator(spentStore, executor, owner, identity).recoverAfterUserConfirmation(conversation),
+        )
+        assertEquals(spent, (spentStore.read(ownDevice, conversation) as MlsForkSuspicionRead.Suspected).suspicion)
+        assertEquals(0, directory.groupReads)
+        assertEquals(0, directory.packageReads)
+        assertTrue(directory.acceptCalls.isEmpty())
+        assertEquals(0, adapter.rebootCalls)
+        assertEquals(0, adapter.commitCalls)
     }
 
     @Test
@@ -222,6 +227,12 @@ class MlsForkRecoveryNativeExecutorTest {
 
         assertTrue(enabled.available)
         assertFalse(disabled.available)
+        val readd = MlsForkRecoveryPlan.Readd(setOf(peer))
+        assertTrue(enabled.supports(readd))
+        assertFalse(disabled.supports(readd))
+        assertFalse(enabled.supports(MlsForkRecoveryPlan.Reboot))
+        assertFalse(disabled.supports(MlsForkRecoveryPlan.Reboot))
+        assertFalse(enabled.supports(MlsForkRecoveryPlan.Stop))
     }
 
     // -----------------------------------------------------------------------------------------
@@ -328,6 +339,22 @@ class MlsForkRecoveryNativeExecutorTest {
         }
     }
 
+    private class RecoveryFakeVault : ProtectedSecretVault {
+        private val rows = linkedMapOf<String, ByteArray>()
+
+        override suspend fun read(name: String): ProtectedSecretRead =
+            rows[name]?.let { ProtectedSecretRead.Available(SecretMaterial(it)) } ?: ProtectedSecretRead.Absent
+
+        override suspend fun write(name: String, material: SecretMaterial): ProtectedSecretWrite {
+            rows[name] = material.bytes()
+            return ProtectedSecretWrite.Stored
+        }
+
+        override suspend fun delete(name: String) {
+            rows.remove(name)?.fill(0)
+        }
+    }
+
     private enum class Accept { Echo, Refuse, CorruptHash }
 
     private class FakeForkDirectory(
@@ -345,6 +372,10 @@ class MlsForkRecoveryNativeExecutorTest {
         )
 
         val acceptCalls = mutableListOf<AcceptCall>()
+        var groupReads = 0
+            private set
+        var packageReads = 0
+            private set
 
         override suspend fun loadDirectory(accountId: String): AppResult<List<DeviceDirectoryEntry>, String> =
             AppResult.Failure("not read by fork recovery")
@@ -352,11 +383,15 @@ class MlsForkRecoveryNativeExecutorTest {
         override suspend fun loadHistory(deviceId: String): AppResult<List<DeviceKeyHistoryEntry>, String> =
             AppResult.Failure("not read by fork recovery")
 
-        override suspend fun loadOrCreateGroupId(conversationId: String): AppResult<String, String> =
-            AppResult.Success(groupIdText)
+        override suspend fun loadOrCreateGroupId(conversationId: String): AppResult<String, String> {
+            groupReads++
+            return AppResult.Success(groupIdText)
+        }
 
-        override suspend fun loadKeyPackages(conversationId: String): AppResult<List<MlsKeyPackageEntry>, String> =
-            AppResult.Success(packages)
+        override suspend fun loadKeyPackages(conversationId: String): AppResult<List<MlsKeyPackageEntry>, String> {
+            packageReads++
+            return AppResult.Success(packages)
+        }
 
         override suspend fun acceptGroupCommit(
             conversationId: String,

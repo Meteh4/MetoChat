@@ -90,6 +90,36 @@ class GateTest(unittest.TestCase):
         result = self.run_gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_unready_reboot_cannot_be_enabled_by_accident(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt",
+            "MlsForkRecoveryPlan.Reboot, MlsForkRecoveryPlan.Stop -> false",
+            "MlsForkRecoveryPlan.Reboot, MlsForkRecoveryPlan.Stop -> true",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unready native reboot plan", result.stdout)
+
+    def test_availability_must_be_checked_before_reservation(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt",
+            "if (!executor.supports(plan)) return@withLock MlsForkRecoveryResult.Unavailable",
+            "if (!executor.available) return@withLock MlsForkRecoveryResult.Unavailable",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("plan availability must be checked before reserving", result.stdout)
+
+    def test_direct_reboot_must_refuse_before_staging(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt",
+            "if (!supports(MlsForkRecoveryPlan.Reboot)) return MlsForkRecoveryOutcome.Failed",
+            "",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("direct reboot entry lost", result.stdout)
+
     def test_removing_the_pure_comparator_is_measured(self) -> None:
         self.edit(
             "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsGroupStateEchoComparison.kt",

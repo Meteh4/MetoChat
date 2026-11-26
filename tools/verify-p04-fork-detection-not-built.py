@@ -12,7 +12,7 @@ protected local incident record, and a Devices-screen warning; ordered catch-up 
 Recovery now runs only after explicit user confirmation through `NativeMlsForkRecoveryExecutor`
 (`available = native.enabled`), but this is still not a complete recovery feature: locally
 originated Commits are already applied, partial/untrusted evidence remains inconclusive, and
-the reboot half fails closed at the backend's EM017 rotation gap. The DS commit log remains a
+reboot is unavailable before attempt reservation while the atomic backend protocol is missing. The DS commit log remains a
 catch-up stream.
 
 Figures pinned here:
@@ -205,6 +205,23 @@ if helper_sites != FORK_HELPERS:
         f"`readd`/`reboot` call sites: measured {helper_sites}, pins {FORK_HELPERS}. "
         "ADR 0078 §2 names these as the recovery procedure."
     )
+
+
+# Until the reboot protocol ships, merely finding a native adapter must not consume the
+# two-attempt budget. Pin both the pre-reservation decision and the direct-entry guard.
+recovery_path = ROOT / "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt"
+recovery_text = recovery_path.read_text(encoding="utf-8") if recovery_path.is_file() else ""
+native_section = recovery_text.partition("internal class NativeMlsForkRecoveryExecutor(")[2].partition("internal sealed interface MlsForkRecoveryResult")[0]
+coordinator_section = recovery_text.partition("internal class MlsForkRecoveryCoordinator(")[2]
+if not re.search(r"MlsForkRecoveryPlan\.Reboot\s*,\s*MlsForkRecoveryPlan\.Stop\s*->\s*false", native_section):
+    failures.append("unready native reboot plan must remain unavailable until the atomic protocol is implemented")
+direct_reboot = native_section.partition("override suspend fun reboot(")[2].partition("private suspend fun recover(")[0]
+if not re.search(r"if\s*\(\s*!supports\(MlsForkRecoveryPlan\.Reboot\)\s*\)\s*return MlsForkRecoveryOutcome\.Failed[\s\S]*?return recover\(", direct_reboot):
+    failures.append("direct reboot entry lost its pre-staging availability guard")
+reservation = coordinator_section.find("suspicions.reserveRecoveryAttempt(")
+check = re.search(r"if\s*\(\s*!executor\.supports\(plan\)\s*\)\s*return@withLock MlsForkRecoveryResult\.Unavailable", coordinator_section)
+if not check or reservation < 0 or check.start() >= reservation:
+    failures.append("plan availability must be checked before reserving a recovery attempt")
 
 
 # --- 3. does any client read the DS commit log? ----------------------------

@@ -50,12 +50,15 @@ internal enum class MlsForkRecoveryOutcome { Recovered, Failed }
 
 /**
  * The native/DS side of `readd` and `reboot`. The OpenMLS `fork-resolution` helpers ship with the
- * platform adapter ([NativeMlsForkRecoveryExecutor]); [available] lets the coordinator refuse
- * before spending an attempt wherever no native adapter is bound. Implementations must preserve
+ * platform adapter ([NativeMlsForkRecoveryExecutor]); [supports] lets the coordinator refuse
+ * an unavailable plan before spending an attempt. Implementations must preserve
  * old history read-only and must never perform an external rejoin.
  */
 internal interface MlsForkRecoveryExecutor {
     val available: Boolean
+
+    /** Whether this particular plan can run end-to-end; checked before attempt reservation. */
+    fun supports(plan: MlsForkRecoveryPlan): Boolean
 
     suspend fun readd(
         accountId: String,
@@ -70,6 +73,7 @@ internal interface MlsForkRecoveryExecutor {
 /** Platform fallback where no native adapter is bound: nothing is attempted, nothing is counted. */
 internal object UnavailableMlsForkRecoveryExecutor : MlsForkRecoveryExecutor {
     override val available: Boolean = false
+    override fun supports(plan: MlsForkRecoveryPlan): Boolean = false
 
     override suspend fun readd(
         accountId: String,
@@ -89,10 +93,10 @@ internal object UnavailableMlsForkRecoveryExecutor : MlsForkRecoveryExecutor {
  * uses, and only then the provider flush. Old history is never written and nothing is ever
  * re-joined from an external source.
  *
- * `reboot` stages its clean-slate group id faithfully, but today's DS accepts a commit only under
- * the conversation's registered group id (`EM017 wrong_mls_group`) and no group-id rotation RPC
- * exists yet — so that half fails closed at the receipt: the staging is discarded, the attempt is
- * spent, and the conversation stays blocked rather than diverging further.
+ * The native reboot helper can stage a clean-slate group, but today's DS accepts a commit only under
+ * the conversation's registered group id (`EM017 wrong_mls_group`) and no safe atomic reboot
+ * protocol exists yet. Reboot is unavailable before reservation and direct calls refuse before
+ * staging; this does not implement or validate rotation.
  */
 internal class NativeMlsForkRecoveryExecutor(
     private val native: MlsNativeOutgoingAdapter,
@@ -103,6 +107,11 @@ internal class NativeMlsForkRecoveryExecutor(
     private val transportBase64 = Base64.Default
 
     override val available: Boolean get() = native.enabled
+
+    override fun supports(plan: MlsForkRecoveryPlan): Boolean = when (plan) {
+        is MlsForkRecoveryPlan.Readd -> available
+        MlsForkRecoveryPlan.Reboot, MlsForkRecoveryPlan.Stop -> false
+    }
 
     override suspend fun readd(
         accountId: String,
@@ -117,14 +126,18 @@ internal class NativeMlsForkRecoveryExecutor(
         reboot = false,
     )
 
-    override suspend fun reboot(accountId: String, deviceId: String, conversationId: String): MlsForkRecoveryOutcome =
-        recover(
+    override suspend fun reboot(accountId: String, deviceId: String, conversationId: String): MlsForkRecoveryOutcome {
+        // Defense in depth for any caller outside the coordinator. Do not stage or touch the DS
+        // until the atomic rotation/commit protocol and generation-aware catch-up are implemented.
+        if (!supports(MlsForkRecoveryPlan.Reboot)) return MlsForkRecoveryOutcome.Failed
+        return recover(
             accountId = accountId,
             deviceId = deviceId,
             conversationId = conversationId,
             requiredDevices = emptySet(),
             reboot = true,
         )
+    }
 
     private suspend fun recover(
         accountId: String,
@@ -244,8 +257,8 @@ internal class NativeMlsForkRecoveryExecutor(
     /**
      * The receipt-then-flush half shared by both helpers: claim exactly what native staged, require
      * the DS receipt to match it under the same rules the membership path uses, and only then
-     * flush the staged provider writes. A refusal — including today's missing group-id rotation
-     * for `reboot` — discards the staging and fails the attempt closed.
+     * flush the staged provider writes. A refusal discards the staging and fails the attempt closed.
+     * Reboot is disabled before this method until its atomic server protocol is implemented.
      */
     private suspend fun flushStagedForkCommit(
         accountId: String,
@@ -266,9 +279,8 @@ internal class NativeMlsForkRecoveryExecutor(
             native.discardGroup(staged.operationId)
             return MlsForkRecoveryOutcome.Failed
         }
-        // A reboot claims its receipt under the NEW group id; the DS refuses any id other than
-        // the conversation's registered one until a rotation RPC ships (EM017), which is exactly
-        // the fail-closed point recorded with P04-059.
+        // Reboot is currently unavailable. This legacy staging shape cannot by itself provide
+        // atomic rotation or generation-aware delivery and must be redesigned before enabling it.
         val receiptGroupId = rebootGroupId?.let { Base64.Default.encode(it) } ?: groupIdText
         val localHash = staged.commitHash.copyOf()
         try {
@@ -381,7 +393,7 @@ internal class MlsForkRecoveryCoordinator(
             log.w { "[MLS-DIAG] fork recovery bound reached code=${MlsFailureCode.ForkSuspected.value}" }
             return@withLock MlsForkRecoveryResult.Stopped
         }
-        if (!executor.available) return@withLock MlsForkRecoveryResult.Unavailable
+        if (!executor.supports(plan)) return@withLock MlsForkRecoveryResult.Unavailable
         val reserved = suspendRunCatching {
             suspicions.reserveRecoveryAttempt(deviceId, conversationId, MlsForkRecoveryAttemptLimit)
         }.getOrNull() ?: return@withLock MlsForkRecoveryResult.Unavailable

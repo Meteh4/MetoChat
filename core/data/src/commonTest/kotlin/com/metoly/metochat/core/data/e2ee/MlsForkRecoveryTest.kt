@@ -147,6 +147,7 @@ class MlsForkRecoveryTest {
         private val throws: Boolean = false,
     ) : MlsForkRecoveryExecutor {
         override val available: Boolean = true
+        override fun supports(plan: MlsForkRecoveryPlan): Boolean = plan != MlsForkRecoveryPlan.Stop
         val procedures = mutableListOf<String>()
         val calls: Int get() = procedures.size
 
