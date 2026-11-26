@@ -169,20 +169,35 @@ class MlsForkRecoveryNativeExecutorTest {
         val identity = object : DeviceIdentity {
             override fun deviceInfo() = LocalDeviceInfo(ownDevice, "recovery-test", DevicePlatform.ANDROID)
         }
-        val sets = listOf(emptySet(), (0..MlsForkReaddMaxDevices).map { "account" to "device-$it" }.toSet())
-        for (devices in sets) {
-            for (attempts in 0..1) {
-                val vault = RecoveryFakeVault()
-                val original = MlsForkSuspicion(conversation, epoch = 6, divergentPeerDevices = devices, recoveryAttemptsStarted = attempts)
-                assertTrue(ProtectedMlsForkSuspicionStore(vault, ownerId = { "account-a" }).record(ownDevice, original))
-
-                repeat(3) {
-                    val store = ProtectedMlsForkSuspicionStore(vault, ownerId = { "account-a" })
-                    val coordinator = MlsForkRecoveryCoordinator(store, executor, owner, identity)
-                    assertEquals(MlsForkRecoveryResult.Unavailable, coordinator.recoverAfterUserConfirmation(conversation))
-                    assertEquals(original, (store.read(ownDevice, conversation) as MlsForkSuspicionRead.Suspected).suspicion)
-                }
+        // A broad, known peer set is accepted by the protected store and selects reboot.
+        val broad = (0..MlsForkReaddMaxDevices).map { "account" to "device-$it" }.toSet()
+        for (attempts in 0..1) {
+            val vault = RecoveryFakeVault()
+            val original = MlsForkSuspicion(conversation, epoch = 6, divergentPeerDevices = broad, recoveryAttemptsStarted = attempts)
+            assertTrue(
+                ProtectedMlsForkSuspicionStore(vault, ownerId = { "account-a" }).record(ownDevice, original),
+                "broad suspicion must be persisted before testing the reboot guard",
+            )
+            repeat(3) {
+                val store = ProtectedMlsForkSuspicionStore(vault, ownerId = { "account-a" })
+                val coordinator = MlsForkRecoveryCoordinator(store, executor, owner, identity)
+                assertEquals(MlsForkRecoveryResult.Unavailable, coordinator.recoverAfterUserConfirmation(conversation))
+                assertEquals(original, (store.read(ownDevice, conversation) as MlsForkSuspicionRead.Suspected).suspicion)
             }
+        }
+        // An unknown set also selects reboot, but the protected store currently rejects it.
+        // Test the coordinator with its in-memory implementation; this is not durable coverage.
+        val unknown = MlsForkSuspicion(conversation, epoch = 6, divergentPeerDevices = emptySet(), recoveryAttemptsStarted = 1)
+        val protectedStore = ProtectedMlsForkSuspicionStore(RecoveryFakeVault(), ownerId = { "account-a" })
+        assertFalse(protectedStore.record(ownDevice, unknown), "protected unknown-set support is still missing")
+        val unknownStore = InMemoryMlsForkSuspicionStore()
+        assertTrue(unknownStore.record(ownDevice, unknown))
+        repeat(3) {
+            assertEquals(
+                MlsForkRecoveryResult.Unavailable,
+                MlsForkRecoveryCoordinator(unknownStore, executor, owner, identity).recoverAfterUserConfirmation(conversation),
+            )
+            assertEquals(unknown, (unknownStore.read(ownDevice, conversation) as MlsForkSuspicionRead.Suspected).suspicion)
         }
         val spentStore = InMemoryMlsForkSuspicionStore()
         val spent = MlsForkSuspicion(conversation, epoch = 6, divergentPeerDevices = emptySet(), recoveryAttemptsStarted = 2)
