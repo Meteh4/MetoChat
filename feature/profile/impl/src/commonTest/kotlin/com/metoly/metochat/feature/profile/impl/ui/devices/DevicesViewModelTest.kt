@@ -120,7 +120,8 @@ class DevicesViewModelTest {
         viewModel.onAction(DevicesAction.Open)
         advanceUntilIdle()
 
-        assertEquals(listOf(incident), viewModel.state.value.mlsForkIncidents)
+        // Explicit T: kotlin.test's @OnlyInputTypes cannot unify List with ImmutableList?.
+        assertEquals<List<MlsForkIncident>?>(listOf(incident), viewModel.state.value.mlsForkIncidents)
     }
 
     @Test
