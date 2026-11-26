@@ -111,6 +111,26 @@ class GateTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("outgoing preparation must refuse", result.stdout)
 
+    def test_proposal_verdict_preflight_is_required(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() != MlsForkSuspicionRead.None) return@withLifecycleLock false",
+            "false) return@withLifecycleLock false",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("self-update proposal must refuse", result.stdout)
+
+    def test_rejected_commit_recovery_verdict_preflight_is_required(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() != MlsForkSuspicionRead.None) return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused",
+            "false) return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("rejected-Commit recovery must refuse", result.stdout)
+
     def test_unready_readd_cannot_be_enabled_by_accident(self) -> None:
         self.edit(
             "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt",

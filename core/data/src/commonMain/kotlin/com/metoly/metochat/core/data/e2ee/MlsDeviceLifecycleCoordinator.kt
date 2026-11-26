@@ -1314,6 +1314,7 @@ internal class MlsDeviceLifecycleCoordinator(
                 .getOrNull()
                 ?.takeIf { it.isNotBlank() }
                 ?: return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused
+            if (suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() != MlsForkSuspicionRead.None) return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused
             if (!retryPendingAcknowledgements()) return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused
 
             var recoveredPendingCommit = false
@@ -1495,6 +1496,7 @@ internal class MlsDeviceLifecycleCoordinator(
                 .getOrNull()
                 ?.takeIf { it.isNotBlank() }
                 ?: return@withLifecycleLock false
+            if (suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() != MlsForkSuspicionRead.None) return@withLifecycleLock false
             if (!retryPendingAcknowledgements()) return@withLifecycleLock false
             val accepted = acceptedPending
             if (accepted != null) {

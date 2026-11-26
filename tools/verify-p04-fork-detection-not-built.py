@@ -201,6 +201,16 @@ if not (0 <= verdict_refusal < ack_retry):
     failures.append("outgoing preparation must refuse suspected or unreadable fork verdict before side effects")
 
 
+# Only the known/unreadable-verdict preflight for these membership paths; absent or failed
+# past writes and a divergence detected later in the call remain outside this source-shape pin.
+rejected_recovery = coordinator.partition("override suspend fun recoverRejectedCommitAfterUserConfirmation(")[2].partition("override suspend fun propose(")[0]
+propose = coordinator.partition("override suspend fun propose(")[2].partition("override suspend fun synchronizeAcceptedEvents(")[0]
+for label, body, result in (("rejected-Commit recovery", rejected_recovery, "MlsRejectedCommitRecoveryResult.Refused"), ("self-update proposal", propose, "false")):
+    check = f"if (suspendRunCatching {{ suspicions.read(deviceId, conversationId) }}.getOrNull() != MlsForkSuspicionRead.None) return@withLifecycleLock {result}"
+    if not (0 <= body.find(check) < body.find("retryPendingAcknowledgements()")):
+        failures.append(f"{label} must refuse suspected or unreadable fork verdict before side effects")
+
+
 # Same-call local divergence fence only for outgoing preparation. The native Commit is already
 # applied: pending receipt/hash cleanup must precede refusal (including cancellation), never discard.
 pending = ensure.partition("val accepted = acceptedPending")[2].partition("val entries = when")[0]

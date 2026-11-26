@@ -455,6 +455,99 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
     }
 
     @Test
+    fun selfUpdateAndRejectedCommitRecoveryRefuseKnownOrUnreadableVerdictBeforeSideEffects() = runTest {
+        val suspected = InMemoryMlsForkSuspicionStore()
+        val suspicion = MlsForkSuspicion(conversationId, 5, setOf(senderAccountId to senderDeviceId))
+        assertTrue(suspected.record(myDeviceId, suspicion))
+        val unavailable = object : MlsForkSuspicionStore {
+            override suspend fun read(deviceId: String, conversationId: String) = MlsForkSuspicionRead.Unavailable
+            override suspend fun suspicions(deviceId: String): List<MlsForkSuspicion>? = null
+            override suspend fun record(deviceId: String, suspicion: MlsForkSuspicion) = false
+        }
+        val throwing = object : MlsForkSuspicionStore {
+            override suspend fun read(deviceId: String, conversationId: String): MlsForkSuspicionRead = error("unreadable")
+            override suspend fun suspicions(deviceId: String): List<MlsForkSuspicion>? = null
+            override suspend fun record(deviceId: String, suspicion: MlsForkSuspicion) = false
+        }
+        for (store in listOf(suspected, unavailable, throwing)) {
+            val acknowledgements = FakeAcknowledgementQueue(emptyList())
+            val h = harness(
+                dispatcher = UnconfinedTestDispatcher(testScheduler),
+                heldEpoch = MlsNativeGroupEpoch.Present(5L),
+                acknowledgements = acknowledgements,
+                suspicions = store,
+            ) { _, _ -> emptyList() }
+            repeat(2) {
+                assertEquals(null, h.coordinator.performSelfUpdate(conversationId))
+                assertEquals(MlsRejectedCommitRecoveryResult.Refused, h.coordinator.recoverRejectedCommitAfterUserConfirmation(conversationId))
+            }
+            assertEquals(0, acknowledgements.pendingCalls)
+            assertEquals(0, h.directory.directoryReads)
+            assertTrue(h.directory.requestedCursors.isEmpty())
+            assertEquals(0, h.native.epochReads)
+            assertEquals(0, h.native.groupCommitAttempts)
+            assertEquals(0, h.native.discardGroupCalls)
+        }
+        assertEquals(suspicion, (suspected.read(myDeviceId, conversationId) as MlsForkSuspicionRead.Suspected).suspicion)
+
+        val another = InMemoryMlsForkSuspicionStore()
+        assertTrue(another.record(myDeviceId, suspicion.copy(conversationId = "other-conversation")))
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            suspicions = another,
+        ) { _, _ -> emptyList() }
+        assertEquals(MlsRejectedCommitRecoveryResult.NoRejectedCommit, h.coordinator.recoverRejectedCommitAfterUserConfirmation(conversationId))
+        assertNotNull(h.coordinator.performSelfUpdate(conversationId))
+        assertEquals(1, h.native.groupCommitAttempts)
+    }
+
+    @Test
+    fun cancellationOfMembershipVerdictReadPropagatesAndKnownVerdictRetainsAcceptedPending() = runTest {
+        val cancelling = object : MlsForkSuspicionStore {
+            override suspend fun read(deviceId: String, conversationId: String): MlsForkSuspicionRead =
+                throw CancellationException("cancelled during verdict read")
+            override suspend fun suspicions(deviceId: String): List<MlsForkSuspicion>? = null
+            override suspend fun record(deviceId: String, suspicion: MlsForkSuspicion) = false
+        }
+        val acknowledgements = FakeAcknowledgementQueue(emptyList())
+        val cancelled = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            acknowledgements = acknowledgements,
+            suspicions = cancelling,
+        ) { _, _ -> emptyList() }
+        assertFailsWith<CancellationException> { cancelled.coordinator.performSelfUpdate(conversationId) }
+        assertFailsWith<CancellationException> { cancelled.coordinator.recoverRejectedCommitAfterUserConfirmation(conversationId) }
+        assertEquals(0, acknowledgements.pendingCalls)
+        assertTrue(cancelled.directory.requestedCursors.isEmpty())
+        assertEquals(0, cancelled.native.groupCommitAttempts)
+
+        val store = InMemoryMlsForkSuspicionStore()
+        val pending = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            suspicions = store,
+            failFirstGroupCommit = true,
+        ) { _, _ -> emptyList() }
+        assertEquals(null, pending.coordinator.performSelfUpdate(conversationId)) // DS accepted; first native flush fails
+        assertEquals(1, pending.native.groupCommitAttempts)
+        assertTrue(store.record(myDeviceId, MlsForkSuspicion(conversationId, 5, setOf(senderAccountId to senderDeviceId))))
+        val pagesBefore = pending.directory.requestedCursors.size
+        assertEquals(null, pending.coordinator.performSelfUpdate(conversationId))
+        assertEquals(MlsRejectedCommitRecoveryResult.Refused, pending.coordinator.recoverRejectedCommitAfterUserConfirmation(conversationId))
+        assertEquals(pagesBefore, pending.directory.requestedCursors.size)
+        assertEquals(1, pending.native.groupCommitAttempts)
+        assertEquals(0, pending.native.discardGroupCalls)
+        // Test-only in-memory resolution: no production recovery success is implied. Prove the
+        // blocked receipt was retained and gets flushed, rather than discarded or forgotten.
+        assertTrue(store.resolve(myDeviceId, conversationId))
+        assertEquals(null, pending.coordinator.ensureConversation(conversationId)) // fake directory refuses after flush
+        assertEquals(2, pending.native.groupCommitAttempts)
+        assertEquals(6L, pending.native.currentEpoch)
+        assertEquals(0, pending.native.discardGroupCalls)
+    }
+
+    @Test
     fun freshCommitDivergenceStopsBeforeOutgoingCheckpointEvenIfVerdictWriteFails() = runTest {
         val verdicts = RefusingVerdictStore()
         val incidents = ThrowingIncidentStore()

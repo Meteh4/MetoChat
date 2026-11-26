@@ -98,7 +98,7 @@ PINS: dict[tuple[str, int, int], str] = {
     (KT_COORD, 677, 677): r"!targetedToThisDevice\) return@withContext MlsAcceptedGroupCommitResult\.Skipped",
     (KT_COORD, 751, 751): r"MLS group commit welcome missing while needed",
     (KT_COORD, 787, 787): r"native\.joinGroup\(",
-    (KT_COORD, 1382, 1382): r"source\.loadGroupCommitEventPage\(",
+    (KT_COORD, 1383, 1383): r"source\.loadGroupCommitEventPage\(",
     (KT_DIR, 660, 660): r"welcome = row\.welcome\.orEmpty\(\)",
     (SQL_SEQ, 352, 352): r"or e\.recipient_device_ids && my_devices",
     (SQL_SEQ, 358, 358): r"char_length\(e\.welcome\) else 0 end",
