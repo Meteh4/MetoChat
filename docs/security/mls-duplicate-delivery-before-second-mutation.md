@@ -102,7 +102,7 @@ answers anything about rows.
   full-history read (P03-049).
 - A page that comes back with nothing above the cursor is *refused*, not skipped, and so is a page whose committed
   sequence stopped advancing: both log `GroupCommitCatchUpStalled` and return `false`
-  (`MlsDeviceLifecycleCoordinator.kt:910-918` for the empty page, `:1853` for a stalled cursor). The empty-page
+  (`MlsDeviceLifecycleCoordinator.kt:910-918` for the empty page, `:1862` for a stalled cursor). The empty-page
   branch is guarded by `hasUnresolvedRejectedCandidate`, so a rejection that no later candidate replaces also fails
   closed (`:896-903`) rather than looking like a completed replay. A duplicate cannot quietly become a successful
   no-op at this hop.

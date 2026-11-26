@@ -361,7 +361,7 @@ PINS: dict[tuple[str, int, int], str] = {
     (DIR_SRC, 660, 660): r"welcome = row\.welcome\.orEmpty\(\)",
     (COORD, 702, 702): r"acknowledgeWelcome\(matching\)",
     (COORD, 1386, 1386): r"loadGroupCommitEventPage\(",
-    (COORD, 2045, 2045): r"source\.acknowledgeGroupCommit\(",
+    (COORD, 2054, 2054): r"source\.acknowledgeGroupCommit\(",
     (CONV_NET, 30, 30): r'"get_my_conversations"',
     (CONV_NET, 49, 49): r'"search_my_conversations"',
     (CONV_NET, 63, 63): r'"get_my_conversations"',

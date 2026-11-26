@@ -149,25 +149,74 @@ class GateTest(unittest.TestCase):
     def test_proposal_pending_receipt_cleanup_must_survive_cancellation(self) -> None:
         self.edit(
             "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
-            """                    }
+            """                    } == true
                 } finally {
                     accepted.clear()
                     acceptedPending = null
                 }
-            }
-            if (!synchronizeAcceptedEventsLocked(conversationId))""",
-            """                    }
-                }
-                run {
+                // The pending Commit was already applied""",
+            """                    } == true
+                }.also {
                     accepted.clear()
                     acceptedPending = null
                 }
-            }
-            if (!synchronizeAcceptedEventsLocked(conversationId))""",
+                // The pending Commit was already applied""",
         )
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("self-update proposal must clear applied pending receipt", result.stdout)
+
+    def test_proposal_pending_divergence_must_stop(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "if (divergent) return@withLifecycleLock false",
+            "if (false) return@withLifecycleLock false",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("self-update must stop after pending divergence", result.stdout)
+
+    def test_identity_cancellation_must_propagate(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "suspendRunCatching { identity.deviceInfo().deviceId }",
+            "runCatching { identity.deviceInfo().deviceId }",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("identity lookup must propagate cancellation", result.stdout)
+
+    def test_fresh_recovery_hash_cleanup_must_survive_echo_cancellation(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            """                    } finally {
+                        localHash.fill(0)
+                    }
+                    MlsRejectedCommitRecoveryResult.Recovered""",
+            """                    }.also {
+                        localHash.fill(0)
+                    }
+                    MlsRejectedCommitRecoveryResult.Recovered""",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("rejected-Commit recovery must clear fresh accepted hash", result.stdout)
+
+    def test_fresh_proposal_hash_cleanup_must_survive_echo_cancellation(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            """                    } finally {
+                        localHash.fill(0)
+                    }
+                    true""",
+            """                    }.also {
+                        localHash.fill(0)
+                    }
+                    true""",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("self-update proposal must clear fresh accepted hash", result.stdout)
 
     def test_unready_readd_cannot_be_enabled_by_accident(self) -> None:
         self.edit(

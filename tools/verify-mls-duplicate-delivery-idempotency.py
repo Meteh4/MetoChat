@@ -153,7 +153,7 @@ PINS = {
     (COORD, 700, 700): r"Native state is already durable; retry only the exact DS",
     (COORD, 856, 856): r"MlsWelcomeAcknowledgementMutation\.AlreadyExists -> \{",
     (COORD, 576, 576): r"when \(val epoch = native\.currentGroupEpoch",
-    (COORD, 1853, 1853): r"group commit page cursor stalled",
+    (COORD, 1862, 1862): r"group commit page cursor stalled",
     (ACK, 73, 76): r"private val metadata: MetadataDao",
     (ACK, 78, 85): r"override suspend fun enqueue\(entry: MlsWelcomeAcknowledgement\)",
     (LEAF, 194, 194): r"internal class RoomMlsLeafProcessingStore",

@@ -84,7 +84,7 @@ current leaf's private signing key is rejected with `MessageInvalid` or `WrongGr
 Rust (`binding_matches_sender` at `lifecycle.rs:1088` in `join_group`, `:1311` in `already_applied_group_commit`, and
 `lifecycle.rs:1417` in `apply_existing_group_commit`, all on a credential first restricted to `CredentialType::Basic`
 at `lifecycle.rs:1082, 1305, 1412`) and one sits in Kotlin (`bindingMatchesSender` at
-`MlsDeviceLifecycleCoordinator.kt:2133`, backed by `MlsNativeLifecycleCodec.parseGroupLifecycle` at
+`MlsDeviceLifecycleCoordinator.kt:2142`, backed by `MlsNativeLifecycleCodec.parseGroupLifecycle` at
 `MlsNativeLifecycle.kt:122` rejecting any `Kind.Joined` frame with an empty `senderBinding`). Rust's
 `parse_device_binding` (`lifecycle.rs:1648`) enforces **10** structural predicates on the framed bytes — exact
 `metochat.device-binding` prefix (`lifecycle.rs:1009-1010`), `version == 1` (`:1023`), `key_version != 0` (`:1024`),
@@ -164,7 +164,7 @@ entry point further down that file at
 `KeyHistoryLedger.kt:142`. Neither refuses a
 fabricated `device_id`, so both A and B accept and encrypt to it with no warning (P02-056, P02-063).
 4. **Committer credential checks stop at `(account_id, device_id)`.** As the KDoc at
-`MlsDeviceLifecycleCoordinator.kt:2129` states directly, `binding_matches_sender` (`lifecycle.rs:1043-1048`) and
+`MlsDeviceLifecycleCoordinator.kt:2138` states directly, `binding_matches_sender` (`lifecycle.rs:1043-1048`) and
 `bindingMatchesSender` (`MlsDeviceLifecycleCoordinator.kt:1228-1273`) compare only **2** fields (`account_id`,
 `device_id`) out of the four carried by `ParsedDeviceBinding` (`lifecycle.rs:1811`). Neither
 `get_mls_group_commit_events` (`supabase/migrations/20270118130800_mls_group_commit_welcome_redaction.sql:41-55`) nor
@@ -180,7 +180,7 @@ Source pins re-anchored against the live tree; each range below is cited for F4:
 - `MlsOutgoingMessageSender.kt:303`, `:566`
 - `MlsDeviceDirectorySource.kt:36`, `:48`, `:811`
 - `MlsDeviceLifecycleCoordinator.kt:276`, `:235`, `:328`, `:384`, `:161`, `:357`, `:531`, `:564`, `:642`, `:665`
-- `MlsDeviceLifecycleCoordinator.kt:787`, `:800`, `:1665`
+- `MlsDeviceLifecycleCoordinator.kt:787`, `:800`, `:1674`
 
 
 ## 4. The credential-to-signing-key gap: why server acceptance alone can rewrite a leaf silently
@@ -337,10 +337,11 @@ with the JetBrains runtime, including `MlsCommittedLeafSetTest` (**7** tests in
 `core/data/src/commonTest/kotlin/com/metoly/metochat/core/data/e2ee/MlsCommittedLeafSetTest.kt`, one of them
 decoding a 150-leaf roster and refusing 151) and the then-11-case `MlsDeviceLifecycleCoordinatorCatchUpTest`
 (one refusing an applied Commit attributed to another device). The current
-`MlsDeviceLifecycleCoordinatorCatchUpTest` (**26** tests in source) includes preparation-preflight, pending-
+`MlsDeviceLifecycleCoordinatorCatchUpTest` (**33** tests in source) includes preparation-preflight, pending-
 and fresh-Commit echo, membership verdict-preflight and fake clock cases. A pending-echo cancellation case
 covers two membership entry points. Owner-reported focused JVM commands returned BUILD SUCCESSFUL (AUDIT-442,
 AUDIT-446, AUDIT-448, AUDIT-450, AUDIT-452 and AUDIT-454), without checkout SHA or test counts in the pasted outputs.
+Seven new fake cases added in AUDIT-455 await JVM execution.
 The earlier owner JVM run in `docs/qa/e2ee-owner-handoff.md:16214` (`AUDIT-398`, 2026-11-17) reported
 `TOTAL 584 tests 0 failed 0 errors 0 skipped (76 classes)`. The Kotlin tests still drive the coordinator through a
 **fake** native adapter, so they verify Kotlin's own re-checks, not OpenMLS. `cargo`: ran on 2026-11-23 —

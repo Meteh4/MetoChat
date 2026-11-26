@@ -128,7 +128,7 @@ internal class MlsDeviceLifecycleCoordinator(
             log.w { "[MLS-DIAG] conversation preparation stopped stage=owner code=${MlsFailureCode.OwnerUnavailable.value}" }
             return@withLifecycleLock null
         }
-        val deviceId = runCatching { identity.deviceInfo().deviceId }
+        val deviceId = suspendRunCatching { identity.deviceInfo().deviceId }
             .getOrNull()
             ?.takeIf { it.isNotBlank() }
             ?: run {
@@ -569,7 +569,7 @@ internal class MlsDeviceLifecycleCoordinator(
     ): Boolean = withContext(ioDispatcher) {
         withLifecycleLock {
             val accountId = owner.userId.value?.takeIf { it.isNotBlank() } ?: return@withLifecycleLock false
-            val deviceId = runCatching { identity.deviceInfo().deviceId }.getOrNull()?.takeIf { it.isNotBlank() }
+            val deviceId = suspendRunCatching { identity.deviceInfo().deviceId }.getOrNull()?.takeIf { it.isNotBlank() }
                 ?: return@withLifecycleLock false
             val epochGroupId = groupId.copyOf()
             val currentEpoch = try {
@@ -629,7 +629,7 @@ internal class MlsDeviceLifecycleCoordinator(
     ): MlsAcceptedGroupCommitResult = withContext(ioDispatcher) {
         val accountId = owner.userId.value?.takeIf { it.isNotBlank() }
             ?: return@withContext MlsAcceptedGroupCommitResult.Refused
-        val deviceId = runCatching { identity.deviceInfo().deviceId }.getOrNull()?.takeIf { it.isNotBlank() }
+        val deviceId = suspendRunCatching { identity.deviceInfo().deviceId }.getOrNull()?.takeIf { it.isNotBlank() }
             ?: return@withContext MlsAcceptedGroupCommitResult.Refused
         val groupIdText = when (val result = source.loadOrCreateGroupId(conversationId)) {
             is AppResult.Success -> result.data
@@ -1161,7 +1161,7 @@ internal class MlsDeviceLifecycleCoordinator(
             withLifecycleLock {
                 val accountId = owner.userId.value?.takeIf { it.isNotBlank() }
                     ?: return@withLifecycleLock null
-                val deviceId = runCatching { identity.deviceInfo().deviceId }
+                val deviceId = suspendRunCatching { identity.deviceInfo().deviceId }
                     .getOrNull()
                     ?.takeIf { it.isNotBlank() }
                     ?: return@withLifecycleLock null
@@ -1190,7 +1190,7 @@ internal class MlsDeviceLifecycleCoordinator(
             withLifecycleLock {
                 val accountId = owner.userId.value?.takeIf { it.isNotBlank() }
                     ?: return@withLifecycleLock MlsSelfUpdateProbeResult.Refused("owner_unavailable")
-                val deviceId = runCatching { identity.deviceInfo().deviceId }
+                val deviceId = suspendRunCatching { identity.deviceInfo().deviceId }
                     .getOrNull()
                     ?.takeIf { it.isNotBlank() }
                     ?: return@withLifecycleLock MlsSelfUpdateProbeResult.Refused("device_identity_unavailable")
@@ -1269,7 +1269,7 @@ internal class MlsDeviceLifecycleCoordinator(
         withLifecycleLock {
             val accountId = owner.userId.value?.takeIf { it.isNotBlank() }
                 ?: return@withLifecycleLock false
-            val currentDeviceId = runCatching { identity.deviceInfo().deviceId }
+            val currentDeviceId = suspendRunCatching { identity.deviceInfo().deviceId }
                 .getOrNull()
                 ?.takeIf { it.isNotBlank() }
                 ?: return@withLifecycleLock false
@@ -1310,7 +1310,7 @@ internal class MlsDeviceLifecycleCoordinator(
         withLifecycleLock {
             val accountId = owner.userId.value?.takeIf { it.isNotBlank() }
                 ?: return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused
-            val deviceId = runCatching { identity.deviceInfo().deviceId }
+            val deviceId = suspendRunCatching { identity.deviceInfo().deviceId }
                 .getOrNull()
                 ?.takeIf { it.isNotBlank() }
                 ?: return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused
@@ -1470,13 +1470,16 @@ internal class MlsDeviceLifecycleCoordinator(
                         localHash.fill(0)
                         return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused
                     }
-                    publishLocallyAcceptedGroupStateEcho(
-                        conversationId = conversationId,
-                        accountId = accountId,
-                        deviceId = deviceId,
-                        event = receipt.toEchoEvent(accountId, deviceId),
-                    )
-                    localHash.fill(0)
+                    try {
+                        publishLocallyAcceptedGroupStateEcho(
+                            conversationId = conversationId,
+                            accountId = accountId,
+                            deviceId = deviceId,
+                            event = receipt.toEchoEvent(accountId, deviceId),
+                        )
+                    } finally {
+                        localHash.fill(0)
+                    }
                     MlsRejectedCommitRecoveryResult.Recovered
                 } finally {
                     prepared.clear()
@@ -1495,7 +1498,7 @@ internal class MlsDeviceLifecycleCoordinator(
             if (intent != MlsProposalIntent.SelfUpdate) return@withLifecycleLock false
             val accountId = owner.userId.value?.takeIf { it.isNotBlank() }
                 ?: return@withLifecycleLock false
-            val deviceId = runCatching { identity.deviceInfo().deviceId }
+            val deviceId = suspendRunCatching { identity.deviceInfo().deviceId }
                 .getOrNull()
                 ?.takeIf { it.isNotBlank() }
                 ?: return@withLifecycleLock false
@@ -1510,7 +1513,7 @@ internal class MlsDeviceLifecycleCoordinator(
                 if (!native.commitGroup(accepted.operationId, accepted.epoch, accepted.commitHash.copyOf())) {
                     return@withLifecycleLock false
                 }
-                try {
+                val divergent = try {
                     accepted.conversationId?.let { acceptedConversation ->
                         publishLocallyAcceptedGroupStateEcho(
                             conversationId = acceptedConversation,
@@ -1518,11 +1521,14 @@ internal class MlsDeviceLifecycleCoordinator(
                             deviceId = deviceId,
                             event = accepted.echoEvent,
                         )
-                    }
+                    } == true
                 } finally {
                     accepted.clear()
                     acceptedPending = null
                 }
+                // The pending Commit was already applied, but this invocation has not submitted
+                // a new self-update. Do not advance membership after a detected divergence.
+                if (divergent) return@withLifecycleLock false
             }
             if (!synchronizeAcceptedEventsLocked(conversationId)) return@withLifecycleLock false
             val groupIdText = when (val result = source.loadOrCreateGroupId(conversationId)) {
@@ -1606,13 +1612,16 @@ internal class MlsDeviceLifecycleCoordinator(
                         )
                         return@withLifecycleLock false
                     }
-                    publishLocallyAcceptedGroupStateEcho(
-                        conversationId = conversationId,
-                        accountId = accountId,
-                        deviceId = deviceId,
-                        event = receipt.toEchoEvent(accountId, deviceId),
-                    )
-                    localHash.fill(0)
+                    try {
+                        publishLocallyAcceptedGroupStateEcho(
+                            conversationId = conversationId,
+                            accountId = accountId,
+                            deviceId = deviceId,
+                            event = receipt.toEchoEvent(accountId, deviceId),
+                        )
+                    } finally {
+                        localHash.fill(0)
+                    }
                     true
                 } finally {
                     prepared.clear()
@@ -1644,7 +1653,7 @@ internal class MlsDeviceLifecycleCoordinator(
 
     /** Attempts a persisted immediate marker only after the lifecycle lock has been released. */
     private suspend fun attemptImmediateSelfUpdate(conversationId: String, force: Boolean): Boolean {
-        val deviceId = runCatching { identity.deviceInfo().deviceId }
+        val deviceId = suspendRunCatching { identity.deviceInfo().deviceId }
             .getOrNull()
             ?.takeIf { it.isNotBlank() }
             ?: return false
@@ -1667,7 +1676,7 @@ internal class MlsDeviceLifecycleCoordinator(
         onRejectedCandidate: (MlsGroupCommitEvent?) -> Unit = {},
     ): Boolean {
         val accountId = owner.userId.value?.takeIf { it.isNotBlank() } ?: return false
-        val deviceId = runCatching { identity.deviceInfo().deviceId }
+        val deviceId = suspendRunCatching { identity.deviceInfo().deviceId }
             .getOrNull()
             ?.takeIf { it.isNotBlank() }
             ?: return false
@@ -1927,7 +1936,7 @@ internal class MlsDeviceLifecycleCoordinator(
      */
     suspend fun replenishKeyPackagesOnForeground(): Unit = withContext(ioDispatcher) {
         val accountId = owner.userId.value?.takeIf { it.isNotBlank() } ?: return@withContext
-        val deviceId = runCatching { identity.deviceInfo().deviceId }.getOrNull()?.takeIf { it.isNotBlank() }
+        val deviceId = suspendRunCatching { identity.deviceInfo().deviceId }.getOrNull()?.takeIf { it.isNotBlank() }
             ?: return@withContext
         withLifecycleLock {
             val known = when (val result = source.loadKeyPackageStock(deviceId)) {

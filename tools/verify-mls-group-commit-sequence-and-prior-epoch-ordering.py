@@ -173,7 +173,7 @@ PINS: tuple[tuple[str, int, int, str], ...] = (
     (SQL_SEQUENCE, 681, 702, r"p_mls_epoch.*authenticated-envelope claim"),
     (KT_COORD, 405, 405, r"receipt\.groupId != groupIdText"),
     (KT_COORD, 824, 834, r"MlsNativeGroupCommitOutcome\.Rejected"),
-    (KT_COORD, 1716, 1739, r"afterSequence.*MlsAcceptedGroupCommitResult\.Rejected"),
+    (KT_COORD, 1725, 1748, r"afterSequence.*MlsAcceptedGroupCommitResult\.Rejected"),
     (KT_DIR, 88, 142, r"MlsGroupCommitReceiptDto.*commitSeq.*claimedPriorEpoch"),
     (KT_DIR, 558, 564, r'put\("p_epoch", epoch\).*put\("p_claimed_prior_epoch", claimedPriorEpoch\)'),
     (KT_DIR, 600, 613, r"p_after_sequence.*event\.commitSeq <= afterSequence"),

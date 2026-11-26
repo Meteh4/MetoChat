@@ -215,9 +215,24 @@ for label, body, result in (("rejected-Commit recovery", rejected_recovery, "Mls
 # already-applied receipt queued for a second native commit. This does not gate divergence.
 for label, body in (("rejected-Commit recovery", rejected_recovery), ("self-update proposal", propose)):
     pending_flush = body.partition("val accepted = acceptedPending")[2].partition("if (!synchronizeAcceptedEventsLocked(conversationId))")[0]
-    pattern = r"if \(!native\.commitGroup\(accepted\.operationId, accepted\.epoch, accepted\.commitHash\.copyOf\(\)\)\) \{.*?\}\s*try \{\s*accepted\.conversationId\?\.let \{.*?publishLocallyAcceptedGroupStateEcho\(.*?\}\s*(?:recoveredPendingCommit = accepted\.recovery\s*)?\} finally \{\s*accepted\.clear\(\)\s*acceptedPending = null\s*\}"
+    pattern = r"if \(!native\.commitGroup\(accepted\.operationId, accepted\.epoch, accepted\.commitHash\.copyOf\(\)\)\) \{.*?\}\s*(?:val divergent = )?try \{\s*accepted\.conversationId\?\.let \{.*?publishLocallyAcceptedGroupStateEcho\(.*?\}\s*(?:== true\s*)?(?:recoveredPendingCommit = accepted\.recovery\s*)?\} finally \{\s*accepted\.clear\(\)\s*acceptedPending = null\s*\}"
     if not re.search(pattern, pending_flush, re.S):
         failures.append(f"{label} must clear applied pending receipt in finally after echo")
+
+
+# A self-update must not submit a new proposal when its just-flushed pending echo diverges.
+proposal_pending = propose.partition("val accepted = acceptedPending")[2].partition("if (!synchronizeAcceptedEventsLocked(conversationId))")[0]
+if not (0 <= proposal_pending.find("val divergent = try") < proposal_pending.find("acceptedPending = null") < proposal_pending.find("if (divergent) return@withLifecycleLock false")):
+    failures.append("self-update must stop after pending divergence and receipt cleanup")
+
+# Identity lookup must not translate coroutine cancellation into a normal refusal.
+if re.search(r"(?<!suspend)runCatching\s*\{\s*identity\.deviceInfo\(\)\.deviceId\s*\}", coordinator):
+    failures.append("identity lookup must propagate cancellation")
+
+# Fresh post-commit echo cancellation must clear the local receipt hash in both membership paths.
+for label, body in (("rejected-Commit recovery", rejected_recovery), ("self-update proposal", propose)):
+    if not re.search(r"try \{\s*publishLocallyAcceptedGroupStateEcho\(\s*conversationId = conversationId,.*?event = receipt\.toEchoEvent\(accountId, deviceId\),\s*\)\s*\} finally \{\s*localHash\.fill\(0\)\s*\}", body, re.S):
+        failures.append(f"{label} must clear fresh accepted hash on echo cancellation")
 
 
 # Same-call local divergence fence only for outgoing preparation. The native Commit is already
