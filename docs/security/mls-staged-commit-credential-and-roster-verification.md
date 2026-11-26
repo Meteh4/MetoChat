@@ -338,8 +338,8 @@ with the JetBrains runtime, including `MlsCommittedLeafSetTest` (**7** tests in
 decoding a 150-leaf roster and refusing 151) and the then-11-case `MlsDeviceLifecycleCoordinatorCatchUpTest`
 (one refusing an applied Commit attributed to another device). The current
 `MlsDeviceLifecycleCoordinatorCatchUpTest` (**17** tests in source) adds three preparation-preflight and three
-pending-Commit echo cases; the latter await a JVM run. The later owner-reported focused JVM command returned
-BUILD SUCCESSFUL (AUDIT-442), without checkout SHA or test count in its pasted output.
+pending-Commit echo cases. Owner-reported focused JVM commands returned BUILD SUCCESSFUL (AUDIT-442 and
+AUDIT-446), without checkout SHA or test counts in the pasted outputs.
 The earlier owner JVM run in `docs/qa/e2ee-owner-handoff.md:16214` (`AUDIT-398`, 2026-11-17) reported
 `TOTAL 584 tests 0 failed 0 errors 0 skipped (76 classes)`. The Kotlin tests still drive the coordinator through a
 **fake** native adapter, so they verify Kotlin's own re-checks, not OpenMLS. `cargo`: ran on 2026-11-23 —
