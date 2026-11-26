@@ -335,8 +335,10 @@ validating only packages the caller chose to list in `p_key_packages`.
 **Layer status.** `gradle`: ran on 2026-11-23 — `./gradlew :core:data:jvmTest :core:data:testAndroidHostTest` passed
 with the JetBrains runtime, including `MlsCommittedLeafSetTest` (**7** tests in
 `core/data/src/commonTest/kotlin/com/metoly/metochat/core/data/e2ee/MlsCommittedLeafSetTest.kt`, one of them
-decoding a 150-leaf roster and refusing 151) and `MlsDeviceLifecycleCoordinatorCatchUpTest` (**11** tests in
-`MlsDeviceLifecycleCoordinatorCatchUpTest.kt`, one of them refusing an applied Commit attributed to another device).
+decoding a 150-leaf roster and refusing 151) and the then-11-case `MlsDeviceLifecycleCoordinatorCatchUpTest`
+(one refusing an applied Commit attributed to another device). The current
+`MlsDeviceLifecycleCoordinatorCatchUpTest` (**14** tests in source) adds three preparation-preflight cases
+not covered by that earlier owner run.
 The earlier owner JVM run in `docs/qa/e2ee-owner-handoff.md:16214` (`AUDIT-398`, 2026-11-17) reported
 `TOTAL 584 tests 0 failed 0 errors 0 skipped (76 classes)`. The Kotlin tests still drive the coordinator through a
 **fake** native adapter, so they verify Kotlin's own re-checks, not OpenMLS. `cargo`: ran on 2026-11-23 —

@@ -20,8 +20,10 @@ import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,6 +79,68 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
     // ---------------------------------------------------------------------------------------------
     // The witness
     // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun outgoingPreparationStopsBeforeDirectoryOnKnownOrUnavailableVerdict() = runTest {
+        val suspectedStore = InMemoryMlsForkSuspicionStore()
+        val suspicion = MlsForkSuspicion(conversationId, 5, setOf(senderAccountId to senderDeviceId))
+        assertTrue(suspectedStore.record(myDeviceId, suspicion))
+        val vault = FakeVerdictVault()
+        assertTrue(ProtectedMlsForkSuspicionStore(vault, ownerId = { accountId }).record(myDeviceId, suspicion))
+        val reopenedStore = ProtectedMlsForkSuspicionStore(vault, ownerId = { accountId })
+        val unavailable = object : MlsForkSuspicionStore {
+            override suspend fun read(deviceId: String, conversationId: String) = MlsForkSuspicionRead.Unavailable
+            override suspend fun suspicions(deviceId: String): List<MlsForkSuspicion>? = null
+            override suspend fun record(deviceId: String, suspicion: MlsForkSuspicion) = false
+        }
+        val throwing = object : MlsForkSuspicionStore {
+            override suspend fun read(deviceId: String, conversationId: String): MlsForkSuspicionRead = error("unreadable")
+            override suspend fun suspicions(deviceId: String): List<MlsForkSuspicion>? = null
+            override suspend fun record(deviceId: String, suspicion: MlsForkSuspicion) = false
+        }
+        for (store in listOf(suspectedStore, reopenedStore, unavailable, throwing)) {
+            val acknowledgements = FakeAcknowledgementQueue(emptyList())
+            val h = harness(dispatcher = UnconfinedTestDispatcher(testScheduler), acknowledgements = acknowledgements, suspicions = store) { _, _ -> emptyList() }
+            repeat(2) { assertEquals(null, h.coordinator.ensureConversation(conversationId)) }
+            assertEquals(0, acknowledgements.pendingCalls)
+            assertEquals(0, h.directory.directoryReads)
+            assertTrue(h.directory.requestedCursors.isEmpty())
+            assertEquals(0, h.native.epochReads)
+            assertEquals(0, h.native.groupCommitAttempts)
+        }
+        assertEquals(suspicion, (suspectedStore.read(myDeviceId, conversationId) as MlsForkSuspicionRead.Suspected).suspicion)
+        assertEquals(suspicion, (reopenedStore.read(myDeviceId, conversationId) as MlsForkSuspicionRead.Suspected).suspicion)
+    }
+
+    @Test
+    fun cancelledVerdictReadDoesNotContinuePreparation() = runTest {
+        val cancelling = object : MlsForkSuspicionStore {
+            override suspend fun read(deviceId: String, conversationId: String): MlsForkSuspicionRead =
+                throw CancellationException("cancelled during verdict read")
+            override suspend fun suspicions(deviceId: String): List<MlsForkSuspicion>? = null
+            override suspend fun record(deviceId: String, suspicion: MlsForkSuspicion) = false
+        }
+        val h = harness(dispatcher = UnconfinedTestDispatcher(testScheduler), suspicions = cancelling) { _, _ -> emptyList() }
+        assertFailsWith<CancellationException> { h.coordinator.ensureConversation(conversationId) }
+        assertEquals(0, h.directory.directoryReads)
+        assertTrue(h.directory.requestedCursors.isEmpty())
+        assertEquals(0, h.native.epochReads)
+    }
+
+    @Test
+    fun outgoingPreparationDoesNotTreatAnotherConversationAsSuspected() = runTest {
+        val store = InMemoryMlsForkSuspicionStore()
+        assertTrue(store.record(myDeviceId, MlsForkSuspicion("other-conversation", 5, setOf(senderAccountId to senderDeviceId))))
+        val acknowledgements = FakeAcknowledgementQueue(emptyList())
+        val h = harness(dispatcher = UnconfinedTestDispatcher(testScheduler), acknowledgements = acknowledgements, suspicions = store) { _, _ -> emptyList() }
+
+        // The fake directory refuses here, proving only that this preflight allowed this conversation
+        // to reach it; None is not proof of consistency or end-to-end send success.
+        assertEquals(null, h.coordinator.ensureConversation(conversationId))
+        assertEquals(1, acknowledgements.pendingCalls)
+        assertEquals(1, h.directory.directoryReads)
+        assertTrue(h.directory.requestedCursors.isEmpty())
+    }
 
     @Test
     fun rejectedCommitMovesOnlyTheSequenceCursorAndStillReportsCatchUpFailure() = runTest {
@@ -353,6 +417,8 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         private val pageFor: (Long, Long) -> List<MlsGroupCommitEvent>,
     ) : MlsDeviceDirectorySource {
         val requestedCursors = mutableListOf<Pair<Long, Long>>()
+        var directoryReads = 0
+            private set
         var selfUpdateWelcome: String? = null
         var selfUpdateKeyPackages: List<String>? = null
         var acceptedSupersedesSeq: Long? = null
@@ -385,8 +451,10 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
             ).also { lastAcceptedReceipt = it }.let { AppResult.Success(it) }
         }
 
-        override suspend fun loadDirectory(accountId: String): AppResult<List<DeviceDirectoryEntry>, String> =
-            AppResult.Failure("not read by catch-up")
+        override suspend fun loadDirectory(accountId: String): AppResult<List<DeviceDirectoryEntry>, String> {
+            directoryReads++
+            return AppResult.Failure("not read by catch-up")
+        }
 
         override suspend fun loadHistory(deviceId: String): AppResult<List<DeviceKeyHistoryEntry>, String> =
             AppResult.Failure("not read by catch-up")
@@ -580,8 +648,21 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         }
     }
 
+    private class FakeVerdictVault : ProtectedSecretVault {
+        private val rows = mutableMapOf<String, ByteArray>()
+        override suspend fun read(name: String): ProtectedSecretRead =
+            rows[name]?.let { ProtectedSecretRead.Available(SecretMaterial(it)) } ?: ProtectedSecretRead.Absent
+        override suspend fun write(name: String, material: SecretMaterial): ProtectedSecretWrite {
+            rows[name] = material.bytes()
+            return ProtectedSecretWrite.Stored
+        }
+        override suspend fun delete(name: String) { rows.remove(name)?.fill(0) }
+    }
+
     private class FakeAcknowledgementQueue(initial: List<MlsWelcomeAcknowledgement>) : MlsWelcomeAcknowledgementStore {
         val entries = initial.toMutableList()
+        var pendingCalls = 0
+            private set
 
         override suspend fun enqueue(entry: MlsWelcomeAcknowledgement): MlsWelcomeAcknowledgementMutation {
             if (entries.any { it.sameReceipt(entry) }) return MlsWelcomeAcknowledgementMutation.AlreadyExists
@@ -596,8 +677,10 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
             return MlsWelcomeAcknowledgementMutation.Applied
         }
 
-        override suspend fun pending(): MlsWelcomeAcknowledgementPending =
-            MlsWelcomeAcknowledgementPending.Available(entries.toList())
+        override suspend fun pending(): MlsWelcomeAcknowledgementPending {
+            pendingCalls++
+            return MlsWelcomeAcknowledgementPending.Available(entries.toList())
+        }
 
         override suspend fun delete(entry: MlsWelcomeAcknowledgement): MlsWelcomeAcknowledgementMutation {
             val index = entries.indexOfFirst { it.sameReceipt(entry) && it.joined == entry.joined }
@@ -616,6 +699,7 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         heldEpoch: MlsNativeGroupEpoch = MlsNativeGroupEpoch.Missing,
         nativeOutcomes: List<MlsNativeGroupCommitOutcome> = emptyList(),
         acknowledgements: MlsWelcomeAcknowledgementStore = EmptyAcknowledgementQueue,
+        suspicions: MlsForkSuspicionStore = InMemoryMlsForkSuspicionStore(),
         pageFor: (Long, Long) -> List<MlsGroupCommitEvent>,
     ): Harness {
         val directory = FakeDirectory(groupIdText = groupIdText, pageFor = pageFor)
@@ -631,6 +715,7 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
             keyHistory = KeyHistoryRepository(InMemoryKeyHistoryStorage()),
             acknowledgements = acknowledgements,
             ioDispatcher = dispatcher,
+            suspicions = suspicions,
         )
         return Harness(coordinator, directory, native)
     }

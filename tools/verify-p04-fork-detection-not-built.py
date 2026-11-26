@@ -190,6 +190,17 @@ if incident_ui_renderers != INCIDENT_UI_RENDERERS:
     )
 
 
+# Preparation preflight only: a previous positive verdict or unreadable store must stop before
+# acknowledgement retry and directory/native preparation. This does not fence submit or prove that
+# the best-effort verdict was durably recorded in a previous call.
+ensure = coordinator.partition("override suspend fun ensureConversation(")[2].partition("private fun observeDirectoryKeyHistory(")[0]
+preflight = "if (suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() != MlsForkSuspicionRead.None) return@withLifecycleLock null"
+verdict_refusal = ensure.find(preflight)
+ack_retry = ensure.find("retryPendingAcknowledgements()")
+if not (0 <= verdict_refusal < ack_retry):
+    failures.append("outgoing preparation must refuse suspected or unreadable fork verdict before side effects")
+
+
 # --- 2. the two recovery helpers -------------------------------------------
 
 helper_sites = 0

@@ -244,9 +244,11 @@ regression; formatting, default build, feature audits, and Kotlin binding genera
 current Rust source census is **55** `#[test]` functions; this remains owner evidence, not a sandbox run.
 The earlier owner run at **38/38** predates later source additions and is retained in the change log. The local PGlite
 lifecycle command (`node mls-group-lifecycle.test.mjs`) passed, but is not live database or
-OpenMLS evidence. `MlsDeviceLifecycleCoordinatorCatchUpTest`
-(**11** tests) and `MlsRemoteRejectionTest` (**5** tests) are source counts; no per-class run count is
-available. Owner-reported command: `:core:data:testAndroidHostTest :feature:profile:impl:jvmTest --no-daemon`
+OpenMLS evidence. At the earlier checkpoint the `MlsDeviceLifecycleCoordinatorCatchUpTest` had 11 source
+cases; the current `MlsDeviceLifecycleCoordinatorCatchUpTest` (**14** tests) includes three new preparation
+preflight cases, not yet owner-run. `MlsRemoteRejectionTest` (**5** tests) is also a source count; no
+per-class run count is available. The owner reported command
+running `./gradlew :core:data:testAndroidHostTest :feature:profile:impl:jvmTest --no-daemon`
 **BUILD SUCCESSFUL in 50s** (139 actionable tasks: 30 executed, 4 from cache, 105 up-to-date; no
 test count printed). This module-level result does not prove which individual cases ran or demonstrate
 live sequence recovery. The recorded whole-suite baseline is `Ran 1994 tests`, OK

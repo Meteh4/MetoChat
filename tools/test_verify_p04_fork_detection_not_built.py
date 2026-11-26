@@ -90,6 +90,26 @@ class GateTest(unittest.TestCase):
         result = self.run_gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_preparation_refuses_unreadable_fork_verdict(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            ".getOrNull() != MlsForkSuspicionRead.None) return@withLifecycleLock null",
+            ".getOrNull() is MlsForkSuspicionRead.Suspected) return@withLifecycleLock null",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("outgoing preparation must refuse", result.stdout)
+
+    def test_preparation_verdict_read_is_required_before_side_effects(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull()",
+            "MlsForkSuspicionRead.None",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("outgoing preparation must refuse", result.stdout)
+
     def test_unready_readd_cannot_be_enabled_by_accident(self) -> None:
         self.edit(
             "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt",

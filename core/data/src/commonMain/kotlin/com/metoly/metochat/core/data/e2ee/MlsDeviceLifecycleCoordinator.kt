@@ -135,7 +135,7 @@ internal class MlsDeviceLifecycleCoordinator(
                 log.w { "[MLS-DIAG] conversation preparation stopped stage=device_identity code=${MlsFailureCode.DeviceIdentityUnavailable.value}" }
                 return@withLifecycleLock null
             }
-
+        if (suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() != MlsForkSuspicionRead.None) return@withLifecycleLock null
         // A native join may already be durable while the previous process died before the DS ack
         // RPC returned. Retry that exact receipt before creating or advancing any new membership
         // state; never replay the Welcome to recover an acknowledgement.

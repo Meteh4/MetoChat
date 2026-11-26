@@ -100,9 +100,10 @@ internal class InMemoryMlsForkSuspicionStore : MlsForkSuspicionStore {
 }
 
 /**
- * Fork verdicts in the protected-secret vault, scoped to owner and device. The vault authenticates
- * the record, so deleting or editing it cannot silently resume a forked conversation: an unusable
- * record reads as [MlsForkSuspicionRead.Unavailable], and the lifecycle fails closed on it.
+ * Fork verdicts in the protected-secret vault, scoped to owner and device. An unusable record reads
+ * as [MlsForkSuspicionRead.Unavailable]; outgoing preparation fails closed on that read. A missing
+ * record reads as None: this store cannot distinguish absence from deletion or a failed past write.
+ * Other paths are not yet globally fenced by the verdict.
  */
 internal class ProtectedMlsForkSuspicionStore(
     private val vault: ProtectedSecretVault,
