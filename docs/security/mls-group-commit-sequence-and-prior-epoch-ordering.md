@@ -250,8 +250,8 @@ pending- and fresh-Commit echo, membership verdict-preflight and fake clock case
 case covers two membership entry points. The owner reported focused JVM commands BUILD SUCCESSFUL (AUDIT-442,
 AUDIT-446, AUDIT-448, AUDIT-450, AUDIT-452 and AUDIT-454); none of the outputs showed checkout SHA or test counts.
 The owner reported a five-class filtered JVM command BUILD SUCCESSFUL in 5m 9s after AUDIT-455 (AUDIT-456),
-without checkout SHA or test counts in the output. Two additional fake preflight cases in AUDIT-457 await JVM
-execution.
+without checkout SHA or test counts in the output. The owner reported the four-class filtered JVM command
+BUILD SUCCESSFUL in 5m 21s after AUDIT-457 (AUDIT-458); checkout SHA and test counts were not shown.
 The `MlsRemoteRejectionTest` (**5** tests) number is also a source count; no per-class run count is available.
 The owner reported command
 running `./gradlew :core:data:testAndroidHostTest :feature:profile:impl:jvmTest --no-daemon`

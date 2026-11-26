@@ -342,8 +342,8 @@ and fresh-Commit echo, membership verdict-preflight and fake clock cases. A pend
 covers two membership entry points. Owner-reported focused JVM commands returned BUILD SUCCESSFUL (AUDIT-442,
 AUDIT-446, AUDIT-448, AUDIT-450, AUDIT-452 and AUDIT-454), without checkout SHA or test counts in the pasted outputs.
 The owner reported a five-class filtered JVM command BUILD SUCCESSFUL in 5m 9s after AUDIT-455 (AUDIT-456),
-without checkout SHA or test counts in the output. Two additional fake preflight cases in AUDIT-457 await JVM
-execution.
+without checkout SHA or test counts in the output. The owner reported the four-class filtered JVM command
+BUILD SUCCESSFUL in 5m 21s after AUDIT-457 (AUDIT-458); checkout SHA and test counts were not shown.
 The earlier owner JVM run in `docs/qa/e2ee-owner-handoff.md:16214` (`AUDIT-398`, 2026-11-17) reported
 `TOTAL 584 tests 0 failed 0 errors 0 skipped (76 classes)`. The Kotlin tests still drive the coordinator through a
 **fake** native adapter, so they verify Kotlin's own re-checks, not OpenMLS. `cargo`: ran on 2026-11-23 —
