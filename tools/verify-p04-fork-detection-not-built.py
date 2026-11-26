@@ -9,11 +9,10 @@ The native echo primitive publishes a signature after a device applies an exact 
 Commit. A participant-scoped read RPC and locally pinned-key verifier feed one production
 comparison call. Same-epoch authenticated disagreement produces an internal fork result, a
 protected local incident record, and a Devices-screen warning; ordered catch-up fails closed.
-Recovery now runs only after explicit user confirmation through `NativeMlsForkRecoveryExecutor`
-(`available = native.enabled`), but this is still not a complete recovery feature: locally
-originated Commits are already applied, partial/untrusted evidence remains inconclusive, and
-reboot is unavailable before attempt reservation while the atomic backend protocol is missing. The DS commit log remains a
-catch-up stream.
+Recovery is confirmation-gated, but both native recovery plans are unavailable before attempt
+reservation: readd lacks durable candidate reconciliation, and reboot also lacks an atomic backend
+and generation-aware client. Locally originated Commits are already applied and partial/untrusted
+evidence remains inconclusive. The DS commit log remains a catch-up stream.
 
 Figures pinned here:
   NATIVE_AUTHENTICATOR_READS       1  - used by the native fingerprint accessor
@@ -207,12 +206,19 @@ if helper_sites != FORK_HELPERS:
     )
 
 
-# Until the reboot protocol ships, merely finding a native adapter must not consume the
-# two-attempt budget. Pin both the pre-reservation decision and the direct-entry guard.
+# Until the respective recovery protocols ship, neither plan may consume the attempt budget
+# or be called directly to stage and submit. Pin the coordinator and both native entry guards.
 recovery_path = ROOT / "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt"
 recovery_text = recovery_path.read_text(encoding="utf-8") if recovery_path.is_file() else ""
 native_section = recovery_text.partition("internal class NativeMlsForkRecoveryExecutor(")[2].partition("internal sealed interface MlsForkRecoveryResult")[0]
 coordinator_section = recovery_text.partition("internal class MlsForkRecoveryCoordinator(")[2]
+if not re.search(r"override\s+val\s+available:\s*Boolean\s*=\s*false", native_section):
+    failures.append("unready native recovery must not report availability")
+if not re.search(r"is\s+MlsForkRecoveryPlan\.Readd\s*->\s*false", native_section):
+    failures.append("unready native readd plan must remain unavailable until crash-safe reconciliation is implemented")
+direct_readd = native_section.partition("override suspend fun readd(")[2].partition("override suspend fun reboot(")[0]
+if not re.search(r"if\s*\(\s*!supports\(MlsForkRecoveryPlan\.Readd\(devices\)\)\s*\)\s*return MlsForkRecoveryOutcome\.Failed[\s\S]*?return recover\(", direct_readd):
+    failures.append("direct readd entry lost its pre-staging availability guard")
 if not re.search(r"MlsForkRecoveryPlan\.Reboot\s*,\s*MlsForkRecoveryPlan\.Stop\s*->\s*false", native_section):
     failures.append("unready native reboot plan must remain unavailable until the atomic protocol is implemented")
 direct_reboot = native_section.partition("override suspend fun reboot(")[2].partition("private suspend fun recover(")[0]

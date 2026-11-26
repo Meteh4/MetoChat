@@ -1,7 +1,7 @@
 # P04-059 atomic reboot — design work in progress
 
 **Status: analysis and requirements, not an approved protocol or deployable migration.** Reboot
-remains disabled. Do not execute the rejected SQL in `p04-059-group-id-rotation-rejected.md`.
+and readd remain disabled. Do not execute the rejected SQL in `p04-059-group-id-rotation-rejected.md`.
 The design below does not claim a secure implementation, a live test, or a selected authority
 policy. The DS orders opaque bytes; it cannot verify MLS validity, UI consent or a device's view.
 
@@ -28,7 +28,8 @@ policy. The DS orders opaque bytes; it cannot verify MLS validity, UI consent or
    staging, and the barrier can block even after a crash before submission. A local flush failure
    after acceptance also lacks a fork-recovery retry journal. Do not infer safe end-to-end readd from
    fake-DS host tests; the owner reported a successful focused JVM run (AUDIT-437), but the
-   pasted output did not include a checkout SHA or test count.
+   pasted output did not include a checkout SHA or test count. Readd has since been disabled before
+   reservation and direct entry (AUDIT-438); this does not repair prior ambiguous operations.
 5. `ProtectedMlsForkSuspicionStore.isStorable()` rejects an empty divergent set even though
    `MlsForkRecoveryPlanner` maps an empty set to reboot. Current comparison-generated divergent
    peers and a future explicitly unknown set must not be conflated; define how an authenticated

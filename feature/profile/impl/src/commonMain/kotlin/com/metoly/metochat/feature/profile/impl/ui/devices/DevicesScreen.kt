@@ -293,8 +293,8 @@ internal fun DevicesDestination(
                     MlsForkRecoveryStatus.Stopped -> forkRecoveryStopped
                     MlsForkRecoveryStatus.Unavailable -> forkRecoveryUnavailable
                 }
-                // Only a committed recovery is a success; every other verdict leaves the
-                // conversation blocked, so the toast colour never overstates what happened.
+                // Only a locally committed recovery is shown as success. This toast does not
+                // assert that every send path is blocked or that peers have converged.
                 val kind = when (status) {
                     MlsForkRecoveryStatus.Recovered -> MetoToastKind.Success
                     MlsForkRecoveryStatus.NotSuspected, MlsForkRecoveryStatus.Stopped -> MetoToastKind.Info

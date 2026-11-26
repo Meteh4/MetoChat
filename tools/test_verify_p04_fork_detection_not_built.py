@@ -90,6 +90,36 @@ class GateTest(unittest.TestCase):
         result = self.run_gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_unready_readd_cannot_be_enabled_by_accident(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt",
+            "is MlsForkRecoveryPlan.Readd -> false",
+            "is MlsForkRecoveryPlan.Readd -> native.enabled",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unready native readd plan", result.stdout)
+
+    def test_direct_readd_must_refuse_before_staging(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt",
+            "if (!supports(MlsForkRecoveryPlan.Readd(devices))) return MlsForkRecoveryOutcome.Failed",
+            "",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("direct readd entry lost", result.stdout)
+
+    def test_unready_recovery_does_not_report_availability(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt",
+            "override val available: Boolean = false\n\n    override fun supports(plan: MlsForkRecoveryPlan): Boolean = when (plan)",
+            "override val available: Boolean = true\n\n    override fun supports(plan: MlsForkRecoveryPlan): Boolean = when (plan)",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unready native recovery must not report availability", result.stdout)
+
     def test_unready_reboot_cannot_be_enabled_by_accident(self) -> None:
         self.edit(
             "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt",

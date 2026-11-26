@@ -48,7 +48,7 @@ internal object MlsForkRecoveryPlanner {
 
 internal enum class MlsForkRecoveryOutcome {
     Recovered,
-    /** Failure definitely before any DS request could be submitted. */
+    /** Failure definitely before a potentially accepting group-commit request could be submitted. */
     Failed,
     /** DS acceptance or local durability may have occurred; never treat this as a rejection. */
     Uncertain,
@@ -93,16 +93,11 @@ internal object UnavailableMlsForkRecoveryExecutor : MlsForkRecoveryExecutor {
 }
 
 /**
- * The real P04-059 helper: it drives the staged OpenMLS fork commits end to end — KeyPackage
- * selection from the directory, native staging through [MlsNativeOutgoingAdapter.readdForkGroup]
- * / [MlsNativeOutgoingAdapter.rebootForkGroup], the exact DS receipt match the membership path
- * uses, and only then the provider flush. Old history is never written and nothing is ever
- * re-joined from an external source.
- *
- * The native reboot helper can stage a clean-slate group, but today's DS accepts a commit only under
- * the conversation's registered group id (`EM017 wrong_mls_group`) and no safe atomic reboot
- * protocol exists yet. Reboot is unavailable before reservation and direct calls refuse before
- * staging; this does not implement or validate rotation.
+ * Disabled P04-059 native executor. The retained staging implementation is not safe to execute:
+ * pending candidates are process-local and there is no durable reconciliation after DS acceptance.
+ * Reboot also lacks an atomic rotation protocol and generation-aware catch-up. Both plans refuse
+ * before reservation and direct entry points refuse before directory access or native staging.
+ * Existing ambiguous operations cannot be repaired by this guard.
  */
 internal class NativeMlsForkRecoveryExecutor(
     private val native: MlsNativeOutgoingAdapter,
@@ -112,10 +107,10 @@ internal class NativeMlsForkRecoveryExecutor(
     private val groupIdBase64 = Base64.Default
     private val transportBase64 = Base64.Default
 
-    override val available: Boolean get() = native.enabled
+    override val available: Boolean = false
 
     override fun supports(plan: MlsForkRecoveryPlan): Boolean = when (plan) {
-        is MlsForkRecoveryPlan.Readd -> available
+        is MlsForkRecoveryPlan.Readd -> false
         MlsForkRecoveryPlan.Reboot, MlsForkRecoveryPlan.Stop -> false
     }
 
@@ -124,13 +119,17 @@ internal class NativeMlsForkRecoveryExecutor(
         deviceId: String,
         conversationId: String,
         devices: Set<Pair<String, String>>,
-    ): MlsForkRecoveryOutcome = recover(
-        accountId = accountId,
-        deviceId = deviceId,
-        conversationId = conversationId,
-        requiredDevices = devices,
-        reboot = false,
-    )
+    ): MlsForkRecoveryOutcome {
+        // The process-local candidate cannot survive an accepted-commit crash window.
+        if (!supports(MlsForkRecoveryPlan.Readd(devices))) return MlsForkRecoveryOutcome.Failed
+        return recover(
+            accountId = accountId,
+            deviceId = deviceId,
+            conversationId = conversationId,
+            requiredDevices = devices,
+            reboot = false,
+        )
+    }
 
     override suspend fun reboot(accountId: String, deviceId: String, conversationId: String): MlsForkRecoveryOutcome {
         // Defense in depth for any caller outside the coordinator. Do not stage or touch the DS
@@ -266,7 +265,7 @@ internal class NativeMlsForkRecoveryExecutor(
      * flush the staged provider writes. A failed or mismatched response can be an unknown outcome;
      * keep the native staging in memory and leave the durable retry barrier set. This is not a
      * durable staging journal: a process restart loses the candidate and remains blocked.
-     * Reboot is disabled before this method until its atomic server protocol is implemented.
+     * Both entry points are disabled before this method until their separate prerequisites are met.
      */
     private suspend fun flushStagedForkCommit(
         accountId: String,
@@ -373,8 +372,8 @@ internal sealed interface MlsForkRecoveryResult {
 
 /**
  * P04-059's orchestration. Only the user-confirmed entry point may start an attempt, and an attempt
- * is durably reserved **before** the helper runs, so neither a crash nor a retry can exceed
- * [MlsForkRecoveryAttemptLimit]. A failed or unknown outcome keeps the conversation blocked.
+ * is reserved **before** the helper runs. Cross-instance concurrency and actual storage crash
+ * durability require separate validation. A failed or unknown outcome keeps the verdict recorded.
  */
 internal class MlsForkRecoveryCoordinator(
     private val suspicions: MlsForkSuspicionStore,

@@ -50,7 +50,7 @@ internal interface MlsForkSuspicionStore {
      */
     suspend fun reserveRecoveryAttempt(deviceId: String, conversationId: String, limit: Int): Int? = null
 
-    /** Clear the in-flight barrier only when no request could have been submitted. */
+    /** Clear the in-flight barrier only when no potentially accepting group-commit request was submitted. */
     suspend fun finishUnsubmittedAttempt(deviceId: String, conversationId: String, attempt: Int): Boolean = false
 
     /** Removes the suspicion after a successful authorized recovery. */
