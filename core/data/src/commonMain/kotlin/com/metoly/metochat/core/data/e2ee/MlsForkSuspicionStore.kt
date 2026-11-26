@@ -19,6 +19,8 @@ internal data class MlsForkSuspicion(
     val epoch: Long,
     val divergentPeerDevices: Set<Pair<String, String>>,
     val recoveryAttemptsStarted: Int = 0,
+    // Persisted before invoking a helper. A crash or unknown outcome leaves retry blocked.
+    val recoveryInFlight: Boolean = false,
 )
 
 internal sealed interface MlsForkSuspicionRead {
@@ -42,10 +44,14 @@ internal interface MlsForkSuspicionStore {
     suspend fun record(deviceId: String, suspicion: MlsForkSuspicion): Boolean
 
     /**
-     * Durably increments the started-attempt count, refusing at [limit]. Returns the reserved count
-     * (1-based), or `null` when nothing was reserved; callers must not attempt recovery on `null`.
+     * Persists the increment and in-flight barrier together, refusing an existing barrier or [limit].
+     * Returns the count (1-based), or `null`; callers must not invoke recovery on `null`. The
+     * vault implementation's durability and cross-process behavior must be validated separately.
      */
     suspend fun reserveRecoveryAttempt(deviceId: String, conversationId: String, limit: Int): Int? = null
+
+    /** Clear the in-flight barrier only when no request could have been submitted. */
+    suspend fun finishUnsubmittedAttempt(deviceId: String, conversationId: String, attempt: Int): Boolean = false
 
     /** Removes the suspicion after a successful authorized recovery. */
     suspend fun resolve(deviceId: String, conversationId: String): Boolean = false
@@ -74,10 +80,19 @@ internal class InMemoryMlsForkSuspicionStore : MlsForkSuspicionStore {
         mutex.withLock {
             val key = deviceId to conversationId
             val current = entries[key] ?: return@withLock null
-            if (current.recoveryAttemptsStarted >= limit) return@withLock null
+            if (current.recoveryInFlight || current.recoveryAttemptsStarted >= limit) return@withLock null
             val next = current.recoveryAttemptsStarted + 1
-            entries[key] = current.copy(recoveryAttemptsStarted = next)
+            entries[key] = current.copy(recoveryAttemptsStarted = next, recoveryInFlight = true)
             next
+        }
+
+    override suspend fun finishUnsubmittedAttempt(deviceId: String, conversationId: String, attempt: Int): Boolean =
+        mutex.withLock {
+            val key = deviceId to conversationId
+            val current = entries[key] ?: return@withLock false
+            if (!current.recoveryInFlight || current.recoveryAttemptsStarted != attempt) return@withLock false
+            entries[key] = current.copy(recoveryInFlight = false)
+            true
         }
 
     override suspend fun resolve(deviceId: String, conversationId: String): Boolean =
@@ -147,14 +162,29 @@ internal class ProtectedMlsForkSuspicionStore(
             val existing = (readRow(owner, deviceId) as? Row.Found)?.value ?: return@withLock null
             val current = existing.conversations.firstOrNull { it.conversationId == conversationId }
                 ?: return@withLock null
-            if (current.recoveryAttemptsStarted >= limit) return@withLock null
-            val next = current.copy(recoveryAttemptsStarted = current.recoveryAttemptsStarted + 1)
+            if ((current.recoveryInFlight ?: (current.recoveryAttemptsStarted > 0)) || current.recoveryAttemptsStarted >= limit) return@withLock null
+            val next = current.copy(recoveryAttemptsStarted = current.recoveryAttemptsStarted + 1, recoveryInFlight = true)
             val conversations = existing.conversations.map { if (it.conversationId == conversationId) next else it }
             if (write(owner, deviceId, existing.copy(conversations = conversations))) {
                 next.recoveryAttemptsStarted
             } else {
                 null
             }
+        }
+    }
+
+    override suspend fun finishUnsubmittedAttempt(deviceId: String, conversationId: String, attempt: Int): Boolean {
+        if (!valid(deviceId) || !valid(conversationId) || attempt < 1) return false
+        val owner = currentOwner() ?: return false
+        return mutex.withLock {
+            val existing = (readRow(owner, deviceId) as? Row.Found)?.value ?: return@withLock false
+            val current = existing.conversations.firstOrNull { it.conversationId == conversationId }
+                ?: return@withLock false
+            if (current.recoveryInFlight != true || current.recoveryAttemptsStarted != attempt) return@withLock false
+            val conversations = existing.conversations.map {
+                if (it.conversationId == conversationId) it.copy(recoveryInFlight = false) else it
+            }
+            write(owner, deviceId, existing.copy(conversations = conversations))
         }
     }
 
@@ -218,6 +248,7 @@ internal class ProtectedMlsForkSuspicionStore(
     private fun MlsForkSuspicion.isStorable(): Boolean =
         valid(conversationId) && epoch > 0 && divergentPeerDevices.isNotEmpty() &&
             recoveryAttemptsStarted in 0..MAX_RECORDED_ATTEMPTS &&
+            (!recoveryInFlight || recoveryAttemptsStarted > 0) &&
             divergentPeerDevices.size <= MAX_PEERS &&
             divergentPeerDevices.all { (account, device) -> valid(account) && valid(device) }
 
@@ -245,12 +276,16 @@ internal class ProtectedMlsForkSuspicionStore(
         val epoch: Long,
         val divergentPeers: List<PeerDto>,
         val recoveryAttemptsStarted: Int = 0,
+        // null means the record predates this barrier: a prior started attempt could have
+        // reached the DS, so nonzero legacy counts cannot safely be treated as retryable.
+        val recoveryInFlight: Boolean? = null,
     ) {
         fun toDomain() = MlsForkSuspicion(
             conversationId = conversationId,
             epoch = epoch,
             divergentPeerDevices = divergentPeers.mapTo(linkedSetOf()) { it.accountId to it.deviceId },
             recoveryAttemptsStarted = recoveryAttemptsStarted,
+            recoveryInFlight = recoveryInFlight ?: (recoveryAttemptsStarted > 0),
         )
     }
 
@@ -262,6 +297,7 @@ internal class ProtectedMlsForkSuspicionStore(
         epoch = epoch,
         divergentPeers = divergentPeerDevices.map { (account, device) -> PeerDto(account, device) },
         recoveryAttemptsStarted = recoveryAttemptsStarted,
+        recoveryInFlight = recoveryInFlight,
     )
 
     private companion object {

@@ -46,7 +46,13 @@ internal object MlsForkRecoveryPlanner {
     }
 }
 
-internal enum class MlsForkRecoveryOutcome { Recovered, Failed }
+internal enum class MlsForkRecoveryOutcome {
+    Recovered,
+    /** Failure definitely before any DS request could be submitted. */
+    Failed,
+    /** DS acceptance or local durability may have occurred; never treat this as a rejection. */
+    Uncertain,
+}
 
 /**
  * The native/DS side of `readd` and `reboot`. The OpenMLS `fork-resolution` helpers ship with the
@@ -257,7 +263,9 @@ internal class NativeMlsForkRecoveryExecutor(
     /**
      * The receipt-then-flush half shared by both helpers: claim exactly what native staged, require
      * the DS receipt to match it under the same rules the membership path uses, and only then
-     * flush the staged provider writes. A refusal discards the staging and fails the attempt closed.
+     * flush the staged provider writes. A failed or mismatched response can be an unknown outcome;
+     * keep the native staging in memory and leave the durable retry barrier set. This is not a
+     * durable staging journal: a process restart loses the candidate and remains blocked.
      * Reboot is disabled before this method until its atomic server protocol is implemented.
      */
     private suspend fun flushStagedForkCommit(
@@ -298,9 +306,8 @@ internal class NativeMlsForkRecoveryExecutor(
             ) {
                 is AppResult.Success -> result.data
                 is AppResult.Failure -> {
-                    log.w { "[MLS-DIAG] fork recovery stopped stage=ds_receipt code=${MlsFailureCode.RemoteRefused.value}" }
-                    native.discardGroup(staged.operationId)
-                    return MlsForkRecoveryOutcome.Failed
+                    log.w { "[MLS-DIAG] fork recovery stopped stage=ds_receipt_unknown code=${MlsFailureCode.ConfirmationUnknown.value}" }
+                    return MlsForkRecoveryOutcome.Uncertain
                 }
             }
             if (
@@ -313,8 +320,7 @@ internal class NativeMlsForkRecoveryExecutor(
                 !receipt.commitHash.equals(localHash.toLowerHex(), ignoreCase = true)
             ) {
                 log.w { "[MLS-DIAG] fork recovery stopped stage=receipt_mismatch code=${MlsFailureCode.ForkSuspected.value}" }
-                native.discardGroup(staged.operationId)
-                return MlsForkRecoveryOutcome.Failed
+                return MlsForkRecoveryOutcome.Uncertain
             }
             val committed = native.commitGroup(
                 operationId = staged.operationId,
@@ -326,7 +332,7 @@ internal class NativeMlsForkRecoveryExecutor(
                 // path keeps such an accepted commit pending for a later retry; fork recovery
                 // has no retry store, so the attempt fails closed instead.
                 log.w { "[MLS-DIAG] fork recovery stopped stage=accepted_commit_flush code=${MlsFailureCode.ProviderUnavailable.value}" }
-                return MlsForkRecoveryOutcome.Failed
+                return MlsForkRecoveryOutcome.Uncertain
             }
             return MlsForkRecoveryOutcome.Recovered
         } finally {
@@ -355,13 +361,13 @@ internal sealed interface MlsForkRecoveryResult {
     /** The helper reported success and the suspicion was lifted. */
     data class Recovered(val plan: MlsForkRecoveryPlan) : MlsForkRecoveryResult
 
-    /** The helper failed; the conversation stays blocked. [attemptsStarted] counts this attempt. */
+    /** The helper failed before submission. [attemptsStarted] counts this attempt. */
     data class Failed(val plan: MlsForkRecoveryPlan, val attemptsStarted: Int) : MlsForkRecoveryResult
 
     /** The attempt bound is spent: no further automatic or repeated attempt is made. */
     data object Stopped : MlsForkRecoveryResult
 
-    /** Recovery could not run safely (no helper, unreadable record, or attempt not persisted). */
+    /** Recovery is unavailable or may have an unresolved submitted operation; do not retry blindly. */
     data object Unavailable : MlsForkRecoveryResult
 }
 
@@ -388,6 +394,9 @@ internal class MlsForkRecoveryCoordinator(
             is MlsForkSuspicionRead.Suspected -> read.suspicion
             MlsForkSuspicionRead.Unavailable, null -> return@withLock MlsForkRecoveryResult.Unavailable
         }
+        // A previous process or RPC may have reached the DS. There is no durable candidate
+        // journal/reconciliation yet, so even an apparently available helper cannot retry it.
+        if (suspicion.recoveryInFlight) return@withLock MlsForkRecoveryResult.Unavailable
         val plan = MlsForkRecoveryPlanner.plan(suspicion)
         if (plan == MlsForkRecoveryPlan.Stop) {
             log.w { "[MLS-DIAG] fork recovery bound reached code=${MlsFailureCode.ForkSuspected.value}" }
@@ -404,7 +413,7 @@ internal class MlsForkRecoveryCoordinator(
                 MlsForkRecoveryPlan.Reboot -> executor.reboot(accountId, deviceId, conversationId)
                 MlsForkRecoveryPlan.Stop -> MlsForkRecoveryOutcome.Failed
             }
-        }.getOrDefault(MlsForkRecoveryOutcome.Failed)
+        }.getOrDefault(MlsForkRecoveryOutcome.Uncertain)
         when (outcome) {
             MlsForkRecoveryOutcome.Recovered -> {
                 if (suspendRunCatching { suspicions.resolve(deviceId, conversationId) }.getOrDefault(false)) {
@@ -416,8 +425,17 @@ internal class MlsForkRecoveryCoordinator(
                 }
             }
             MlsForkRecoveryOutcome.Failed -> {
+                // Only a pre-submission failure may unlock the next bounded attempt.
+                if (!suspendRunCatching {
+                        suspicions.finishUnsubmittedAttempt(deviceId, conversationId, reserved)
+                    }.getOrDefault(false)
+                ) return@withLock MlsForkRecoveryResult.Unavailable
                 log.w { "[MLS-DIAG] fork recovery attempt failed attempt=$reserved code=${MlsFailureCode.ForkSuspected.value}" }
                 MlsForkRecoveryResult.Failed(plan, reserved)
+            }
+            MlsForkRecoveryOutcome.Uncertain -> {
+                log.w { "[MLS-DIAG] fork recovery outcome uncertain code=${MlsFailureCode.ConfirmationUnknown.value}" }
+                MlsForkRecoveryResult.Unavailable
             }
         }
     }

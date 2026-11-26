@@ -120,6 +120,46 @@ class GateTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("direct reboot entry lost", result.stdout)
 
+    def test_uncertain_attempt_barrier_is_required(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt",
+            "if (suspicion.recoveryInFlight) return@withLock MlsForkRecoveryResult.Unavailable",
+            "",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("uncertain recovery must block", result.stdout)
+
+    def test_each_store_reserves_the_barrier(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkSuspicionStore.kt",
+            "current.copy(recoveryAttemptsStarted = next, recoveryInFlight = true)",
+            "current.copy(recoveryAttemptsStarted = next)",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("both suspicion stores must reserve", result.stdout)
+
+    def test_legacy_started_attempts_are_uncertain(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkSuspicionStore.kt",
+            "recoveryInFlight = recoveryInFlight ?: (recoveryAttemptsStarted > 0)",
+            "recoveryInFlight = recoveryInFlight ?: false",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("legacy started attempts", result.stdout)
+
+    def test_post_submit_staging_cannot_be_discarded(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt",
+            "return MlsForkRecoveryOutcome.Uncertain",
+            "native.discardGroup(staged.operationId)\n                    return MlsForkRecoveryOutcome.Uncertain",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("post-submit uncertainty", result.stdout)
+
     def test_removing_the_pure_comparator_is_measured(self) -> None:
         self.edit(
             "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsGroupStateEchoComparison.kt",

@@ -222,6 +222,19 @@ reservation = coordinator_section.find("suspicions.reserveRecoveryAttempt(")
 check = re.search(r"if\s*\(\s*!executor\.supports\(plan\)\s*\)\s*return@withLock MlsForkRecoveryResult\.Unavailable", coordinator_section)
 if not check or reservation < 0 or check.start() >= reservation:
     failures.append("plan availability must be checked before reserving a recovery attempt")
+in_flight = coordinator_section.find("if (suspicion.recoveryInFlight) return@withLock MlsForkRecoveryResult.Unavailable")
+if in_flight < 0 or reservation < 0 or in_flight >= reservation:
+    failures.append("uncertain recovery must block a new reservation")
+store_path = ROOT / "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkSuspicionStore.kt"
+store_text = store_path.read_text(encoding="utf-8") if store_path.is_file() else ""
+if len(re.findall(r"current\.copy\([^\n]*recoveryInFlight\s*=\s*true", store_text)) != 2:
+    failures.append("both suspicion stores must reserve the attempt with its in-flight barrier")
+if "recoveryInFlight = recoveryInFlight ?: (recoveryAttemptsStarted > 0)" not in store_text:
+    failures.append("legacy started attempts must be treated as uncertain")
+receipt = native_section.partition("private suspend fun flushStagedForkCommit(")[2].partition("private const val REBOOT_GROUP_ID_BYTES")[0]
+submitted = receipt.partition("source.acceptGroupCommit(")[2]
+if not submitted or "native.discardGroup(" in submitted or submitted.count("MlsForkRecoveryOutcome.Uncertain") < 3:
+    failures.append("post-submit uncertainty must not discard staged recovery")
 
 
 # --- 3. does any client read the DS commit log? ----------------------------

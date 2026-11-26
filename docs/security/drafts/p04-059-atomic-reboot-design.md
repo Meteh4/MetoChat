@@ -21,11 +21,13 @@ policy. The DS orders opaque bytes; it cannot verify MLS validity, UI consent or
    `PendingGroupCommit` and `StagedMlsStorageBackend` contain the staged OpenMLS group and writes;
    staged rows include private key material (`lifecycle.rs`, `receive.rs`). A restart loses that
    process-local candidate. A durable SQL receipt or operation ID alone cannot reconstruct it.
-4. `MlsForkRecovery.kt` currently treats every `acceptGroupCommit` failure as a refusal and
-   discards the staged operation. A transport failure can instead be an **unknown outcome**: the DS
-   may have committed before its response was lost. This ambiguity affects the existing `readd`
-   path too; the reboot guard does not repair it. A local flush failure after acceptance also lacks
-   a fork-recovery retry journal. Do not infer safe end-to-end readd from fake-DS host tests.
+4. A transport failure can be an **unknown outcome**: the DS may have committed before its response
+   was lost. Previously `MlsForkRecovery.kt` discarded staging for every failed accept call. A new
+   conservative in-flight marker and uncertain-result handling avoid that discard and block retry,
+   but do not persist the native candidate or provide reconciliation. A process restart still loses
+   staging, and the barrier can block even after a crash before submission. A local flush failure
+   after acceptance also lacks a fork-recovery retry journal. Do not infer safe end-to-end readd from
+   fake-DS host tests; the new Kotlin barrier tests await owner execution.
 5. `ProtectedMlsForkSuspicionStore.isStorable()` rejects an empty divergent set even though
    `MlsForkRecoveryPlanner` maps an empty set to reboot. Current comparison-generated divergent
    peers and a future explicitly unknown set must not be conflated; define how an authenticated

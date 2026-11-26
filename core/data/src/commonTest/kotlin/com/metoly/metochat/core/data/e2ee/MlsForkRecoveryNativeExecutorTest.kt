@@ -25,9 +25,9 @@ import kotlinx.coroutines.test.runTest
  * P04-059's native executor against fakes: readd KeyPackage selection, native staging,
  * exact DS receipt match and provider flush, plus the unavailable reboot guard.
  *
- * The guarantee under test is fail-closed staging: a refused or mismatched receipt discards the
- * staged commit instead of flushing it, a plan the mailbox cannot cover is never executed
- * partially, and unavailable reboot never stages, contacts the DS, or spends an attempt.
+ * A failed or mismatched DS response is an unknown outcome: staging is not discarded or flushed.
+ * A plan the mailbox cannot cover is never executed partially, and unavailable reboot never stages,
+ * contacts the DS, or spends an attempt.
  */
 class MlsForkRecoveryNativeExecutorTest {
     private val groupIdText = Base64.Default.encode(ByteArray(16) { (it + 1).toByte() })
@@ -79,29 +79,29 @@ class MlsForkRecoveryNativeExecutorTest {
     }
 
     @Test
-    fun readdFailsClosedWhenTheDsReceiptRefusesTheClaim() = runTest {
+    fun readdKeepsStagingWhenTheDsResponseIsUnknown() = runTest {
         val adapter = FakeForkAdapter(staged = stagedLifecycle(MlsNativeGroupLifecycle.Kind.ForkReadded))
         val directory = FakeForkDirectory(groupIdText, mailbox(), accept = Accept.Refuse)
         val executor = NativeMlsForkRecoveryExecutor(adapter, directory)
 
         val outcome = executor.readd("account-a", ownDevice, conversation, setOf(peer))
 
-        assertEquals(MlsForkRecoveryOutcome.Failed, outcome)
+        assertEquals(MlsForkRecoveryOutcome.Uncertain, outcome)
         assertEquals(1, adapter.readdCalls)
-        assertEquals(1, adapter.discardCalls, "a refused receipt discards the staged commit")
+        assertEquals(0, adapter.discardCalls, "the DS may have accepted despite the failed response")
         assertEquals(0, adapter.commitCalls, "nothing reaches the provider without an accepted receipt")
     }
 
     @Test
-    fun readdFailsClosedWhenTheReceiptDoesNotDescribeTheStagedCommit() = runTest {
+    fun readdKeepsStagingWhenTheReceiptDoesNotDescribeTheStagedCommit() = runTest {
         val adapter = FakeForkAdapter(staged = stagedLifecycle(MlsNativeGroupLifecycle.Kind.ForkReadded))
         val directory = FakeForkDirectory(groupIdText, mailbox(), accept = Accept.CorruptHash)
         val executor = NativeMlsForkRecoveryExecutor(adapter, directory)
 
         val outcome = executor.readd("account-a", ownDevice, conversation, setOf(peer))
 
-        assertEquals(MlsForkRecoveryOutcome.Failed, outcome)
-        assertEquals(1, adapter.discardCalls, "a mismatched receipt discards the staged commit")
+        assertEquals(MlsForkRecoveryOutcome.Uncertain, outcome)
+        assertEquals(0, adapter.discardCalls, "a mismatched response does not prove rejection")
         assertEquals(0, adapter.commitCalls, "a mismatched receipt is never flushed")
     }
 
@@ -225,7 +225,7 @@ class MlsForkRecoveryNativeExecutorTest {
 
         val outcome = executor.readd("account-a", ownDevice, conversation, setOf(peer))
 
-        assertEquals(MlsForkRecoveryOutcome.Failed, outcome)
+        assertEquals(MlsForkRecoveryOutcome.Uncertain, outcome)
         assertEquals(1, directory.acceptCalls.size, "the DS claim was made")
         assertEquals(1, adapter.commitCalls, "the flush was attempted")
         assertEquals(
@@ -233,6 +233,39 @@ class MlsForkRecoveryNativeExecutorTest {
             adapter.discardCalls,
             "an accepted claim stays available for a later flush, exactly as on the membership path",
         )
+    }
+
+    @Test
+    fun unknownReceiptAndFlushFailureBlockASecondNativeAttemptAfterRestart() = runTest {
+        val owner = object : LocalDataOwner { override val userId = MutableStateFlow<String?>("account-a") }
+        val identity = object : DeviceIdentity {
+            override fun deviceInfo() = LocalDeviceInfo(ownDevice, "recovery-test", DevicePlatform.ANDROID)
+        }
+        for ((accept, flushSucceeds) in listOf(Accept.Refuse to true, Accept.CorruptHash to true, Accept.Echo to false)) {
+            val vault = RecoveryFakeVault()
+            val adapter = FakeForkAdapter(staged = stagedLifecycle(MlsNativeGroupLifecycle.Kind.ForkReadded), commitResult = flushSucceeds)
+            val directory = FakeForkDirectory(groupIdText, mailbox(), accept = accept)
+            val executor = NativeMlsForkRecoveryExecutor(adapter, directory)
+            val store = ProtectedMlsForkSuspicionStore(vault, ownerId = { "account-a" })
+            val suspicion = MlsForkSuspicion(conversation, epoch = 6, divergentPeerDevices = setOf(peer))
+            assertTrue(store.record(ownDevice, suspicion))
+
+            assertEquals(
+                MlsForkRecoveryResult.Unavailable,
+                MlsForkRecoveryCoordinator(store, executor, owner, identity).recoverAfterUserConfirmation(conversation),
+            )
+            val reopened = ProtectedMlsForkSuspicionStore(vault, ownerId = { "account-a" })
+            val saved = (reopened.read(ownDevice, conversation) as MlsForkSuspicionRead.Suspected).suspicion
+            assertTrue(saved.recoveryInFlight)
+            assertEquals(1, saved.recoveryAttemptsStarted)
+            assertEquals(
+                MlsForkRecoveryResult.Unavailable,
+                MlsForkRecoveryCoordinator(reopened, executor, owner, identity).recoverAfterUserConfirmation(conversation),
+            )
+            assertEquals(1, directory.acceptCalls.size)
+            assertEquals(1, adapter.readdCalls)
+            assertEquals(0, adapter.discardCalls)
+        }
     }
 
     @Test

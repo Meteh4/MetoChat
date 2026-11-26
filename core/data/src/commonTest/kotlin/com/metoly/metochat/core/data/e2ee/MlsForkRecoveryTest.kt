@@ -9,6 +9,8 @@ import com.metoly.metochat.core.model.user.LocalDeviceInfo
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertFailsWith
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 
@@ -107,14 +109,114 @@ class MlsForkRecoveryTest {
     }
 
     @Test
-    fun aHelperThatThrowsCountsAsAFailedAttempt() = runTest {
+    fun aHelperThatThrowsLeavesAnUncertainAttemptBlocked() = runTest {
         val store = InMemoryMlsForkSuspicionStore().also { it.record(DEVICE, suspicion) }
         val executor = ScriptedExecutor(MlsForkRecoveryOutcome.Recovered, throws = true)
 
         val result = coordinator(store, executor).recoverAfterUserConfirmation(CONVERSATION)
 
-        assertEquals(MlsForkRecoveryResult.Failed(MlsForkRecoveryPlan.Readd(setOf(peer)), 1), result)
-        assertIs<MlsForkSuspicionRead.Suspected>(store.read(DEVICE, CONVERSATION))
+        assertEquals(MlsForkRecoveryResult.Unavailable, result)
+        val saved = assertIs<MlsForkSuspicionRead.Suspected>(store.read(DEVICE, CONVERSATION)).suspicion
+        assertEquals(1, saved.recoveryAttemptsStarted)
+        assertEquals(true, saved.recoveryInFlight)
+        assertEquals(MlsForkRecoveryResult.Unavailable, coordinator(store, executor).recoverAfterUserConfirmation(CONVERSATION))
+        assertEquals(1, executor.calls)
+    }
+
+    @Test
+    fun unknownOutcomeRemainsBlockedAfterStoreAndCoordinatorRestart() = runTest {
+        val vault = RecoveryFakeVault()
+        val initial = ProtectedMlsForkSuspicionStore(vault, ownerId = { OWNER })
+        assertEquals(true, initial.record(DEVICE, suspicion))
+        val executor = ScriptedExecutor(MlsForkRecoveryOutcome.Uncertain)
+
+        assertEquals(MlsForkRecoveryResult.Unavailable, coordinator(initial, executor).recoverAfterUserConfirmation(CONVERSATION))
+        repeat(2) {
+            val reopened = ProtectedMlsForkSuspicionStore(vault, ownerId = { OWNER })
+            val saved = assertIs<MlsForkSuspicionRead.Suspected>(reopened.read(DEVICE, CONVERSATION)).suspicion
+            assertEquals(1, saved.recoveryAttemptsStarted)
+            assertEquals(true, saved.recoveryInFlight)
+            assertEquals(MlsForkRecoveryResult.Unavailable, coordinator(reopened, executor).recoverAfterUserConfirmation(CONVERSATION))
+        }
+        assertEquals(1, executor.calls)
+    }
+
+    @Test
+    fun crashAfterReservationBlocksAnotherAttemptAcrossRestart() = runTest {
+        val vault = RecoveryFakeVault()
+        val initial = ProtectedMlsForkSuspicionStore(vault, ownerId = { OWNER })
+        assertEquals(true, initial.record(DEVICE, suspicion))
+        assertEquals(1, initial.reserveRecoveryAttempt(DEVICE, CONVERSATION, MlsForkRecoveryAttemptLimit))
+        val reopened = ProtectedMlsForkSuspicionStore(vault, ownerId = { OWNER })
+        val executor = ScriptedExecutor(MlsForkRecoveryOutcome.Recovered)
+
+        assertEquals(MlsForkRecoveryResult.Unavailable, coordinator(reopened, executor).recoverAfterUserConfirmation(CONVERSATION))
+        assertEquals(0, executor.calls)
+        assertEquals(null, reopened.reserveRecoveryAttempt(DEVICE, CONVERSATION, MlsForkRecoveryAttemptLimit))
+        assertEquals(false, reopened.finishUnsubmittedAttempt(DEVICE, CONVERSATION, 2))
+        assertEquals(true, assertIs<MlsForkSuspicionRead.Suspected>(reopened.read(DEVICE, CONVERSATION)).suspicion.recoveryInFlight)
+    }
+
+    @Test
+    fun aFailedBarrierClearLeavesTheAttemptBlocked() = runTest {
+        val vault = RecoveryFakeVault()
+        val store = ProtectedMlsForkSuspicionStore(vault, ownerId = { OWNER })
+        assertEquals(true, store.record(DEVICE, suspicion))
+        val executor = object : MlsForkRecoveryExecutor {
+            override val available = true
+            override fun supports(plan: MlsForkRecoveryPlan) = true
+            override suspend fun readd(
+                accountId: String, deviceId: String, conversationId: String, devices: Set<Pair<String, String>>,
+            ): MlsForkRecoveryOutcome {
+                vault.refuseWrites = true
+                return MlsForkRecoveryOutcome.Failed
+            }
+            override suspend fun reboot(accountId: String, deviceId: String, conversationId: String) =
+                MlsForkRecoveryOutcome.Failed
+        }
+
+        assertEquals(MlsForkRecoveryResult.Unavailable, coordinator(store, executor).recoverAfterUserConfirmation(CONVERSATION))
+        vault.refuseWrites = false
+        val reopened = ProtectedMlsForkSuspicionStore(vault, ownerId = { OWNER })
+        val saved = assertIs<MlsForkSuspicionRead.Suspected>(reopened.read(DEVICE, CONVERSATION)).suspicion
+        assertEquals(true, saved.recoveryInFlight)
+        assertEquals(1, saved.recoveryAttemptsStarted)
+        assertEquals(MlsForkRecoveryResult.Unavailable, coordinator(reopened, executor).recoverAfterUserConfirmation(CONVERSATION))
+    }
+
+    @Test
+    fun cancellationAfterReservationKeepsTheBarrier() = runTest {
+        val vault = RecoveryFakeVault()
+        val store = ProtectedMlsForkSuspicionStore(vault, ownerId = { OWNER })
+        assertEquals(true, store.record(DEVICE, suspicion))
+        val executor = ScriptedExecutor(MlsForkRecoveryOutcome.Recovered, cancels = true)
+
+        assertFailsWith<CancellationException> { coordinator(store, executor).recoverAfterUserConfirmation(CONVERSATION) }
+        val reopened = ProtectedMlsForkSuspicionStore(vault, ownerId = { OWNER })
+        assertEquals(true, assertIs<MlsForkSuspicionRead.Suspected>(reopened.read(DEVICE, CONVERSATION)).suspicion.recoveryInFlight)
+        assertEquals(MlsForkRecoveryResult.Unavailable, coordinator(reopened, executor).recoverAfterUserConfirmation(CONVERSATION))
+        assertEquals(1, executor.calls)
+    }
+
+    @Test
+    fun legacyStartedAttemptIsBlockedAndUntouchedVerdictRemainsUsable() = runTest {
+        for (attempts in 0..1) {
+            val vault = RecoveryFakeVault()
+            vault.seedLegacy(OWNER, DEVICE, CONVERSATION, attempts)
+            val store = ProtectedMlsForkSuspicionStore(vault, ownerId = { OWNER })
+            val saved = assertIs<MlsForkSuspicionRead.Suspected>(store.read(DEVICE, CONVERSATION)).suspicion
+            assertEquals(attempts > 0, saved.recoveryInFlight)
+            val executor = ScriptedExecutor(MlsForkRecoveryOutcome.Failed)
+            val result = coordinator(store, executor).recoverAfterUserConfirmation(CONVERSATION)
+            if (attempts == 0) {
+                assertEquals(MlsForkRecoveryResult.Failed(MlsForkRecoveryPlan.Readd(setOf(peer)), 1), result)
+                assertEquals(1, executor.calls)
+            } else {
+                assertEquals(MlsForkRecoveryResult.Unavailable, result)
+                assertEquals(0, executor.calls)
+                assertEquals(false, store.finishUnsubmittedAttempt(DEVICE, CONVERSATION, attempts))
+            }
+        }
     }
 
     @Test
@@ -145,6 +247,7 @@ class MlsForkRecoveryTest {
     private class ScriptedExecutor(
         private val outcome: MlsForkRecoveryOutcome,
         private val throws: Boolean = false,
+        private val cancels: Boolean = false,
     ) : MlsForkRecoveryExecutor {
         override val available: Boolean = true
         override fun supports(plan: MlsForkRecoveryPlan): Boolean = plan != MlsForkRecoveryPlan.Stop
@@ -158,12 +261,14 @@ class MlsForkRecoveryTest {
             devices: Set<Pair<String, String>>,
         ): MlsForkRecoveryOutcome {
             procedures += "readd"
+            if (cancels) throw CancellationException("cancelled during recovery")
             if (throws) error("native helper crashed")
             return outcome
         }
 
         override suspend fun reboot(accountId: String, deviceId: String, conversationId: String): MlsForkRecoveryOutcome {
             procedures += "reboot"
+            if (cancels) throw CancellationException("cancelled during recovery")
             if (throws) error("native helper crashed")
             return outcome
         }
@@ -172,6 +277,11 @@ class MlsForkRecoveryTest {
     private class RecoveryFakeVault : ProtectedSecretVault {
         private val rows = linkedMapOf<String, ByteArray>()
         var refuseWrites = false
+
+        fun seedLegacy(owner: String, device: String, conversation: String, attempts: Int) {
+            val json = """{"ownerId":"$owner","deviceId":"$device","conversations":[{"conversationId":"$conversation","epoch":6,"divergentPeers":[{"accountId":"account-b","deviceId":"device-b"}],"recoveryAttemptsStarted":$attempts}]}"""
+            rows["mls-fork-suspicion-v1$owner:$device"] = json.encodeToByteArray()
+        }
 
         override suspend fun read(name: String): ProtectedSecretRead =
             rows[name]?.let { ProtectedSecretRead.Available(SecretMaterial(it)) } ?: ProtectedSecretRead.Absent
