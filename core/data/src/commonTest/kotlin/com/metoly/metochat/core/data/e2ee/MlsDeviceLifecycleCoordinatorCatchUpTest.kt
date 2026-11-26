@@ -4,6 +4,8 @@ package com.metoly.metochat.core.data.e2ee
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.data.device.DeviceDirectoryEntry
+import com.metoly.metochat.core.data.device.DeviceBinding
+import com.metoly.metochat.core.data.device.MlsKeyPackageEntry
 import com.metoly.metochat.core.data.device.DeviceLifecycle
 import com.metoly.metochat.core.data.device.DeviceKeyRecord
 import com.metoly.metochat.core.data.device.MlsConversationDeviceEntry
@@ -452,6 +454,69 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         assertEquals(0, h.native.discardGroupCalls)
     }
 
+    @Test
+    fun freshCommitDivergenceStopsBeforeOutgoingCheckpointEvenIfVerdictWriteFails() = runTest {
+        val verdicts = RefusingVerdictStore()
+        val incidents = ThrowingIncidentStore()
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            suspicions = verdicts,
+            schedules = incidents,
+            echoMode = EchoMode.Divergent,
+            freshMembershipCommit = true,
+        ) { _, _ -> emptyList() }
+
+        assertEquals(null, h.coordinator.ensureConversation(conversationId))
+        assertEquals(6L, h.directory.lastAcceptedReceipt?.epoch)
+        assertEquals(6L, h.native.currentEpoch)
+        assertEquals(1, h.native.groupCommitAttempts)
+        assertEquals(1, h.native.ensureGroupCalls) // no second call to resolve the outgoing checkpoint
+        assertEquals(1, incidents.writes)
+        assertEquals(1, verdicts.writes)
+        assertEquals(2, h.native.echoVerificationCalls)
+        assertEquals(0, h.native.discardGroupCalls)
+    }
+
+    @Test
+    fun freshCommitMatchingEchoReachesOutgoingCheckpoint() = runTest {
+        val verdicts = RefusingVerdictStore()
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            suspicions = verdicts,
+            echoMode = EchoMode.Matching,
+            freshMembershipCommit = true,
+        ) { _, _ -> emptyList() }
+
+        // The fake intentionally returns a malformed leaf projection at the checkpoint. This
+        // proves the non-divergent path reached checkpoint resolution, not end-to-end send success.
+        assertEquals(null, h.coordinator.ensureConversation(conversationId))
+        assertEquals(6L, h.native.currentEpoch)
+        assertEquals(1, h.native.groupCommitAttempts)
+        assertEquals(2, h.native.ensureGroupCalls)
+        assertEquals(2, h.native.echoVerificationCalls)
+        assertEquals(0, verdicts.writes)
+        assertEquals(0, h.native.discardGroupCalls)
+    }
+
+    @Test
+    fun cancellationDuringFreshCommitEchoDoesNotDiscardAcceptedCommit() = runTest {
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            echoMode = EchoMode.Cancel,
+            freshMembershipCommit = true,
+        ) { _, _ -> emptyList() }
+
+        assertFailsWith<CancellationException> { h.coordinator.ensureConversation(conversationId) }
+        assertEquals(6L, h.directory.lastAcceptedReceipt?.epoch)
+        assertEquals(6L, h.native.currentEpoch)
+        assertEquals(1, h.native.groupCommitAttempts)
+        assertEquals(1, h.native.ensureGroupCalls)
+        assertEquals(0, h.native.discardGroupCalls)
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Fakes
     // ---------------------------------------------------------------------------------------------
@@ -488,6 +553,7 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         private val localDevice: String,
         private val peerAccount: String,
         private val peerDevice: String,
+        private val freshMembershipCommit: Boolean,
     ) : MlsDeviceDirectorySource {
         val requestedCursors = mutableListOf<Pair<Long, Long>>()
         var directoryReads = 0
@@ -545,8 +611,23 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
 
         override suspend fun loadDirectory(accountId: String): AppResult<List<DeviceDirectoryEntry>, String> {
             directoryReads++
-            return AppResult.Failure("not read by catch-up")
+            return if (freshMembershipCommit) {
+                AppResult.Success(listOf(DeviceDirectoryEntry(DeviceBinding(localDevice, TEST_ECHO_PIN), DeviceLifecycle.Active)))
+            } else {
+                AppResult.Failure("not read by catch-up")
+            }
         }
+
+        override suspend fun requestChallenge(deviceId: String): AppResult<String, String> = AppResult.Success("challenge")
+
+        override suspend fun publishKeyPackageAttempt(
+            deviceId: String, keyVersion: Int, ciphersuite: String, keyPackage: String,
+        ): MlsRpcAttempt = MlsRpcAttempt.Accepted
+
+        override suspend fun loadKeyPackages(conversationId: String): AppResult<List<MlsKeyPackageEntry>, String> =
+            AppResult.Success(if (freshMembershipCommit) List(10) {
+                MlsKeyPackageEntry(localAccount, localDevice, 1, DeviceBindingFormat.SUPPORTED_CIPHERSUITES.single(), "AQ==")
+            } else emptyList())
 
         override suspend fun loadHistory(deviceId: String): AppResult<List<DeviceKeyHistoryEntry>, String> =
             AppResult.Failure("not read by catch-up")
@@ -570,6 +651,7 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         private val outcomes: List<MlsNativeGroupCommitOutcome>,
         private val echoMode: EchoMode,
         private val failFirstGroupCommit: Boolean,
+        private val freshMembershipCommit: Boolean,
     ) : MlsNativeOutgoingAdapter {
         var epochReads: Int = 0
             private set
@@ -582,6 +664,10 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         var groupCommitAttempts: Int = 0
             private set
         var discardGroupCalls: Int = 0
+            private set
+        var ensureGroupCalls: Int = 0
+            private set
+        var echoVerificationCalls: Int = 0
             private set
         private var acceptedSelfUpdateCount: Long = 0
         private val selfUpdateHash = ByteArray(32) { 0xab.toByte() }
@@ -618,22 +704,47 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
             groupId: ByteArray, accountId: String, deviceId: String, epoch: Long, commitSequence: Long,
             commitHash: ByteArray, epochAuthenticatorFingerprint: ByteArray,
             trustedSigningKeyFingerprint: String, serializedEcho: ByteArray,
-        ): Boolean = true // fake signature verification, not cryptographic validation
+        ): Boolean {
+            echoVerificationCalls++
+            return true // fake signature verification, not cryptographic validation
+        }
+
+        override suspend fun provisionDevice(
+            accountId: String, deviceId: String, keyVersion: Long, challenge: String,
+        ): MlsNativeDeviceProvisioning? = if (!freshMembershipCommit) null else MlsNativeDeviceProvisioning(
+            publicKey = byteArrayOf(1), fingerprint = TEST_ECHO_PIN.encodeToByteArray(),
+            binding = byteArrayOf(1), bindingSignature = byteArrayOf(1),
+            proofSignature = byteArrayOf(1), keyPackage = byteArrayOf(1),
+        )
 
         override suspend fun ensureGroup(
             accountId: String,
             deviceId: String,
             groupId: ByteArray,
             memberKeyPackages: List<ByteArray>,
-        ): MlsNativeGroupLifecycle = MlsNativeGroupLifecycle(
-            kind = MlsNativeGroupLifecycle.Kind.AlreadyPresent,
-            epoch = currentEpoch ?: 0L,
-            operationId = "",
-            commit = ByteArray(0),
-            commitHash = ByteArray(0),
-            welcomes = emptyList(),
-            committedLeafSet = byteArrayOf(1),
-        )
+        ): MlsNativeGroupLifecycle {
+            ensureGroupCalls++
+            if (freshMembershipCommit && currentEpoch == 5L) {
+                return MlsNativeGroupLifecycle(
+                    kind = MlsNativeGroupLifecycle.Kind.CreatedOrChanged,
+                    epoch = 6L,
+                    operationId = "pending-membership",
+                    commit = "membership-commit".encodeToByteArray(),
+                    commitHash = selfUpdateHash,
+                    welcomes = listOf(byteArrayOf(1)),
+                    committedLeafSet = byteArrayOf(1),
+                )
+            }
+            return MlsNativeGroupLifecycle(
+                kind = MlsNativeGroupLifecycle.Kind.AlreadyPresent,
+                epoch = currentEpoch ?: 0L,
+                operationId = "",
+                commit = ByteArray(0),
+                commitHash = ByteArray(0),
+                welcomes = emptyList(),
+                committedLeafSet = byteArrayOf(1),
+            )
+        }
 
         override suspend fun selfUpdateGroup(
             accountId: String,
@@ -662,7 +773,8 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         ): Boolean {
             groupCommitAttempts++
             if (failFirstGroupCommit && groupCommitAttempts == 1) return false
-            if (operationId != "pending-self-update" ||
+            val expectedOperation = if (freshMembershipCommit) "pending-membership" else "pending-self-update"
+            if (operationId != expectedOperation ||
                 !acceptedCommitHash.contentEquals(selfUpdateHash) || acceptedEpoch != (currentEpoch ?: 0L) + 1
             ) return false
             currentEpoch = acceptedEpoch
@@ -815,9 +927,10 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         schedules: MlsSelfUpdateCadenceStore = UnavailableMlsSelfUpdateCadenceStore,
         echoMode: EchoMode = EchoMode.Off,
         failFirstGroupCommit: Boolean = false,
+        freshMembershipCommit: Boolean = false,
         pageFor: (Long, Long) -> List<MlsGroupCommitEvent>,
     ): Harness {
-        val directory = FakeDirectory(groupIdText, pageFor, echoMode, accountId, myDeviceId, senderAccountId, senderDeviceId)
+        val directory = FakeDirectory(groupIdText, pageFor, echoMode, accountId, myDeviceId, senderAccountId, senderDeviceId, freshMembershipCommit)
         val history = KeyHistoryRepository(InMemoryKeyHistoryStorage())
         if (echoMode != EchoMode.Off) {
             val peer = DeviceKeyRecord(senderAccountId, senderDeviceId, 1, TEST_ECHO_PIN)
@@ -829,6 +942,7 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
             outcomes = nativeOutcomes,
             echoMode = echoMode,
             failFirstGroupCommit = failFirstGroupCommit,
+            freshMembershipCommit = freshMembershipCommit,
         )
         val coordinator = MlsDeviceLifecycleCoordinator(
             source = directory,
