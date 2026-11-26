@@ -1078,7 +1078,7 @@ internal class MlsDeviceLifecycleCoordinator(
                 missingPeerDevices = peerEvidence.missingPeerDevices,
                 rejectedPeerDevices = peerEvidence.rejectedPeerDevices,
             )
-        val now = nowMillis().takeIf { it >= 0L }
+        val now = suspendRunCatching { nowMillis() }.getOrNull()?.takeIf { it >= 0L }
         when (comparison) {
             is MlsGroupStateEchoComparison.Divergent -> {
                 val persisted = now?.let { detectedAt ->

@@ -610,6 +610,81 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         assertEquals(0, h.native.discardGroupCalls)
     }
 
+    @Test
+    fun clockFailureOrInvalidTimeDoesNotHideFreshCommitDivergence() = runTest {
+        val clocks: List<() -> Long> = listOf({ error("clock unavailable") }, { -1L })
+        for (clock in clocks) {
+            val verdicts = InMemoryMlsForkSuspicionStore()
+            val incidents = ThrowingIncidentStore()
+            val h = harness(
+                dispatcher = UnconfinedTestDispatcher(testScheduler),
+                heldEpoch = MlsNativeGroupEpoch.Present(5L),
+                suspicions = verdicts,
+                schedules = incidents,
+                echoMode = EchoMode.Divergent,
+                freshMembershipCommit = true,
+                nowMillis = clock,
+            ) { _, _ -> emptyList() }
+
+            assertEquals(null, h.coordinator.ensureConversation(conversationId))
+            assertEquals(6L, h.native.currentEpoch)
+            assertEquals(2, h.native.echoVerificationCalls)
+            assertEquals(0, incidents.writes) // no invented incident timestamp
+            assertEquals(0, incidents.resolves)
+            assertEquals(
+                MlsForkSuspicion(conversationId, 6L, setOf(senderAccountId to senderDeviceId)),
+                (verdicts.read(myDeviceId, conversationId) as MlsForkSuspicionRead.Suspected).suspicion,
+            )
+            assertEquals(1, h.native.ensureGroupCalls) // divergent comparison stops this preparation
+            assertEquals(0, h.native.discardGroupCalls)
+            assertEquals(null, h.coordinator.ensureConversation(conversationId)) // verdict stops the next one
+            assertEquals(1, h.native.groupCommitAttempts)
+            assertEquals(1, h.directory.directoryReads)
+        }
+    }
+
+    @Test
+    fun clockFailureWithMatchingEchoDoesNotResolveIncidentsOrRefuseAsDivergent() = runTest {
+        val incidents = ThrowingIncidentStore()
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            schedules = incidents,
+            echoMode = EchoMode.Matching,
+            freshMembershipCommit = true,
+            nowMillis = { error("clock unavailable") },
+        ) { _, _ -> emptyList() }
+
+        assertEquals(null, h.coordinator.ensureConversation(conversationId)) // malformed fake checkpoint
+        assertEquals(2, h.native.echoVerificationCalls)
+        assertEquals(2, h.native.ensureGroupCalls) // matching comparison reaches checkpoint resolution
+        assertEquals(0, incidents.writes)
+        assertEquals(0, incidents.resolves)
+        assertEquals(0, h.native.discardGroupCalls)
+    }
+
+    @Test
+    fun clockCancellationPropagatesAfterAcceptedCommit() = runTest {
+        val incidents = ThrowingIncidentStore()
+        val verdicts = RefusingVerdictStore()
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            schedules = incidents,
+            suspicions = verdicts,
+            echoMode = EchoMode.Divergent,
+            freshMembershipCommit = true,
+            nowMillis = { throw CancellationException("cancelled clock") },
+        ) { _, _ -> emptyList() }
+
+        assertFailsWith<CancellationException> { h.coordinator.ensureConversation(conversationId) }
+        assertEquals(6L, h.native.currentEpoch)
+        assertEquals(1, h.native.groupCommitAttempts)
+        assertEquals(0, h.native.discardGroupCalls)
+        assertEquals(0, incidents.writes)
+        assertEquals(0, verdicts.writes)
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Fakes
     // ---------------------------------------------------------------------------------------------
@@ -1021,6 +1096,7 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         echoMode: EchoMode = EchoMode.Off,
         failFirstGroupCommit: Boolean = false,
         freshMembershipCommit: Boolean = false,
+        nowMillis: () -> Long = { 1_700_000_000_000L },
         pageFor: (Long, Long) -> List<MlsGroupCommitEvent>,
     ): Harness {
         val directory = FakeDirectory(groupIdText, pageFor, echoMode, accountId, myDeviceId, senderAccountId, senderDeviceId, freshMembershipCommit)
@@ -1047,6 +1123,7 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
             ioDispatcher = dispatcher,
             suspicions = suspicions,
             selfUpdateSchedules = schedules,
+            nowMillis = nowMillis,
         )
         return Harness(coordinator, directory, native)
     }
@@ -1060,6 +1137,7 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
 
     private class ThrowingIncidentStore : MlsSelfUpdateCadenceStore {
         var writes = 0
+        var resolves = 0
         override suspend fun schedules(deviceId: String): List<MlsSelfUpdateSchedule>? = null
         override suspend fun schedule(deviceId: String, conversationId: String): MlsSelfUpdateSchedule? = null
         override suspend fun recordAccepted(deviceId: String, conversationId: String, acceptedAtMillis: Long) = false
@@ -1067,6 +1145,10 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         override suspend fun recordForkIncident(deviceId: String, conversationId: String, epoch: Long, divergentPeerCount: Int, detectedAtMillis: Long): Boolean {
             writes++
             error("incident store failed")
+        }
+        override suspend fun resolveForkIncidents(deviceId: String, conversationId: String, consistentEpoch: Long): Boolean {
+            resolves++
+            return false
         }
     }
 

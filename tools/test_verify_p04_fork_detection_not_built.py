@@ -342,6 +342,16 @@ class GateTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("fresh accepted Commit divergence", result.stdout)
 
+    def test_unguarded_clock_is_caught(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "val now = suspendRunCatching { nowMillis() }.getOrNull()?.takeIf { it >= 0L }",
+            "val now = nowMillis().takeIf { it >= 0L }",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("clock failure", result.stdout)
+
     def test_unguarded_incident_write_is_caught(self) -> None:
         self.edit(
             "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",

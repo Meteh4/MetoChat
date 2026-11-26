@@ -245,10 +245,10 @@ current Rust source census is **55** `#[test]` functions; this remains owner evi
 The earlier owner run at **38/38** predates later source additions and is retained in the change log. The local PGlite
 lifecycle command (`node mls-group-lifecycle.test.mjs`) passed, but is not live database or
 OpenMLS evidence. At the earlier checkpoint the `MlsDeviceLifecycleCoordinatorCatchUpTest` had 11 source
-cases; the current `MlsDeviceLifecycleCoordinatorCatchUpTest` (**22** tests) includes preparation preflight,
-pending-Commit and fresh-Commit echo cases, plus two membership verdict-preflight cases. The owner reported
-focused JVM commands BUILD SUCCESSFUL (AUDIT-442, AUDIT-446, AUDIT-448 and AUDIT-450); none of the outputs
-showed checkout SHA or test counts.
+cases; the current `MlsDeviceLifecycleCoordinatorCatchUpTest` (**25** tests) includes preparation preflight,
+pending- and fresh-Commit echo, and membership verdict-preflight cases. Three new fake clock cases await a JVM
+run. The owner reported focused JVM commands BUILD SUCCESSFUL (AUDIT-442, AUDIT-446, AUDIT-448 and AUDIT-450);
+none of the outputs showed checkout SHA or test counts.
 The `MlsRemoteRejectionTest` (**5** tests) number is also a source count; no per-class run count is available.
 The owner reported command
 running `./gradlew :core:data:testAndroidHostTest :feature:profile:impl:jvmTest --no-daemon`

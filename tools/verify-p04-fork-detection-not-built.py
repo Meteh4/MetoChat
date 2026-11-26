@@ -226,6 +226,14 @@ if "return comparison is MlsGroupStateEchoComparison.Divergent" not in helper:
     failures.append("local echo helper must return authenticated divergence")
 
 
+# A failed clock must not suppress an already computed comparison or skip the separate verdict;
+# cancellation-safe wrapping is source-shape coverage, not proof of persistence or real clocks.
+compare_echo = coordinator.partition("private suspend fun compareAcceptedGroupStateEcho(")[2].partition("private suspend fun recordLeafJoin(")[0]
+clock = "val now = suspendRunCatching { nowMillis() }.getOrNull()?.takeIf { it >= 0L }"
+if not (0 <= compare_echo.find(clock) < compare_echo.find("when (comparison)") < compare_echo.find("suspicions.record(")):
+    failures.append("clock failure must not suppress comparison or skip fork verdict attempt")
+
+
 # Narrow source-shape guard, not an integration or durability proof: failure of the UI
 # incident write must not skip the later independent verdict attempt or hide comparison.
 incident_helper_path = ROOT / "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkIncidentWrite.kt"
