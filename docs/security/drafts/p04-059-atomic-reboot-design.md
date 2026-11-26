@@ -27,7 +27,8 @@ policy. The DS orders opaque bytes; it cannot verify MLS validity, UI consent or
    but do not persist the native candidate or provide reconciliation. A process restart still loses
    staging, and the barrier can block even after a crash before submission. A local flush failure
    after acceptance also lacks a fork-recovery retry journal. Do not infer safe end-to-end readd from
-   fake-DS host tests; the new Kotlin barrier tests await owner execution.
+   fake-DS host tests; the owner reported a successful focused JVM run (AUDIT-437), but the
+   pasted output did not include a checkout SHA or test count.
 5. `ProtectedMlsForkSuspicionStore.isStorable()` rejects an empty divergent set even though
    `MlsForkRecoveryPlanner` maps an empty set to reboot. Current comparison-generated divergent
    peers and a future explicitly unknown set must not be conflated; define how an authenticated
