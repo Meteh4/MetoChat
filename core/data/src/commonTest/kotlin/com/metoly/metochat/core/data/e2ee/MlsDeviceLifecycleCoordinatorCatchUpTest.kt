@@ -455,6 +455,33 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
     }
 
     @Test
+    fun cancellationDuringMembershipPendingEchoDoesNotRecommitAppliedReceipt() = runTest {
+        for (recoverRejected in listOf(false, true)) {
+            val h = harness(
+                dispatcher = UnconfinedTestDispatcher(testScheduler),
+                heldEpoch = MlsNativeGroupEpoch.Present(5L),
+                echoMode = EchoMode.Cancel,
+                failFirstGroupCommit = true,
+            ) { _, _ -> emptyList() }
+            assertEquals(null, h.coordinator.performSelfUpdate(conversationId)) // accepted, first flush fails
+            assertEquals(1, h.native.groupCommitAttempts)
+            assertFailsWith<CancellationException> {
+                if (recoverRejected) {
+                    h.coordinator.recoverRejectedCommitAfterUserConfirmation(conversationId)
+                } else {
+                    h.coordinator.performSelfUpdate(conversationId)
+                }
+            }
+            assertEquals(6L, h.native.currentEpoch) // the pending Commit was already applied
+            assertEquals(2, h.native.groupCommitAttempts)
+            assertEquals(0, h.native.discardGroupCalls)
+            assertEquals(null, h.coordinator.ensureConversation(conversationId)) // fake directory refuses
+            assertEquals(1, h.directory.directoryReads)
+            assertEquals(2, h.native.groupCommitAttempts) // accepted receipt was cleared, not replayed
+        }
+    }
+
+    @Test
     fun selfUpdateAndRejectedCommitRecoveryRefuseKnownOrUnreadableVerdictBeforeSideEffects() = runTest {
         val suspected = InMemoryMlsForkSuspicionStore()
         val suspicion = MlsForkSuspicion(conversationId, 5, setOf(senderAccountId to senderDeviceId))

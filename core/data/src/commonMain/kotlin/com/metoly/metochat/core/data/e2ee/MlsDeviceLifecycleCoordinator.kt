@@ -1331,17 +1331,20 @@ internal class MlsDeviceLifecycleCoordinator(
                 if (!native.commitGroup(accepted.operationId, accepted.epoch, accepted.commitHash.copyOf())) {
                     return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused
                 }
-                accepted.conversationId?.let { acceptedConversation ->
-                    publishLocallyAcceptedGroupStateEcho(
-                        conversationId = acceptedConversation,
-                        accountId = accountId,
-                        deviceId = deviceId,
-                        event = accepted.echoEvent,
-                    )
+                try {
+                    accepted.conversationId?.let { acceptedConversation ->
+                        publishLocallyAcceptedGroupStateEcho(
+                            conversationId = acceptedConversation,
+                            accountId = accountId,
+                            deviceId = deviceId,
+                            event = accepted.echoEvent,
+                        )
+                    }
+                    recoveredPendingCommit = accepted.recovery
+                } finally {
+                    accepted.clear()
+                    acceptedPending = null
                 }
-                recoveredPendingCommit = accepted.recovery
-                accepted.clear()
-                acceptedPending = null
             }
 
             var rejectedCandidate: MlsGroupCommitEvent? = null
@@ -1507,16 +1510,19 @@ internal class MlsDeviceLifecycleCoordinator(
                 if (!native.commitGroup(accepted.operationId, accepted.epoch, accepted.commitHash.copyOf())) {
                     return@withLifecycleLock false
                 }
-                accepted.conversationId?.let { acceptedConversation ->
-                    publishLocallyAcceptedGroupStateEcho(
-                        conversationId = acceptedConversation,
-                        accountId = accountId,
-                        deviceId = deviceId,
-                        event = accepted.echoEvent,
-                    )
+                try {
+                    accepted.conversationId?.let { acceptedConversation ->
+                        publishLocallyAcceptedGroupStateEcho(
+                            conversationId = acceptedConversation,
+                            accountId = accountId,
+                            deviceId = deviceId,
+                            event = accepted.echoEvent,
+                        )
+                    }
+                } finally {
+                    accepted.clear()
+                    acceptedPending = null
                 }
-                accepted.clear()
-                acceptedPending = null
             }
             if (!synchronizeAcceptedEventsLocked(conversationId)) return@withLifecycleLock false
             val groupIdText = when (val result = source.loadOrCreateGroupId(conversationId)) {

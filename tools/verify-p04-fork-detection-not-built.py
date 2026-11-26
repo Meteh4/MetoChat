@@ -211,6 +211,15 @@ for label, body, result in (("rejected-Commit recovery", rejected_recovery, "Mls
         failures.append(f"{label} must refuse suspected or unreadable fork verdict before side effects")
 
 
+# Once a pending Commit has successfully flushed, echo cancellation must not leave the
+# already-applied receipt queued for a second native commit. This does not gate divergence.
+for label, body in (("rejected-Commit recovery", rejected_recovery), ("self-update proposal", propose)):
+    pending_flush = body.partition("val accepted = acceptedPending")[2].partition("if (!synchronizeAcceptedEventsLocked(conversationId))")[0]
+    pattern = r"if \(!native\.commitGroup\(accepted\.operationId, accepted\.epoch, accepted\.commitHash\.copyOf\(\)\)\) \{.*?\}\s*try \{\s*accepted\.conversationId\?\.let \{.*?publishLocallyAcceptedGroupStateEcho\(.*?\}\s*(?:recoveredPendingCommit = accepted\.recovery\s*)?\} finally \{\s*accepted\.clear\(\)\s*acceptedPending = null\s*\}"
+    if not re.search(pattern, pending_flush, re.S):
+        failures.append(f"{label} must clear applied pending receipt in finally after echo")
+
+
 # Same-call local divergence fence only for outgoing preparation. The native Commit is already
 # applied: pending receipt/hash cleanup must precede refusal (including cancellation), never discard.
 pending = ensure.partition("val accepted = acceptedPending")[2].partition("val entries = when")[0]

@@ -131,6 +131,44 @@ class GateTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("rejected-Commit recovery must refuse", result.stdout)
 
+    def test_recovery_pending_receipt_cleanup_must_survive_cancellation(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            """                    recoveredPendingCommit = accepted.recovery
+                } finally {
+                    accepted.clear()""",
+            """                    recoveredPendingCommit = accepted.recovery
+                }
+                run {
+                    accepted.clear()""",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("rejected-Commit recovery must clear applied pending receipt", result.stdout)
+
+    def test_proposal_pending_receipt_cleanup_must_survive_cancellation(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            """                    }
+                } finally {
+                    accepted.clear()
+                    acceptedPending = null
+                }
+            }
+            if (!synchronizeAcceptedEventsLocked(conversationId))""",
+            """                    }
+                }
+                run {
+                    accepted.clear()
+                    acceptedPending = null
+                }
+            }
+            if (!synchronizeAcceptedEventsLocked(conversationId))""",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("self-update proposal must clear applied pending receipt", result.stdout)
+
     def test_unready_readd_cannot_be_enabled_by_accident(self) -> None:
         self.edit(
             "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt",
