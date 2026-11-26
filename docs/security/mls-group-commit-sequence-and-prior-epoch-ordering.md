@@ -246,9 +246,9 @@ The earlier owner run at **38/38** predates later source additions and is retain
 lifecycle command (`node mls-group-lifecycle.test.mjs`) passed, but is not live database or
 OpenMLS evidence. At the earlier checkpoint the `MlsDeviceLifecycleCoordinatorCatchUpTest` had 11 source
 cases; the current `MlsDeviceLifecycleCoordinatorCatchUpTest` (**20** tests) includes three preparation
-preflight cases, three pending-Commit echo cases and three newer fresh-Commit echo cases awaiting a JVM run.
-The owner reported focused JVM commands BUILD SUCCESSFUL (AUDIT-442 and AUDIT-446); neither output showed
-checkout SHA or test counts.
+preflight cases, three pending-Commit echo cases and three fresh-Commit echo cases. The owner reported focused
+JVM commands BUILD SUCCESSFUL (AUDIT-442, AUDIT-446 and AUDIT-448); none of the outputs showed checkout SHA
+or test counts.
 The `MlsRemoteRejectionTest` (**5** tests) number is also a source count; no per-class run count is available.
 The owner reported command
 running `./gradlew :core:data:testAndroidHostTest :feature:profile:impl:jvmTest --no-daemon`
