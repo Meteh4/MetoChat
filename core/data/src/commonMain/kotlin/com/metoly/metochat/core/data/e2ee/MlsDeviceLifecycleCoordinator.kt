@@ -167,16 +167,21 @@ internal class MlsDeviceLifecycleCoordinator(
                 log.w { "[MLS-DIAG] conversation preparation stopped stage=pending_group_flush code=${MlsFailureCode.ProviderUnavailable.value}" }
                 return@withLifecycleLock null
             }
-            accepted.conversationId?.let { acceptedConversation ->
-                publishLocallyAcceptedGroupStateEcho(
-                    conversationId = acceptedConversation,
-                    accountId = accountId,
-                    deviceId = deviceId,
-                    event = accepted.echoEvent,
-                )
+            // Native has committed; always clear the accepted receipt, even on cancellation.
+            val divergent = try {
+                accepted.conversationId?.let { acceptedConversation ->
+                    publishLocallyAcceptedGroupStateEcho(
+                        conversationId = acceptedConversation,
+                        accountId = accountId,
+                        deviceId = deviceId,
+                        event = accepted.echoEvent,
+                    )
+                } == true
+            } finally {
+                accepted.clear()
+                acceptedPending = null
             }
-            accepted.clear()
-            acceptedPending = null
+            if (divergent) return@withLifecycleLock null
         }
 
         val entries = when (val result = source.loadDirectory(accountId)) {
@@ -431,13 +436,17 @@ internal class MlsDeviceLifecycleCoordinator(
                     log.w { "[MLS-DIAG] conversation preparation stopped stage=accepted_commit_flush code=${MlsFailureCode.ProviderUnavailable.value}" }
                     return@withLifecycleLock null
                 }
-                publishLocallyAcceptedGroupStateEcho(
-                    conversationId = conversationId,
-                    accountId = accountId,
-                    deviceId = deviceId,
-                    event = receipt.toEchoEvent(accountId, deviceId),
-                )
-                localHash.fill(0)
+                val divergent = try {
+                    publishLocallyAcceptedGroupStateEcho(
+                        conversationId = conversationId,
+                        accountId = accountId,
+                        deviceId = deviceId,
+                        event = receipt.toEchoEvent(accountId, deviceId),
+                    )
+                } finally {
+                    localHash.fill(0)
+                }
+                if (divergent) return@withLifecycleLock null
                 resolveOutgoingConversationLocked(
                     conversationId = conversationId,
                     accountId = accountId,
@@ -969,7 +978,7 @@ internal class MlsDeviceLifecycleCoordinator(
         accountId: String,
         deviceId: String,
         event: MlsGroupCommitEvent,
-    ) {
+    ): Boolean {
         val comparison = publishAcceptedGroupStateEcho(
             conversationId = conversationId,
             accountId = accountId,
@@ -983,6 +992,7 @@ internal class MlsDeviceLifecycleCoordinator(
                     "code=${MlsFailureCode.ForkSuspected.value}"
             }
         }
+        return comparison is MlsGroupStateEchoComparison.Divergent
     }
 
     private fun MlsGroupCommitReceipt.toEchoEvent(

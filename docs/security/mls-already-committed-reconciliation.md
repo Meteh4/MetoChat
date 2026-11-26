@@ -64,7 +64,7 @@ bytes are precisely what changes the moment the client builds a second attempt:
 - A retry of the *same* staged native commit reuses the same operation and therefore the same bytes. The hash
   matches, the receipt comes back, the client commits. Correct.
 - A retry that re-enters `ensureConversation` after a process restart builds a **new** native group
-  (`MlsDeviceLifecycleCoordinator.kt:238`), which produces a different commit and a different hash. The hash dedupe
+  (`MlsDeviceLifecycleCoordinator.kt:243`), which produces a different commit and a different hash. The hash dedupe
   does not fire, because it is not the same commit.
 
 That second path is the box's real subject, and nothing in the tree distinguishes it from the first.
@@ -94,7 +94,7 @@ The client is not passive here. Three real protections, each measured:
 **Receipt equality before merge.** The staged commit is not merged natively until the DS receipt agrees with the
 local projection on every field — group id, epoch, claimed prior epoch, commit sequence ≥ 1, no supersedes, a
 non-blank `accepted_at`, and the commit hash case-insensitively equal to the locally computed one
-(`MlsDeviceLifecycleCoordinator.kt:339-356`). A mismatched receipt discards the native candidate rather than
+(`MlsDeviceLifecycleCoordinator.kt:344-361`). A mismatched receipt discards the native candidate rather than
 committing on it.
 
 **One acceptance per process, and it is replayed before anything new.** A successful DS acceptance that cannot yet

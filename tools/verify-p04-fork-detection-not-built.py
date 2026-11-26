@@ -24,7 +24,7 @@ Figures pinned here:
   FORK_HELPERS                     2  - readd/reboot call sites (orchestration; native executor wired, P04-059)
   COMMIT_LOG_RPC_CALLS             1  - get_mls_group_commit_events, the catch-up read
   STALE_CURSOR_SKIPS               1  - skips a stale event; does NOT surface divergence
-  DIVERGENCE_SURFACED              4  - internal fork result/diagnostic branches, not controlled recovery
+  DIVERGENCE_SURFACED              5  - internal fork result/diagnostic branches, not controlled recovery
   DURABLE_INCIDENT_WRITES          1  - persisted by the protected local status store
   INCIDENT_UI_RENDERERS            1  - Devices security screen
   RETRY_BOUND                      4  - fork-recovery attempt limit constant + comparisons
@@ -50,7 +50,7 @@ LOCAL_ACCEPTED_ECHO_CALLS = 6
 FORK_HELPERS = 2
 COMMIT_LOG_RPC_CALLS = 1
 STALE_CURSOR_SKIPS = 1
-DIVERGENCE_SURFACED = 4
+DIVERGENCE_SURFACED = 5
 DURABLE_INCIDENT_WRITES = 1
 INCIDENT_UI_RENDERERS = 1
 RETRY_BOUND = 4
@@ -199,6 +199,21 @@ verdict_refusal = ensure.find(preflight)
 ack_retry = ensure.find("retryPendingAcknowledgements()")
 if not (0 <= verdict_refusal < ack_retry):
     failures.append("outgoing preparation must refuse suspected or unreadable fork verdict before side effects")
+
+
+# Same-call local divergence fence only for outgoing preparation. The native Commit is already
+# applied: pending receipt/hash cleanup must precede refusal (including cancellation), never discard.
+pending = ensure.partition("val accepted = acceptedPending")[2].partition("val entries = when")[0]
+fresh = ensure.partition("val committed = native.commitGroup(")[2].partition("private fun observeDirectoryKeyHistory(")[0]
+helper = coordinator.partition("private suspend fun publishLocallyAcceptedGroupStateEcho(")[2].partition("private fun MlsGroupCommitReceipt.toEchoEvent(")[0]
+refusal = "if (divergent) return@withLifecycleLock null"
+if not ("} finally {" in pending and "accepted.clear()" in pending and "acceptedPending = null" in pending
+        and pending.rfind("acceptedPending = null") < pending.find(refusal)):
+    failures.append("pending accepted Commit divergence must refuse after receipt cleanup")
+if not re.search(r"val divergent = try\s*\{\s*publishLocallyAcceptedGroupStateEcho\(.*?\} finally \{\s*localHash.fill\(0\)\s*\}\s*if \(divergent\) return@withLifecycleLock null\s*resolveOutgoingConversationLocked\(", fresh, re.S):
+    failures.append("fresh accepted Commit divergence must refuse after hash cleanup")
+if "return comparison is MlsGroupStateEchoComparison.Divergent" not in helper:
+    failures.append("local echo helper must return authenticated divergence")
 
 
 # Narrow source-shape guard, not an integration or durability proof: failure of the UI
@@ -387,7 +402,7 @@ else:
         "local accepted-Commit echo call sites = **6**",
         "durable incident-record calls = **1**",
         "Devices-screen incident renderers = **1**",
-        "internal divergence result/diagnostic branches = **4**",
+        "internal divergence result/diagnostic symbols = **5**",
         "`readd`/`reboot` call sites = **2**",
     ):
         if claim not in page:

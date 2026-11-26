@@ -94,7 +94,7 @@ provider-backed one its only durable effect is deleting the journal row it no lo
 answers anything about rows.
 
 - The client does not ask for a commit it already has. `synchronizeAcceptedEventsLocked` reads the local epoch from
-  the provider (`native.currentGroupEpoch`, `MlsDeviceLifecycleCoordinator.kt:567`) and pages the DS with
+  the provider (`native.currentGroupEpoch`, `MlsDeviceLifecycleCoordinator.kt:576`) and pages the DS with
   `loadGroupCommitEventPage(conversationId, afterEpoch, afterSequence)` (`MlsDeviceLifecycleCoordinator.kt:893-902`). The deployed page
   is `where e.epoch > greatest(coalesce(p_after_epoch, 0), 0) order by e.epoch asc`
   (`20261114143610_mls_group_lifecycle.sql:317-322`), so an already-merged epoch is not re-delivered by the query at
@@ -102,7 +102,7 @@ answers anything about rows.
   full-history read (P03-049).
 - A page that comes back with nothing above the cursor is *refused*, not skipped, and so is a page whose committed
   sequence stopped advancing: both log `GroupCommitCatchUpStalled` and return `false`
-  (`MlsDeviceLifecycleCoordinator.kt:910-918` for the empty page, `:1835` for a stalled cursor). The empty-page
+  (`MlsDeviceLifecycleCoordinator.kt:910-918` for the empty page, `:1845` for a stalled cursor). The empty-page
   branch is guarded by `hasUnresolvedRejectedCandidate`, so a rejection that no later candidate replaces also fails
   closed (`:896-903`) rather than looking like a completed replay. A duplicate cannot quietly become a successful
   no-op at this hop.
@@ -110,10 +110,10 @@ answers anything about rows.
   by the epoch: `pending.entries.firstOrNull { … it.sameReceipt(expectedAcknowledgement) }` returns
   `acknowledgeWelcome(matching)` under the comment "*Native state is already durable; retry only the exact DS
   acknowledgement*" — the 2026-11-17 form of the same rule, which no longer re-joins natively
-  (`MlsDeviceLifecycleCoordinator.kt:691`). After native is called, only a `Joined` result whose epoch and sender
+  (`MlsDeviceLifecycleCoordinator.kt:700`). After native is called, only a `Joined` result whose epoch and sender
   binding check out is promoted: `MlsWelcomeAcknowledgementMutation.Applied`/`AlreadyExists` record the leaf join and
   retry the DS receipt, while `Conflict`/`InvalidInput`/`Unavailable` refuse the event
-  (`MlsDeviceLifecycleCoordinator.kt:847`); that store is the metadata table, not an MLS one
+  (`MlsDeviceLifecycleCoordinator.kt:856`); that store is the metadata table, not an MLS one
   (`MlsWelcomeAcknowledgementStore.kt:78-85`).
 - Inside native, an event at the epoch the group already sits on never reaches verification: `lifecycle.rs:987`
   routes `group.epoch() == accepted_epoch` to `already_applied_group_commit` and `group.epoch() + 1 != accepted_epoch`

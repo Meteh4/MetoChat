@@ -4,6 +4,10 @@ package com.metoly.metochat.core.data.e2ee
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.data.device.DeviceDirectoryEntry
+import com.metoly.metochat.core.data.device.DeviceLifecycle
+import com.metoly.metochat.core.data.device.DeviceKeyRecord
+import com.metoly.metochat.core.data.device.MlsConversationDeviceEntry
+import com.metoly.metochat.core.data.device.MlsGroupStateEchoEntry
 import com.metoly.metochat.core.data.device.DeviceKeyHistoryEntry
 import com.metoly.metochat.core.data.device.DeviceBindingFormat
 import com.metoly.metochat.core.data.device.DeviceBindingPayload
@@ -384,6 +388,70 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         assertEquals(1, h.native.groupCommitAttempts)
     }
 
+    @Test
+    fun pendingCommitDivergenceStopsPreparationEvenWhenBothIncidentAndVerdictWritesFail() = runTest {
+        val verdicts = RefusingVerdictStore()
+        val incidents = ThrowingIncidentStore()
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            suspicions = verdicts,
+            schedules = incidents,
+            echoMode = EchoMode.Divergent,
+            failFirstGroupCommit = true,
+        ) { _, _ -> emptyList() }
+        assertEquals(null, h.coordinator.performSelfUpdate(conversationId))
+        assertEquals(1, h.native.groupCommitAttempts)
+        assertEquals(5L, h.native.currentEpoch)
+        assertEquals(null, h.coordinator.ensureConversation(conversationId))
+        assertEquals(6L, h.native.currentEpoch) // accepted Commit was not discarded
+        assertEquals(2, h.native.groupCommitAttempts)
+        assertEquals(1, incidents.writes)
+        assertEquals(1, verdicts.writes)
+        assertEquals(0, h.directory.directoryReads) // stopped in this invocation
+        assertEquals(0, h.native.discardGroupCalls)
+        // The failed verdict write means another call cannot be assumed blocked. It reaches the
+        // fake directory, but does not try to commit the already-merged operation again.
+        assertEquals(null, h.coordinator.ensureConversation(conversationId))
+        assertEquals(1, h.directory.directoryReads)
+        assertEquals(2, h.native.groupCommitAttempts)
+    }
+
+    @Test
+    fun pendingCommitMatchingEchoDoesNotTriggerTheDivergenceStop() = runTest {
+        val verdicts = RefusingVerdictStore()
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            suspicions = verdicts,
+            echoMode = EchoMode.Matching,
+            failFirstGroupCommit = true,
+        ) { _, _ -> emptyList() }
+        assertEquals(null, h.coordinator.performSelfUpdate(conversationId))
+        assertEquals(null, h.coordinator.ensureConversation(conversationId)) // fake directory refuses
+        assertEquals(6L, h.native.currentEpoch)
+        assertEquals(1, h.directory.directoryReads)
+        assertEquals(0, verdicts.writes)
+        assertEquals(2, h.native.groupCommitAttempts)
+    }
+
+    @Test
+    fun cancellationDuringPendingCommitEchoClearsAcceptedReceipt() = runTest {
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            echoMode = EchoMode.Cancel,
+            failFirstGroupCommit = true,
+        ) { _, _ -> emptyList() }
+        assertEquals(null, h.coordinator.performSelfUpdate(conversationId))
+        assertFailsWith<CancellationException> { h.coordinator.ensureConversation(conversationId) }
+        assertEquals(6L, h.native.currentEpoch)
+        assertEquals(null, h.coordinator.ensureConversation(conversationId))
+        assertEquals(1, h.directory.directoryReads)
+        assertEquals(2, h.native.groupCommitAttempts)
+        assertEquals(0, h.native.discardGroupCalls)
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Fakes
     // ---------------------------------------------------------------------------------------------
@@ -415,6 +483,11 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
     private class FakeDirectory(
         private val groupIdText: String,
         private val pageFor: (Long, Long) -> List<MlsGroupCommitEvent>,
+        private val echoMode: EchoMode,
+        private val localAccount: String,
+        private val localDevice: String,
+        private val peerAccount: String,
+        private val peerDevice: String,
     ) : MlsDeviceDirectorySource {
         val requestedCursors = mutableListOf<Pair<Long, Long>>()
         var directoryReads = 0
@@ -451,6 +524,25 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
             ).also { lastAcceptedReceipt = it }.let { AppResult.Success(it) }
         }
 
+        override suspend fun publishGroupStateEcho(
+            conversationId: String, groupId: String, deviceId: String, epoch: Long,
+            commitSequence: Long, commitHash: String, serializedEcho: String,
+        ): AppResult<Unit, String> {
+            if (echoMode == EchoMode.Cancel) throw CancellationException("echo cancelled")
+            return AppResult.Success(Unit)
+        }
+
+        override suspend fun loadConversationDevices(conversationId: String): AppResult<List<MlsConversationDeviceEntry>, String> =
+            AppResult.Success(listOf(localAccount to localDevice, peerAccount to peerDevice).map { (account, device) ->
+                MlsConversationDeviceEntry(account, device, 1, DeviceBindingFormat.SUPPORTED_CIPHERSUITES.single(), TEST_ECHO_PIN, DeviceLifecycle.Active)
+            })
+
+        override suspend fun loadGroupStateEchoes(conversationId: String, groupId: String): AppResult<List<MlsGroupStateEchoEntry>, String> {
+            val peerFingerprint = if (echoMode == EchoMode.Divergent) 7 else 6
+            val peerFrame = testEchoFrame(Base64.Default.decode(groupIdText), peerAccount, peerDevice, 6L, 1L, ByteArray(32) { 0xab.toByte() }, peerFingerprint)
+            return AppResult.Success(listOf(MlsGroupStateEchoEntry(peerAccount, peerDevice, 1, TEST_ECHO_PIN, 6L, 1L, "ab".repeat(32), Base64.Default.encode(peerFrame), "2026-11-17T00:00:00Z")))
+        }
+
         override suspend fun loadDirectory(accountId: String): AppResult<List<DeviceDirectoryEntry>, String> {
             directoryReads++
             return AppResult.Failure("not read by catch-up")
@@ -476,6 +568,8 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
     private class FakeNative(
         initialEpoch: Long?,
         private val outcomes: List<MlsNativeGroupCommitOutcome>,
+        private val echoMode: EchoMode,
+        private val failFirstGroupCommit: Boolean,
     ) : MlsNativeOutgoingAdapter {
         var epochReads: Int = 0
             private set
@@ -486,6 +580,8 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         var currentEpoch: Long? = initialEpoch
             private set
         var groupCommitAttempts: Int = 0
+            private set
+        var discardGroupCalls: Int = 0
             private set
         private var acceptedSelfUpdateCount: Long = 0
         private val selfUpdateHash = ByteArray(32) { 0xab.toByte() }
@@ -511,6 +607,18 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
             groupId.fill(0)
             return fingerprint
         }
+
+        override suspend fun signGroupStateEcho(
+            accountId: String, deviceId: String, groupId: ByteArray, acceptedEpoch: Long,
+            commitSequence: Long, acceptedCommitHash: ByteArray,
+        ): ByteArray? = if (echoMode == EchoMode.Off) null else
+            testEchoFrame(groupId, accountId, deviceId, acceptedEpoch, commitSequence, acceptedCommitHash, 6)
+
+        override suspend fun verifyGroupStateEcho(
+            groupId: ByteArray, accountId: String, deviceId: String, epoch: Long, commitSequence: Long,
+            commitHash: ByteArray, epochAuthenticatorFingerprint: ByteArray,
+            trustedSigningKeyFingerprint: String, serializedEcho: ByteArray,
+        ): Boolean = true // fake signature verification, not cryptographic validation
 
         override suspend fun ensureGroup(
             accountId: String,
@@ -553,6 +661,7 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
             acceptedCommitHash: ByteArray,
         ): Boolean {
             groupCommitAttempts++
+            if (failFirstGroupCommit && groupCommitAttempts == 1) return false
             if (operationId != "pending-self-update" ||
                 !acceptedCommitHash.contentEquals(selfUpdateHash) || acceptedEpoch != (currentEpoch ?: 0L) + 1
             ) return false
@@ -561,7 +670,10 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
             return true
         }
 
-        override suspend fun discardGroup(operationId: String): Boolean = true
+        override suspend fun discardGroup(operationId: String): Boolean {
+            discardGroupCalls++
+            return true
+        }
 
         override suspend fun processExistingGroupCommit(
             accountId: String,
@@ -700,24 +812,55 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         nativeOutcomes: List<MlsNativeGroupCommitOutcome> = emptyList(),
         acknowledgements: MlsWelcomeAcknowledgementStore = EmptyAcknowledgementQueue,
         suspicions: MlsForkSuspicionStore = InMemoryMlsForkSuspicionStore(),
+        schedules: MlsSelfUpdateCadenceStore = UnavailableMlsSelfUpdateCadenceStore,
+        echoMode: EchoMode = EchoMode.Off,
+        failFirstGroupCommit: Boolean = false,
         pageFor: (Long, Long) -> List<MlsGroupCommitEvent>,
     ): Harness {
-        val directory = FakeDirectory(groupIdText = groupIdText, pageFor = pageFor)
+        val directory = FakeDirectory(groupIdText, pageFor, echoMode, accountId, myDeviceId, senderAccountId, senderDeviceId)
+        val history = KeyHistoryRepository(InMemoryKeyHistoryStorage())
+        if (echoMode != EchoMode.Off) {
+            val peer = DeviceKeyRecord(senderAccountId, senderDeviceId, 1, TEST_ECHO_PIN)
+            history.observe(peer)
+            history.approve(peer.accountId, peer.deviceId, peer.keyVersion, peer.signingKeyFingerprint)
+        }
         val native = FakeNative(
             initialEpoch = (heldEpoch as? MlsNativeGroupEpoch.Present)?.value,
             outcomes = nativeOutcomes,
+            echoMode = echoMode,
+            failFirstGroupCommit = failFirstGroupCommit,
         )
         val coordinator = MlsDeviceLifecycleCoordinator(
             source = directory,
             native = native,
             owner = FakeOwner(accountId),
             identity = FakeIdentity(myDeviceId),
-            keyHistory = KeyHistoryRepository(InMemoryKeyHistoryStorage()),
+            keyHistory = history,
             acknowledgements = acknowledgements,
             ioDispatcher = dispatcher,
             suspicions = suspicions,
+            selfUpdateSchedules = schedules,
         )
         return Harness(coordinator, directory, native)
+    }
+
+    private class RefusingVerdictStore : MlsForkSuspicionStore {
+        var writes = 0
+        override suspend fun read(deviceId: String, conversationId: String) = MlsForkSuspicionRead.None
+        override suspend fun suspicions(deviceId: String): List<MlsForkSuspicion>? = null
+        override suspend fun record(deviceId: String, suspicion: MlsForkSuspicion): Boolean { writes++; return false }
+    }
+
+    private class ThrowingIncidentStore : MlsSelfUpdateCadenceStore {
+        var writes = 0
+        override suspend fun schedules(deviceId: String): List<MlsSelfUpdateSchedule>? = null
+        override suspend fun schedule(deviceId: String, conversationId: String): MlsSelfUpdateSchedule? = null
+        override suspend fun recordAccepted(deviceId: String, conversationId: String, acceptedAtMillis: Long) = false
+        override suspend fun requestImmediate(deviceId: String, conversationId: String) = false
+        override suspend fun recordForkIncident(deviceId: String, conversationId: String, epoch: Long, divergentPeerCount: Int, detectedAtMillis: Long): Boolean {
+            writes++
+            error("incident store failed")
+        }
     }
 
     private class Harness(
@@ -725,4 +868,14 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         val directory: FakeDirectory,
         val native: FakeNative,
     )
+}
+
+private const val TEST_ECHO_PIN = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+private enum class EchoMode { Off, Matching, Divergent, Cancel }
+
+private fun testEchoFrame(group: ByteArray, account: String, device: String, epoch: Long, sequence: Long, hash: ByteArray, fingerprint: Int): ByteArray {
+    fun longBytes(value: Long) = ByteArray(8) { index -> (value ushr (56 - index * 8)).toByte() }
+    fun frame(field: ByteArray): ByteArray = byteArrayOf((field.size ushr 24).toByte(), (field.size ushr 16).toByte(), (field.size ushr 8).toByte(), field.size.toByte()) + field
+    val fields = listOf(group, account.encodeToByteArray(), device.encodeToByteArray(), longBytes(epoch), longBytes(sequence), hash, ByteArray(32) { fingerprint.toByte() }, ByteArray(32) { 1 }, ByteArray(64) { 2 })
+    return byteArrayOf(1) + fields.fold(ByteArray(0)) { bytes, field -> bytes + frame(field) }
 }

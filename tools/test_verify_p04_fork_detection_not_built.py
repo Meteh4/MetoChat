@@ -234,16 +234,18 @@ class GateTest(unittest.TestCase):
     def test_locally_accepted_commits_keep_the_echo_publication_path(self) -> None:
         self.edit(
             "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
-            """                publishLocallyAcceptedGroupStateEcho(
-                    conversationId = conversationId,
-                    accountId = accountId,
-                    deviceId = deviceId,
-                    event = receipt.toEchoEvent(accountId, deviceId),
-                )
-                localHash.fill(0)
-                resolveOutgoingConversationLocked(""",
-            """                localHash.fill(0)
-                resolveOutgoingConversationLocked(""",
+            """                val divergent = try {
+                    publishLocallyAcceptedGroupStateEcho(
+                        conversationId = conversationId,
+                        accountId = accountId,
+                        deviceId = deviceId,
+                        event = receipt.toEchoEvent(accountId, deviceId),
+                    )
+                } finally {
+                    localHash.fill(0)
+                }""",
+            """                val divergent = false
+                localHash.fill(0)""",
         )
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
@@ -299,6 +301,26 @@ class GateTest(unittest.TestCase):
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("readd", result.stdout)
+
+    def test_pending_divergence_refusal_is_pinned(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "            if (divergent) return@withLifecycleLock null\n        }\n\n        val entries",
+            "        }\n\n        val entries",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pending accepted Commit divergence", result.stdout)
+
+    def test_fresh_divergence_refusal_is_pinned(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "                if (divergent) return@withLifecycleLock null\n                resolveOutgoingConversationLocked(",
+            "                resolveOutgoingConversationLocked(",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("fresh accepted Commit divergence", result.stdout)
 
     def test_unguarded_incident_write_is_caught(self) -> None:
         self.edit(

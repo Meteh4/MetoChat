@@ -46,8 +46,8 @@ trading group liveness for confidentiality without advancing the epoch or exclud
 | --- | --- | --- | --- | --- | --- |
 | **Membership removal** (`remove_group_member`, `leave_group_conversation`) | Deletes `conversation_participants` row (`20261015120800_group_photos_and_membership_events.sql:503-504`, `:558-559`); **0** MLS group writes; MLS RPCs refuse the removed account with `EE007` | **0** `Remove` commits; leaf stays unblanked in surviving members' ratchet tree | Refuses new sends with `GroupUnresolved` because `resolveCommittedLeafSet` (`MlsCommittedLeafSet.kt:108-116`) fails when native leaves outnumber active directory rows | Calls `deleteConversationGroup` (`OfflineFirstGroupRepository.kt:473`), hashing the 36-byte conversation UUID (`MlsGroupStateDeletion.kt:278-281`) instead of the opaque 16-byte `GroupId` | **Open** — access removed and honest sends stall, leaf never evicted |
 | **Device revocation** (`revoke_mls_device`) | Sets `mls_devices.lifecycle = 'revoked'` + audit row (`20270118131400_mls_revocation_audit.sql:259-278`); **0** MLS group writes; **5** winning SQL `lifecycle = 'active'` predicates stop KeyPackage offer/stock and commit submit/ack, **0** in `commit_mls_message` or `send_mls_message` | **0** `Remove` commits; if a new device is added first (`MlsDeviceLifecycleCoordinator.kt:286-347`), `add_members` advances the epoch with the revoked leaf still inside the new key schedule | Refuses new sends with `GroupUnresolved` via `resolveCommittedLeafSet` (`MlsDeviceLifecycleCoordinator.kt:454-461`) once `directoryLeafSet` drops the non-active row (`MlsCommittedLeafSet.kt:91`) | Cooperative self-wipe via `revokeDevice` (`DefaultDeviceSecurityCenter.kt:54`, `SupabaseMlsDeviceComparisonRepository.kt:44`) deletes `knownGroups` when the revoked device reads its directory | **Open** — mailbox closed and honest sends stall, leaf stays in tree and message RPCs omit active-device check |
-| **Suspected compromise** (local key mismatch, peer key change, post-last-resort, 7-day cadence) | No compromise RPC; **0** `last_resort` columns on `mls_key_packages`; directory exposes `key_version` and `signing_key_fingerprint` via `get_mls_conversation_devices` (`20270118131600_mls_directory_fetch_bound.sql:150-160`) | **1** native forced self-update route and **0** `Remove` routes; the typed self-update caller changes its local leaf but cannot evict a different compromised leaf | Local fingerprint mismatch still returns `null` (`MlsDeviceLifecycleCoordinator.kt:217`); unapproved peer key change returns `CredentialChangeBlocked` (`MlsOutgoingMessageSender.kt:432`) and fails `validateCommittedLeafSet` (`MlsDeviceLifecycleCoordinator.kt:592`) | Local identity-vault rotation is not automatic; comparison marks `Unexplained` or `Rollback` (`SupabaseMlsDeviceComparisonRepository.kt:70-73`); the scheduler separately rotates joined MLS leaves on cadence | **Open** — member-removal path still does not exclude a revoked/compromised leaf; no PCS claim |
-| **Old secrets not reused for new messages** (second acceptance clause) | `commit_mls_message` replays exact `(conversation_id, client_id)` envelopes (`20270118131700_mls_group_commit_sequence.sql:682-682`) and rejects altered retries — including the concurrent-insert loser — with `EM027` (`20270118131700_mls_group_commit_sequence.sql:682`, `:727`) | Single `group.create_message` (`send.rs:1181`) requires `MaxEpochs(5)` (`:647-652`) and refuses `pre_digest == post_digest` (`:726-729`); cleanup enforces `MAX_PAST_EPOCHS = 5` and 7-day age (`operational_policy.rs:16-22`, `receive.rs:392-394`) | Catches up commits before prepare (`MlsDeviceLifecycleCoordinator.kt:271`), enforces `candidate.epoch == conversation.checkpoint.epoch` (`MlsOutgoingMessageSender.kt:555`), and `submit` (`:845`) replays stored bytes with **0** encryption calls | Foreground and `afterCatchUp` run `deletePastEpochSecrets` (`MlsPastEpochSecretCleanup.kt:85`, `:136-139`, `:166`); `MlsLeafProcessingStore.kt:78` bounds leaf reach to `MAX_RETAINED_PAST_EPOCHS = 5L` | **Holds** across every epoch transition and every message inside an epoch |
+| **Suspected compromise** (local key mismatch, peer key change, post-last-resort, 7-day cadence) | No compromise RPC; **0** `last_resort` columns on `mls_key_packages`; directory exposes `key_version` and `signing_key_fingerprint` via `get_mls_conversation_devices` (`20270118131600_mls_directory_fetch_bound.sql:150-160`) | **1** native forced self-update route and **0** `Remove` routes; the typed self-update caller changes its local leaf but cannot evict a different compromised leaf | Local fingerprint mismatch still returns `null` (`MlsDeviceLifecycleCoordinator.kt:222`); unapproved peer key change returns `CredentialChangeBlocked` (`MlsOutgoingMessageSender.kt:432`) and fails `validateCommittedLeafSet` (`MlsDeviceLifecycleCoordinator.kt:601`) | Local identity-vault rotation is not automatic; comparison marks `Unexplained` or `Rollback` (`SupabaseMlsDeviceComparisonRepository.kt:70-73`); the scheduler separately rotates joined MLS leaves on cadence | **Open** — member-removal path still does not exclude a revoked/compromised leaf; no PCS claim |
+| **Old secrets not reused for new messages** (second acceptance clause) | `commit_mls_message` replays exact `(conversation_id, client_id)` envelopes (`20270118131700_mls_group_commit_sequence.sql:682-682`) and rejects altered retries — including the concurrent-insert loser — with `EM027` (`20270118131700_mls_group_commit_sequence.sql:682`, `:727`) | Single `group.create_message` (`send.rs:1181`) requires `MaxEpochs(5)` (`:647-652`) and refuses `pre_digest == post_digest` (`:726-729`); cleanup enforces `MAX_PAST_EPOCHS = 5` and 7-day age (`operational_policy.rs:16-22`, `receive.rs:392-394`) | Catches up commits before prepare (`MlsDeviceLifecycleCoordinator.kt:276`), enforces `candidate.epoch == conversation.checkpoint.epoch` (`MlsOutgoingMessageSender.kt:555`), and `submit` (`:845`) replays stored bytes with **0** encryption calls | Foreground and `afterCatchUp` run `deletePastEpochSecrets` (`MlsPastEpochSecretCleanup.kt:85`, `:136-139`, `:166`); `MlsLeafProcessingStore.kt:78` bounds leaf reach to `MAX_RETAINED_PAST_EPOCHS = 5L` | **Holds** across every epoch transition and every message inside an epoch |
 
 Two consequences follow from reading the table as one system rather than file by file. First, an unmodified
 surviving client does not silently encrypt fresh messages to a removed member or a revoked device: the exact
@@ -126,10 +126,10 @@ non-cooperative sender without checking whether the sending device row is still 
    `get_mls_group_commit_events`
    (`20270118130800_mls_group_commit_welcome_redaction.sql:75-91`) checks account participation rather than active
    device state — so when the owning account stays a group member, only the cooperative check at
-   `MlsDeviceLifecycleCoordinator.kt:262` stops the revoked device from sending at the current epoch, and nothing
+   `MlsDeviceLifecycleCoordinator.kt:267` stops the revoked device from sending at the current epoch, and nothing
    stops that account's session from reading a subsequent `Add` commit whose tree still includes the revoked leaf.
 6. **Honest-sender deadlock and Add-before-checkpoint ordering.** Before returning a group route to the sender,
-   `resolveOutgoingConversationLocked` (`MlsDeviceLifecycleCoordinator.kt:543`) reads every participant device
+   `resolveOutgoingConversationLocked` (`MlsDeviceLifecycleCoordinator.kt:552`) reads every participant device
    row from `get_mls_conversation_devices` (`20270118131600_mls_directory_fetch_bound.sql:150-160`) and checks
    `resolveCommittedLeafSet` (`MlsCommittedLeafSet.kt:108-116`). Because `directoryLeafSet` retains only active
    rows (`MlsCommittedLeafSet.kt:91`) and `resolveCommittedLeafSet` requires `committed == it.leaves`, any removed
@@ -137,15 +137,15 @@ non-cooperative sender without checking whether the sending device row is still 
    (`MlsOutgoingMessageSender.kt:418`). In `MlsDeviceLifecycleCoordinator.kt:286-358`, however, a pending
    `add_members` commit for a newly discovered active KeyPackage is submitted and merged
    (`MlsDeviceLifecycleCoordinator.kt:311-347`) *before* `resolveOutgoingConversationLocked` runs
-   (`MlsDeviceLifecycleCoordinator.kt:352`), advancing the group into a new epoch that still contains the stale
+   (`MlsDeviceLifecycleCoordinator.kt:357`), advancing the group into a new epoch that still contains the stale
    leaf while still refusing the outgoing message.
 7. **Suspected compromise blocks sends without rotating leaf material.** ADR 0078 mandates a self-update commit at
    least every seven days and immediately after a last-resort join or suspected compromise
    (`docs/adr/0078-mls-operational-policy.md:34` and `:84`). In the shipped client, a local signing-key
-   fingerprint mismatch returns `null` (`MlsDeviceLifecycleCoordinator.kt:217`); an unapproved peer key change
+   fingerprint mismatch returns `null` (`MlsDeviceLifecycleCoordinator.kt:222`); an unapproved peer key change
    flagged by `observeDirectoryKeyHistory` (`MlsDeviceLifecycleCoordinator.kt:368-397`) returns
    `CredentialChangeBlocked` (`MlsOutgoingMessageSender.kt:432`) and fails `validateCommittedLeafSet`
-   (`MlsDeviceLifecycleCoordinator.kt:592`); zero `last_resort` columns or `LastResortExtension` sites exist.
+   (`MlsDeviceLifecycleCoordinator.kt:601`); zero `last_resort` columns or `LastResortExtension` sites exist.
    P04-068 now supplies the seven-day foreground self-update and immediate post-Welcome path plus a trusted
    `MlsSelfUpdateRequest.requestImmediate` entry point; there is still no automatic compromise detector, and the
    self-update changes only this leaf rather than removing a different compromised member.
@@ -162,7 +162,7 @@ non-cooperative sender without checking whether the sending device row is still 
    by `leaf_count + coalesce(array_length(p_key_packages, 1), 0)`
    (`20270118131700_mls_group_commit_sequence.sql:264-266`, with **0** `leaf_count` subtractions anywhere in
    `supabase/migrations/`), so no `Remove` can record the leaf it deletes. The client still pairs that with the
-   guard `group.welcomes.size != 1` at `MlsDeviceLifecycleCoordinator.kt:367`.
+   guard `group.welcomes.size != 1` at `MlsDeviceLifecycleCoordinator.kt:372`.
 
 ## 3. Why old secrets are not reused for new messages
 
@@ -176,7 +176,7 @@ past-epoch cleanup:
    serializing the MLS ciphertext, it compares the staged provider digest against `loaded_state_digest` and fails
    with `ProviderUnavailable` if `pre_digest == post_digest` (`send.rs:1198`), making it impossible to stage a
    new application message whose sender-ratchet state did not move forward. On the client, `ensureConversation`
-   catches up accepted commits first (`MlsDeviceLifecycleCoordinator.kt:271`), `prepareAndCommit` rejects
+   catches up accepted commits first (`MlsDeviceLifecycleCoordinator.kt:276`), `prepareAndCommit` rejects
    `candidate.epoch != conversation.checkpoint.epoch` (`MlsOutgoingMessageSender.kt:555`) and re-runs
    `validateCommittedLeafSet` (`MlsOutgoingMessageSender.kt:504-528`) before persisting, and retry submission in
    `MlsOutgoingMessageSender.kt:932` sends the already-sealed `MlsOutboxEnvelope` to `commitMlsMessage`
