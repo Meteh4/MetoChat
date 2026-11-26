@@ -251,8 +251,9 @@ case covers two membership entry points. The owner reported focused JVM commands
 AUDIT-446, AUDIT-448, AUDIT-450, AUDIT-452 and AUDIT-454); none of the outputs showed checkout SHA or test counts.
 The owner reported a five-class filtered JVM command BUILD SUCCESSFUL in 5m 9s after AUDIT-455 (AUDIT-456),
 without checkout SHA or test counts in the output. The owner reported the four-class filtered JVM command
-BUILD SUCCESSFUL in 5m 21s after AUDIT-457 (AUDIT-458); checkout SHA and test counts were not shown. Four new
-fake recovery divergence cases in AUDIT-459 await JVM execution.
+BUILD SUCCESSFUL in 5m 21s after AUDIT-457 (AUDIT-458); checkout SHA and test counts were not shown.
+The owner reported the combined core/profile filtered JVM command BUILD SUCCESSFUL in 6m 29s after AUDIT-459
+(AUDIT-460), without checkout SHA or test counts.
 The `MlsRemoteRejectionTest` (**5** tests) number is also a source count; no per-class run count is available.
 The owner reported command
 running `./gradlew :core:data:testAndroidHostTest :feature:profile:impl:jvmTest --no-daemon`
