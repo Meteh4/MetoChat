@@ -27,6 +27,7 @@ TOUCHED = (
     "docs/security/fork-detection-and-recovery-not-built.md",
     "feature/profile/impl/src/commonMain/kotlin/com/metoly/metochat/feature/profile/impl/ui/devices/DevicesScreen.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+    "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkIncidentWrite.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsGroupStateEchoComparison.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/device/MlsDeviceDirectorySource.kt",
@@ -114,8 +115,8 @@ class GateTest(unittest.TestCase):
     def test_proposal_verdict_preflight_is_required(self) -> None:
         self.edit(
             "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
-            "suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() != MlsForkSuspicionRead.None) return@withLifecycleLock false",
-            "false) return@withLifecycleLock false",
+            "suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() != MlsForkSuspicionRead.None) return@withLifecycleLock false\n            if (!retryPendingAcknowledgements())",
+            "false) return@withLifecycleLock false\n            if (!retryPendingAcknowledgements())",
         )
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
@@ -217,6 +218,39 @@ class GateTest(unittest.TestCase):
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("self-update proposal must clear fresh accepted hash", result.stdout)
+
+    def test_checkpoint_recheck_requires_verdict(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            """                ?: return@withLifecycleLock false
+            if (suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() != MlsForkSuspicionRead.None) return@withLifecycleLock false
+            val epochGroupId""",
+            """                ?: return@withLifecycleLock false
+            val epochGroupId""",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("leaf checkpoint revalidation must refuse", result.stdout)
+
+    def test_sender_submit_requires_verdict_preflight(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt",
+            "lifecycle.maySubmitPreparedMessage(conversationId, accountId, localDeviceId)",
+            "true",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("sender must require verdict preflight", result.stdout)
+
+    def test_submit_preflight_requires_bound_device(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "if (currentDevice != deviceId) return@withLifecycleLock false",
+            "if (false) return@withLifecycleLock false",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("submit preflight must bind owner/device", result.stdout)
 
     def test_unready_readd_cannot_be_enabled_by_accident(self) -> None:
         self.edit(

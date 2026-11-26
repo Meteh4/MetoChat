@@ -1006,6 +1006,22 @@ internal class MlsOutgoingMessageSender(
         }
         currentCoroutineContext().ensureActive()
 
+        // A previously issued capability is not proof that the fork verdict is still clear.
+        // This preflight is not atomic with a later verdict write or an already in-flight RPC.
+        val maySubmit = try {
+            lifecycle.maySubmitPreparedMessage(conversationId, accountId, localDeviceId)
+        } catch (cancelled: CancellationException) {
+            ready.remove(clientMessageId)
+            throw cancelled
+        } catch (_: Throwable) {
+            false
+        }
+        if (!maySubmit) {
+            ready.remove(clientMessageId)
+            throw MessagePreparationException(MessageError.ConfirmationUnknown)
+        }
+        currentCoroutineContext().ensureActive()
+
         val exactConfirmationRequest = confirmationRequest(envelope)
         var ledgerConfirmed = false
         if (mustConfirm) {

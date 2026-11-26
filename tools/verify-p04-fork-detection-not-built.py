@@ -211,6 +211,25 @@ for label, body, result in (("rejected-Commit recovery", rejected_recovery, "Mls
         failures.append(f"{label} must refuse suspected or unreadable fork verdict before side effects")
 
 
+# Scoped preflights, not an atomic cross-process or network fence: checkpoint revalidation
+# and previously issued sender capabilities must re-read the fork verdict before new work.
+checkpoint = coordinator.partition("override suspend fun validateCommittedLeafSet(")[2].partition("/** Applies one already accepted DS event")[0]
+check = "suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() != MlsForkSuspicionRead.None"
+if not (0 <= checkpoint.find(check) < checkpoint.find("native.currentGroupEpoch(")):
+    failures.append("leaf checkpoint revalidation must refuse known or unreadable fork verdict before native work")
+submit_preflight = coordinator.partition("override suspend fun maySubmitPreparedMessage(")[2].partition("private suspend fun retryPendingAcknowledgements(")[0]
+if not all(part in submit_preflight for part in (
+    "owner.userId.value != accountId", "currentDevice != deviceId",
+    "suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() == MlsForkSuspicionRead.None",
+)):
+    failures.append("submit preflight must bind owner/device and refuse known or unreadable fork verdict")
+sender_path = ROOT / "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt"
+sender = sender_path.read_text(encoding="utf-8") if sender_path.is_file() else ""
+submit = sender.partition("suspend fun submit(")[2].partition("private data class SubmissionAuthorization")[0]
+if not (0 <= submit.find("native.confirmCommitted(") < submit.find("lifecycle.maySubmitPreparedMessage(") < submit.find("if (!maySubmit)") < submit.find("remote.confirmMlsMessage(") < submit.find("remote.commitMlsMessage(") < submit.find("remote.sendMlsMessage(")):
+    failures.append("sender must require verdict preflight after provider confirmation and before network")
+
+
 # Once a pending Commit has successfully flushed, echo cancellation must not leave the
 # already-applied receipt queued for a second native commit. This does not gate divergence.
 for label, body in (("rejected-Commit recovery", rejected_recovery), ("self-update proposal", propose)):

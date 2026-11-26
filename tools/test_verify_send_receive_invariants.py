@@ -64,8 +64,8 @@ class Fixture(unittest.TestCase):
     def test_measured_numbers_are_reported_not_assumed(self):
         _, notes = verifier.check(self.root)
         joined = "\n".join(notes)
-        self.assertIn("14 rejection paths", joined)
-        self.assertIn("8 `ConfirmationUnknown` refusals", joined)
+        self.assertIn("16 rejection paths", joined)
+        self.assertIn("9 `ConfirmationUnknown` refusals", joined)
 
     def test_c0_a_missing_file_is_a_finding_not_a_pass(self):
         (self.root / SENDER).unlink()
@@ -153,7 +153,7 @@ class Fixture(unittest.TestCase):
         self.assertTrue(self.fired("C2"))
 
     def test_c2_an_unrevoked_capability_is_a_finding(self):
-        self.mutate(SENDER, "ready.remove(clientMessageId)", "log.w { \"send failed\" }", count=21)
+        self.mutate(SENDER, "ready.remove(clientMessageId)", "log.w { \"send failed\" }", count=23)
         found = self.fired("C2")
         self.assertTrue(any("revokes the fenced capability" in e for e in found), found)
 
@@ -175,7 +175,7 @@ class Fixture(unittest.TestCase):
         self.assertTrue(any("matchesExactTransport" in e for e in found), found)
 
     def test_c3_flattening_a_security_refusal_is_a_finding(self):
-        self.mutate(SENDER, "MessageError.ConfirmationUnknown", "MessageError.EncryptionFailed", count=9)
+        self.mutate(SENDER, "MessageError.ConfirmationUnknown", "MessageError.EncryptionFailed", count=10)
         found = self.fired("C3")
         self.assertTrue(any("ConfirmationUnknown" in e for e in found), found)
 

@@ -67,7 +67,7 @@ path is retained as history below, not described as the winning source definitio
 | 6 | message epoch non-gate | `20270118131700_mls_group_commit_sequence.sql:681-702` | `p_mls_epoch` is checked against its exact transport envelope, not against the Delivery Service's epoch truth. | Recipient OpenMLS state still decides whether the ciphertext is usable; this does not resolve every ledger/projection issue. |
 | 7 | sequence-ordered replay | `20270118131700_mls_group_commit_sequence.sql:280-367` | The page is bounded and ordered by `commit_seq asc`; `p_after_sequence` is independent of the claimed-epoch filter. | An empty page means no more rows match those filters, not that an unresolved rejected candidate was applied. |
 | 8 | committer receipt merge | `MlsDeviceLifecycleCoordinator.kt:405-405`, `lifecycle.rs:356` | The client checks `receipt.claimedPriorEpoch` and `receipt.commitSeq` before `native.commitGroup`. | The owner-reported module test run succeeded, but no per-class test count or sequence-specific runtime proof is claimed. |
-| 9 | recipient sequence catch-up | `MlsIncomingMessageProcessor.kt:99-103`, `MlsDeviceLifecycleCoordinator.kt:1725-1748`, `MlsDeviceDirectorySource.kt:600-613` | `afterSequence` advances through the DS page; a typed `Rejected` candidate leaves native epoch unchanged. | If no replacement verifies, catch-up fails and the message remains sealed; no permanent skip is written. |
+| 9 | recipient sequence catch-up | `MlsIncomingMessageProcessor.kt:99-103`, `MlsDeviceLifecycleCoordinator.kt:1726-1749`, `MlsDeviceDirectorySource.kt:600-613` | `afterSequence` advances through the DS page; a typed `Rejected` candidate leaves native epoch unchanged. | If no replacement verifies, catch-up fails and the message remains sealed; no permanent skip is written. |
 | 10 | native epoch bind | `lifecycle.rs:356, :839, :952-968, :1170-1171`, `receive.rs:510-512` | OpenMLS framing, group, sender, adjacency, and `confirmation_tag` checks precede state flush. | No Rust test in this change exercises a rejected candidate followed by a real valid replacement. |
 
 ## 2. What the current migration changes
@@ -125,9 +125,9 @@ is deleted, relabeled valid, or permanently skipped.
 A device without local group state skips only an event whose Welcome was not addressed to it. An
 addressed but empty or redacted Welcome is a refusal, not a successful join. Directory rows validate
 both cursors and sender binding. Incoming failures keep messages sealed; outgoing preparation catches
-up first. Current coordinator pins are `MlsDeviceLifecycleCoordinator.kt:405-405, :824-834, :1725-1748`.
+up first. Current coordinator pins are `MlsDeviceLifecycleCoordinator.kt:405-405, :825-835, :1726-1749`.
 Directory pins: `MlsDeviceDirectorySource.kt:88-142, :558-564, :600-613, :639-642`.
-Outgoing call sites: `MlsOutgoingMessageSender.kt:1060, :1098`.
+Outgoing call sites: `MlsOutgoingMessageSender.kt:1076, :1114`.
 Legacy rejection mappings: `MlsRemoteRejection.kt:166, :173, :203`.
 
 The isolated PostgreSQL fixture passed locally with the new migration. It verifies first sequence 1,
@@ -245,12 +245,13 @@ current Rust source census is **55** `#[test]` functions; this remains owner evi
 The earlier owner run at **38/38** predates later source additions and is retained in the change log. The local PGlite
 lifecycle command (`node mls-group-lifecycle.test.mjs`) passed, but is not live database or
 OpenMLS evidence. At the earlier checkpoint the `MlsDeviceLifecycleCoordinatorCatchUpTest` had 11 source
-cases; the current `MlsDeviceLifecycleCoordinatorCatchUpTest` (**33** tests) includes preparation preflight,
+cases; the current `MlsDeviceLifecycleCoordinatorCatchUpTest` (**35** tests) includes preparation preflight,
 pending- and fresh-Commit echo, membership verdict-preflight and fake clock cases. A pending-echo cancellation
 case covers two membership entry points. The owner reported focused JVM commands BUILD SUCCESSFUL (AUDIT-442,
 AUDIT-446, AUDIT-448, AUDIT-450, AUDIT-452 and AUDIT-454); none of the outputs showed checkout SHA or test counts.
 The owner reported a five-class filtered JVM command BUILD SUCCESSFUL in 5m 9s after AUDIT-455 (AUDIT-456),
-without checkout SHA or test counts in the output.
+without checkout SHA or test counts in the output. Two additional fake preflight cases in AUDIT-457 await JVM
+execution.
 The `MlsRemoteRejectionTest` (**5** tests) number is also a source count; no per-class run count is available.
 The owner reported command
 running `./gradlew :core:data:testAndroidHostTest :feature:profile:impl:jvmTest --no-daemon`

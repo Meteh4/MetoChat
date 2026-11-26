@@ -179,7 +179,7 @@ PINS: dict[tuple[str, int, int], str] = {
     (COORD, 267, 267): "if (own?.lifecycle != DeviceLifecycle.Active)",
     (COORD, 372, 372): "group.welcomes.size != 1",
     (COORD, 552, 552): "resolveCommittedLeafSet(",
-    (COORD, 601, 601): "!refreshed.hasCredentialReview()",
+    (COORD, 602, 602): "!refreshed.hasCredentialReview()",
     (SENDER, 418, 418): "MlsOutgoingCommitResult.GroupUnresolved",
     (SENDER, 432, 432): "MlsOutgoingCommitResult.CredentialChangeBlocked",
     (SENDER, 555, 555): "if (candidate.epoch != conversation.checkpoint.epoch)",

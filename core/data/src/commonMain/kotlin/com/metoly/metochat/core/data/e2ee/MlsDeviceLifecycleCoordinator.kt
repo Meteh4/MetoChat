@@ -571,6 +571,7 @@ internal class MlsDeviceLifecycleCoordinator(
             val accountId = owner.userId.value?.takeIf { it.isNotBlank() } ?: return@withLifecycleLock false
             val deviceId = suspendRunCatching { identity.deviceInfo().deviceId }.getOrNull()?.takeIf { it.isNotBlank() }
                 ?: return@withLifecycleLock false
+            if (suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() != MlsForkSuspicionRead.None) return@withLifecycleLock false
             val epochGroupId = groupId.copyOf()
             val currentEpoch = try {
                 when (val epoch = native.currentGroupEpoch(accountId, deviceId, epochGroupId)) {
@@ -2031,6 +2032,21 @@ internal class MlsDeviceLifecycleCoordinator(
         }
     }
 
+    /** Narrow just-before-submit preflight; it cannot serialize a later verdict write with an RPC. */
+    override suspend fun maySubmitPreparedMessage(
+        conversationId: String,
+        accountId: String,
+        deviceId: String,
+    ): Boolean = withContext(ioDispatcher) {
+        withLifecycleLock {
+            if (accountId.isBlank() || deviceId.isBlank() || conversationId.isBlank()) return@withLifecycleLock false
+            if (owner.userId.value != accountId) return@withLifecycleLock false
+            val currentDevice = suspendRunCatching { identity.deviceInfo().deviceId }.getOrNull()
+            if (currentDevice != deviceId) return@withLifecycleLock false
+            suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() == MlsForkSuspicionRead.None
+        }
+    }
+
     private suspend fun retryPendingAcknowledgements(): Boolean {
         return when (val pending = acknowledgements.pending()) {
             MlsWelcomeAcknowledgementPending.Unavailable -> {
@@ -2110,6 +2126,12 @@ internal interface MlsOutgoingLifecycle {
     suspend fun recoverRejectedCommitAfterUserConfirmation(
         conversationId: String,
     ): MlsRejectedCommitRecoveryResult = MlsRejectedCommitRecoveryResult.Refused
+
+    /**
+     * Rechecks a prepared envelope immediately before transport. Implementations must fail closed
+     * when verdict state is unreadable. A successful read is not an atomic fence with the RPC.
+     */
+    suspend fun maySubmitPreparedMessage(conversationId: String, accountId: String, deviceId: String): Boolean = false
 
     /** Rechecks the checkpoint after native preparation and before the atomic state/outbox write. */
     suspend fun validateCommittedLeafSet(

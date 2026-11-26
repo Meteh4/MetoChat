@@ -149,6 +149,53 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
     }
 
     @Test
+    fun preparedMessagePreflightsRefuseKnownOrUnreadableVerdictsBeforeEpochWork() = runTest {
+        val suspected = InMemoryMlsForkSuspicionStore()
+        assertTrue(suspected.record(myDeviceId, MlsForkSuspicion(conversationId, 5, setOf(senderAccountId to senderDeviceId))))
+        val unavailable = object : MlsForkSuspicionStore {
+            override suspend fun read(deviceId: String, conversationId: String) = MlsForkSuspicionRead.Unavailable
+            override suspend fun suspicions(deviceId: String): List<MlsForkSuspicion>? = null
+            override suspend fun record(deviceId: String, suspicion: MlsForkSuspicion) = false
+        }
+        val throwing = object : MlsForkSuspicionStore {
+            override suspend fun read(deviceId: String, conversationId: String): MlsForkSuspicionRead = error("unreadable")
+            override suspend fun suspicions(deviceId: String): List<MlsForkSuspicion>? = null
+            override suspend fun record(deviceId: String, suspicion: MlsForkSuspicion) = false
+        }
+        val checkpoint = MlsCommittedLeafSetCheckpoint(epoch = 5, leaves = emptyList())
+        for (store in listOf(suspected, unavailable, throwing)) {
+            val h = harness(dispatcher = UnconfinedTestDispatcher(testScheduler), suspicions = store) { _, _ -> emptyList() }
+            assertFalse(h.coordinator.validateCommittedLeafSet(conversationId, byteArrayOf(1), checkpoint, 5))
+            assertFalse(h.coordinator.maySubmitPreparedMessage(conversationId, accountId, myDeviceId))
+            assertEquals(0, h.native.epochReads)
+            assertEquals(0, h.directory.directoryReads)
+        }
+    }
+
+    @Test
+    fun preparedMessagePreflightsPropagateVerdictCancellationAndBindOwnerDevice() = runTest {
+        val cancelling = object : MlsForkSuspicionStore {
+            override suspend fun read(deviceId: String, conversationId: String): MlsForkSuspicionRead =
+                throw CancellationException("cancelled verdict")
+            override suspend fun suspicions(deviceId: String): List<MlsForkSuspicion>? = null
+            override suspend fun record(deviceId: String, suspicion: MlsForkSuspicion) = false
+        }
+        val cancelled = harness(dispatcher = UnconfinedTestDispatcher(testScheduler), suspicions = cancelling) { _, _ -> emptyList() }
+        val checkpoint = MlsCommittedLeafSetCheckpoint(epoch = 5, leaves = emptyList())
+        assertFailsWith<CancellationException> { cancelled.coordinator.validateCommittedLeafSet(conversationId, byteArrayOf(1), checkpoint, 5) }
+        assertFailsWith<CancellationException> { cancelled.coordinator.maySubmitPreparedMessage(conversationId, accountId, myDeviceId) }
+        assertEquals(0, cancelled.native.epochReads)
+
+        val otherVerdict = InMemoryMlsForkSuspicionStore()
+        assertTrue(otherVerdict.record(myDeviceId, MlsForkSuspicion("other", 5, setOf(senderAccountId to senderDeviceId))))
+        val h = harness(dispatcher = UnconfinedTestDispatcher(testScheduler), suspicions = otherVerdict) { _, _ -> emptyList() }
+        assertTrue(h.coordinator.maySubmitPreparedMessage(conversationId, accountId, myDeviceId))
+        assertFalse(h.coordinator.maySubmitPreparedMessage(conversationId, "wrong-owner", myDeviceId))
+        assertFalse(h.coordinator.maySubmitPreparedMessage(conversationId, accountId, "wrong-device"))
+        assertFalse(h.coordinator.maySubmitPreparedMessage("", accountId, myDeviceId))
+    }
+
+    @Test
     fun rejectedCommitMovesOnlyTheSequenceCursorAndStillReportsCatchUpFailure() = runTest {
         val rejected = commitEvent(sequence = 1L, epoch = 6L, claimedPriorEpoch = 5L)
         val h = harness(
