@@ -1071,14 +1071,14 @@ internal class MlsDeviceLifecycleCoordinator(
         val now = nowMillis().takeIf { it >= 0L }
         when (comparison) {
             is MlsGroupStateEchoComparison.Divergent -> {
-                val persisted = now?.let {
-                    selfUpdateSchedules.recordForkIncident(
-                        deviceId = deviceId,
-                        conversationId = conversationId,
-                        epoch = comparison.epoch,
-                        divergentPeerCount = comparison.divergentPeerDevices.size,
-                        detectedAtMillis = it,
-                    )
+                val persisted = now?.let { detectedAt ->
+                    recordForkIncidentSafely {
+                        selfUpdateSchedules.recordForkIncident(
+                            deviceId = deviceId, conversationId = conversationId,
+                            epoch = comparison.epoch, divergentPeerCount = comparison.divergentPeerDevices.size,
+                            detectedAtMillis = detectedAt,
+                        )
+                    }
                 } == true
                 if (!persisted) {
                     log.w {

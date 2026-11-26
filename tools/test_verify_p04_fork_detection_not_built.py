@@ -27,6 +27,7 @@ TOUCHED = (
     "docs/security/fork-detection-and-recovery-not-built.md",
     "feature/profile/impl/src/commonMain/kotlin/com/metoly/metochat/feature/profile/impl/ui/devices/DevicesScreen.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+    "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkIncidentWrite.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsGroupStateEchoComparison.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/device/MlsDeviceDirectorySource.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt",
@@ -298,6 +299,26 @@ class GateTest(unittest.TestCase):
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("readd", result.stdout)
+
+    def test_unguarded_incident_write_is_caught(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "recordForkIncidentSafely {",
+            "run {",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("incident write failure", result.stdout)
+
+    def test_incident_helper_losing_cancellation_safe_catch_is_caught(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkIncidentWrite.kt",
+            "suspendRunCatching { write() }.getOrDefault(false)",
+            "write()",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("incident write failure", result.stdout)
 
     def test_the_fork_resolution_feature_being_removed_is_caught(self) -> None:
         """The gate's point is that the capability is enabled and unused."""

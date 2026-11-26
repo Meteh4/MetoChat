@@ -201,6 +201,18 @@ if not (0 <= verdict_refusal < ack_retry):
     failures.append("outgoing preparation must refuse suspected or unreadable fork verdict before side effects")
 
 
+# Narrow source-shape guard, not an integration or durability proof: failure of the UI
+# incident write must not skip the later independent verdict attempt or hide comparison.
+incident_helper_path = ROOT / "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkIncidentWrite.kt"
+incident_helper = incident_helper_path.read_text(encoding="utf-8") if incident_helper_path.is_file() else ""
+divergent = coordinator.partition("is MlsGroupStateEchoComparison.Divergent -> {")[2].partition("is MlsGroupStateEchoComparison.Consistent -> {")[0]
+incident_guard = divergent.find("recordForkIncidentSafely {")
+incident_write = divergent.find("selfUpdateSchedules.recordForkIncident(")
+verdict_write = divergent.find("suspicions.record(")
+if not (0 <= incident_guard < incident_write < verdict_write) or "suspendRunCatching { write() }.getOrDefault(false)" not in incident_helper:
+    failures.append("incident write failure must not skip the separate fork verdict attempt")
+
+
 # --- 2. the two recovery helpers -------------------------------------------
 
 helper_sites = 0
