@@ -16861,3 +16861,10 @@ böldüğümde span kırıldı; her satır kendi içinde dengeli olacak şekilde
 - **Sahibin paylaştığı sonuç:** `test_verify_mls_group_commit_sequence_and_prior_epoch_ordering.py` unittest keşfi → **Ran 64 tests in 812.853s, OK**. Komut satırı sohbet biçimlendirmesinde kaçışlı ve kısmen bağlantıya çevrilmiş görünüyor; sonuç 64 test ve OK satırından kaydedildi. Çıktıda checkout SHA yok, bu nedenle test edilen commit sahibi tarafından ayrıca doğrulanmadı.
 - **Kapsam:** statik P04-014 gate'in Python mutasyon testleri; canlı PostgreSQL, migration, reboot, Kotlin/Rust derlemesi veya cihaz doğrulaması değildir. P04-014 ve P04-059 açık kalır; census ve `[OWNER]` kutuları değişmedi. AUDIT-429'daki redesign ve entegrasyon koşulları devam ediyor.
 - **Ek düzeltme:** P04-059 roadmap notundaki daha önce yarım kalmış parantez kapatıldı; yalnızca metin onarımı.
+
+### AUDIT-431 — 2026-11-24 — Supabase salt okunur durum kontrolü
+
+- **Sahibin düzeltmesi:** ortam Docker değil, bağlı Supabase projesi; migration'ı kendisi henüz uygulamadığını belirtti. Local Docker/CLI önkoşulu artık varsayılmıyor.
+- **Bağlayıcı üzerinden salt okunur kontrol:** proje `wflcfgmqwymgqnuuxwqc` aktif; migration listesinde son kayıt `20270118131700_mls_group_commit_sequence`. Repodaki `20270118131800_mls_group_state_echoes` ve `20270118131900_mls_group_state_echo_reads` listede yok. Ek katalog SELECT'inde echo tablosu, echo publish/read RPC'leri, generation tablosu ve rotation RPC'si bulunmadı. Migration geçmişi ve katalog anlık görüntüdür; başka ortamlara genellenmez.
+- **P04-014 doğrulaması:** yalnızca `pg_constraint` SELECT sonucu `public.mls_group_commit_events` için **14 constraint** (sender FK yok), AUDIT-429 statik replay düzeltisiyle uyumlu. Bu katalog okuması sıralama davranışının veya reboot kurtarmasının testi değildir.
+- **Yapılmayanlar:** SQL yazma, migration apply, canlı veri değiştirme, cihaz testi veya reboot denemesi yok. Reddedilmiş rotation taslağı migration değildir ve uygulanmamalıdır; `131800`/`131900` için de bu turda deployment yapılmadı. P04-014, P04-058 ve P04-059 açık; korumalı entegrasyon ortamı ve planlanan doğrulama hâlâ gerekli.

@@ -80,7 +80,9 @@ claim. The database checks its nonnegative shape and target adjacency, but does 
 that claim is true. The new schema has 15 effective event columns and 14 effective constraints — the
 account-deletion handoff's sender-FK drop (`20261114173908:24-25`) is counted at its catalog name.
 The earlier 15-constraint figure included that already-dropped FK because the static replay used a
-synthetic name for inline references. This is a source-derived correction, not a live catalog read.
+synthetic name for inline references. A 2026-11-24 select-only `pg_constraint` read on
+project `wflcfgmqwymgqnuuxwqc` returned 14 constraints, corroborating the source-derived count at that time;
+it did not test commit ordering or recovery.
 
 The old uniqueness rule on `(conversation_id, group_id, epoch)` is replaced by sequence uniqueness,
 so multiple candidates can refer to the same claimed prior epoch. A supersede reference must point
