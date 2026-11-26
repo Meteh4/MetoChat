@@ -1332,7 +1332,8 @@ internal class MlsDeviceLifecycleCoordinator(
                 if (!native.commitGroup(accepted.operationId, accepted.epoch, accepted.commitHash.copyOf())) {
                     return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused
                 }
-                try {
+                val wasRecovery = accepted.recovery
+                val divergent = try {
                     accepted.conversationId?.let { acceptedConversation ->
                         publishLocallyAcceptedGroupStateEcho(
                             conversationId = acceptedConversation,
@@ -1340,12 +1341,15 @@ internal class MlsDeviceLifecycleCoordinator(
                             deviceId = deviceId,
                             event = accepted.echoEvent,
                         )
-                    }
-                    recoveredPendingCommit = accepted.recovery
+                    } == true
                 } finally {
                     accepted.clear()
                     acceptedPending = null
                 }
+                // Native already applied this Commit. Report the acceptance separately from
+                // the fork finding, and do not start catch-up or a second recovery in this call.
+                if (divergent) return@withLifecycleLock MlsRejectedCommitRecoveryResult.DivergentAfterApply(wasRecovery)
+                recoveredPendingCommit = wasRecovery
             }
 
             var rejectedCandidate: MlsGroupCommitEvent? = null
@@ -1471,7 +1475,7 @@ internal class MlsDeviceLifecycleCoordinator(
                         localHash.fill(0)
                         return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused
                     }
-                    try {
+                    val divergent = try {
                         publishLocallyAcceptedGroupStateEcho(
                             conversationId = conversationId,
                             accountId = accountId,
@@ -1481,7 +1485,8 @@ internal class MlsDeviceLifecycleCoordinator(
                     } finally {
                         localHash.fill(0)
                     }
-                    MlsRejectedCommitRecoveryResult.Recovered
+                    if (divergent) MlsRejectedCommitRecoveryResult.DivergentAfterApply(recoveryCommitApplied = true)
+                    else MlsRejectedCommitRecoveryResult.Recovered
                 } finally {
                     prepared.clear()
                 }
@@ -2094,6 +2099,13 @@ internal class MlsDeviceLifecycleCoordinator(
 internal sealed interface MlsRejectedCommitRecoveryResult {
     /** The exact replacement receipt was validated and its native state was committed locally. */
     data object Recovered : MlsRejectedCommitRecoveryResult
+
+    /**
+     * A flushed pending or fresh Commit had divergent authenticated echo evidence. The Commit
+     * remains applied; [recoveryCommitApplied] says whether it was a recovery replacement.
+     * This is not a durable guarantee that the best-effort suspicion write succeeded.
+     */
+    data class DivergentAfterApply(val recoveryCommitApplied: Boolean) : MlsRejectedCommitRecoveryResult
 
     /** Catch-up completed without a locally rejected, still-unresolved commit. */
     data object NoRejectedCommit : MlsRejectedCommitRecoveryResult

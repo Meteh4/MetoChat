@@ -245,6 +245,92 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
     }
 
     @Test
+    fun freshRejectedRecoveryReportsAppliedCommitAndDivergenceEvenIfVerdictWriteFails() = runTest {
+        val rejected = commitEvent(sequence = 7L, epoch = 6L, claimedPriorEpoch = 5L)
+        val verdicts = RefusingVerdictStore()
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            nativeOutcomes = listOf(MlsNativeGroupCommitOutcome.Rejected),
+            suspicions = verdicts,
+            echoMode = EchoMode.Divergent,
+        ) { epoch, sequence ->
+            if (epoch == 5L && sequence < rejected.commitSeq) listOf(rejected) else emptyList()
+        }
+        assertEquals(MlsRejectedCommitRecoveryResult.DivergentAfterApply(true), h.coordinator.recoverRejectedCommitAfterUserConfirmation(conversationId))
+        assertEquals(1, verdicts.writes)
+        assertEquals(6L, h.native.currentEpoch)
+        assertEquals(1, h.native.groupCommitAttempts)
+        assertEquals(0, h.native.discardGroupCalls)
+        assertEquals(7L, h.directory.lastAcceptedReceipt?.supersedesSeq)
+    }
+
+    @Test
+    fun pendingRecoveryDivergenceReportsAppliedRecoveryAndStopsBeforeCatchUp() = runTest {
+        val rejected = commitEvent(sequence = 7L, epoch = 6L, claimedPriorEpoch = 5L)
+        val verdicts = RefusingVerdictStore()
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            nativeOutcomes = listOf(MlsNativeGroupCommitOutcome.Rejected),
+            suspicions = verdicts,
+            echoMode = EchoMode.Divergent,
+            failFirstGroupCommit = true,
+        ) { epoch, sequence ->
+            if (epoch == 5L && sequence < rejected.commitSeq) listOf(rejected) else emptyList()
+        }
+        assertEquals(MlsRejectedCommitRecoveryResult.Refused, h.coordinator.recoverRejectedCommitAfterUserConfirmation(conversationId))
+        val pageCount = h.directory.requestedCursors.size
+        assertEquals(MlsRejectedCommitRecoveryResult.DivergentAfterApply(true), h.coordinator.recoverRejectedCommitAfterUserConfirmation(conversationId))
+        assertEquals(pageCount, h.directory.requestedCursors.size)
+        assertEquals(1, verdicts.writes)
+        assertEquals(6L, h.native.currentEpoch)
+        assertEquals(2, h.native.groupCommitAttempts)
+        assertEquals(0, h.native.discardGroupCalls)
+        assertEquals(null, h.coordinator.ensureConversation(conversationId))
+        assertEquals(2, h.native.groupCommitAttempts)
+    }
+
+    @Test
+    fun pendingNonRecoveryDivergenceDoesNotClaimARecoveryCommitWasApplied() = runTest {
+        val verdicts = RefusingVerdictStore()
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            suspicions = verdicts,
+            echoMode = EchoMode.Divergent,
+            failFirstGroupCommit = true,
+        ) { _, _ -> emptyList() }
+        assertEquals(null, h.coordinator.performSelfUpdate(conversationId))
+        val pageCount = h.directory.requestedCursors.size
+        assertEquals(MlsRejectedCommitRecoveryResult.DivergentAfterApply(false), h.coordinator.recoverRejectedCommitAfterUserConfirmation(conversationId))
+        assertEquals(pageCount, h.directory.requestedCursors.size)
+        assertEquals(1, verdicts.writes)
+        assertEquals(6L, h.native.currentEpoch)
+        assertEquals(2, h.native.groupCommitAttempts)
+        assertEquals(0, h.native.discardGroupCalls)
+    }
+
+    @Test
+    fun freshRecoveryMatchingEchoDoesNotReportFork() = runTest {
+        val rejected = commitEvent(sequence = 7L, epoch = 6L, claimedPriorEpoch = 5L)
+        val verdicts = RefusingVerdictStore()
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            heldEpoch = MlsNativeGroupEpoch.Present(5L),
+            nativeOutcomes = listOf(MlsNativeGroupCommitOutcome.Rejected),
+            suspicions = verdicts,
+            echoMode = EchoMode.Matching,
+        ) { epoch, sequence ->
+            if (epoch == 5L && sequence < rejected.commitSeq) listOf(rejected) else emptyList()
+        }
+        assertEquals(MlsRejectedCommitRecoveryResult.Recovered, h.coordinator.recoverRejectedCommitAfterUserConfirmation(conversationId))
+        assertEquals(0, verdicts.writes)
+        assertTrue(h.native.echoVerificationCalls > 0)
+        assertEquals(6L, h.native.currentEpoch)
+    }
+
+    @Test
     fun recoveryRefusesIfTheRejectedEventWasSupersededBeforeSubmission() = runTest {
         val rejected = commitEvent(sequence = 1L, epoch = 6L, claimedPriorEpoch = 5L)
         var initialRead = true
@@ -999,8 +1085,10 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
 
         override suspend fun loadGroupStateEchoes(conversationId: String, groupId: String): AppResult<List<MlsGroupStateEchoEntry>, String> {
             val peerFingerprint = if (echoMode == EchoMode.Divergent) 7 else 6
-            val peerFrame = testEchoFrame(Base64.Default.decode(groupIdText), peerAccount, peerDevice, 6L, 1L, ByteArray(32) { 0xab.toByte() }, peerFingerprint)
-            return AppResult.Success(listOf(MlsGroupStateEchoEntry(peerAccount, peerDevice, 1, TEST_ECHO_PIN, 6L, 1L, "ab".repeat(32), Base64.Default.encode(peerFrame), "2026-11-17T00:00:00Z")))
+            val epoch = lastAcceptedReceipt?.epoch ?: 6L
+            val sequence = lastAcceptedReceipt?.commitSeq ?: 1L
+            val peerFrame = testEchoFrame(Base64.Default.decode(groupIdText), peerAccount, peerDevice, epoch, sequence, ByteArray(32) { 0xab.toByte() }, peerFingerprint)
+            return AppResult.Success(listOf(MlsGroupStateEchoEntry(peerAccount, peerDevice, 1, TEST_ECHO_PIN, epoch, sequence, "ab".repeat(32), Base64.Default.encode(peerFrame), "2026-11-17T00:00:00Z")))
         }
 
         override suspend fun loadDirectory(accountId: String): AppResult<List<DeviceDirectoryEntry>, String> {

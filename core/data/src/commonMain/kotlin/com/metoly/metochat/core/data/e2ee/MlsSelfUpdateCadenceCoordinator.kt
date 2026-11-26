@@ -185,6 +185,14 @@ internal class MlsSelfUpdateCadenceCoordinator(
                                 log.w { "Recovered MLS group but cadence timestamp was not recorded" }
                             }
                         }
+                        is MlsRejectedCommitRecoveryResult.DivergentAfterApply -> {
+                            // The UI must not report this group as recovered/converged. A replacement
+                            // may nevertheless have been accepted and flushed, so retain its cadence.
+                            refused++
+                            if (result.recoveryCommitApplied && !schedules.recordAccepted(deviceId, conversationId, now)) {
+                                log.w { "Applied recovery Commit with fork suspicion but cadence timestamp was not recorded" }
+                            }
+                        }
                         MlsRejectedCommitRecoveryResult.NoRejectedCommit -> noRejectedCommit++
                         MlsRejectedCommitRecoveryResult.Refused -> refused++
                     }

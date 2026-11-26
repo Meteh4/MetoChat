@@ -205,6 +205,24 @@ class MlsSelfUpdateCadenceTest {
     }
 
     @Test
+    fun forkSuspectedRecoveryIsUnresolvedButAppliedReplacementStillAdvancesCadence() = runTest {
+        val store = FakeCadenceStore()
+        val lifecycle = FakeCadenceLifecycle().apply {
+            recoveryResults["conversation-new"] = MlsRejectedCommitRecoveryResult.DivergentAfterApply(true)
+            recoveryResults["conversation-fresh"] = MlsRejectedCommitRecoveryResult.DivergentAfterApply(false)
+            recoveryResults["conversation-due"] = MlsRejectedCommitRecoveryResult.NoRejectedCommit
+        }
+        val summary = scheduler(store, lifecycle, now = NOW).recoverRejectedForJoinedGroups()
+        assertEquals(3, summary.eligibleGroups)
+        assertEquals(0, summary.recovered)
+        assertEquals(2, summary.refused)
+        assertEquals(1, summary.noRejectedCommit)
+        assertEquals(NOW, store.schedule("device-a", "conversation-new")?.lastAcceptedAtMillis)
+        assertNull(store.schedule("device-a", "conversation-fresh")?.lastAcceptedAtMillis)
+        assertTrue(lifecycle.intents.isEmpty())
+    }
+
+    @Test
     fun refusedUpdateDoesNotAdvanceCadenceAndRetriesAtNextPass() = runTest {
         val store = FakeCadenceStore()
         val lifecycle = FakeCadenceLifecycle(success = false)

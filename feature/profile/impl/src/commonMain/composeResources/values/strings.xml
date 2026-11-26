@@ -256,7 +256,7 @@
     <string name="profile_devices_mls_recovery_partial">Recovery succeeded for %1$d group(s); %2$d group(s) remain unresolved or could not be checked.</string>
     <string name="profile_devices_mls_recovery_none">No locally rejected, unresolved Commit was found. No recovery Commit was sent.</string>
     <string name="profile_devices_mls_recovery_empty">No locally joined MLS groups were available to check.</string>
-    <string name="profile_devices_mls_recovery_failed">Recovery could not be verified. No success is claimed; unresolved groups remain blocked.</string>
+    <string name="profile_devices_mls_recovery_failed">Recovery could not be verified. No success is claimed; check the security warning before trying again.</string>
     <string name="profile_devices_mls_fork_incident">Possible MLS state divergence: group …%1$s, epoch %2$d; %3$d independently pinned peer(s) disagreed. New incoming content stays sealed while catch-up is blocked. This is a local suspicion, not proof of malicious server behavior.</string>
     <string name="profile_devices_mls_fork_recover_button">Check fork recovery availability</string>
     <string name="profile_devices_mls_fork_recovery_title">Check MLS fork recovery?</string>

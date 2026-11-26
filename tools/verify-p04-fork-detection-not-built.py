@@ -24,7 +24,7 @@ Figures pinned here:
   FORK_HELPERS                     2  - readd/reboot call sites (orchestration; native executor wired, P04-059)
   COMMIT_LOG_RPC_CALLS             1  - get_mls_group_commit_events, the catch-up read
   STALE_CURSOR_SKIPS               1  - skips a stale event; does NOT surface divergence
-  DIVERGENCE_SURFACED              5  - internal fork result/diagnostic branches, not controlled recovery
+  DIVERGENCE_SURFACED              9  - internal fork result/diagnostic branches, not controlled recovery
   DURABLE_INCIDENT_WRITES          1  - persisted by the protected local status store
   INCIDENT_UI_RENDERERS            1  - Devices security screen
   RETRY_BOUND                      4  - fork-recovery attempt limit constant + comparisons
@@ -50,7 +50,7 @@ LOCAL_ACCEPTED_ECHO_CALLS = 6
 FORK_HELPERS = 2
 COMMIT_LOG_RPC_CALLS = 1
 STALE_CURSOR_SKIPS = 1
-DIVERGENCE_SURFACED = 5
+DIVERGENCE_SURFACED = 9
 DURABLE_INCIDENT_WRITES = 1
 INCIDENT_UI_RENDERERS = 1
 RETRY_BOUND = 4
@@ -234,9 +234,21 @@ if not (0 <= submit.find("native.confirmCommitted(") < submit.find("lifecycle.ma
 # already-applied receipt queued for a second native commit. This does not gate divergence.
 for label, body in (("rejected-Commit recovery", rejected_recovery), ("self-update proposal", propose)):
     pending_flush = body.partition("val accepted = acceptedPending")[2].partition("if (!synchronizeAcceptedEventsLocked(conversationId))")[0]
-    pattern = r"if \(!native\.commitGroup\(accepted\.operationId, accepted\.epoch, accepted\.commitHash\.copyOf\(\)\)\) \{.*?\}\s*(?:val divergent = )?try \{\s*accepted\.conversationId\?\.let \{.*?publishLocallyAcceptedGroupStateEcho\(.*?\}\s*(?:== true\s*)?(?:recoveredPendingCommit = accepted\.recovery\s*)?\} finally \{\s*accepted\.clear\(\)\s*acceptedPending = null\s*\}"
+    pattern = r"if \(!native\.commitGroup\(accepted\.operationId, accepted\.epoch, accepted\.commitHash\.copyOf\(\)\)\) \{.*?\}\s*(?:val wasRecovery = accepted\.recovery\s*)?(?:val divergent = )?try \{\s*accepted\.conversationId\?\.let \{.*?publishLocallyAcceptedGroupStateEcho\(.*?\}\s*(?:== true\s*)?(?:recoveredPendingCommit = accepted\.recovery\s*)?\} finally \{\s*accepted\.clear\(\)\s*acceptedPending = null\s*\}"
     if not re.search(pattern, pending_flush, re.S):
         failures.append(f"{label} must clear applied pending receipt in finally after echo")
+
+
+# Recovery must stop on a pending divergent echo and keep acceptance distinct from convergence.
+recovery_pending = rejected_recovery.partition("val accepted = acceptedPending")[2].partition("var rejectedCandidate")[0]
+if not (0 <= recovery_pending.find("val wasRecovery = accepted.recovery") < recovery_pending.find("val divergent = try") < recovery_pending.find("acceptedPending = null", recovery_pending.find("val divergent = try")) < recovery_pending.find("if (divergent) return@withLifecycleLock MlsRejectedCommitRecoveryResult.DivergentAfterApply(wasRecovery)")):
+    failures.append("rejected-Commit recovery must stop after pending divergence while retaining acceptance status")
+if not re.search(r"val divergent = try\s*\{\s*publishLocallyAcceptedGroupStateEcho\(.*?\} finally \{\s*localHash\.fill\(0\)\s*\}\s*if \(divergent\) MlsRejectedCommitRecoveryResult\.DivergentAfterApply\(recoveryCommitApplied = true\)", rejected_recovery, re.S):
+    failures.append("fresh recovery divergence must report applied recovery without reporting convergence")
+cadence_path = ROOT / "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsSelfUpdateCadenceCoordinator.kt"
+cadence = cadence_path.read_text(encoding="utf-8") if cadence_path.is_file() else ""
+if not re.search(r"is MlsRejectedCommitRecoveryResult\.DivergentAfterApply -> \{\s*(?://[^\n]*\n\s*)*refused\+\+\s*if \(result\.recoveryCommitApplied && !schedules\.recordAccepted\(", cadence):
+    failures.append("fork-suspected recovery must count unresolved and retain applied replacement cadence")
 
 
 # A self-update must not submit a new proposal when its just-flushed pending echo diverges.
@@ -463,7 +475,7 @@ else:
         "local accepted-Commit echo call sites = **6**",
         "durable incident-record calls = **1**",
         "Devices-screen incident renderers = **1**",
-        "internal divergence result/diagnostic symbols = **5**",
+        "internal divergence result/diagnostic symbols = **9**",
         "`readd`/`reboot` call sites = **2**",
     ):
         if claim not in page:

@@ -28,6 +28,7 @@ TOUCHED = (
     "feature/profile/impl/src/commonMain/kotlin/com/metoly/metochat/feature/profile/impl/ui/devices/DevicesScreen.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt",
+    "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsSelfUpdateCadenceCoordinator.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkIncidentWrite.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsGroupStateEchoComparison.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/device/MlsDeviceDirectorySource.kt",
@@ -135,13 +136,18 @@ class GateTest(unittest.TestCase):
     def test_recovery_pending_receipt_cleanup_must_survive_cancellation(self) -> None:
         self.edit(
             "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
-            """                    recoveredPendingCommit = accepted.recovery
+            """                    } == true
                 } finally {
-                    accepted.clear()""",
-            """                    recoveredPendingCommit = accepted.recovery
+                    accepted.clear()
+                    acceptedPending = null
                 }
-                run {
-                    accepted.clear()""",
+                // Native already applied this Commit.""",
+            """                    } == true
+                }.also {
+                    accepted.clear()
+                    acceptedPending = null
+                }
+                // Native already applied this Commit.""",
         )
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
@@ -193,11 +199,11 @@ class GateTest(unittest.TestCase):
             """                    } finally {
                         localHash.fill(0)
                     }
-                    MlsRejectedCommitRecoveryResult.Recovered""",
+                    if (divergent) MlsRejectedCommitRecoveryResult.DivergentAfterApply(recoveryCommitApplied = true)""",
             """                    }.also {
                         localHash.fill(0)
                     }
-                    MlsRejectedCommitRecoveryResult.Recovered""",
+                    if (divergent) MlsRejectedCommitRecoveryResult.DivergentAfterApply(recoveryCommitApplied = true)""",
         )
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
@@ -251,6 +257,38 @@ class GateTest(unittest.TestCase):
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("submit preflight must bind owner/device", result.stdout)
+
+    def test_recovery_pending_divergence_must_stop(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "if (divergent) return@withLifecycleLock MlsRejectedCommitRecoveryResult.DivergentAfterApply(wasRecovery)",
+            "if (false) return@withLifecycleLock MlsRejectedCommitRecoveryResult.DivergentAfterApply(wasRecovery)",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("rejected-Commit recovery must stop after pending divergence", result.stdout)
+
+    def test_recovery_fresh_divergence_must_preserve_applied_status(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "if (divergent) MlsRejectedCommitRecoveryResult.DivergentAfterApply(recoveryCommitApplied = true)",
+            "if (divergent) MlsRejectedCommitRecoveryResult.Refused",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("fresh recovery divergence must report applied recovery", result.stdout)
+
+    def test_applied_fork_recovery_must_not_be_counted_as_converged(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsSelfUpdateCadenceCoordinator.kt",
+            """                            refused++
+                            if (result.recoveryCommitApplied""",
+            """                            recovered++
+                            if (result.recoveryCommitApplied""",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("fork-suspected recovery must count unresolved", result.stdout)
 
     def test_unready_readd_cannot_be_enabled_by_accident(self) -> None:
         self.edit(
