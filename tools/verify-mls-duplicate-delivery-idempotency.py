@@ -659,6 +659,27 @@ def check(root: Path) -> tuple[list[str], list[str]]:
     if len(re.findall(r"override suspend fun lookupDedupe", prod_code(root, STORE))) != 1:
         findings.append("F5: `RoomMlsAtomicCommitStore` no longer overrides `lookupDedupe` exactly once, so the "
                         "page's claim that the deployed store beats the default has to be re-read")
+    # Structural regression guard only; fake/Room runtime tests are still needed for semantics.
+    store_code = prod_code(root, STORE)
+    lookup = store_code.split("override suspend fun lookupDedupe", 1)[-1].split(
+        "private fun MlsIncomingEventEntity.matchesCanonical", 1)[0]
+    decision = re.search(
+        r"if\s*\(!event\.matchesCanonical\(request\.canonicalMessage\)\)\s*\{\s*"
+        r"return MlsIncomingDedupeLookup\.Refused\(MlsAtomicCommitWriteRefusal\.ConstraintViolation\)\s*\}",
+        lookup,
+    )
+    if not decision or lookup.find("MlsIncomingDedupeLookup.Existing(") < decision.end():
+        findings.append("F5: canonical event mismatch must refuse before a replay")
+    comparisons = (
+        r"canonicalId == expected\.canonicalId\s*&&\s*conversationId == expected\.conversationId\s*&&\s*"
+        r"eventKind == expected\.eventKind\s*&&\s*epoch == expected\.epoch\s*&&\s*"
+        r"groupId\.contentEquals\(expectedGroup\)\s*&&\s*ciphertext\.contentEquals\(expectedCiphertext\)\s*&&\s*"
+        r"authenticatedData\.contentEquals\(expectedAad\)"
+    )
+    helper = store_code.split("private fun MlsIncomingEventEntity.matchesCanonical", 1)[-1].split(
+        "private fun currentOwner", 1)[0]
+    if not re.search(comparisons, helper):
+        findings.append("F5: replay must compare all canonical event fields")
     if len(re.findall(r"MlsAtomicCommitResult\.Replayed\(lookup\.canonicalMessage\)",
                        prod_code(root, ATOMIC))) != 2:
         findings.append("F5: the two receive entry points no longer each return `Replayed(lookup.canonicalMessage)` "

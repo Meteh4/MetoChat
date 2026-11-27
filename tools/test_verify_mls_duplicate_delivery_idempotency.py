@@ -404,6 +404,22 @@ class Cites(Case):
              "            if (marker.canonicalId.isEmpty()) {")
         self.has(root, "no longer holds what the page says it holds")
 
+    def test_canonical_event_mismatch_must_refuse_before_replay(self):
+        root = stage()
+        edit(root, guard.STORE, "if (!event.matchesCanonical(request.canonicalMessage)) {",
+             "if (false) {")
+        self.has(root, "canonical event mismatch must refuse before a replay")
+
+    def test_canonical_aad_comparison_cannot_be_removed(self):
+        root = stage()
+        edit(root, guard.STORE, "authenticatedData.contentEquals(expectedAad)", "true")
+        self.has(root, "replay must compare all canonical event fields")
+
+    def test_canonical_epoch_comparison_cannot_be_removed(self):
+        root = stage()
+        edit(root, guard.STORE, "epoch == expected.epoch", "true")
+        self.has(root, "replay must compare all canonical event fields")
+
     def test_an_unresolvable_file_name_in_a_cite_is_a_finding(self):
         root = stage()
         doc_edit(root, "`RoomMlsCommitJournalStore.kt:24-39`", "`RoomMlsJournalStore.kt:24-39`")

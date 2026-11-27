@@ -81,6 +81,66 @@ class RoomMlsAtomicCommitStoreTest {
     }
 
     @Test
+    fun sameDigestDoesNotReplayChangedCanonicalEventFields() = runTest {
+        val events = RecordingIncomingEventDao()
+        val markers = RecordingDedupeMarkerDao()
+        val store = RoomMlsAtomicCommitStore(events, markers) { "owner-a" }
+        val group = byteArrayOf(1, 2, 3)
+        val original = message(group)
+        assertEquals(MlsAtomicCommitWriteResult.Applied, store.writeCanonicalMessage(original))
+        assertEquals(MlsAtomicCommitWriteResult.Applied, store.writeDedupeMarker(marker(group)))
+        assertIs<MlsIncomingDedupeLookup.Existing>(store.lookupDedupe(request(group)))
+
+        fun changed(
+            conversationId: String = "conversation-a",
+            canonicalId: String = "canonical-1",
+            eventKind: String = "application",
+            epoch: Long = 4,
+            messageGroup: ByteArray = group,
+            ciphertext: ByteArray = byteArrayOf(7, 8, 9),
+            authenticatedData: ByteArray = byteArrayOf(6),
+        ) = MlsAtomicCommitRequest(
+            localDeviceId = "device-a",
+            groupId = group,
+            serializedGroupState = MlsSerializedGroupState(byteArrayOf(5, 4, 3)),
+            canonicalMessage = MlsCanonicalMessageRecord(
+                conversationId, canonicalId, eventKind, epoch, messageGroup, ciphertext, authenticatedData,
+            ),
+            dedupeMarker = marker(group),
+        )
+
+        val mutations = listOf(
+            changed(conversationId = "other"),
+            changed(canonicalId = "other"),
+            changed(eventKind = "other"),
+            changed(epoch = 5),
+            changed(messageGroup = byteArrayOf(9)),
+            changed(ciphertext = byteArrayOf(7, 8, 10)),
+            changed(authenticatedData = byteArrayOf(7)),
+        )
+        mutations.forEach { candidate ->
+            assertEquals(
+                MlsIncomingDedupeLookup.Refused(MlsAtomicCommitWriteRefusal.ConstraintViolation),
+                store.lookupDedupe(candidate),
+            )
+        }
+        // A damaged or replaced durable event must not be accepted just because its marker matches.
+        events.rows[0] = events.rows[0].copy(authenticatedData = byteArrayOf(42))
+        assertEquals(
+            MlsIncomingDedupeLookup.Refused(MlsAtomicCommitWriteRefusal.ConstraintViolation),
+            store.lookupDedupe(request(group)),
+        )
+        assertEquals(1, events.rows.size)
+        assertEquals(1, markers.rows.size)
+        events.rows.clear()
+        assertEquals(
+            MlsIncomingDedupeLookup.Refused(MlsAtomicCommitWriteRefusal.Unavailable),
+            store.lookupDedupe(request(group)),
+        )
+        assertEquals(1, markers.rows.size)
+    }
+
+    @Test
     fun missingAuthenticatedOwnerRefusesBeforeEitherCanonicalTableChanges() = runTest {
         val events = RecordingIncomingEventDao()
         val markers = RecordingDedupeMarkerDao()

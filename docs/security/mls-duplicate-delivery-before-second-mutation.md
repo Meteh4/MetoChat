@@ -75,7 +75,11 @@ the same transaction as the event (`MlsAtomicCommit.kt:498-503`).
 `RoomMlsAtomicCommitStore.lookupDedupe` is the decision itself (`RoomMlsAtomicCommitStore.kt:106-139`), and it has
 four outcomes rather than two: no marker → `Missing`; marker with a *different* digest →
 `Refused(ConstraintViolation)`; marker with a matching digest but no event row → `Refused(Unavailable)` rather than a
-claimed replay; both present → `Existing(record)`. The two writers, `writeDedupeMarker` and `writeCanonicalMessage`,
+claimed replay; marker and event with a matching digest but mismatched canonical fields →
+`Refused(ConstraintViolation)`; both present and exactly matching → `Existing(record)`. The event check
+compares canonical ID, conversation, kind, epoch, binary group ID, ciphertext, and AAD
+(`RoomMlsAtomicCommitStore.kt:147-164`); it does not authenticate a tampered database or serialize
+concurrent writers. The two writers, `writeDedupeMarker` and `writeCanonicalMessage`,
 treat Room's `-1` from an `OnConflictStrategy.IGNORE` insert as `AlreadyExists` (`RoomMlsAtomicCommitStore.kt:65` and
 `RoomMlsAtomicCommitStore.kt:92`), so the primary key is a live refusal path with a name, not a silent no-op. The
 store interface also carries a default `lookupDedupe` returning `Missing` (`MlsAtomicCommit.kt:260-261`) — **1**
@@ -269,3 +273,21 @@ the Room key's. No claim that any build or device layer passed as of this writin
 quote with its test half explicitly missing, `cargo` and `device` are dated or absent, and no gate here re-runs
 either. No claim that the schema facts in §6 are current beyond their date; they are a `select`-only read of
 2026-11-17 and no gate re-runs it.
+
+### Canonical replay identity (AUDIT-486)
+
+A matching marker digest alone did not compare the stored event's conversation, kind, epoch,
+ciphertext, or authenticated data with the candidate. `lookupDedupe` now refuses a mismatch rather
+than returning an unrelated event as `Existing`. Exact matches still replay, a missing marker remains
+missing, and a missing event remains unavailable. In the provider-backed coordinator, a refusal takes
+the existing refusal branch rather than its replay branch that deletes the journal. This comparison
+does not recompute/authenticate the stored digest, protect database integrity, eliminate cross-instance
+races, or prevent native work already performed before this lookup.
+
+Two checked-in test bodies ran against the actual Room store and DAO/entity declarations in a
+standalone Kotlin/JVM harness with fake DAO rows and fake Room annotations. Seven independently
+changed event fields and a changed stored AAD were tested; each old-source negative control returned
+`Existing` instead of refusal. Two malformed request variants bypassed the coordinator's normal
+input validation to exercise the store defensively. Real Room/KSP, native integration, concurrent
+writers and full Gradle/platform tests were not run. This does not close P04-014/058/059/060/061 or
+make the disabled recovery protocol safe.
