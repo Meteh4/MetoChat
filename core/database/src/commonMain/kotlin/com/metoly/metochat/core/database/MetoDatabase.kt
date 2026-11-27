@@ -13,6 +13,7 @@ import com.metoly.metochat.core.database.dao.FriendRequestDao
 import com.metoly.metochat.core.database.dao.MediaFileDao
 import com.metoly.metochat.core.database.dao.MlsCommitJournalDao
 import com.metoly.metochat.core.database.dao.MlsDedupeMarkerDao
+import com.metoly.metochat.core.database.dao.MlsFenceRecordDao
 import com.metoly.metochat.core.database.dao.MlsIncomingEventDao
 import com.metoly.metochat.core.database.dao.MlsStorageRecordDao
 import com.metoly.metochat.core.database.dao.MessageDao
@@ -100,6 +101,8 @@ public abstract class MetoDatabase : RoomDatabase() {
     public abstract fun mediaFileDao(): MediaFileDao
 
     public abstract fun mlsStorageRecordDao(): MlsStorageRecordDao
+
+    public abstract fun mlsFenceRecordDao(): MlsFenceRecordDao
 
     public abstract fun mlsIncomingEventDao(): MlsIncomingEventDao
 

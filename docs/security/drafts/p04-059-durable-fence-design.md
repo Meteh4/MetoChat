@@ -78,3 +78,36 @@ restart/recreation, do not coordinate separate processors, do not fence operatio
 reservation or are already in flight, do not undo partial writes, and do not reconcile DS receipts
 or authenticate device identities. This guard is not the durable fence above, and neither fork
 readd nor reboot may be enabled on its basis.
+
+## Unwired protected conditional-row prerequisite (AUDIT-480)
+
+`MlsProtectedFenceStore` is an experimental local byte-row primitive, not the operation fence
+above. It has no DI binding or recovery/coordinator/native callers. Its rows use the existing
+`mls_storage_records` table under a colon-prefixed label, outside the lowercase-hex namespace of
+native primitive addresses. Device and conversation components are length-prefixed and bounded;
+the current owner and address are authenticated as protected-record context. It provides only a
+point-in-time read, create-if-no-logical-key-rows in a writer transaction, and conditional replacement
+against the authenticated previous ciphertext. Multiple rows, an unexpected schema, unreadable
+ciphertext or a locked vault when opening an existing row do not become a clean record; invalid
+input is refused. A missing row is **not**
+proof of non-acceptance or permission to proceed. No operation phase, token ownership or safe
+release condition is implemented; there is intentionally no delete operation.
+
+The replacement token changes with the envelope's random IV; an immediate identical envelope is
+refused. This is not a monotonic counter and does not prevent replay of an older authentic envelope,
+rollback/restore, deletion, sign-out racing a write, IV collision across history, other applications
+or old clients. Owner changes are checked but not serialized with account lifecycle. A result of
+`Unavailable` or cancellation can follow a committed replacement (including checkpoint failure), so
+it is not proof of rollback. The namespace is only separated from this repository's canonical native
+primitive addresses; arbitrary direct table writers and database tampering can still affect it.
+
+Five checked-in test bodies were run in a temporary Kotlin/JVM harness against the actual store with
+fake vault/sealing, DAO and transaction code; they are not full Gradle tests or cryptographic proof.
+A separate SQLite witness executes the DAO's extracted conditional UPDATE, including two independent
+connections competing for it; the create race models `BEGIN IMMEDIATE` rather than Room. Neither
+establishes Room-generated DAO correctness, Room cross-process scheduling, real vault behavior,
+platform fsync/power-loss semantics, process death or native interaction. The new DAO is exposed on
+`MetoDatabase` but is not injected into the app and no migration or Supabase change was made. Room
+KSP/Gradle and real-device integration must be validated before any production wiring. In particular,
+a durable candidate, exact DS receipt reconciliation, every relevant operation gate, in-flight RPC
+rules and mixed-version behavior remain required. P04-059 stays open and recovery stays disabled.
