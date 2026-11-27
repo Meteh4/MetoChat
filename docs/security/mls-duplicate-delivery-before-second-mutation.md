@@ -151,7 +151,7 @@ The honest measurement of the middle class is a set of counts, none of them flat
 
 - `receive.rs` mentions proposals **0** times. Its `into_content()` match has **1** arm,
   `ProcessedMessageContent::ApplicationMessage`, and every other variant, `Proposal` included, returns
-  `MlsNativeReceiveError::UnsupportedContent` (`receive.rs:537-540`).
+  `MlsNativeReceiveError::UnsupportedContent` (`receive.rs:528-531`).
 - The shared data source set `core/data/src/commonMain` contains **0** files mentioning a proposal. The only
   data-layer mention anywhere of the queue is `AndroidMlsProviderStateReaderFactory.kt:42-43`, which maps the two
   storage labels to the names the recovery reader reports them under.

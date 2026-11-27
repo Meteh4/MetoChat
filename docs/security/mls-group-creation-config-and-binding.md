@@ -91,7 +91,7 @@ DS's own `> 64` refusal (`EM016`), and the leaf ceiling cited to P04-030.
 Six equality checks in production native (measured) require that the device the caller names is the device the
 processor was built for: `send.rs` refuses `self.bound_device_id != device_id` at `ensure_group` and at `group_epoch`,
 and again inside `validate_prepare_input` on the send path; `lifecycle.rs` repeats it in `validate_identity_input` and
-`validate_group_input`; and `receive.rs:904` applies it once more in `validate_group_maintenance_input`, so the
+`validate_group_input`; and `receive.rs:955` applies it once more in `validate_group_maintenance_input`, so the
 *receive* and *maintain* paths are bound to the same device as the create path rather than to whichever device a
 caller mentions. The FFI boundary and the internal function cannot disagree, and neither can the send and receive
 halves of the ratchet. `MlsNativeOutgoingProcessor::new` takes `bound_device_id` once, at

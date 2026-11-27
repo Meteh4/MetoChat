@@ -15,7 +15,8 @@
 use crate::lifecycle::PendingGroupCommit;
 use crate::receive::{
     fence_marker, group_deletion_tombstone_key, group_is_deleted, receive_fence_key,
-    validate_existing_fence, NativeOpenMlsProvider, StagedMlsStorageBackend,
+    validate_discard_pre_fence, validate_existing_fence, NativeOpenMlsProvider,
+    StagedMlsStorageBackend,
 };
 use crate::storage::{
     ForeignMlsStorageBackend, MlsStorageBackend, MlsStorageBackendBridge, MlsStorageProvider,
@@ -1101,23 +1102,8 @@ impl MlsNativeOutgoingProcessor {
         };
         let group_id = staged.group_id.clone();
         let result = outgoing_boundary(|| {
-            if group_is_deleted(
-                staged.storage.host(),
-                &group_deletion_tombstone_key(&staged.group_id),
-            )
-            .map_err(map_receive_error)?
-            {
-                return Err(MlsNativeOutgoingError::GroupUnavailable);
-            }
-            staged
-                .storage
-                .host()
-                .write(
-                    crate::receive::RECEIVE_FENCE_LABEL,
-                    &receive_fence_key(&staged.group_id),
-                    staged.pre_marker.clone(),
-                )
-                .map_err(|_| MlsNativeOutgoingError::ProviderUnavailable)
+            validate_discard_pre_fence(staged.storage.host(), &staged.group_id, &staged.pre_marker)
+                .map_err(map_receive_error)
         });
         if result.is_ok() {
             self.release_group(&group_id);
@@ -1443,6 +1429,7 @@ mod tests {
         // Inject a callback error after the delete actually lands, like a lost host reply.
         fail_after_next_delete: std::sync::atomic::AtomicBool,
         delete_calls: std::sync::atomic::AtomicUsize,
+        write_calls: std::sync::atomic::AtomicUsize,
     }
 
     impl MlsStorageBackendBridge for MemoryBridge {
@@ -1479,6 +1466,7 @@ mod tests {
             key: Vec<u8>,
             value: Vec<u8>,
         ) -> Result<(), MlsStorageBridgeError> {
+            self.write_calls.fetch_add(1, Ordering::SeqCst);
             self.lists
                 .lock()
                 .map_err(|_| MlsStorageBridgeError::Unavailable)?
@@ -1950,7 +1938,7 @@ mod tests {
 
         processor
             .discard_application_message(result.operation_id)
-            .expect("discard must restore the pre-operation fence");
+            .expect("discard must leave the unchanged pre-operation fence intact");
     }
 
     #[test]
@@ -3646,12 +3634,14 @@ mod tests {
         let bridge = Arc::new(MemoryBridge::default());
         let processor =
             MlsNativeOutgoingProcessor::new(bridge.clone(), "device-a".to_owned()).unwrap();
-        let host = Arc::new(ForeignMlsStorageBackend::new(bridge));
+        let host = Arc::new(ForeignMlsStorageBackend::new(bridge.clone()));
         let group_id = vec![4, 5, 6];
         let fence_key = receive_fence_key(&group_id);
         let pre = fence_marker(0, &[1; 32]);
         let post = fence_marker(2, &[2; 32]);
         host.write(b"state", b"key", b"old".to_vec()).unwrap();
+        host.write(RECEIVE_FENCE_LABEL, &fence_key, pre.clone())
+            .unwrap();
         let make_staged = || {
             let storage = StagedMlsStorageBackend::new(host.clone());
             storage.write(b"state", b"key", b"new".to_vec()).unwrap();
@@ -3673,9 +3663,46 @@ mod tests {
             .lock()
             .unwrap()
             .push(group_id.clone());
+        let newer = fence_marker(1, &[9; 32]);
+        host.write(RECEIVE_FENCE_LABEL, &fence_key, newer.clone())
+            .unwrap();
+        assert!(matches!(
+            processor.discard_application_message("discard".to_owned()),
+            Err(MlsNativeOutgoingError::ProviderUnavailable)
+        ));
+        assert_eq!(
+            host.read(RECEIVE_FENCE_LABEL, &fence_key).unwrap(),
+            Some(newer)
+        );
+        assert!(processor.pending.lock().unwrap().contains_key("discard"));
+        assert!(processor.active_groups.lock().unwrap().contains(&group_id));
+        host.delete(RECEIVE_FENCE_LABEL, &fence_key).unwrap();
+        assert!(matches!(
+            processor.discard_application_message("discard".to_owned()),
+            Err(MlsNativeOutgoingError::ProviderUnavailable)
+        ));
+        host.write(RECEIVE_FENCE_LABEL, &fence_key, pre.clone())
+            .unwrap();
+        host.write(
+            crate::receive::GROUP_DELETION_TOMBSTONE_LABEL,
+            &group_deletion_tombstone_key(&group_id),
+            vec![1, 1],
+        )
+        .unwrap();
+        assert!(matches!(
+            processor.discard_application_message("discard".to_owned()),
+            Err(MlsNativeOutgoingError::GroupUnavailable)
+        ));
+        host.delete(
+            crate::receive::GROUP_DELETION_TOMBSTONE_LABEL,
+            &group_deletion_tombstone_key(&group_id),
+        )
+        .unwrap();
+        let writes = bridge.write_calls.load(Ordering::SeqCst);
         processor
             .discard_application_message("discard".to_owned())
             .unwrap();
+        assert_eq!(bridge.write_calls.load(Ordering::SeqCst), writes);
         assert_eq!(host.read(b"state", b"key").unwrap(), Some(b"old".to_vec()));
         assert_eq!(
             host.read(RECEIVE_FENCE_LABEL, &fence_key).unwrap(),

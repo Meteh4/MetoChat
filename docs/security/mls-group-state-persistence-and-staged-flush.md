@@ -64,26 +64,22 @@ a `runBlocking` (`:205`, `:389`) into one primitives call, with no ambient trans
 
 ## 2. The staged view: one OpenMLS operation's worth of atomicity, in memory
 
-`StagedMlsStorageBackend` (`native/mls-core/src/receive.rs:598-604`) is the tree's answer to
+`StagedMlsStorageBackend` (`native/mls-core/src/receive.rs:610-616`) is the tree's answer to
 "one operation, many records": *reads are loaded lazily from the authenticated host; all writes are
-retained until `flush()`*. Its cache is one `BTreeMap` of `(kind, label, key)` rows (`:611`) plus a
-`dirty` set of touched logical keys (`:614`), and its `Drop` (`:617-640`) zeroizes every owned buffer
+retained until `flush()`*. Its cache is one `BTreeMap` of `(kind, label, key)` rows (`:623`) plus a
+`dirty` set of touched logical keys (`:626`), and its `Drop` (`:629-648`) zeroizes every owned buffer
 because the map holds decrypted OpenMLS state and private keys while it lives. Reads inside the
 operation see the buffer, so a multi-record advance — tree, context, confirmation tag, proposal queue —
-behaves like a transaction *while it is in memory*. `state_digest()` (`:702`) hashes the whole projected
+behaves like a transaction *while it is in memory*. `state_digest()` (`:714`) hashes the whole projected
 view; that hash is what the fence marker (§5) carries and what the journal stores as
 `post_state_digest`.
 
-Six production sites flush a buffer into the host: the epoch-0 bootstrap of a fresh group
-(`lifecycle.rs:318-320`, guarded by "never flush a group that contains an unaccepted Add commit" at
-`:315`), the merge of a pending commit (`:390-397`), and the two outgoing-commit paths after their
-confirmation tags and leaf-set bindings are checked (`:610-612`, `:925-927`) — plus the two
-`commit_staged` steps that sit inside the fence protocol, one per direction (`receive.rs:342`,
-`send.rs:797`). The provider is *constructed* over a staged backend in six production places
-(`lifecycle.rs:259`, `:388`, `:524`, `:803`; `receive.rs:456`; `send.rs:628`) — and in **seven** more it
-is constructed over the bare `ForeignMlsStorageBackend` (`lifecycle.rs:129`, `:243`, `:445`, `:658`;
-`receive.rs:376`, `:415`; `send.rs:361`), where every mutation is a durable row write
-with no buffer in front of it.
+Six production sites flush a buffer into the host: four lifecycle paths (`lifecycle.rs:325`,
+`:853`, `:1171`, `:1495`) and the two fenced application-message commit paths (`receive.rs:361`,
+`send.rs:1315`). The staged-construction scanner reports nine matches and the direct-construction
+scanner twelve; these are source-pattern counts, not proof of durable transaction boundaries. For
+example, application-message preparation constructs staged providers (`receive.rs:467`, `send.rs:1145`),
+while receive maintenance constructs a provider over the bare host (`receive.rs:387`, `:426`).
 
 ## 3. What does commit atomically: the app-side parts, one Room transaction
 
@@ -138,11 +134,11 @@ not the same thing as atomic.
 
 `commit_staged` is the flush's transactional substitute. Before touching the durable rows it writes an
 in-progress fence — `fence_marker(1, post_digest)`, the digest of the projected staged view —
-(`receive.rs:333-341`), then calls `flush()` (`:342`), then rewrites the fence with the post-marker
-(`:344-346`); the outgoing direction repeats the sequence around its own flush (`send.rs:784-797`).
+(`receive.rs:352-358`), then calls `flush()` (`:361`), then rewrites the fence with the post-marker
+(`:363-364`); the outgoing direction repeats the sequence around its own flush (`send.rs:1303-1325`).
 Neither the fence writes nor the flush's per-key calls share a transaction: the durable step is two
 fence writes plus two host calls per dirty key (delete, then a write or one append per list row —
-`receive.rs:740-752`), every one committed on its own, and across `storage.rs`, `receive.rs`,
+`receive.rs:736-783`), every one committed on its own, and across `storage.rs`, `receive.rs`,
 `MlsStoragePrimitives.kt`, and the Android factory there are **0** occurrences of `savepoint`,
 `BEGIN IMMEDIATE`, or `beginTransaction`. What stands in place of a rollback is the crash journal
 (`MlsCommitJournal.kt:162-178`), but it does not serialize independent processes or make flush atomic.
@@ -154,7 +150,7 @@ When a partial flush exposes the in-progress marker, the journal remains blocked
 is made for callbacks still in flight, older clients or other instances. `MlsCommitJournalTest` now
 contains 10 source cases, including a fake interleaving where recovery observes pre-state while another
 provider call is suspended (`:73-105`), and
-`restart_fence_rejects_in_progress_and_unknown_markers` (`receive.rs:1012`) pins the native half of the
+`restart_fence_rejects_in_progress_and_unknown_markers` (`receive.rs:1029`) pins the native half of the
 same boundary. The journal, for its part, never stores state: its payload is "enough to repair
 application rows, but not enough to decrypt a message", and it "never creates or writes a second MLS
 state snapshot" (`MlsCommitJournal.kt:23-28`); `RoomMlsCommitJournalStore.kt` opens 0 transactions of
@@ -192,7 +188,7 @@ fence. So `37 passed` does not certify the flush boundary. `unit-test`: ran on 2
 `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 946 tests`, OK, which counts this
 gate's own cases inside the run that shows them passing rather than asserting them beside it. `device`:
 none — the experiment this box would want is a kill between the first and last host call of
-`receive.rs:342`'s flush on real hardware, timed so the provider is provably mid-loop; nothing in this
+`receive.rs:361`'s flush on real hardware, timed so the provider is provably mid-loop; nothing in this
 checkout observes it. `probe`: present, not run — `MlsReceiveProcessDeathProbe.kt` writes a real
 owner/device journal row and a real protected fence record and lets a debug Activity kill the process
 "because a random `am force-stop` cannot prove which commit boundary was interrupted" (`:22-25`); no
@@ -226,8 +222,8 @@ A receive-side flush may partially mutate the host before a callback returns an 
 its retained native operation could be committed again or discarded; discard wrote the old pre-fence
 back even after partial mutation. The native source now marks the operation before the first commit
 callback and refuses same-processor retry and discard after an attempted commit fails, retaining the
-group reservation. Unstarted discard and successful commit still release it. This is a conservative
-availability trade-off, including for errors that actually occurred before any host write. It is not
+group reservation. A successful commit releases it; unstarted discard has the additional checks
+described in AUDIT-484. This is a conservative availability trade-off, including for errors that actually occurred before any host write. It is not
 an atomic flush, durable native candidate, cross-processor lock or restart guarantee. In particular,
 startup recovery's pre-state observation does not by itself exclude another in-flight operation.
 
@@ -245,7 +241,8 @@ The native application-message sender had the same uncertain-outcome hazard as t
 a host delete could land before its callback reported failure, after which retry replayed the staged
 flush and discard could write the pre-fence over partial provider state. The source now marks the
 candidate before its first commit callback and refuses retry or discard after an attempted failure,
-while retaining the group reservation. Unstarted discard and successful commit still release it.
+while retaining the group reservation. A successful commit releases it; unstarted discard has the
+additional checks described in AUDIT-484.
 Even a genuine pre-write failure may therefore block the group for that processor's lifetime.
 
 The existing exact status-2 fence confirmation is unchanged: the managed sender may attempt that
@@ -286,3 +283,28 @@ writer interleaving and verify blocked admission, repeat recovery, post-state an
 The database, transaction, provider and atomic commit were fakes; real Room, native callbacks,
 process death, concurrent processes and the full Gradle suite were not run. The previous coordinator
 failed the pre-state, interleaving and startup negative controls. P04-007 and P04-059 remain open.
+
+### Unstarted discard and stale pre-fences (AUDIT-484)
+
+Receive and outgoing preparation already write their status-0 pre-fence before returning a candidate.
+Previously, an unstarted discard wrote that marker again without checking whether another processor
+had changed it, potentially replacing a newer in-progress or committed fence with stale pre-state.
+Both paths now do **no host write** on discard. They check for a tombstone and compare the current
+marker to the candidate's exact, well-formed status-0 marker; mismatch, absence, read failure, or a
+tombstone returns an error and retains the pending candidate and same-instance group reservation.
+A matching observation releases the local candidate without changing the protected row. This is an
+availability trade-off: an unresolved mismatch can keep the local group reserved indefinitely.
+
+The checks are point-in-time reads, not a conditional transaction or ownership proof. A competing
+writer can run immediately after a check, produce an identical marker (ABA), or race the tombstone;
+prepare and commit still write markers without cross-instance compare-and-exchange. The fix prevents
+this particular stale *discard write* but does not fence other writers, stabilize provider state,
+prove safe journal deletion, protect old binaries, or make the flush atomic. Readd/reboot remain
+disabled and P04-007/059 remain open.
+
+Two existing checked-in test bodies now exercise a newer in-progress marker, a missing marker,
+tombstoning, successful unstarted discard without a host write, and successful commit. They passed
+in extracted-source Rust 1.99 harnesses with fake storage and hash; old discard methods failed the
+newer-marker and matching-marker/no-write negative controls. Neither full pinned Rust 1.91, real Room/vault/native integration,
+concurrent processes, process death nor platform binaries were run. Source changes have no effect
+in deployed binaries until rebuilt and integrated.

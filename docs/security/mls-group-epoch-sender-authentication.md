@@ -30,9 +30,9 @@ production call sites of the native-side AAD release gate beyond its own file=0
 | 2 | client, Kotlin | `MlsIncomingMessageProcessor.kt:99-103` | membership catch-up first: `lifecycle.synchronizeAcceptedEvents(row.conversationId)` must succeed | `keepSealed` — catch-up is transient, and refusing durably would strand a row this leaf can read once events line up |
 | 3 | client, Kotlin | `MlsIncomingMessageProcessor.kt:107-125` | `MlsTransportEnvelope.parse` with three expectations: the sender account from the row, `expectedConversationId`, `expectedEpoch = rowEpoch`; `WrongConversation` (`MlsTransportEnvelope.kt:171`) and `WrongEpoch` (`MlsTransportEnvelope.kt:184`) are the route refusals | `keepSealed`, except `UnsupportedVersion`/`UnsupportedCiphersuite` → `preserveOrRefuse` |
 | 4 | client, Kotlin | `MlsIncomingMessageProcessor.kt:136-155` | the route match, four conjunctions: `clientMessageId` = row `clientId`, envelope epoch = row epoch, base64 GroupId equality, `mlsMessageDigest` = SHA-256 of the exact bytes | `keepSealed` — a row whose transport does not describe it stays sealed rather than being rewritten |
-| 5 | native | `receive.rs:462-513` | pre-admission guards: deletion tombstone (`receive.rs:466`), fence-vs-loaded-state digest comparison (`receive.rs:497-505`), group load, past-epoch policy consistency | `GroupUnavailable` / `ProviderUnavailable` |
-| 6 | native | `receive.rs:525-532` | `MlsMessageIn::tls_deserialize_exact`, `try_into_protocol_message`, `group.process_message(…)` — OpenMLS's own boundary: signature, ratchet, epoch, group | `MessageInvalid` for every variant; nothing downstream runs |
-| 7 | native | `receive.rs:534-539` | content kind: only `ApplicationMessage` yields plaintext; a commit or proposal on this path is refused | `UnsupportedContent` |
+| 5 | native | `receive.rs:453-504` | pre-admission guards: deletion tombstone (`receive.rs:457`), fence-vs-loaded-state digest comparison (`receive.rs:488-496`), group load, past-epoch policy consistency | `GroupUnavailable` / `ProviderUnavailable` |
+| 6 | native | `receive.rs:516-523` | `MlsMessageIn::tls_deserialize_exact`, `try_into_protocol_message`, `group.process_message(…)` — OpenMLS's own boundary: signature, ratchet, epoch, group | `MessageInvalid` for every variant; nothing downstream runs |
+| 7 | native | `receive.rs:525-530` | content kind: only `ApplicationMessage` yields plaintext; a commit or proposal on this path is refused | `UnsupportedContent` |
 | 8 | client, Kotlin | `MlsReceiveRecoveryStartup.kt:335-362` | the two post-native gates: `preparedCandidate.epoch` vs `expectedEpoch` (`MlsReceiveRecoveryStartup.kt:335`), candidate AAD vs the recomputed projection (`MlsReceiveRecoveryStartup.kt:346-352`) | `ConstraintViolation` on either, with the plaintext zeroed and `discard(operationId)` — the staged native operation is torn down |
 | 9 | client, Kotlin | `MlsAtomicCommit.kt:551` | plaintext releases only through `commitInsideAdmission`: the same durable-commit gate P04-006 measured, reached by `MlsReceiveRecoveryStartup.kt` | no release path — the gate's own contract at `MlsReceiveRecoveryStartup.kt:273` releases plaintext only after the commit reports success |
 
@@ -45,12 +45,12 @@ half of that promise is not assumed — §6 reads it.
 
 Hop 6 is the whole of the acceptance clause's first half: `process_message` verifies the sender's signature against
 the current ratchet tree, so a leaf that is not in the tree — never added, removed, or replaced by an Update —
-produces an error, and the tree's mapping (`receive.rs:532`, `map_err(|_| MlsNativeReceiveError::MessageInvalid)`)
+produces an error, and the tree's mapping (`receive.rs:523`, `map_err(|_| MlsNativeReceiveError::MessageInvalid)`)
 lets no plaintext through on any variant. The same call enforces epoch and group equality *inside* the ciphertext's
 own bindings: an application message carries its group context, and OpenMLS refuses one from a wrong epoch. What the
 tree adds around it is durable-state admission (hop 5): a deleted group refuses by tombstone even while its provider
 records still exist, and a fence that disagrees with the loaded provider state refuses before anything is decrypted
-(`receive.rs:497-505` — "A fence from an earlier receive must agree with the authenticated provider view before
+(`receive.rs:488-496` — "A fence from an earlier receive must agree with the authenticated provider view before
 another ciphertext is admitted. Otherwise a stale/cross-process mutation could be mistaken for the current
 pre-state").
 
@@ -72,15 +72,15 @@ The four nouns of the title land in three places, and each is measurable:
 
 | the box names | authenticated by | where |
 |---------------|------------------|-------|
-| sender leaf | OpenMLS tree signature at both admission sites; for commits, a second sender-index test | `receive.rs:531`, `lifecycle.rs:1407` |
+| sender leaf | OpenMLS tree signature at both admission sites; for commits, a second sender-index test | `receive.rs:522`, `lifecycle.rs:1407` |
 | epoch | OpenMLS inside `process_message`; the row/parse/gate chain (hops 3, 4, 8); the commit path's `+1` adjacency | `MlsIncomingMessageProcessor.kt:107-125`, `lifecycle.rs:963` |
-| group | the message's own group binding inside `process_message`, `group_id` of the loaded group, the row↔envelope GroupId conjunction, the deletion tombstone | `receive.rs:462-513`, `MlsIncomingMessageProcessor.kt:150` |
+| group | the message's own group binding inside `process_message`, `group_id` of the loaded group, the row↔envelope GroupId conjunction, the deletion tombstone | `receive.rs:453-504`, `MlsIncomingMessageProcessor.kt:150` |
 | client ID | at membership time only (`parse_device_binding`, `lifecycle.rs:1648`, is step 5 of P04-006's chain); at receive time the claim is authenticated, the identity behind it is not compared | `MlsTransportEnvelope.kt:66`, `MlsReceiveRecoveryStartup.kt:346` |
 
 What "the claim is authenticated" means mechanically: the sender puts the six-field projection
 (`transport_aad.rs:23-38` — account, conversation, GroupId, sender device, client message id, epoch, each
 length-prefixed and framed by a domain separator and the version/ciphersuite bytes) into `set_aad` before encrypting
-(`send.rs:1238`), so the AEAD of the MLS ciphertext covers those bytes; the receiver recomputes the projection from the
+(`send.rs:1224`), so the AEAD of the MLS ciphertext covers those bytes; the receiver recomputes the projection from the
 parsed envelope with the *row's* account (`MlsTransportEnvelope.kt:57-71`) and the candidate's AAD must be byte-equal
 to it (hop 8). A member that signs a message claiming a foreign sender device passes hop 8 only by passing it honestly
 — the bytes it signed *are* the claim, and the tree never asks whether that device string is the leaf's. The
@@ -94,7 +94,7 @@ the row.
 `transport_aad.rs` exports a native-side equivalent of hop 8's comparison — `require_expected_aad` and
 `release_application_plaintext(processed, &expected_aad)` (`transport_aad.rs:73-95`) — comparing `processed.aad()` to
 the expected projection inside native, before plaintext is returned. Its production call sites beyond its own file:
-**0**. The one call site elsewhere in the crate is `send.rs:1893`, inside the test module that opens at `send.rs:1428`;
+**0**. The one call site elsewhere in the crate is `send.rs:1881`, inside the test module that opens at `send.rs:1414`;
 inside `transport_aad.rs` the only production use is `release_application_plaintext` calling `require_expected_aad`
 (`transport_aad.rs:86`), and `transport_aad.rs:95` is the test-module boundary itself. The crate's own test
 `openmls_authenticates_aad_and_moved_context_is_rejected_before_plaintext` (`transport_aad.rs:143`) is the witness
@@ -116,7 +116,7 @@ rather than argued:
   appears **5** times in the crate's production code, all in `lifecycle.rs` (`lifecycle.rs:967`, `lifecycle.rs:1231`,
   `lifecycle.rs:1384`, `lifecycle.rs:1407`, `lifecycle.rs:1710`) — the membership side, which is P04-005's ground. - **0** production call
   sites of the native release gate beyond its own file (§4), counted over `receive.rs`, `lifecycle.rs` and `send.rs`
-  with test modules stripped: `send.rs:1272` is the only call anywhere outside `transport_aad.rs`, and it is a test. -
+  with test modules stripped: `send.rs:1881` is the only call anywhere outside `transport_aad.rs`, and it is a test. -
   **0** places where a claimed sender device changes a decision on the receive path. `sender_device_id` appears **0**
   times in `receive.rs` — the receive path never builds the projection in Rust; the Kotlin field name appears **0**
   times in `MlsIncomingMessageProcessor.kt` and **0** times in `MlsReceiveRecoveryStartup.kt`. The one receive-path

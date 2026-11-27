@@ -68,7 +68,7 @@ path is retained as history below, not described as the winning source definitio
 | 7 | sequence-ordered replay | `20270118131700_mls_group_commit_sequence.sql:280-367` | The page is bounded and ordered by `commit_seq asc`; `p_after_sequence` is independent of the claimed-epoch filter. | An empty page means no more rows match those filters, not that an unresolved rejected candidate was applied. |
 | 8 | committer receipt merge | `MlsDeviceLifecycleCoordinator.kt:422-422`, `lifecycle.rs:356` | The client checks `receipt.claimedPriorEpoch` and `receipt.commitSeq` before `native.commitGroup`. | The owner-reported module test run succeeded, but no per-class test count or sequence-specific runtime proof is claimed. |
 | 9 | recipient sequence catch-up | `MlsIncomingMessageProcessor.kt:99-103`, `MlsDeviceLifecycleCoordinator.kt:1818-1841`, `MlsDeviceDirectorySource.kt:600-613` | `afterSequence` advances through the DS page; a typed `Rejected` candidate leaves native epoch unchanged. | If no replacement verifies, catch-up fails and the message remains sealed; no permanent skip is written. |
-| 10 | native epoch bind | `lifecycle.rs:356, :839, :952-968, :1170-1171`, `receive.rs:530-532` | OpenMLS framing, group, sender, adjacency, and `confirmation_tag` checks precede state flush. | No Rust test in this change exercises a rejected candidate followed by a real valid replacement. |
+| 10 | native epoch bind | `lifecycle.rs:356, :839, :952-968, :1170-1171`, `receive.rs:521-523` | OpenMLS framing, group, sender, adjacency, and `confirmation_tag` checks precede state flush. | No Rust test in this change exercises a rejected candidate followed by a real valid replacement. |
 
 ## 2. What the current migration changes
 

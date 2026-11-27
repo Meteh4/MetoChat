@@ -21,7 +21,7 @@ else**, and none of them rides in a group context extension:
 
 | the box names | what the tree carries | where it is authenticated | server-rewritable? |
 | --- | --- | --- | --- |
-| conversation ID | one of **6** AAD fields: account, conversation, GroupId, sender device, client message id, epoch | the application message's AEAD, per message (`group.set_aad(...)`, `send.rs:707`) | no — a rewritten tuple fails the receiver's own recomputation |
+| conversation ID | one of **6** AAD fields: account, conversation, GroupId, sender device, client message id, epoch | the application message's AEAD, per message (`group.set_aad(...)`, `send.rs:1224`) | no — a rewritten tuple fails the receiver's own recomputation |
 | admin policy version | **nothing** — 0 `policy`/`roster` columns exist in the migration tree; authority is `conversation_participants.role`, checked inside the membership-track functions | SQL, at the moment of the membership RPC; no version number exists to compare | yes, in the sense that it is *never inside the ciphertext*: the DS's rows can change and no MLS message notices |
 | roster digest | `encode_committed_leaf_set` — version 1, the epoch, the leaf count, then sorted `(account, device, key_version, fingerprint)` frames, computed from `group.members()` | MLS group state (it is read out of the OpenMLS tree), capped at **150** leaves | not stored by the DS at all — see §4 |
 
@@ -50,7 +50,7 @@ The build above warned about this page's own subject, and the warnings are easy 
 checked". They do not mean that. `release_application_plaintext` calls the equality check on its first line —
 `require_expected_aad(processed.aad(), expected)?;` (`transport_aad.rs:86`) — so the inside of the guard is wired and
 tested (`aad_mismatch_refuses_release`, `transport_aad.rs:251`). What has no production caller is the **entry point**:
-the other place that name appears, `send.rs:1236`, sits inside `#[cfg(test)] mod tests` (opened at `send.rs:1191`).
+the other place that name appears, `send.rs:1881`, sits inside `#[cfg(test)] mod tests` (opened at `send.rs:1414`).
 Counted in production code with the definitions excluded: **0** release call sites, 1 internal call to the check; the
 gate prints both and refuses this admission the moment the first stops being 0.
 

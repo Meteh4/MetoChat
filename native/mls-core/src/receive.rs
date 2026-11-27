@@ -3,9 +3,9 @@
 //! The operation is two-phase. `prepare_application_message` runs OpenMLS against an in-memory
 //! staging view of the authenticated provider and returns the candidate plaintext/post-state plus
 //! digests. Kotlin persists its durable receive journal before `commit_application_message` flushes
-//! staged provider writes. A process death before the flush therefore observes the pre-state; a
-//! death during/after a partial flush observes the explicit in-progress fence and remains blocked
-//! rather than guessing.
+//! staged provider writes. A pre-state observation alone cannot exclude another in-flight writer;
+//! an observed in-progress marker blocks recovery. These markers do not serialize other processes.
+//! A cross-process durable fence and atomic flush remain unimplemented.
 
 use crate::operational_policy::MlsOperationalConfig;
 use crate::storage::{
@@ -309,9 +309,8 @@ impl MlsNativeReceiveProcessor {
         result
     }
 
-    /// Discards a prepared operation when journal preparation is refused. The protected MLS state
-    /// was never flushed, so restoring the pre fence is safe and idempotent. A failed restoration
-    /// keeps the staged operation available for a later retry.
+    /// Discards an unstarted operation only if its pre-fence is still observed and the group is
+    /// not tombstoned. This is a point-in-time check, not an exclusive lock against other writers.
     pub fn discard_application_message(
         &self,
         operation_id: String,
@@ -366,15 +365,7 @@ impl MlsNativeReceiveProcessor {
     }
 
     fn discard_staged(&self, staged: &StagedReceive) -> Result<(), MlsNativeReceiveError> {
-        staged
-            .storage
-            .host()
-            .write(
-                RECEIVE_FENCE_LABEL,
-                &receive_fence_key(&staged.group_id),
-                staged.pre_marker.clone(),
-            )
-            .map_err(|_| MlsNativeReceiveError::ProviderUnavailable)
+        validate_discard_pre_fence(staged.storage.host(), &staged.group_id, &staged.pre_marker)
     }
 
     fn restore_pending(&self, operation_id: String, staged: StagedReceive) {
@@ -902,6 +893,32 @@ pub(crate) fn group_is_deleted(
     Ok(true)
 }
 
+/// Do not overwrite a newer fence when discarding a never-started staged operation. This read is
+/// not atomic with a competing writer and does not prove exclusive ownership or provider safety.
+pub(crate) fn validate_discard_pre_fence(
+    host: &ForeignMlsStorageBackend,
+    group_id: &[u8],
+    expected_pre: &[u8],
+) -> Result<(), MlsNativeReceiveError> {
+    if group_is_deleted(host, &group_deletion_tombstone_key(group_id))? {
+        return Err(MlsNativeReceiveError::GroupUnavailable);
+    }
+    if expected_pre.len() != 34 || expected_pre[0] != 1 || expected_pre[1] != 0 {
+        return Err(MlsNativeReceiveError::ProviderUnavailable);
+    }
+    let mut current = host
+        .read(RECEIVE_FENCE_LABEL, &receive_fence_key(group_id))
+        .map_err(|_| MlsNativeReceiveError::ProviderUnavailable)?;
+    let matches = current.as_deref() == Some(expected_pre);
+    if let Some(marker) = current.as_mut() {
+        marker.fill(0);
+    }
+    if !matches {
+        return Err(MlsNativeReceiveError::ProviderUnavailable);
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_existing_fence(
     host: &ForeignMlsStorageBackend,
     fence_key: &[u8],
@@ -1228,6 +1245,7 @@ mod tests {
         rows: Mutex<BTreeMap<(Vec<u8>, Vec<u8>), Vec<Vec<u8>>>>,
         fail_after_delete: std::sync::atomic::AtomicBool,
         deletes: std::sync::atomic::AtomicUsize,
+        writes: std::sync::atomic::AtomicUsize,
     }
 
     impl MlsStorageBackendBridge for PartialDeleteBackend {
@@ -1264,6 +1282,7 @@ mod tests {
             key: Vec<u8>,
             value: Vec<u8>,
         ) -> Result<(), crate::storage::MlsStorageBridgeError> {
+            self.writes.fetch_add(1, Ordering::SeqCst);
             self.rows.lock().unwrap().insert((label, key), vec![value]);
             Ok(())
         }
@@ -1388,10 +1407,12 @@ mod tests {
         let backend = Arc::new(PartialDeleteBackend::default());
         let processor =
             MlsNativeReceiveProcessor::new(backend.clone(), "device-a".to_owned()).unwrap();
-        let host = Arc::new(ForeignMlsStorageBackend::new(backend));
+        let host = Arc::new(ForeignMlsStorageBackend::new(backend.clone()));
         let group_id = vec![4, 5, 6];
         let fence_key = receive_fence_key(&group_id);
         host.write(b"state", b"key", b"old".to_vec()).unwrap();
+        host.write(RECEIVE_FENCE_LABEL, &fence_key, fence_marker(0, &[1; 32]))
+            .unwrap();
         let make_staged = || {
             let storage = StagedMlsStorageBackend::new(host.clone());
             storage.write(b"state", b"key", b"new".to_vec()).unwrap();
@@ -1413,9 +1434,47 @@ mod tests {
             .lock()
             .unwrap()
             .insert(group_id.clone());
+        // Another processor may have advanced the marker while this candidate was pending.
+        let newer = fence_marker(1, &[9; 32]);
+        host.write(RECEIVE_FENCE_LABEL, &fence_key, newer.clone())
+            .unwrap();
+        assert!(matches!(
+            processor.discard_application_message("discard".to_owned()),
+            Err(MlsNativeReceiveError::ProviderUnavailable)
+        ));
+        assert_eq!(
+            host.read(RECEIVE_FENCE_LABEL, &fence_key).unwrap(),
+            Some(newer)
+        );
+        assert!(processor.pending.lock().unwrap().contains_key("discard"));
+        assert!(processor.active_groups.lock().unwrap().contains(&group_id));
+        host.delete(RECEIVE_FENCE_LABEL, &fence_key).unwrap();
+        assert!(matches!(
+            processor.discard_application_message("discard".to_owned()),
+            Err(MlsNativeReceiveError::ProviderUnavailable)
+        ));
+        host.write(RECEIVE_FENCE_LABEL, &fence_key, fence_marker(0, &[1; 32]))
+            .unwrap();
+        host.write(
+            GROUP_DELETION_TOMBSTONE_LABEL,
+            &group_deletion_tombstone_key(&group_id),
+            deletion_tombstone(),
+        )
+        .unwrap();
+        assert!(matches!(
+            processor.discard_application_message("discard".to_owned()),
+            Err(MlsNativeReceiveError::GroupUnavailable)
+        ));
+        host.delete(
+            GROUP_DELETION_TOMBSTONE_LABEL,
+            &group_deletion_tombstone_key(&group_id),
+        )
+        .unwrap();
+        let writes = backend.writes.load(Ordering::SeqCst);
         processor
             .discard_application_message("discard".to_owned())
             .unwrap();
+        assert_eq!(backend.writes.load(Ordering::SeqCst), writes);
         assert_eq!(host.read(b"state", b"key").unwrap(), Some(b"old".to_vec()));
         assert_eq!(
             host.read(RECEIVE_FENCE_LABEL, &fence_key).unwrap(),

@@ -21,7 +21,7 @@ build a standalone proposal or a commit from proposals=0
 | 1 | client, Kotlin | `MlsDeviceLifecycleCoordinator.kt:233` | pull the mailbox for *this conversation* — the only input the Add set is built from | `null`, nothing staged |
 | 2 | client, Kotlin | `:246-247` | drop this installation's own rows, then one row per `(accountId, deviceId)` | the extra rows never reach native |
 | 3 | client, Kotlin | `:250-254` | decode each row; a row that will not decode is skipped, loudly (log with `MlsFailureCode.InvalidInput`) | that device is not added |
-| 4 | native | `send.rs:199-236` | identifiers, group-id length, and "this group is not already mid-flight" before any work | `InvalidInput`, `OperationUnavailable` |
+| 4 | native | `send.rs:218-248` | identifiers, group-id length, and "this group is not already mid-flight" before any work | `InvalidInput`, `OperationUnavailable` |
 | 5 | native | `lifecycle.rs:1116-1163` | validate the credential chain of every package (§2) | `MessageInvalid` / `InvalidInput` |
 | 6 | native | `lifecycle.rs:286-311` | skip a package whose leaf is already in the tree; refuse two packages for one device; refuse a roster over the projection cap | `InvalidInput` |
 | 7 | native | `lifecycle.rs:336-338` | the one `add_members` call that builds the Add commit | `ProviderUnavailable` |
