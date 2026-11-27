@@ -259,6 +259,26 @@ class MlsSelfUpdateCadenceTest {
     }
 
     @Test
+    fun pendingRecoveryAccountingPreservesImmediateRequestsForResolvedAndUnresolvedCases() = runTest {
+        val store = FakeCadenceStore()
+        for (conversation in listOf("conversation-new", "conversation-fresh", "conversation-due")) {
+            assertTrue(store.requestImmediate("device-a", conversation))
+        }
+        val lifecycle = FakeCadenceLifecycle().apply {
+            recoveryResults["conversation-new"] = MlsRejectedCommitRecoveryResult.RecoveredPending
+            recoveryResults["conversation-fresh"] = MlsRejectedCommitRecoveryResult.PendingRecoveryUnresolved
+            recoveryResults["conversation-due"] = MlsRejectedCommitRecoveryResult.DivergentAfterApply(true, pending = true)
+        }
+        val summary = scheduler(store, lifecycle, now = NOW).recoverRejectedForJoinedGroups()
+        assertEquals(1, summary.recovered)
+        assertEquals(2, summary.refused)
+        for (conversation in listOf("conversation-new", "conversation-fresh", "conversation-due")) {
+            assertEquals(NOW, store.schedule("device-a", conversation)?.lastAcceptedAtMillis)
+            assertEquals(true, store.schedule("device-a", conversation)?.immediate)
+        }
+    }
+
+    @Test
     fun forkSuspectedRecoveryIsUnresolvedButAppliedReplacementStillAdvancesCadence() = runTest {
         val store = FakeCadenceStore()
         val lifecycle = FakeCadenceLifecycle().apply {

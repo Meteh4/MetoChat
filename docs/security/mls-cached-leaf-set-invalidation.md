@@ -32,10 +32,10 @@ bug yet. §2 and §3 give that reason.
 
 `MlsOutgoingMessageSender.kt:343-344` calls `lifecycle.ensureConversation(conversationId)` on every
 send, inside the send mutex. That call lands in the coordinator, which decodes native state and
-loads the directory from scratch: `MlsDeviceLifecycleCoordinator.kt:455-463` parses the committed
+loads the directory from scratch: `MlsDeviceLifecycleCoordinator.kt:473-481` parses the committed
 leaf projection and **binds it to the epoch that native reports** (`takeIf { it.epoch ==
 nativeLifecycle.epoch }`), then
-`MlsDeviceLifecycleCoordinator.kt:477-484` resolves it against the freshly loaded directory.
+`MlsDeviceLifecycleCoordinator.kt:495-502` resolves it against the freshly loaded directory.
 
 Nothing in that path is retained. **0** cached leaf-set or checkpoint fields and **0** invalidation
 verbs appear across the sender, the coordinator and the checkpoint type — the grep is in the gate,
@@ -48,8 +48,8 @@ The absence in §2 is only safe because four checks stand where a cache would ha
 
 | # | Guard | Where | What it stops |
 |---|---|---|---|
-| 1 | native epoch binds the decoded projection | `MlsDeviceLifecycleCoordinator.kt:455-463` | a projection decoded from a different epoch than native currently reports |
-| 2 | directory resolution at send time | `MlsDeviceLifecycleCoordinator.kt:477-484` | a roster that no longer matches the active directory |
+| 1 | native epoch binds the decoded projection | `MlsDeviceLifecycleCoordinator.kt:473-481` | a projection decoded from a different epoch than native currently reports |
+| 2 | directory resolution at send time | `MlsDeviceLifecycleCoordinator.kt:495-502` | a roster that no longer matches the active directory |
 | 3 | candidate epoch equals checkpoint epoch | `MlsOutgoingMessageSender.kt:502-509` | a prepared candidate built against an epoch the group has left |
 | 4 | post-preparation revalidation | `MlsOutgoingMessageSender.kt:511-529` | a change landing *between* resolution and the atomic write |
 
@@ -110,8 +110,8 @@ demands the page be rewritten, because §2's central sentence would have become 
 - `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt:555`
 - `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt:566`
 - `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt:585`
-- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:534`
-- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:554`
+- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:552`
+- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:572`
 - `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsCommittedLeafSet.kt:35-39`
 - `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsCommittedLeafSet.kt:45-49`
 - `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsCommittedLeafSet.kt:48-49`

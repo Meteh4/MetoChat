@@ -263,8 +263,8 @@ class GateTest(unittest.TestCase):
     def test_recovery_pending_divergence_must_stop(self) -> None:
         self.edit(
             "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
-            "if (divergent) return@withLifecycleLock MlsRejectedCommitRecoveryResult.DivergentAfterApply(wasRecovery)",
-            "if (false) return@withLifecycleLock MlsRejectedCommitRecoveryResult.DivergentAfterApply(wasRecovery)",
+            "if (divergent) return@withLifecycleLock MlsRejectedCommitRecoveryResult.DivergentAfterApply(wasRecovery, pending = true)",
+            "if (false) return@withLifecycleLock MlsRejectedCommitRecoveryResult.DivergentAfterApply(wasRecovery, pending = true)",
         )
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
@@ -341,6 +341,71 @@ class GateTest(unittest.TestCase):
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("known incident", result.stdout)
+
+    def test_ambiguous_accept_must_not_discard_native_staging(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "// The server may have committed before the response was lost. Keep staging and quarantine.",
+            "native.discardGroup(group.operationId)",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("membership must quarantine unknown accept outcomes", result.stdout)
+
+    def test_each_accept_path_requires_a_quarantine_before_submission(self) -> None:
+        path = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt"
+        cases = (
+            ("if (!uncertainCommits.begin(accountId, deviceId, conversationId)) {\n                    native.discardGroup(group.operationId)", "membership"),
+            ("if (!uncertainCommits.begin(accountId, deviceId, conversationId)) {\n                        native.discardGroup(prepared.operationId)", "rejected-Commit recovery"),
+        )
+        for needle, label in cases:
+            with self.subTest(label=label):
+                original = (self.tmp / path).read_text(encoding="utf-8")
+                self.edit(path, needle, needle.replace("!uncertainCommits.begin(accountId, deviceId, conversationId)", "false"))
+                result = self.run_gate()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"{label} must quarantine unknown accept outcomes", result.stdout)
+                (self.tmp / path).write_text(original, encoding="utf-8")
+
+    def test_pending_flush_cancellation_cannot_release_quarantine(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "val flushed = native.commitGroup(accepted.operationId, accepted.epoch, accepted.commitHash.copyOf())",
+            "val flushed = try { native.commitGroup(accepted.operationId, accepted.epoch, accepted.commitHash.copyOf()) } catch (e: Exception) { false }",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pending flush must retain quarantine", result.stdout)
+
+    def test_quarantine_must_fence_lifecycle_preflight(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            " || uncertainCommits.blocks(accountId, deviceId, conversationId)",
+            "",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("uncertain commit must fence", result.stdout)
+
+    def test_pending_recovery_must_preserve_immediate_marker(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsSelfUpdateCadenceCoordinator.kt",
+            "if (result.pending) schedules.recordPendingAccepted",
+            "if (result.pending) schedules.recordAccepted",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("fork-suspected recovery must count unresolved", result.stdout)
+
+    def test_pending_recovery_must_not_submit_another_replacement(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "if (recoveredPendingCommit) {",
+            "if (false) {",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pending recovery acceptance must be reported", result.stdout)
 
     def test_pending_store_write_must_retain_immediate_marker(self) -> None:
         self.edit(

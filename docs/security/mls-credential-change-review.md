@@ -57,7 +57,7 @@ if (conversation.checkpoint.hasCredentialReview() && existing == null) {
 `MlsOutgoingMessageSender.kt:369-381`.
 
 The second is a **re-check after native preparation and before the atomic write** —
-`MlsDeviceLifecycleCoordinator.kt:519`, inside `validateCommittedLeafSet`:
+`MlsDeviceLifecycleCoordinator.kt:537`, inside `validateCommittedLeafSet`:
 
 ```kotlin
 refreshed.epoch == candidateEpoch &&
@@ -79,7 +79,7 @@ The result reaches a real surface:
 
 | operation | MLS commit produced | review consulted |
 |---|---|---|
-| send a group message | yes | **yes** — `MlsOutgoingMessageSender.kt:369` and `MlsDeviceLifecycleCoordinator.kt:519` |
+| send a group message | yes | **yes** — `MlsOutgoingMessageSender.kt:369` and `MlsDeviceLifecycleCoordinator.kt:537` |
 | add a member | **no** | **no** |
 
 `OfflineFirstGroupRepository.addMembers` (`:396-399`) is:
@@ -95,7 +95,7 @@ commit** is produced here at all. `P04-015` measured the same gap from the other
 
 `hasCredentialReview` appears **3** times in production Kotlin: the declaration in
 `MlsCommittedLeafSet.kt:51`, and the two reads that are the only consumers —
-`MlsDeviceLifecycleCoordinator.kt:519` and `MlsOutgoingMessageSender.kt:369`. **Both readers guard a
+`MlsDeviceLifecycleCoordinator.kt:537` and `MlsOutgoingMessageSender.kt:369`. **Both readers guard a
 send.** A reader on the Add path is what this box needs, and there is nowhere yet to put it, because
 there is no Add-commit path.
 

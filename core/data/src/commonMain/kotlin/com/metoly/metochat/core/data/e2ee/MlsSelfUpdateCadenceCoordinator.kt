@@ -181,12 +181,20 @@ internal class MlsSelfUpdateCadenceCoordinator(
                                 log.w { "Recovered MLS group but cadence timestamp was not recorded" }
                             }
                         }
+                        MlsRejectedCommitRecoveryResult.RecoveredPending,
+                        MlsRejectedCommitRecoveryResult.PendingRecoveryUnresolved -> {
+                            if (result == MlsRejectedCommitRecoveryResult.RecoveredPending) recovered++ else refused++
+                            if (!schedules.recordPendingAccepted(deviceId, conversationId, now)) {
+                                log.w { "Pending recovery Commit was applied but cadence timestamp was not recorded" }
+                            }
+                        }
                         is MlsRejectedCommitRecoveryResult.DivergentAfterApply -> {
-                            // The UI must not report this group as recovered/converged. A replacement
-                            // may nevertheless have been accepted and flushed, so retain its cadence.
+                            // The replacement may be applied without the group having converged.
                             refused++
-                            if (result.recoveryCommitApplied && !schedules.recordAccepted(deviceId, conversationId, now)) {
-                                log.w { "Applied recovery Commit with fork suspicion but cadence timestamp was not recorded" }
+                            if (result.recoveryCommitApplied) {
+                                val recorded = if (result.pending) schedules.recordPendingAccepted(deviceId, conversationId, now)
+                                else schedules.recordAccepted(deviceId, conversationId, now)
+                                if (!recorded) log.w { "Applied recovery Commit with fork suspicion but cadence timestamp was not recorded" }
                             }
                         }
                         MlsRejectedCommitRecoveryResult.NoRejectedCommit -> noRejectedCommit++

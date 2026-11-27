@@ -22,4 +22,23 @@ class MlsObservedForkBarrierTest {
         assertTrue(barrier.blocks("owner", "device", "third"))
         assertTrue(barrier.blocks("other", "other", "other")) // overflow fails closed globally
     }
+    @Test
+    fun uncertainCommitQuarantineReleasesOnlyTheNamedKnownReceiptAndFailsClosedOnOverflow() {
+        val barrier = MlsUncertainCommitBarrier(capacity = 2)
+        assertTrue(barrier.begin("owner", "device", "first"))
+        assertTrue(barrier.blocks("owner", "device", "first"))
+        assertFalse(barrier.begin("owner", "device", "first"))
+        assertFalse(barrier.blocks("owner", "device", "other"))
+        barrier.finishKnownReceipt("owner", "other-device", "first")
+        assertTrue(barrier.blocks("owner", "device", "first"))
+        barrier.finishKnownReceipt("owner", "device", "first")
+        assertFalse(barrier.blocks("owner", "device", "first"))
+        assertTrue(barrier.begin("owner", "device", "first"))
+        assertTrue(barrier.begin("owner", "device", "second"))
+        assertFalse(barrier.begin("owner", "device", "third"))
+        assertTrue(barrier.blocks("other", "device", "other"))
+        barrier.finishKnownReceipt("owner", "device", "first")
+        assertTrue(barrier.blocks("owner", "device", "first")) // overflow remains fail-closed
+    }
+
 }

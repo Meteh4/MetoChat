@@ -234,7 +234,8 @@ if not (0 <= join.find("if (!forkVerdictIsClear(accountId, deviceId, conversatio
     failures.append("direct incoming join must refuse suspected or unreadable verdict before remote work")
 barrier_path = ROOT / "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsObservedForkBarrier.kt"
 barrier = barrier_path.read_text(encoding="utf-8") if barrier_path.is_file() else ""
-if not all(p in barrier for p in ("keys.size >= capacity", "overflow = true", "overflow || Triple(accountId, deviceId, conversationId) in keys")):
+observed_barrier = barrier.partition("internal class MlsUncertainCommitBarrier")[0]
+if not all(p in observed_barrier for p in ("keys.size >= capacity", "overflow = true", "overflow || Triple(accountId, deviceId, conversationId) in keys")):
     failures.append("observed fork memory barrier must be bounded and fail closed on overflow")
 
 sender_path = ROOT / "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt"
@@ -248,22 +249,50 @@ if not (0 <= submit.find("native.confirmCommitted(") < submit.find("lifecycle.ma
 # already-applied receipt queued for a second native commit. This does not gate divergence.
 for label, body in (("rejected-Commit recovery", rejected_recovery), ("self-update proposal", propose)):
     pending_flush = body.partition("val accepted = acceptedPending")[2].partition("if (!synchronizeAcceptedEventsLocked(conversationId))")[0]
-    pattern = r"if \(!native\.commitGroup\(accepted\.operationId, accepted\.epoch, accepted\.commitHash\.copyOf\(\)\)\) \{.*?\}\s*(?:val wasRecovery = accepted\.recovery\s*)?(?:val divergent = )?try \{\s*accepted\.conversationId\?\.let \{.*?publishLocallyAcceptedGroupStateEcho\(.*?\}\s*(?:== true\s*)?(?:recoveredPendingCommit = accepted\.recovery\s*)?\} finally \{\s*accepted\.clear\(\)\s*acceptedPending = null\s*\}"
+    pattern = r"val flushed = native\.commitGroup\(accepted\.operationId, accepted\.epoch, accepted\.commitHash\.copyOf\(\)\).*?uncertainCommits\.finishKnownReceipt\(accountId, deviceId, conversationId\).*?if \(!flushed\) return@withLifecycleLock.*?(?:val wasRecovery = accepted\.recovery\s*)?(?:val divergent = )?try \{\s*accepted\.conversationId\?\.let \{.*?publishLocallyAcceptedGroupStateEcho\(.*?\}\s*(?:== true\s*)?\} finally \{\s*accepted\.clear\(\)\s*acceptedPending = null\s*\}"
     if not re.search(pattern, pending_flush, re.S):
         failures.append(f"{label} must clear applied pending receipt in finally after echo")
 
 
 # Recovery must stop on a pending divergent echo and keep acceptance distinct from convergence.
 recovery_pending = rejected_recovery.partition("val accepted = acceptedPending")[2].partition("var rejectedCandidate")[0]
-if not (0 <= recovery_pending.find("val wasRecovery = accepted.recovery") < recovery_pending.find("val divergent = try") < recovery_pending.find("acceptedPending = null", recovery_pending.find("val divergent = try")) < recovery_pending.find("if (divergent) return@withLifecycleLock MlsRejectedCommitRecoveryResult.DivergentAfterApply(wasRecovery)")):
+if not (0 <= recovery_pending.find("val wasRecovery = accepted.recovery") < recovery_pending.find("val divergent = try") < recovery_pending.find("acceptedPending = null", recovery_pending.find("val divergent = try")) < recovery_pending.find("if (divergent) return@withLifecycleLock MlsRejectedCommitRecoveryResult.DivergentAfterApply(wasRecovery, pending = true)")):
     failures.append("rejected-Commit recovery must stop after pending divergence while retaining acceptance status")
 if not re.search(r"val divergent = try\s*\{\s*publishLocallyAcceptedGroupStateEcho\(.*?\} finally \{\s*localHash\.fill\(0\)\s*\}\s*if \(divergent\) MlsRejectedCommitRecoveryResult\.DivergentAfterApply\(recoveryCommitApplied = true\)", rejected_recovery, re.S):
     failures.append("fresh recovery divergence must report applied recovery without reporting convergence")
 cadence_path = ROOT / "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsSelfUpdateCadenceCoordinator.kt"
 cadence = cadence_path.read_text(encoding="utf-8") if cadence_path.is_file() else ""
-if not re.search(r"is MlsRejectedCommitRecoveryResult\.DivergentAfterApply -> \{\s*(?://[^\n]*\n\s*)*refused\+\+\s*if \(result\.recoveryCommitApplied && !schedules\.recordAccepted\(", cadence):
+recovery_cadence = cadence.partition("is MlsRejectedCommitRecoveryResult.DivergentAfterApply -> {")[2].partition("MlsRejectedCommitRecoveryResult.NoRejectedCommit")[0]
+if not all(x in recovery_cadence for x in ("refused++", "if (result.recoveryCommitApplied)", "if (result.pending) schedules.recordPendingAccepted", "else schedules.recordAccepted")):
     failures.append("fork-suspected recovery must count unresolved and retain applied replacement cadence")
+if not all(x in rejected_recovery for x in ("if (recoveredPendingCommit)", "MlsRejectedCommitRecoveryResult.RecoveredPending", "MlsRejectedCommitRecoveryResult.PendingRecoveryUnresolved")) or not (0 <= rejected_recovery.find("if (recoveredPendingCommit)") < rejected_recovery.find("val rejected = rejectedCandidate")):
+    failures.append("pending recovery acceptance must be reported without another replacement")
+if not all(x in cadence for x in ("MlsRejectedCommitRecoveryResult.RecoveredPending,", "MlsRejectedCommitRecoveryResult.PendingRecoveryUnresolved ->", "schedules.recordPendingAccepted(deviceId, conversationId, now)")):
+    failures.append("pending recovery cadence must preserve immediate security marker")
 
+
+# The temporary quarantine is same-instance only; it is not a durable receipt journal.
+for label, body in (("membership", ensure), ("rejected-Commit recovery", rejected_recovery), ("self-update", propose)):
+    accepted = body.find("source.acceptGroupCommit(")
+    begin = body.rfind("uncertainCommits.begin(accountId, deviceId, conversationId)", 0, accepted)
+    local_hash = body.rfind("val localHash =", 0, accepted)
+    commit = body.find("native.commitGroup(", accepted)
+    pending = body.find("acceptedPending = AcceptedPending(", commit)
+    release = body.find("uncertainCommits.finishKnownReceipt(accountId, deviceId, conversationId)", pending)
+    quarantine = body[accepted:body.find("val divergent = try", release)] if accepted >= 0 and release >= 0 else ""
+    if not (0 <= local_hash < begin < accepted < commit < pending < release) or "native.discardGroup(" in quarantine or "receipt.receiptId.is" not in quarantine or "localHash.fill(0)\n" not in quarantine:
+        failures.append(f"{label} must quarantine unknown accept outcomes and retain exact pending receipt")
+for label, body in (("membership", ensure), ("rejected-Commit recovery", rejected_recovery), ("self-update", propose)):
+    pending = body.partition("val accepted = acceptedPending")[2].partition("val divergent = try")[0]
+    begin = pending.find("uncertainCommits.begin(accountId, deviceId, conversationId)")
+    flush = pending.find("native.commitGroup(", begin)
+    release = pending.find("uncertainCommits.finishKnownReceipt(accountId, deviceId, conversationId)", flush)
+    if not (0 <= begin < flush < release) or "catch (" in pending[flush:release]:
+        failures.append(f"{label} pending flush must retain quarantine on exception or cancellation")
+if "uncertainCommits.blocks(accountId, deviceId, conversationId)" not in verdict_helper:
+    failures.append("uncertain commit must fence same-instance lifecycle routes")
+if not all(x in barrier for x in ("class MlsUncertainCommitBarrier", "if (keys.size >= capacity)", "overflow = true", "fun finishKnownReceipt(")):
+    failures.append("uncertain commit barrier must be bounded and fail closed on overflow")
 
 # A self-update must not submit a new proposal when its just-flushed pending echo diverges.
 proposal_pending = propose.partition("val accepted = acceptedPending")[2].partition("if (!synchronizeAcceptedEventsLocked(conversationId))")[0]
@@ -406,7 +435,7 @@ if log_reads != COMMIT_LOG_RPC_CALLS:
     )
 
 # There is exactly one place that compares the local epoch to a log event's claimed
-# prior epoch: MlsDeviceLifecycleCoordinator.kt:923. It is a staleness skip inside the
+# prior epoch: MlsDeviceLifecycleCoordinator.kt:941. It is a staleness skip inside the
 # catch-up loop - a later event in the same page that claims an epoch behind local is
 # stepped over so the cursor can advance. The surrounding comment says plainly that
 # "advancing this DS cursor does not advance MLS". It never reports a disagreement.

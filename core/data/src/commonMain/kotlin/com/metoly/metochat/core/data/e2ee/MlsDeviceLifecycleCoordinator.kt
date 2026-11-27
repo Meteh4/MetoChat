@@ -97,6 +97,7 @@ internal class MlsDeviceLifecycleCoordinator(
     /** Serializes catch-up, Welcome recovery, and owner-side membership preparation. */
     private val lifecycleMutex = Mutex()
     private val observedForks = MlsObservedForkBarrier()
+    private val uncertainCommits = MlsUncertainCommitBarrier()
 
     private suspend fun <T> withLifecycleLock(block: suspend () -> T): T {
         lifecycleMutex.lock()
@@ -160,11 +161,15 @@ internal class MlsDeviceLifecycleCoordinator(
                 log.w { "[MLS-DIAG] conversation preparation stopped stage=other_pending_group code=${MlsFailureCode.ConfirmationUnknown.value}" }
                 return@withLifecycleLock null
             }
+            if (!uncertainCommits.begin(accountId, deviceId, conversationId)) return@withLifecycleLock null
             val committed = native.commitGroup(
                 operationId = accepted.operationId,
                 acceptedEpoch = accepted.epoch,
                 acceptedCommitHash = accepted.commitHash.copyOf(),
             )
+            // A thrown or cancelled flush leaves quarantine set; false retains the existing
+            // exact-receipt retry behavior, whose partial-flush safety remains unproven.
+            uncertainCommits.finishKnownReceipt(accountId, deviceId, conversationId)
             if (!committed) {
                 log.w { "[MLS-DIAG] conversation preparation stopped stage=pending_group_flush code=${MlsFailureCode.ProviderUnavailable.value}" }
                 return@withLifecycleLock null
@@ -382,8 +387,13 @@ internal class MlsDeviceLifecycleCoordinator(
                     transportBase64.encode(packageBytes)
                 }
                 val localHash = group.commitHash.copyOf()
-                val receipt = when (
-                    val result = source.acceptGroupCommit(
+                if (!uncertainCommits.begin(accountId, deviceId, conversationId)) {
+                    native.discardGroup(group.operationId) // no request was sent
+                    localHash.fill(0)
+                    return@withLifecycleLock null
+                }
+                val receipt = try {
+                    when (val result = source.acceptGroupCommit(
                         conversationId = conversationId,
                         groupId = groupIdText,
                         epoch = group.epoch,
@@ -393,17 +403,21 @@ internal class MlsDeviceLifecycleCoordinator(
                         senderDeviceId = deviceId,
                         keyPackages = selectedPackageStrings,
                         claimedPriorEpoch = group.epoch - 1,
-                    )
-                ) {
-                    is AppResult.Success -> result.data
-                    is AppResult.Failure -> {
-                        native.discardGroup(group.operationId)
-                        localHash.fill(0)
-                        log.w { "[MLS-DIAG] conversation preparation stopped stage=group_commit_acceptance code=${MlsFailureCode.RemoteRefused.value}" }
-                        return@withLifecycleLock null
+                    )) {
+                        is AppResult.Success -> result.data
+                        is AppResult.Failure -> {
+                            // The server may have committed before the response was lost. Keep staging and quarantine.
+                            localHash.fill(0)
+                            log.w { "[MLS-DIAG] conversation preparation stopped stage=group_commit_acceptance code=${MlsFailureCode.ConfirmationUnknown.value}" }
+                            return@withLifecycleLock null
+                        }
                     }
+                } catch (failure: Throwable) {
+                    localHash.fill(0)
+                    throw failure
                 }
                 if (
+                    receipt.receiptId.isBlank() ||
                     receipt.groupId != groupIdText ||
                     receipt.epoch != group.epoch ||
                     receipt.claimedPriorEpoch != group.epoch - 1 ||
@@ -412,19 +426,21 @@ internal class MlsDeviceLifecycleCoordinator(
                     receipt.acceptedAt.isBlank() ||
                     !receipt.commitHash.equals(localHash.toLowerHex(), ignoreCase = true)
                 ) {
-                    // The response cannot authorize this local pending commit. It is unsafe to
-                    // retain a local-only capability: a later retry must obtain a fresh exact DS
-                    // receipt before native merge, never commit on this mismatched response.
-                    native.discardGroup(group.operationId)
+                    // A mismatched receipt is an unknown outcome, not authority to merge or discard.
                     localHash.fill(0)
                     log.e { "[MLS-DIAG] DS receipt did not match the staged native commit code=${MlsFailureCode.ConfirmationUnknown.value}" }
                     return@withLifecycleLock null
                 }
-                val committed = native.commitGroup(
-                    operationId = group.operationId,
-                    acceptedEpoch = receipt.epoch,
-                    acceptedCommitHash = localHash.copyOf(),
-                )
+                val committed = try {
+                    native.commitGroup(
+                        operationId = group.operationId,
+                        acceptedEpoch = receipt.epoch,
+                        acceptedCommitHash = localHash.copyOf(),
+                    )
+                } catch (failure: Throwable) {
+                    localHash.fill(0)
+                    throw failure
+                }
                 if (!committed) {
                     acceptedPending = AcceptedPending(
                         accountId,
@@ -435,9 +451,11 @@ internal class MlsDeviceLifecycleCoordinator(
                         echoEvent = receipt.toEchoEvent(accountId, deviceId),
                         conversationId = conversationId,
                     )
+                    uncertainCommits.finishKnownReceipt(accountId, deviceId, conversationId)
                     log.w { "[MLS-DIAG] conversation preparation stopped stage=accepted_commit_flush code=${MlsFailureCode.ProviderUnavailable.value}" }
                     return@withLifecycleLock null
                 }
+                uncertainCommits.finishKnownReceipt(accountId, deviceId, conversationId)
                 val divergent = try {
                     publishLocallyAcceptedGroupStateEcho(
                         conversationId = conversationId,
@@ -1327,9 +1345,11 @@ internal class MlsDeviceLifecycleCoordinator(
                 if (accepted.conversationId != null && accepted.conversationId != conversationId) {
                     return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused
                 }
-                if (!native.commitGroup(accepted.operationId, accepted.epoch, accepted.commitHash.copyOf())) {
-                    return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused
-                }
+                if (!uncertainCommits.begin(accountId, deviceId, conversationId)) return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused
+                val flushed = native.commitGroup(accepted.operationId, accepted.epoch, accepted.commitHash.copyOf())
+                // Exceptions leave quarantine set; false retains the old exact-receipt retry behavior.
+                uncertainCommits.finishKnownReceipt(accountId, deviceId, conversationId)
+                if (!flushed) return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused
                 val wasRecovery = accepted.recovery
                 val divergent = try {
                     accepted.conversationId?.let { acceptedConversation ->
@@ -1346,19 +1366,19 @@ internal class MlsDeviceLifecycleCoordinator(
                 }
                 // Native already applied this Commit. Report the acceptance separately from
                 // the fork finding, and do not start catch-up or a second recovery in this call.
-                if (divergent) return@withLifecycleLock MlsRejectedCommitRecoveryResult.DivergentAfterApply(wasRecovery)
+                if (divergent) return@withLifecycleLock MlsRejectedCommitRecoveryResult.DivergentAfterApply(wasRecovery, pending = true)
                 recoveredPendingCommit = wasRecovery
             }
 
             var rejectedCandidate: MlsGroupCommitEvent? = null
             val caughtUp = synchronizeAcceptedEventsLocked(conversationId) { rejectedCandidate = it }
-            if (caughtUp) {
-                return@withLifecycleLock if (recoveredPendingCommit) {
-                    MlsRejectedCommitRecoveryResult.Recovered
-                } else {
-                    MlsRejectedCommitRecoveryResult.NoRejectedCommit
-                }
+            // A previously staged recovery may predate the current security request. Report its
+            // acceptance separately even if catch-up now fails; never submit a second replacement here.
+            if (recoveredPendingCommit) {
+                return@withLifecycleLock if (caughtUp) MlsRejectedCommitRecoveryResult.RecoveredPending
+                else MlsRejectedCommitRecoveryResult.PendingRecoveryUnresolved
             }
+            if (caughtUp) return@withLifecycleLock MlsRejectedCommitRecoveryResult.NoRejectedCommit
             val rejected = rejectedCandidate
                 ?: return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused
             if (
@@ -1426,8 +1446,13 @@ internal class MlsDeviceLifecycleCoordinator(
                     }
 
                     val localHash = prepared.commitHash.copyOf()
-                    val receipt = when (
-                        val result = source.acceptGroupCommit(
+                    if (!uncertainCommits.begin(accountId, deviceId, conversationId)) {
+                        native.discardGroup(prepared.operationId) // no request was sent
+                        localHash.fill(0)
+                        return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused
+                    }
+                    val receipt = try {
+                        when (val result = source.acceptGroupCommit(
                             conversationId = conversationId,
                             groupId = groupIdText,
                             epoch = prepared.epoch,
@@ -1438,16 +1463,19 @@ internal class MlsDeviceLifecycleCoordinator(
                             keyPackages = emptyList(),
                             claimedPriorEpoch = currentEpoch,
                             supersedesSeq = rejected.commitSeq,
-                        )
-                    ) {
-                        is AppResult.Success -> result.data
-                        is AppResult.Failure -> {
-                            native.discardGroup(prepared.operationId)
-                            localHash.fill(0)
-                            return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused
+                        )) {
+                            is AppResult.Success -> result.data
+                            is AppResult.Failure -> {
+                                // A transport error cannot establish that the DS rejected this candidate.
+                                localHash.fill(0)
+                                return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused
+                            }
                         }
+                    } catch (failure: Throwable) {
+                        localHash.fill(0)
+                        throw failure
                     }
-                    val receiptMatches = receipt.groupId == groupIdText &&
+                    val receiptMatches = receipt.receiptId.isNotBlank() && receipt.groupId == groupIdText &&
                         receipt.epoch == prepared.epoch &&
                         receipt.claimedPriorEpoch == currentEpoch &&
                         receipt.commitSeq > rejected.commitSeq &&
@@ -1455,11 +1483,17 @@ internal class MlsDeviceLifecycleCoordinator(
                         receipt.acceptedAt.isNotBlank() &&
                         receipt.commitHash.equals(localHash.toLowerHex(), ignoreCase = true)
                     if (!receiptMatches) {
-                        native.discardGroup(prepared.operationId)
+                        // A mismatched receipt cannot exclude server acceptance; retain staging and quarantine.
                         localHash.fill(0)
                         return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused
                     }
-                    if (!native.commitGroup(prepared.operationId, receipt.epoch, localHash.copyOf())) {
+                    val committed = try {
+                        native.commitGroup(prepared.operationId, receipt.epoch, localHash.copyOf())
+                    } catch (failure: Throwable) {
+                        localHash.fill(0)
+                        throw failure
+                    }
+                    if (!committed) {
                         acceptedPending = AcceptedPending(
                             accountId,
                             deviceId,
@@ -1470,9 +1504,11 @@ internal class MlsDeviceLifecycleCoordinator(
                             conversationId = conversationId,
                             recovery = true,
                         )
+                        uncertainCommits.finishKnownReceipt(accountId, deviceId, conversationId)
                         localHash.fill(0)
                         return@withLifecycleLock MlsRejectedCommitRecoveryResult.Refused
                     }
+                    uncertainCommits.finishKnownReceipt(accountId, deviceId, conversationId)
                     val divergent = try {
                         publishLocallyAcceptedGroupStateEcho(
                             conversationId = conversationId,
@@ -1515,9 +1551,11 @@ internal class MlsDeviceLifecycleCoordinator(
                 if (accepted.conversationId != null && accepted.conversationId != conversationId) {
                     return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
                 }
-                if (!native.commitGroup(accepted.operationId, accepted.epoch, accepted.commitHash.copyOf())) {
-                    return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
-                }
+                if (!uncertainCommits.begin(accountId, deviceId, conversationId)) return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
+                val flushed = native.commitGroup(accepted.operationId, accepted.epoch, accepted.commitHash.copyOf())
+                // Exceptions leave quarantine set; false retains the old exact-receipt retry behavior.
+                uncertainCommits.finishKnownReceipt(accountId, deviceId, conversationId)
+                if (!flushed) return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
                 val divergent = try {
                     accepted.conversationId?.let { acceptedConversation ->
                         publishLocallyAcceptedGroupStateEcho(
@@ -1575,8 +1613,13 @@ internal class MlsDeviceLifecycleCoordinator(
                         return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
                     }
                     val localHash = prepared.commitHash.copyOf()
-                    val receipt = when (
-                        val result = source.acceptGroupCommit(
+                    if (!uncertainCommits.begin(accountId, deviceId, conversationId)) {
+                        native.discardGroup(prepared.operationId) // no request was sent
+                        localHash.fill(0)
+                        return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
+                    }
+                    val receipt = try {
+                        when (val result = source.acceptGroupCommit(
                             conversationId = conversationId,
                             groupId = groupIdText,
                             epoch = prepared.epoch,
@@ -1590,12 +1633,17 @@ internal class MlsDeviceLifecycleCoordinator(
                     ) {
                         is AppResult.Success -> result.data
                         is AppResult.Failure -> {
-                            native.discardGroup(prepared.operationId)
+                            // The server may have committed before the response was lost. Keep staging and quarantine.
                             localHash.fill(0)
                             return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
                         }
+                        }
+                    } catch (failure: Throwable) {
+                        localHash.fill(0)
+                        throw failure
                     }
                     if (
+                        receipt.receiptId.isBlank() ||
                         receipt.groupId != groupIdText ||
                         receipt.epoch != prepared.epoch ||
                         receipt.claimedPriorEpoch != priorEpoch ||
@@ -1604,11 +1652,17 @@ internal class MlsDeviceLifecycleCoordinator(
                         receipt.acceptedAt.isBlank() ||
                         !receipt.commitHash.equals(localHash.toLowerHex(), ignoreCase = true)
                     ) {
-                        native.discardGroup(prepared.operationId)
+                        // A mismatched receipt is also an unknown outcome; do not discard the candidate.
                         localHash.fill(0)
                         return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
                     }
-                    if (!native.commitGroup(prepared.operationId, receipt.epoch, localHash.copyOf())) {
+                    val committed = try {
+                        native.commitGroup(prepared.operationId, receipt.epoch, localHash.copyOf())
+                    } catch (failure: Throwable) {
+                        localHash.fill(0)
+                        throw failure
+                    }
+                    if (!committed) {
                         acceptedPending = AcceptedPending(
                             accountId,
                             deviceId,
@@ -1619,8 +1673,10 @@ internal class MlsDeviceLifecycleCoordinator(
                             conversationId = conversationId,
                             selfUpdate = true,
                         )
+                        uncertainCommits.finishKnownReceipt(accountId, deviceId, conversationId)
                         return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
                     }
+                    uncertainCommits.finishKnownReceipt(accountId, deviceId, conversationId)
                     val divergent = try {
                         publishLocallyAcceptedGroupStateEcho(
                             conversationId = conversationId,
@@ -2057,7 +2113,7 @@ internal class MlsDeviceLifecycleCoordinator(
 
     /** Caller holds lifecycleMutex. None is not proof of consistency or of a past successful write. */
     private suspend fun forkVerdictIsClear(accountId: String, deviceId: String, conversationId: String): Boolean {
-        if (observedForks.blocks(accountId, deviceId, conversationId)) return false
+        if (observedForks.blocks(accountId, deviceId, conversationId) || uncertainCommits.blocks(accountId, deviceId, conversationId)) return false
         if (suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() != MlsForkSuspicionRead.None) return false
         // A persisted warning can survive a failed separate verdict write and coordinator recreation.
         // An unreadable/missing incident list is NOT evidence that no earlier divergence occurred.
@@ -2113,12 +2169,18 @@ internal sealed interface MlsRejectedCommitRecoveryResult {
     /** The exact replacement receipt was validated and its native state was committed locally. */
     data object Recovered : MlsRejectedCommitRecoveryResult
 
+    /** A previously accepted replacement was flushed and catch-up finished in this call. */
+    data object RecoveredPending : MlsRejectedCommitRecoveryResult
+
+    /** The previous replacement was flushed, but catch-up did not finish; do not report recovery success. */
+    data object PendingRecoveryUnresolved : MlsRejectedCommitRecoveryResult
+
     /**
      * A flushed pending or fresh Commit had divergent authenticated echo evidence. The Commit
      * remains applied; [recoveryCommitApplied] says whether it was a recovery replacement.
      * This is not a durable guarantee that the best-effort suspicion write succeeded.
      */
-    data class DivergentAfterApply(val recoveryCommitApplied: Boolean) : MlsRejectedCommitRecoveryResult
+    data class DivergentAfterApply(val recoveryCommitApplied: Boolean, val pending: Boolean = false) : MlsRejectedCommitRecoveryResult
 
     /** Catch-up completed without a locally rejected, still-unresolved commit. */
     data object NoRejectedCommit : MlsRejectedCommitRecoveryResult
