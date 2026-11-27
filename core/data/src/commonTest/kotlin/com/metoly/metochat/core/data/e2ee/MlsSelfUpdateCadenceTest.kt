@@ -11,8 +11,10 @@ import com.metoly.metochat.core.model.user.LocalDeviceInfo
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 
@@ -153,6 +155,49 @@ class MlsSelfUpdateCadenceTest {
         assertFalse(store.requestImmediate("device-a", "incident-999"))
         assertEquals(256, store.schedules("device-a")?.size)
         assertNull(store.schedule("device-a", "incident-999"))
+    }
+
+    @Test
+    fun fullImmediateStoreNeverEvictsExistingMarkerForAnEarlierSortedRequest() = runTest {
+        val vault = CadenceFakeVault()
+        val store = ProtectedMlsSelfUpdateCadenceStore(vault, ownerId = { "owner-a" })
+        repeat(256) { index ->
+            assertTrue(store.requestImmediate("device-a", "incident-${index.toString().padStart(3, '0')}"))
+        }
+        val before = vault.snapshot()
+        assertFalse(store.requestImmediate("device-a", "aaa-new"))
+        assertEquals(before, vault.snapshot())
+        assertEquals(true, store.schedule("device-a", "incident-255")?.immediate)
+        assertNull(store.schedule("device-a", "aaa-new"))
+        assertTrue(store.recordAccepted("device-a", "incident-255", 100L))
+    }
+
+    @Test
+    fun duplicateAuthenticatedCadenceEntriesAreUnavailableAndNotRewritten() = runTest {
+        val vault = CadenceFakeVault()
+        val store = ProtectedMlsSelfUpdateCadenceStore(vault, ownerId = { "owner-a" })
+        vault.seed("""{"ownerId":"owner-a","deviceId":"device-a","conversations":[{"conversationId":"a","immediate":false},{"conversationId":"a","immediate":true}]}""")
+        val duplicateSchedules = vault.snapshot()
+        assertNull(store.schedules("device-a"))
+        assertFalse(store.recordAccepted("device-a", "a", 10L))
+        assertEquals(duplicateSchedules, vault.snapshot())
+        vault.seed("""{"ownerId":"owner-a","deviceId":"device-a","forkIncidents":[{"conversationId":"a","epoch":1,"divergentPeerCount":1,"detectedAtMillis":1},{"conversationId":"a","epoch":1,"divergentPeerCount":1,"detectedAtMillis":2}]}""")
+        val duplicateIncidents = vault.snapshot()
+        assertNull(store.forkIncidents("device-a"))
+        assertFalse(store.recordForkIncident("device-a", "a", 1L, 1, 3L))
+        assertEquals(duplicateIncidents, vault.snapshot())
+    }
+
+    @Test
+    fun protectedCadenceReadAndWritePropagateCancellationAndWipeWriteMaterial() = runTest {
+        val vault = CadenceFakeVault()
+        val store = ProtectedMlsSelfUpdateCadenceStore(vault, ownerId = { "owner-a" })
+        vault.cancelRead = true
+        assertFailsWith<CancellationException> { store.schedules("device-a") }
+        vault.cancelRead = false
+        vault.cancelWrite = true
+        assertFailsWith<CancellationException> { store.requestImmediate("device-a", "a") }
+        assertTrue(vault.lastWriteMaterial!!.bytes().all { it == 0.toByte() })
     }
 
     @Test
@@ -369,15 +414,22 @@ class MlsSelfUpdateCadenceTest {
 
 private class CadenceFakeVault : ProtectedSecretVault {
     private val rows = linkedMapOf<String, ByteArray>()
-    override suspend fun read(name: String): ProtectedSecretRead = rows[name]?.let {
-        ProtectedSecretRead.Available(SecretMaterial(it))
-    } ?: ProtectedSecretRead.Absent
+    var cancelRead = false
+    var cancelWrite = false
+    var lastWriteMaterial: SecretMaterial? = null
+    override suspend fun read(name: String): ProtectedSecretRead {
+        if (cancelRead) throw CancellationException("test read cancellation")
+        return rows[name]?.let { ProtectedSecretRead.Available(SecretMaterial(it)) } ?: ProtectedSecretRead.Absent
+    }
     override suspend fun write(name: String, material: SecretMaterial): ProtectedSecretWrite {
+        lastWriteMaterial = material
+        if (cancelWrite) throw CancellationException("test write cancellation")
         rows[name] = material.bytes()
         return ProtectedSecretWrite.Stored
     }
     override suspend fun delete(name: String) { rows.remove(name)?.fill(0) }
     fun snapshot(): Map<String, List<Byte>> = rows.mapValues { it.value.toList() }
+    fun seed(json: String) { rows["mls-self-update-cadence-v1owner-a:device-a"] = json.encodeToByteArray() }
 }
 
 private class CadenceFakeOwner(initial: String?) : LocalDataOwner {

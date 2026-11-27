@@ -5,8 +5,10 @@ package com.metoly.metochat.core.data.e2ee
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 
 class MlsForkSuspicionStoreTest {
@@ -73,6 +75,18 @@ class MlsForkSuspicionStoreTest {
     }
 
     @Test
+    fun protectedForkReadAndWritePropagateCancellationAndWipeWriteMaterial() = runTest {
+        val vault = ForkFakeVault()
+        val store = ProtectedMlsForkSuspicionStore(vault, ownerId = { "owner-a" })
+        vault.cancelRead = true
+        assertFailsWith<CancellationException> { store.read("device-a", "conversation-a") }
+        vault.cancelRead = false
+        vault.cancelWrite = true
+        assertFailsWith<CancellationException> { store.record("device-a", suspicion) }
+        assertTrue(vault.lastWriteMaterial!!.bytes().all { it == 0.toByte() })
+    }
+
+    @Test
     fun malformedVerdictsAreNotStored() = runTest {
         val store = ProtectedMlsForkSuspicionStore(ForkFakeVault(), ownerId = { "owner-a" })
 
@@ -86,13 +100,19 @@ class MlsForkSuspicionStoreTest {
 
 private class ForkFakeVault(private val failReads: Boolean = false) : ProtectedSecretVault {
     private val rows = linkedMapOf<String, ByteArray>()
+    var cancelRead = false
+    var cancelWrite = false
+    var lastWriteMaterial: SecretMaterial? = null
 
     override suspend fun read(name: String): ProtectedSecretRead {
+        if (cancelRead) throw CancellationException("test read cancellation")
         if (failReads) return ProtectedSecretRead.Failed(VaultState.Locked)
         return rows[name]?.let { ProtectedSecretRead.Available(SecretMaterial(it)) } ?: ProtectedSecretRead.Absent
     }
 
     override suspend fun write(name: String, material: SecretMaterial): ProtectedSecretWrite {
+        lastWriteMaterial = material
+        if (cancelWrite) throw CancellationException("test write cancellation")
         rows[name] = material.bytes()
         return ProtectedSecretWrite.Stored
     }

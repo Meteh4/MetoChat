@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.data.e2ee
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import com.metoly.metochat.core.domain.device.MlsForkIncident
@@ -200,6 +201,13 @@ internal class ProtectedMlsSelfUpdateCadenceStore(
             if (conversations.none { it.conversationId == conversationId && it == next }) {
                 return@withLock false
             }
+            // A new higher-priority row must not evict another group's already-durable immediate
+            // marker. Existing non-immediate schedules may still be replaced at the bounded limit.
+            val retained = conversations.mapTo(mutableSetOf()) { it.conversationId }
+            if (existing.conversations.any {
+                    it.conversationId != conversationId && it.immediate && it.conversationId !in retained
+                }
+            ) return@withLock false
             write(owner, deviceId, existing.copy(conversations = conversations))
         }
     }
@@ -216,10 +224,12 @@ internal class ProtectedMlsSelfUpdateCadenceStore(
                     if (
                         decoded.ownerId == owner && decoded.deviceId == deviceId &&
                         decoded.conversations.size <= MAX_CONVERSATIONS &&
+                        decoded.conversations.map { it.conversationId }.toSet().size == decoded.conversations.size &&
                         decoded.conversations.all {
                             valid(it.conversationId) && (it.lastAcceptedAtMillis == null || it.lastAcceptedAtMillis >= 0L)
                         } &&
                         decoded.forkIncidents.size <= MAX_INCIDENTS &&
+                        decoded.forkIncidents.map { it.conversationId to it.epoch }.toSet().size == decoded.forkIncidents.size &&
                         decoded.forkIncidents.all {
                             valid(it.conversationId) && it.epoch > 0L &&
                                 it.divergentPeerCount in 1..MAX_INCIDENT_PEERS && it.detectedAtMillis >= 0L
@@ -230,6 +240,8 @@ internal class ProtectedMlsSelfUpdateCadenceStore(
                 }
             }
         }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
     } catch (_: Exception) {
         Row.Unusable
     }
@@ -246,6 +258,8 @@ internal class ProtectedMlsSelfUpdateCadenceStore(
         bytes.fill(0)
         return try {
             vault.write(name, material) == ProtectedSecretWrite.Stored
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             false
         } finally {

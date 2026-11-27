@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.data.e2ee
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
@@ -223,6 +224,8 @@ internal class ProtectedMlsForkSuspicionStore(
                 }
             }
         }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
     } catch (_: Exception) {
         Row.Unusable
     }
@@ -239,6 +242,8 @@ internal class ProtectedMlsForkSuspicionStore(
         bytes.fill(0)
         return try {
             vault.write(name, material) == ProtectedSecretWrite.Stored
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             false
         } finally {
