@@ -361,6 +361,27 @@ class MlsCommitJournalTest {
     }
 
     @Test
+    fun missingJournalAtCommitRefusesAndQuarantinesBothWriteAndReplay() = runTest {
+        for (replay in listOf(false, true)) {
+            val journal = RecordingJournalStore().also { it.vanishOnDelete = true }
+            val atomic = RecordingRecoveryAtomicCommit().also { it.forceReplay = replay }
+            val recovery = recovery(journal, atomic)
+            val startup = MlsReceiveRecoveryStartup(MlsReceiveRecoveryPort { recovery.recover(it) })
+            startup.runAtStartup(RecordingProvider())
+            val native = TestReceiveAdapter()
+            val path = MlsIncomingReceivePath(startup, atomic.coordinator(journal), recovery, native)
+            var released = false
+            assertIs<MlsIncomingReceiveResult.Refused>(process(path, release = { released = true; "released" }))
+            assertFalse(released)
+            assertIs<MlsStartupRecoveryState.Failed>(startup.state.value)
+            assertEquals(MlsIncomingReceiveResult.RecoveryNotReady, process(path))
+            assertEquals(1, native.prepareCalls)
+            // A later empty journal cannot prove the first writer's outcome.
+            assertIs<MlsStartupRecoveryState.Failed>(startup.runAtStartup(RecordingProvider()))
+        }
+    }
+
+    @Test
     fun exceptionDuringJournalPrepareQuarantinesButPostCommitReleaseExceptionDoesNot() = runTest {
         val journal = RecordingJournalStore().also { it.throwAfterPrepare = true }
         val atomic = RecordingRecoveryAtomicCommit()
@@ -486,6 +507,7 @@ private class RecordingJournalStore : MlsCommitJournalStore {
     var markResult: MlsJournalMutation = MlsJournalMutation.Applied
     var deleteResult: MlsJournalMutation = MlsJournalMutation.Applied
     var throwAfterPrepare = false
+    var vanishOnDelete = false
 
     override suspend fun prepare(entry: MlsCommitJournalEntry): MlsJournalMutation {
         if (this.entry != null) return MlsJournalMutation.AlreadyExists
@@ -517,7 +539,8 @@ private class RecordingJournalStore : MlsCommitJournalStore {
 
     override suspend fun delete(key: MlsCommitJournalKey): MlsJournalMutation {
         if (deleteResult != MlsJournalMutation.Applied) return deleteResult
-        if (entry == null || !sameKey(entry!!.key, key)) return MlsJournalMutation.Applied
+        if (vanishOnDelete) entry = null
+        if (entry == null || !sameKey(entry!!.key, key)) return MlsJournalMutation.Missing
         entry = null
         return MlsJournalMutation.Applied
     }

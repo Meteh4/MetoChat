@@ -341,9 +341,9 @@ leave a journal or provider operation with an unknown outcome. Previously the sa
 could remain Ready and admit another receive immediately. The native receive path now arms an
 instance-local quarantine immediately before journal prepare. While holding the admission mutex, it
 marks startup Failed on every exit unless an Applied or Replayed result was acknowledged. Both of
-those results require an acknowledged journal delete call in the app transaction. The Room adapter
-reports Applied even when no row matched, so this acknowledgment is not proof of ownership or that
-a row was actually removed. Reset or an empty later
+those results require an acknowledged journal delete call in the app transaction. At AUDIT-487 the Room adapter
+reported Applied even when no row matched; AUDIT-488 below changes that behavior. Neither result
+proves ownership. Reset or an empty later
 journal read cannot clear this instance-lifetime quarantine. A pre-journal refusal does not arm it;
 post-commit maintenance or release failure does not undo the acknowledged commit.
 
@@ -360,3 +360,28 @@ uncertain prepare, native and phase failures, app write and replay-delete refusa
 and post-commit release failure. Eight earlier-source negative controls failed as expected. This is not
 an Android/Gradle build, native integration, process-death or cross-process proof. P04-007/014/058/059/
 060/061 remain open.
+
+### AUDIT-488: journal deletion must affect a row
+
+The Room DAO previously discarded the DELETE count, and its adapter returned Applied even for a
+missing row. Consequently the provider-backed application transaction or replay branch could return
+Applied/Replayed and disarm the local quarantine despite no matching journal row. The DAO now returns
+the affected count: exactly one is Applied, zero is Missing, and any other count is Conflict. The
+existing coordinator aborts its app transaction on any non-Applied deletion, so the receive stays
+quarantined. A missing row is no longer treated as an idempotent successful deletion; this intentionally
+reduces availability and does not add an automatic unblock.
+
+The predicate matches owner, device, binary group and canonical ID only. One deleted row does not
+prove its phase, full payload, original writer, stable owner or generation; a replacement row can have
+the same key. The check does not provide cross-instance/process fencing, a durable native candidate,
+provider-write atomicity or rollback resistance. Restart or replacing the admission instance is not a
+safe resolution protocol. Recovery/readd/reboot stay disabled and P04-007/014/058/059/060/061 stay open.
+
+Seven checked-in Room adapter test bodies ran with the actual DAO/entity declarations and adapter in
+a standalone Kotlin/JVM harness with fake DAO/annotations. Eight checked-in receive tests ran with
+production coordinator and extracted receive/admission and provider-backed commit methods, using fake
+dependencies and fake transactions. Missing delete was exercised on both app-write and replay paths;
+four old-behavior negative controls failed. Three SQLite tests execute the extracted DAO DELETE against
+a simplified in-memory schema, including a simulated transaction rollback; four removed-key-predicate
+mutations are rejected. This is not Room/KSP transaction or crash testing, a full Gradle build, or a
+native/cross-process proof.

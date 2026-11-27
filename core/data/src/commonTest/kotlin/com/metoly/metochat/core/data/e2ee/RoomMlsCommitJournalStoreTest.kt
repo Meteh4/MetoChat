@@ -6,8 +6,10 @@ import com.metoly.metochat.core.database.dao.MlsCommitJournalDao
 import com.metoly.metochat.core.database.entity.MlsCommitJournalEntity
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 
 class RoomMlsCommitJournalStoreTest {
@@ -76,6 +78,38 @@ class RoomMlsCommitJournalStoreTest {
         assertIs<MlsJournalPending.Unavailable>(RoomMlsCommitJournalStore(dao) { "owner-a" }.pending())
     }
 
+    @Test
+    fun deleteRequiresExactlyOneOwnerScopedMatchingRow() = runTest {
+        val dao = RecordingJournalDao()
+        val store = RoomMlsCommitJournalStore(dao) { "owner-a" }
+        val otherOwner = RoomMlsCommitJournalStore(dao) { "owner-b" }
+        val first = entry()
+        assertEquals(MlsJournalMutation.Applied, store.prepare(first))
+        assertEquals(MlsJournalMutation.Missing, otherOwner.delete(first.key))
+        assertEquals(MlsJournalMutation.Missing, store.delete(entry(canonicalId = "other").key))
+        assertEquals(1, dao.rows.size)
+        assertEquals(MlsJournalMutation.Applied, store.delete(first.key))
+        assertTrue(dao.rows.isEmpty())
+        assertEquals(MlsJournalMutation.Missing, store.delete(first.key))
+    }
+
+    @Test
+    fun deleteFailureAndUnexpectedAffectedCountNeverReportApplied() = runTest {
+        val dao = RecordingJournalDao()
+        val store = RoomMlsCommitJournalStore(dao) { "owner-a" }
+        dao.deleteCountOverride = 2
+        assertEquals(MlsJournalMutation.Conflict, store.delete(entry().key))
+        dao.failDeletes = true
+        assertEquals(MlsJournalMutation.Unavailable, store.delete(entry().key))
+    }
+
+    @Test
+    fun deletePropagatesCancellation() = runTest {
+        val dao = RecordingJournalDao().also { it.cancelDeletes = true }
+        val store = RoomMlsCommitJournalStore(dao) { "owner-a" }
+        assertFailsWith<CancellationException> { store.delete(entry().key) }
+    }
+
     private fun entry(
         canonicalId: String = "canonical-1",
         conversationId: String = "conversation-a",
@@ -104,6 +138,9 @@ class RoomMlsCommitJournalStoreTest {
 private class RecordingJournalDao : MlsCommitJournalDao {
     val rows = mutableListOf<MlsCommitJournalEntity>()
     var failReads: Boolean = false
+    var failDeletes: Boolean = false
+    var cancelDeletes: Boolean = false
+    var deleteCountOverride: Int? = null
 
     override suspend fun find(
         ownerId: String,
@@ -174,12 +211,17 @@ private class RecordingJournalDao : MlsCommitJournalDao {
         localDeviceId: String,
         groupId: ByteArray,
         canonicalId: String,
-    ) {
+    ): Int {
+        if (cancelDeletes) throw CancellationException("delete cancelled")
+        check(!failDeletes)
+        deleteCountOverride?.let { return it }
+        val before = rows.size
         rows.removeAll {
             it.ownerId == ownerId &&
                 it.localDeviceId == localDeviceId &&
                 it.canonicalId == canonicalId &&
                 it.groupId.contentEquals(groupId)
         }
+        return before - rows.size
     }
 }

@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = (guard.DOC, guard.ROADMAP, guard.BASELINE, guard.HANDOFF, guard.ATOMIC, guard.STORE, guard.JOURNAL,
            guard.JSTORE, guard.RECOV, guard.COORD, guard.ACK, guard.LEAF, guard.SENDER, guard.REJECT, guard.PROC,
            guard.REPO, guard.DI, guard.ADAPTER, guard.SERADAPTER, guard.PROBE, guard.LIFECYCLE, guard.RECEIVE,
-           guard.STORAGE, guard.SEND, guard.MARKER_ENT, guard.EVENT_ENT, guard.JOURNAL_ENT,
+           guard.STORAGE, guard.SEND, guard.MARKER_ENT, guard.EVENT_ENT, guard.JOURNAL_ENT, guard.JOURNAL_DAO,
            "supabase/migrations/20261008200000_messaging.sql") + guard.SQL_FILES
 STAGED: list[Path] = []
 K = guard.MEASURED_KEYS
@@ -481,6 +481,30 @@ class Overreach(Case):
         root = stage()
         say(root, "Proposals are not deduplicated here, and that is an absence rather than a guard.")
         self.green(root)
+
+
+class JournalDeleteAcknowledgement(Case):
+    def test_void_dao_delete_is_not_an_acknowledgement(self):
+        root = stage()
+        edit(root, guard.JOURNAL_DAO, "canonicalId: String,\n    ): Int\n}", "canonicalId: String,\n    )\n}")
+        self.has(root, "journal DAO delete must return an affected-row count")
+
+    def test_zero_rows_must_not_report_applied(self):
+        root = stage()
+        edit(root, guard.JSTORE, "0 -> MlsJournalMutation.Missing", "0 -> MlsJournalMutation.Applied")
+        self.has(root, "journal delete must apply only for exactly one affected row")
+
+    def test_impossible_multiple_rows_must_not_report_applied(self):
+        root = stage()
+        edit(root, guard.JSTORE, "else -> MlsJournalMutation.Conflict\n            }\n        } catch",
+             "else -> MlsJournalMutation.Applied\n            }\n        } catch")
+        self.has(root, "journal delete must apply only for exactly one affected row")
+
+    def test_failed_delete_must_abort_transaction(self):
+        root = stage()
+        edit(root, guard.ATOMIC, "else -> throw AtomicCommitAbort(\n                MlsAtomicCommitRefusal.Write(\n                    MlsAtomicCommitPart.Journal,",
+             "else -> return\n                MlsAtomicCommitRefusal.Write(\n                    MlsAtomicCommitPart.Journal,")
+        self.has(root, "missing or failed journal delete must abort the app transaction")
 
 
 class ReceiveQuarantine(Case):

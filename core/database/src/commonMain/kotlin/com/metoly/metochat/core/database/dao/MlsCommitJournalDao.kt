@@ -58,7 +58,7 @@ public interface MlsCommitJournalDao {
         updatedAtMillis: Long,
     ): Int
 
-    /** Deletes only the exact owner/device/group/canonical journal row. */
+    /** Deletes the exact owner/device/group/canonical row and returns the affected-row count. */
     @Query(
         "DELETE FROM mls_commit_journal " +
             "WHERE owner_id = :ownerId AND local_device_id = :localDeviceId " +
@@ -69,5 +69,5 @@ public interface MlsCommitJournalDao {
         localDeviceId: String,
         groupId: ByteArray,
         canonicalId: String,
-    )
+    ): Int
 }

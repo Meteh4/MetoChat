@@ -88,7 +88,7 @@ internal interface MlsCommitJournalStore {
 
     suspend fun pending(): MlsJournalPending
 
-    /** Idempotent: deleting an already absent row is an applied no-op. */
+    /** Applied requires one matching row deleted; an absent row is Missing, not commit proof. */
     suspend fun delete(key: MlsCommitJournalKey): MlsJournalMutation
 }
 

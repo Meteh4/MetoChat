@@ -65,6 +65,7 @@ DB = "core/database/src/commonMain/kotlin/com/metoly/metochat/core/database"
 MARKER_ENT = f"{DB}/entity/MlsDedupeMarkerEntity.kt"
 EVENT_ENT = f"{DB}/entity/MlsIncomingEventEntity.kt"
 JOURNAL_ENT = f"{DB}/entity/MlsCommitJournalEntity.kt"
+JOURNAL_DAO = f"{DB}/dao/MlsCommitJournalDao.kt"
 
 CC = "core/crypto/src/commonMain/kotlin/com/metoly/metochat/core/crypto"
 ADAPTER = f"{CC}/MlsConversationAdapter.kt"
@@ -684,6 +685,25 @@ def check(root: Path) -> tuple[list[str], list[str]]:
                        prod_code(root, ATOMIC))) != 2:
         findings.append("F5: the two receive entry points no longer each return `Replayed(lookup.canonicalMessage)` "
                         "on an existing marker; §1's replay column counts them")
+
+    # An affected-row acknowledgment is necessary but does not authenticate journal ownership.
+    journal_dao = prod_code(root, JOURNAL_DAO)
+    journal_store = prod_code(root, JSTORE)
+    delete_dao = journal_dao.split("public suspend fun delete(", 1)[-1]
+    delete_store = journal_store.split("override suspend fun delete(", 1)[-1].split(
+        "private fun currentOwner", 1)[0]
+    if not re.search(r"canonicalId: String,\s*\): Int", delete_dao):
+        findings.append("F5: journal DAO delete must return an affected-row count")
+    if not re.search(r"val deleted = dao\.delete\(", delete_store) or not re.search(
+        r"when \(deleted\)\s*\{\s*1 -> MlsJournalMutation\.Applied\s*"
+        r"0 -> MlsJournalMutation\.Missing\s*else -> MlsJournalMutation\.Conflict", delete_store
+    ):
+        findings.append("F5: journal delete must apply only for exactly one affected row")
+    atomic_delete = prod_code(root, ATOMIC).split("private suspend fun deleteJournalOrAbort", 1)[-1].split(
+        "private class AtomicCommitAbort", 1)[0]
+    if not re.search(r"when \(journalStore\.delete\(key\)\)\s*\{\s*"
+                     r"MlsJournalMutation\.Applied -> Unit\s*else -> throw AtomicCommitAbort", atomic_delete):
+        findings.append("F5: missing or failed journal delete must abort the app transaction")
 
     # Local quarantine is an availability-biased structural guard, not durable ownership.
     receive_code = prod_code(root, RECOV)
