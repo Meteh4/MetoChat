@@ -44,6 +44,22 @@ impl Drop for ZeroizingBytes {
     }
 }
 
+// A started merge may have changed the candidate and partially flushed host storage even when the
+// callback reports an error. The guard is per processor only: it is lost on process recreation.
+struct PendingGroupEntry {
+    candidate: PendingGroupCommit,
+    commit_started: bool,
+}
+
+impl From<PendingGroupCommit> for PendingGroupEntry {
+    fn from(candidate: PendingGroupCommit) -> Self {
+        Self {
+            candidate,
+            commit_started: false,
+        }
+    }
+}
+
 /// Payload-free errors returned by the native outbound operation.
 #[derive(Debug, uniffi::Error)]
 pub enum MlsNativeOutgoingError {
@@ -141,7 +157,7 @@ pub struct MlsNativeOutgoingProcessor {
     backend: Arc<dyn MlsStorageBackendBridge>,
     bound_device_id: String,
     pending: Mutex<HashMap<String, StagedOutgoing>>,
-    pending_group_commits: Mutex<HashMap<String, PendingGroupCommit>>,
+    pending_group_commits: Mutex<HashMap<String, PendingGroupEntry>>,
     active_groups: Mutex<Vec<Vec<u8>>>,
     next_operation: AtomicU64,
     operational_policy: crate::operational_policy::MlsOperationalConfig,
@@ -258,7 +274,7 @@ impl MlsNativeOutgoingProcessor {
                 self.pending_group_commits
                     .lock()
                     .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
-                    .insert(operation_id.clone(), pending);
+                    .insert(operation_id.clone(), pending.into());
             } else {
                 self.release_group(&group_id);
                 claimed_group = false;
@@ -332,7 +348,7 @@ impl MlsNativeOutgoingProcessor {
             self.pending_group_commits
                 .lock()
                 .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
-                .insert(operation_id, pending);
+                .insert(operation_id, pending.into());
             Ok(encoded)
         });
         if result.is_err() && claimed_group {
@@ -405,7 +421,7 @@ impl MlsNativeOutgoingProcessor {
             self.pending_group_commits
                 .lock()
                 .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
-                .insert(operation_id, pending);
+                .insert(operation_id, pending.into());
             Ok(encoded)
         });
         if result.is_err() && claimed_group {
@@ -485,7 +501,7 @@ impl MlsNativeOutgoingProcessor {
             self.pending_group_commits
                 .lock()
                 .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
-                .insert(operation_id, pending);
+                .insert(operation_id, pending.into());
             Ok(encoded)
         });
         if result.is_err() && claimed_group {
@@ -572,14 +588,24 @@ impl MlsNativeOutgoingProcessor {
             .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
             .remove(&operation_id)
             .ok_or(MlsNativeOutgoingError::OperationUnavailable)?;
-        let group_id = pending.group_id.clone();
+        let group_id = pending.candidate.group_id.clone();
         let mut pending = Some(pending);
         let result = outgoing_boundary(|| {
             let pending_ref = pending
                 .as_mut()
                 .ok_or(MlsNativeOutgoingError::OperationUnavailable)?;
+            if accepted_epoch != pending_ref.candidate.epoch
+                || accepted_commit_hash != pending_ref.candidate.commit_hash
+            {
+                return Err(MlsNativeOutgoingError::WrongGroup);
+            }
+            if pending_ref.commit_started {
+                return Err(MlsNativeOutgoingError::OperationUnavailable);
+            }
+            // Set before entering native merge. Even a panic leaves the operation quarantined.
+            pending_ref.commit_started = true;
             crate::lifecycle::commit_group_pending(
-                pending_ref,
+                &mut pending_ref.candidate,
                 accepted_epoch,
                 &accepted_commit_hash,
             )
@@ -590,8 +616,9 @@ impl MlsNativeOutgoingProcessor {
             drop(pending.take());
             self.release_group(&group_id);
         } else if let Some(pending) = pending.take() {
-            // Retain the candidate on error; this does not prove retry is safe after a partial
-            // merge or flush. The exact receipt hash is never replaced with a new commit.
+            // Retain the candidate and reservation on error. Once merge starts, the native
+            // candidate refuses both retry and discard: replaying a partial flush is unsafe.
+            // This in-memory guard does not survive process or processor recreation.
             if let Ok(mut pending_groups) = self.pending_group_commits.lock() {
                 pending_groups.insert(operation_id, pending);
             }
@@ -607,13 +634,22 @@ impl MlsNativeOutgoingProcessor {
             if operation_id.as_bytes().is_empty() || operation_id.as_bytes().len() > 256 {
                 return Err(MlsNativeOutgoingError::InvalidInput);
             }
-            let pending = self
-                .pending_group_commits
-                .lock()
-                .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
-                .remove(&operation_id)
-                .ok_or(MlsNativeOutgoingError::OperationUnavailable)?;
-            self.release_group(&pending.group_id);
+            let pending = {
+                let mut pending_groups = self
+                    .pending_group_commits
+                    .lock()
+                    .map_err(|_| MlsNativeOutgoingError::InternalFailure)?;
+                let pending = pending_groups
+                    .get(&operation_id)
+                    .ok_or(MlsNativeOutgoingError::OperationUnavailable)?;
+                if pending.commit_started {
+                    return Err(MlsNativeOutgoingError::OperationUnavailable);
+                }
+                pending_groups
+                    .remove(&operation_id)
+                    .ok_or(MlsNativeOutgoingError::OperationUnavailable)?
+            };
+            self.release_group(&pending.candidate.group_id);
             drop(pending);
             Ok(())
         })
@@ -1380,6 +1416,9 @@ mod tests {
     struct MemoryBridge {
         singletons: Mutex<BTreeMap<(Vec<u8>, Vec<u8>), Vec<u8>>>,
         lists: Mutex<BTreeMap<(Vec<u8>, Vec<u8>), Vec<Vec<u8>>>>,
+        // Inject a callback error after the delete actually lands, like a lost host reply.
+        fail_after_next_delete: std::sync::atomic::AtomicBool,
+        delete_calls: std::sync::atomic::AtomicUsize,
     }
 
     impl MlsStorageBackendBridge for MemoryBridge {
@@ -1447,6 +1486,7 @@ mod tests {
         }
 
         fn delete(&self, label: Vec<u8>, key: Vec<u8>) -> Result<(), MlsStorageBridgeError> {
+            self.delete_calls.fetch_add(1, Ordering::SeqCst);
             self.singletons
                 .lock()
                 .map_err(|_| MlsStorageBridgeError::Unavailable)?
@@ -1455,6 +1495,9 @@ mod tests {
                 .lock()
                 .map_err(|_| MlsStorageBridgeError::Unavailable)?
                 .remove(&(label, key));
+            if self.fail_after_next_delete.swap(false, Ordering::SeqCst) {
+                return Err(MlsStorageBridgeError::Unavailable);
+            }
             Ok(())
         }
 
@@ -3299,6 +3342,84 @@ mod tests {
                 .self_update_count(account_id, device_id, group_id)
                 .expect("accepted update advances cadence exactly once")
         );
+    }
+
+    #[test]
+    fn partial_membership_flush_blocks_retry_discard_and_same_processor_reuse() {
+        let bridge = Arc::new(MemoryBridge::default());
+        let processor = MlsNativeOutgoingProcessor::new(bridge.clone(), "device-a".to_owned())
+            .expect("valid processor");
+        let account = "account-a".to_owned();
+        let device = "device-a".to_owned();
+        let group = vec![9; 16];
+        processor
+            .provision_device(
+                account.clone(),
+                device.clone(),
+                1,
+                "partial-flush".to_owned(),
+            )
+            .expect("provision");
+        processor
+            .ensure_group(
+                account.clone(),
+                device.clone(),
+                group.clone(),
+                vec![0, 0, 0, 0],
+            )
+            .expect("bootstrap");
+        let encoded = processor
+            .self_update_group(account.clone(), device.clone(), group.clone())
+            .expect("stage update");
+        let epoch = u64::from_be_bytes(encoded[2..10].try_into().expect("epoch"));
+        let mut offset = 10;
+        let mut take_frame = || {
+            let length = u32::from_be_bytes(encoded[offset..offset + 4].try_into().expect("length"))
+                as usize;
+            offset += 4;
+            let value = encoded[offset..offset + length].to_vec();
+            offset += length;
+            value
+        };
+        let operation = String::from_utf8(take_frame()).expect("operation");
+        let _commit = take_frame();
+        let hash = take_frame();
+        // A wrong receipt refuses before merge, and does not poison a valid subsequent call.
+        assert!(matches!(
+            processor.commit_group(operation.clone(), epoch as i64, vec![0; 32]),
+            Err(MlsNativeOutgoingError::WrongGroup)
+        ));
+        bridge.fail_after_next_delete.store(true, Ordering::SeqCst);
+        assert!(matches!(
+            processor.commit_group(operation.clone(), epoch as i64, hash.clone()),
+            Err(MlsNativeOutgoingError::ProviderUnavailable)
+        ));
+        let deletes_after_failure = bridge.delete_calls.load(Ordering::SeqCst);
+        assert!(
+            !bridge.fail_after_next_delete.load(Ordering::SeqCst),
+            "fault occurred after a delete"
+        );
+        // The bridge is healthy again, but replaying a partly applied batch is not safe.
+        assert!(matches!(
+            processor.commit_group(operation.clone(), epoch as i64, hash),
+            Err(MlsNativeOutgoingError::OperationUnavailable)
+        ));
+        assert_eq!(
+            bridge.delete_calls.load(Ordering::SeqCst),
+            deletes_after_failure
+        );
+        assert!(matches!(
+            processor.discard_group(operation),
+            Err(MlsNativeOutgoingError::OperationUnavailable)
+        ));
+        assert!(matches!(
+            processor.self_update_group(account.clone(), device.clone(), group.clone()),
+            Err(MlsNativeOutgoingError::OperationUnavailable)
+        ));
+        assert!(matches!(
+            processor.group_epoch_authenticator_fingerprint(account, device, group),
+            Err(MlsNativeOutgoingError::OperationUnavailable)
+        ));
     }
 
     #[test]

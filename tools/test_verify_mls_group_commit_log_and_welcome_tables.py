@@ -720,7 +720,7 @@ class VerifyMlsGroupCommitLogAndWelcomeTablesTest(unittest.TestCase):
 
     def test_63_f7_rust_test_count_and_baseline_unit_test_pegs_enforce_truth(self) -> None:
         cargo_root = self.make_tree()
-        self.replace_once(cargo_root, GATE.DOC, "holds **55**", "holds **99**")
+        self.replace_once(cargo_root, GATE.DOC, "holds **56**", "holds **99**")
         self.assert_fails_with(cargo_root, "F7:", "cargo")
 
         ut_root = self.make_tree()

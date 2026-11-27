@@ -57,3 +57,24 @@ stale versions cannot clear or overwrite another fence. Include real-platform st
 backend authorization/concurrency tests, mixed-version behavior and controlled physical
 devices. Unit fakes and local SQL witnesses are useful but do not establish these
 properties. P04-059 and P04-061 remain open.
+
+## Native same-processor partial-merge guard (AUDIT-478)
+
+`MlsNativeOutgoingProcessor` now retains a process-local started flag with each staged group
+Commit. A mismatched epoch/hash is refused before that flag; before invoking the native merge for
+an exact receipt, the flag is set. If merge or flush returns an error or panics, subsequent
+`commit_group` and `discard_group` calls for that retained candidate are refused, and its group
+reservation remains held by the same processor. Successful commits release the reservation as
+before. This favors safety over availability: even a failure before any actual provider mutation
+may leave the operation blocked until the processor is destroyed. It also does not stop discard of
+a prepared candidate before a merge has started; callers must still prove non-acceptance first.
+
+A Rust test source injects a host delete that takes effect before its callback reports failure and
+checks refusal of retry, discard, and two same-processor operations. The local sandbox has no Rust
+compiler or Cargo, so that test and the native library have **not** been compiled or run here;
+rebuilding the native platform binaries and later native/platform validation remain necessary. A
+Wasm formatter and source checks are not substitutes. The flag and reservation disappear on
+restart/recreation, do not coordinate separate processors, do not fence operations that bypass the
+reservation or are already in flight, do not undo partial writes, and do not reconcile DS receipts
+or authenticate device identities. This guard is not the durable fence above, and neither fork
+readd nor reboot may be enabled on its basis.
