@@ -32,3 +32,20 @@ Those deliberate fixture changes are **not a migration or rotation proposal**. T
 concurrency, process crashes, real OpenMLS, cryptographic echo verification, real Supabase permissions
 or production deployment. The rolled-back hypothetical is not an assertion that such a transition is
 possible under the unmodified schema.
+
+### Receipt lookup prototype (not a migration)
+
+The same fixture additionally executes `p04-059-receipt-lookup-draft.sql` **only in its isolated
+PGlite database**. The draft exposes an exact-match, sender-account-scoped lookup of an ordinary
+accepted Commit receipt. It compares stored group, sender account/device field, epoch/prior/supersede,
+serialized Commit/hash, Welcome and KeyPackage array, and returns the original receipt. Hash case
+is normalized, null packages equal an empty array, and the caller must supply the prior epoch even
+when the original call omitted it. The tests exercise
+altered requests, account/device authorization, a same-device-ID cross-account collision, anonymous
+access, removal/revocation, a rolled-back acceptance and a historical lookup in the existing
+rollback-only FK experiment. A zero-row lookup is always **unknown**, not proof of rejection: a
+submission could still be in flight. Device IDs are caller-supplied, not a device authentication
+credential; another session of the same authorized account can assert the same active device ID.
+The fixture does not validate a policy for lookup after revocation, true concurrent sessions, native
+candidate durability or real Supabase authentication/RLS. This prototype is not wired, is not a
+production migration, and does not perform or authorize rotation, recovery, or native flush.

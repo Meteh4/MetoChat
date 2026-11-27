@@ -219,6 +219,79 @@ await fails(
 // changes those prerequisites as a privileged administrator solely to expose the existing order; it
 // does not deploy or validate a group-rotation procedure. Restore everything after each experiment.
 assert.deepEqual(repeated.rows[0], accepted.rows[0]);
+
+// A locally executed design experiment, not a Supabase migration or a wired API.
+const draftReceiptSql = await readFile(new URL("./p04-059-receipt-lookup-draft.sql", import.meta.url), "utf8");
+await resetRole();
+await db.exec(draftReceiptSql);
+await as(alice);
+
+// The prototype reads a committed receipt only for the exact sender and complete request.
+// A miss is deliberately not interpreted as rejection: a concurrent accept may still commit.
+const lookupSql = "select * from draft_exact_mls_commit_receipt($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)";
+const lookupArgs = [group, groupId, 1, commitText, commitHash, "welcome-envelope", aliceDevice, [packageText], 0, null];
+assert.deepEqual((await db.query(lookupSql, lookupArgs)).rows[0], accepted.rows[0]);
+assert.deepEqual((await db.query(lookupSql, [...lookupArgs.slice(0, 4), commitHash.toUpperCase(), ...lookupArgs.slice(5)])).rows[0], accepted.rows[0]);
+for (const [index, value] of [
+  [1, Buffer.from("wrong-group").toString("base64")],
+  [3, replacementText], [4, replacementHash], [5, "different-welcome"],
+  [7, []], [9, 1],
+]) {
+  const altered = [...lookupArgs];
+  altered[index] = value;
+  assert.equal((await db.query(lookupSql, altered)).rows.length, 0);
+}
+// Other active member cannot recover the sender's receipt by presenting its own device.
+await resetRole();
+await as(bob);
+const otherDevice = [...lookupArgs]; otherDevice[6] = bobDevice;
+assert.equal((await db.query(lookupSql, otherDevice)).rows.length, 0);
+await failsCode(db.query(lookupSql, lookupArgs), "device_not_active", "EE025");
+await resetRole();
+// An active device with the same text ID in Bob's namespace still cannot read Alice's receipt.
+await db.query("insert into mls_devices(user_id,device_id,key_version,lifecycle) values ($1,$2,1,'active')", [bob, aliceDevice]);
+await as(bob);
+assert.equal((await db.query(lookupSql, lookupArgs)).rows.length, 0);
+await resetRole();
+await db.query("delete from mls_devices where user_id=$1 and device_id=$2", [bob, aliceDevice]);
+await as(alice);
+const invalidEpoch = [...lookupArgs]; invalidEpoch[8] = 1;
+await failsCode(db.query(lookupSql, invalidEpoch), "invalid_mls_commit", "EM016");
+const otherEpoch = [...lookupArgs]; otherEpoch[2] = 2; otherEpoch[8] = 1;
+assert.equal((await db.query(lookupSql, otherEpoch)).rows.length, 0);
+const invalidPackages = [...lookupArgs]; invalidPackages[7] = [null];
+await failsCode(db.query(lookupSql, invalidPackages), "invalid_mls_commit", "EM016");
+const oversize = [...lookupArgs]; oversize[7] = Array(65).fill(packageText);
+await failsCode(db.query(lookupSql, oversize), "invalid_mls_commit", "EM016");
+await fails(db.query("select * from public.mls_group_commit_events"), "permission denied");
+
+// Rolled-back acceptance has no surviving receipt. This single-connection transaction does not
+// model a concurrent in-flight accept; an empty lookup is still never proof that none can commit.
+const provisionalBytes = Buffer.alloc(32, 10);
+const provisionalText = provisionalBytes.toString("base64");
+const provisionalHash = createHash("sha256").update(provisionalBytes).digest("hex");
+const provisionalArgs = [group, groupId, 10, provisionalText, provisionalHash, "", aliceDevice, [], 9, null];
+assert.equal((await db.query(lookupSql, provisionalArgs)).rows.length, 0);
+await db.exec("begin");
+const provisional = await db.query(
+  "select * from accept_mls_group_commit($1,$2,10,$3,$4,'',$5,'{}',9,null)",
+  [group, groupId, provisionalText, provisionalHash, aliceDevice],
+);
+assert.deepEqual((await db.query(lookupSql, provisionalArgs)).rows[0], provisional.rows[0]);
+await db.exec("rollback");
+assert.equal((await db.query(lookupSql, provisionalArgs)).rows.length, 0);
+
+// Account auth is not a cryptographic device credential. Alice's account can present Alice's
+// active device ID and exact request regardless of which installation initiated this SQL call.
+await resetRole();
+await db.query("select set_config('request.jwt.claim.sub','',false)");
+await db.exec("set role authenticated");
+await failsCode(db.query(lookupSql, lookupArgs), "not_authenticated", "EE401");
+await resetRole();
+await db.exec("set role anon");
+await fails(db.query(lookupSql, lookupArgs), "permission denied");
+await resetRole();
+await as(alice);
 await fails(
   db.query(
     "select * from accept_mls_group_commit($1,$2,1,$3,$4,$5,$6,$7)",
@@ -234,6 +307,7 @@ await failsCode(
     [group, groupId, commitText, commitHash, "welcome-envelope", aliceDevice, [packageText]]),
   "device_not_active", "EE025",
 );
+await failsCode(db.query(lookupSql, lookupArgs), "device_not_active", "EE025");
 await resetRole();
 await db.query("update mls_devices set lifecycle='active' where user_id=$1 and device_id=$2", [alice, aliceDevice]);
 await db.query("delete from conversation_participants where conversation_id=$1 and user_id=$2", [group, alice]);
@@ -243,6 +317,7 @@ await failsCode(
     [group, groupId, commitText, commitHash, "welcome-envelope", aliceDevice, [packageText]]),
   "conversation_not_found", "EE007",
 );
+await failsCode(db.query(lookupSql, lookupArgs), "conversation_not_found", "EE007");
 await resetRole();
 await db.query("insert into conversation_participants(conversation_id,user_id) values ($1,$2)", [group, alice]);
 
@@ -289,6 +364,9 @@ await failsCode(
   "wrong_mls_group", "EM017",
 );
 await db.exec("rollback to savepoint before_old_replay");
+// In this rollback-only hypothetical, the exact historical receipt can be read despite the
+// changed binding. This does NOT make rotation possible under the actual constraints.
+assert.deepEqual((await db.query(lookupSql, lookupArgs)).rows[0], accepted.rows[0]);
 // Model a failed follow-up accept separately from the hypothetical binding update. Rolling back
 // only the failed accept leaves the new binding with no event in this transaction; an independently
 // committed switch would make that gap persistent. This does not exercise concurrent clients.

@@ -69,6 +69,30 @@ This single-connection fixture does not demonstrate real Supabase deployment, co
 RLS behavior, authentic MLS/echo cryptography, durable client state or crash recovery. The rejected
 rotation SQL was not executed, and no live Supabase mutation occurred. Readd and reboot remain disabled.
 
+## Isolated exact-receipt lookup prototype (AUDIT-477)
+
+`tools/mls-group-lifecycle-tests/p04-059-receipt-lookup-draft.sql` is executed only by the local
+PGlite fixture, after the existing eight migrations. It adds a **draft-only** read function for
+ordinary accepted Commits; it is not in `supabase/migrations`, is not wired to the app, and has not
+been deployed. It returns the stored receipt only after current participation and active sender-ID
+checks and a stored-field match on conversation/group, sender account/device field, epoch/prior epoch,
+supersede pointer, serialized Commit/hash, Welcome and ordered KeyPackages. Hash case and null/empty
+package arrays are normalized, and the caller must supply the prior epoch even for older submissions
+that omitted it. A changed request or
+missing row returns no receipt. The local fixture observed exact retrieval, changed-field misses,
+anonymous and cross-account denial, revocation/removal denial, a rolled-back accept disappearing,
+and historical lookup after a *rollback-only* hypothetical binding change. The latter does not
+remove or override real foreign keys and is not a rotation implementation.
+
+**Security and liveness limits:** the device ID is an untrusted caller-supplied string, not proof
+of which installation called; a second session of the same account can assert the same active ID.
+Current membership and active-device prerequisites also prevent recovery after revocation/removal;
+choosing a different policy requires explicit authorization review. A missing result is **unknown**,
+not permission to retry or discard: a DS accept could still commit concurrently, and this fixture
+uses one connection. The lookup cannot recover a lost native candidate or partial provider flush,
+resolve incident state, prove roster correctness, authenticate an MLS Commit, or safely reboot.
+The draft is a bounded experiment, not an idempotency/atomic-generation RPC or production evidence.
+
 ## Proposed implementation contract — all must hold together
 
 ### Server transaction and recovery receipt
