@@ -22,7 +22,7 @@ outright.
   sides. There is no `Message?` return anywhere in the interface or in
   `DefaultMlsIncomingMessageProcessor`.
 - A refusal is *rendered*, never propagated. Fourteen `keepSealed(base, existing)` arms decide what
-  the row looks like, and `MlsLeafRefusalReason` (`core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsLeafProcessingStore.kt:47-56`,
+  the row looks like, and `MlsLeafRefusalReason` (`core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsLeafProcessingStore.kt:51-60`,
   three values)
   is recorded as an observation beside the row rather than returned in place of it.
 

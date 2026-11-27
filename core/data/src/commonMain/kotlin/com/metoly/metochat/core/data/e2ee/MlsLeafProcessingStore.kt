@@ -4,6 +4,7 @@ package com.metoly.metochat.core.data.e2ee
 
 import com.metoly.metochat.core.database.dao.MetadataDao
 import com.metoly.metochat.core.database.entity.MetadataEntity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -38,6 +39,9 @@ internal data class MlsLeafConversationProcessing(
 internal data class MlsLeafProcessingRecord(
     val deviceId: String,
     val conversations: List<MlsLeafConversationProcessing>,
+    // A full bounded ledger may already have evicted entries. This is not a completeness proof
+    // when false: earlier failed writes and cross-instance races can still lose observations.
+    val mayBeTruncated: Boolean = false,
 ) {
     fun conversationFor(conversationId: String): MlsLeafConversationProcessing? =
         conversations.firstOrNull { it.conversationId == conversationId }
@@ -152,10 +156,10 @@ internal sealed interface MlsLeafProcessingStatus {
 /**
  * Durable, owner-bound, single-device ledger of MLS leaf processing.
  *
- * Reporting only. No encryption, retry, or fallback decision may read this store: a lost update, or a
- * whole lost ledger, must never make a message unsendable, unopenable, or — worst — readable through a
- * weaker path. Writes are serialized inside this process, so two processes of one install can drop a
- * counter increment; the counters are counts of *observations*, not an audit trail.
+ * Reporting metadata, also used to select candidates for cadence and user-requested recovery. It is
+ * not an authoritative joined-group roster: missed writes, bounded retention and independent instances
+ * can omit entries. It must never grant a weaker crypto path. The mutex is per store instance, not a
+ * process-wide or cross-process transaction; the counters are observations, not an audit trail.
  */
 internal interface MlsLeafProcessingStore {
     suspend fun record(event: MlsLeafProcessingEvent): MlsLeafProcessingMutation
@@ -188,8 +192,8 @@ internal object UnavailableMlsLeafProcessingStore : MlsLeafProcessingStore {
  * No MLS table and no Room schema change is needed: the row is opaque per-owner metadata, the owner id
  * is duplicated inside the value so a stale row cannot be read by the next account, and every read
  * re-validates the device id it was asked for. The list is bounded so a long-lived install cannot grow
- * one metadata value without bound; the newest entries survive, and losing an ancient conversation only
- * costs wording precision, because reachability then falls back to [MlsLeafEpochReach.Unknown].
+ * one metadata value without bound; entries may be dropped. Reach falls back to [MlsLeafEpochReach.Unknown],
+ * and candidate scans can miss groups; this ledger is not a complete membership roster.
  */
 internal class RoomMlsLeafProcessingStore(
     private val metadata: MetadataDao,
@@ -216,6 +220,8 @@ internal class RoomMlsLeafProcessingStore(
             try {
                 metadata.put(MetadataEntity(name = name, value = json.encodeToString(next)))
                 MlsLeafProcessingMutation.Applied
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
                 MlsLeafProcessingMutation.Unavailable
             }
@@ -233,6 +239,7 @@ internal class RoomMlsLeafProcessingStore(
                 MlsLeafProcessingRecord(
                     deviceId = read.dto.deviceId,
                     conversations = read.dto.conversations.map { it.toDomain() },
+                    mayBeTruncated = read.dto.conversations.size >= MAX_TRACKED_CONVERSATIONS,
                 ),
             )
             // A row we cannot attribute to this owner and device is a storage problem, not an empty
@@ -250,6 +257,8 @@ internal class RoomMlsLeafProcessingStore(
         if (!conversationId.isSafeComponent()) return MlsLeafEpochReach.Unknown
         val rows = try {
             metadata.observeByPrefix(METADATA_PREFIX).first()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             return MlsLeafEpochReach.Unknown
         }
@@ -263,7 +272,7 @@ internal class RoomMlsLeafProcessingStore(
             }
             // A row of another account is not this install's business, and a row whose device does not
             // match its address cannot be attributed: both make the whole answer untrustworthy.
-            if (decoded.ownerId != owner) return MlsLeafEpochReach.Unknown
+            if (decoded.ownerId != owner || !decoded.isValid()) return MlsLeafEpochReach.Unknown
             if (METADATA_PREFIX + decoded.deviceId != row.name || !decoded.deviceId.isSafeComponent()) {
                 return MlsLeafEpochReach.Unknown
             }
@@ -285,12 +294,16 @@ internal class RoomMlsLeafProcessingStore(
     private suspend fun read(owner: String, deviceId: String, name: String): LeafRow {
         val raw = try {
             metadata.get(name)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             return LeafRow.Unusable
         } ?: return LeafRow.Missing
         return try {
             val decoded = json.decodeFromString<LeafDto>(raw)
-            if (decoded.ownerId == owner && decoded.deviceId == deviceId) LeafRow.Found(decoded) else LeafRow.Unusable
+            if (decoded.ownerId == owner && decoded.deviceId == deviceId && decoded.isValid()) {
+                LeafRow.Found(decoded)
+            } else LeafRow.Unusable
         } catch (_: Exception) {
             LeafRow.Unusable
         }
@@ -301,6 +314,16 @@ internal class RoomMlsLeafProcessingStore(
         data class Found(val dto: LeafDto) : LeafRow
         data object Unusable : LeafRow
     }
+
+    private fun LeafDto.isValid(): Boolean =
+        deviceId.isSafeComponent() && conversations.size <= MAX_TRACKED_CONVERSATIONS &&
+            conversations.map { it.conversationId }.toSet().size == conversations.size &&
+            conversations.all {
+                it.conversationId.isSafeComponent() &&
+                    (it.joinedEpoch == null || it.joinedEpoch >= MIN_EPOCH) &&
+                    (it.lastProcessedEpoch == null || it.lastProcessedEpoch >= MIN_EPOCH) &&
+                    it.processedMessages in 0..MAX_COUNT && it.refusedMessages in 0..MAX_COUNT
+            }
 
     private fun currentOwner(): String? = ownerId()?.takeIf { it.isNotBlank() && it.length <= MAX_IDENTIFIER }
 

@@ -191,7 +191,7 @@ PINS: dict[tuple[str, int, int], str] = {
     (OP_POLICY, 78, 86): "PastEpochDeletionPolicy::KeepAll",
     (STORAGE, 860, 865): "fn delete_group_epoch_secrets",
     (STORAGE, 899, 910): "fn delete_encryption_epoch_key_pairs",
-    (LEAF_STORE, 78, 78): "MAX_RETAINED_PAST_EPOCHS: Long = 5L",
+    (LEAF_STORE, 82, 82): "MAX_RETAINED_PAST_EPOCHS: Long = 5L",
     (REJECT, 173, 173): 'CommitEpochConflict("commit_mls_message", "EM020"',
 }
 

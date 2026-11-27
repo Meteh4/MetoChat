@@ -201,6 +201,50 @@ class MlsSelfUpdateCadenceTest {
     }
 
     @Test
+    fun unreadableCadenceSnapshotDoesNotStartAnyForegroundUpdate() = runTest {
+        val store = FakeCadenceStore().apply { unreadable = true }
+        val lifecycle = FakeCadenceLifecycle()
+        scheduler(store, lifecycle, now = NOW).runDue()
+        assertTrue(lifecycle.intents.isEmpty())
+        store.unreadable = false
+        scheduler(store, lifecycle, now = NOW).runDue()
+        assertEquals(3, lifecycle.intents.size)
+    }
+
+    @Test
+    fun potentiallyTruncatedLedgerQueuesKnownGroupsButNeverClaimsAllOrStartsAllGroupRecovery() = runTest {
+        val store = FakeCadenceStore()
+        val lifecycle = FakeCadenceLifecycle()
+        val coordinator = scheduler(store, lifecycle, now = NOW, leaf = FakeCadenceLeafStore(mayBeTruncated = true))
+        assertFalse(coordinator.requestImmediateForJoinedGroups())
+        assertEquals(3, lifecycle.intents.size)
+        val result = coordinator.recoverRejectedForJoinedGroups()
+        assertFalse(result.available)
+        assertTrue(lifecycle.recoveryAttempts.isEmpty())
+    }
+
+    @Test
+    fun unknownJoinInLedgerCannotBeReportedAsAnAllGroupScan() = runTest {
+        val store = FakeCadenceStore()
+        val lifecycle = FakeCadenceLifecycle()
+        val coordinator = scheduler(store, lifecycle, now = NOW, leaf = FakeCadenceLeafStore(unknownJoin = true))
+        assertFalse(coordinator.requestImmediateForJoinedGroups())
+        assertEquals(3, lifecycle.intents.size)
+        assertFalse(coordinator.recoverRejectedForJoinedGroups().available)
+        assertTrue(lifecycle.recoveryAttempts.isEmpty())
+    }
+
+    @Test
+    fun missingLedgerIsNotReportedAsAnEmptySuccessfulRecovery() = runTest {
+        val lifecycle = FakeCadenceLifecycle()
+        val coordinator = scheduler(FakeCadenceStore(), lifecycle, now = NOW, leaf = FakeCadenceLeafStore(missingRecord = true))
+        assertFalse(coordinator.requestImmediateForJoinedGroups())
+        assertFalse(coordinator.recoverRejectedForJoinedGroups().available)
+        assertTrue(lifecycle.intents.isEmpty())
+        assertTrue(lifecycle.recoveryAttempts.isEmpty())
+    }
+
+    @Test
     fun foregroundPassSelfUpdatesNeverUpdatedAndSevenDayDueConversationsOnly() = runTest {
         val store = FakeCadenceStore().apply {
             accepted("conversation-fresh", NOW - SEVEN_DAYS + 1L)
@@ -383,6 +427,7 @@ class MlsSelfUpdateCadenceTest {
         store: MlsSelfUpdateCadenceStore,
         lifecycle: FakeCadenceLifecycle,
         now: Long,
+        leaf: MlsLeafProcessingStore = FakeCadenceLeafStore(),
     ): MlsSelfUpdateCadenceCoordinator {
         val startup = MlsReceiveRecoveryStartup(
             MlsReceiveRecoveryPort { MlsRecoveryRun.Completed(emptyList()) },
@@ -397,7 +442,7 @@ class MlsSelfUpdateCadenceTest {
         return MlsSelfUpdateCadenceCoordinator(
             owner = CadenceFakeOwner("owner-a"),
             identity = CadenceFakeIdentity,
-            leafProcessing = FakeCadenceLeafStore(),
+            leafProcessing = leaf,
             schedules = store,
             startup = startup,
             lifecycle = lifecycle,
@@ -444,16 +489,21 @@ private object CadenceFakeIdentity : DeviceIdentity {
     )
 }
 
-private class FakeCadenceLeafStore : MlsLeafProcessingStore {
+private class FakeCadenceLeafStore(
+    private val mayBeTruncated: Boolean = false,
+    private val unknownJoin: Boolean = false,
+    private val missingRecord: Boolean = false,
+) : MlsLeafProcessingStore {
     override suspend fun record(event: MlsLeafProcessingEvent): MlsLeafProcessingMutation = MlsLeafProcessingMutation.Applied
     override suspend fun status(deviceId: String): MlsLeafProcessingStatus = MlsLeafProcessingStatus.Available(
-        MlsLeafProcessingRecord(
+        if (missingRecord) null else MlsLeafProcessingRecord(
             deviceId = deviceId,
             conversations = listOf(
                 MlsLeafConversationProcessing("conversation-new", 1L, null, 0, 0),
                 MlsLeafConversationProcessing("conversation-fresh", 1L, 2L, 0, 0),
                 MlsLeafConversationProcessing("conversation-due", 1L, 2L, 0, 0),
-            ),
+            ) + if (unknownJoin) listOf(MlsLeafConversationProcessing("unknown-join", 0L, null, 0, 0)) else emptyList(),
+            mayBeTruncated = mayBeTruncated,
         ),
     )
     override suspend fun reachFor(conversationId: String, epoch: Long): MlsLeafEpochReach = MlsLeafEpochReach.Unknown
@@ -493,8 +543,11 @@ private class FakeCadenceStoreEntry(
 
 private class FakeCadenceStore : MlsSelfUpdateCadenceStore {
     private val entries = mutableMapOf<String, FakeCadenceStoreEntry>()
-    override suspend fun schedules(deviceId: String): List<MlsSelfUpdateSchedule> =
-        entries.map { (conversationId, entry) -> MlsSelfUpdateSchedule(conversationId, entry.lastAcceptedAtMillis, entry.immediate) }
+    var unreadable = false
+    override suspend fun schedules(deviceId: String): List<MlsSelfUpdateSchedule>? =
+        if (unreadable) null else entries.map { (conversationId, entry) ->
+            MlsSelfUpdateSchedule(conversationId, entry.lastAcceptedAtMillis, entry.immediate)
+        }
     override suspend fun schedule(deviceId: String, conversationId: String): MlsSelfUpdateSchedule? =
         entries[conversationId]?.let { MlsSelfUpdateSchedule(conversationId, it.lastAcceptedAtMillis, it.immediate) }
     override suspend fun recordAccepted(deviceId: String, conversationId: String, acceptedAtMillis: Long): Boolean {

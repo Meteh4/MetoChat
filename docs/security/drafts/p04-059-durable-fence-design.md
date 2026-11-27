@@ -43,7 +43,10 @@ acceptance. Availability can be lost when the safe answer is unknown.
    unstarted operation or verified, durable reconciliation may release it.
 5. Specify generation-aware commit/echo pagination, initial generation migration,
    leaf accounting, client compatibility, membership and authorization, retention and
-   incident resolution. Complete the backend design in `p04-059-atomic-reboot-design.md`.
+   incident resolution. The current 64-entry best-effort leaf ledger is not a complete
+   joined-group roster; define a trustworthy source and its synchronization/failure
+   semantics rather than using its absence as proof. Complete the backend design in
+   `p04-059-atomic-reboot-design.md`.
 
 ## Evidence required
 

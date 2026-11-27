@@ -17,7 +17,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * ADR 0078 §2 self-update cadence. The foreground hook calls [runDue] only after startup recovery is
- * ready. It checks every locally joined conversation and advances its durable schedule only after the
+ * ready. It checks locally recorded candidates (not an authoritative roster) and advances its schedule only after the
  * lifecycle reports an applied self-update, meaning the exact DS receipt was checked and native state was flushed.
  * A divergent echo remains unresolved, and a previously staged update cannot clear a later immediate request.
  *
@@ -30,7 +30,7 @@ internal interface MlsSelfUpdateRequest {
     /** Marks a trusted security event for immediate self-update on the next safe foreground pass. */
     suspend fun requestImmediate(conversationId: String): Boolean
 
-    /** Marks every locally joined group and attempts each rotation immediately when recovery is ready. */
+    /** Marks recorded joined candidates; false also signals a full, potentially truncated ledger. */
     suspend fun requestImmediateForJoinedGroups(): Boolean
 
     /** Explicit user action; only locally rejected ordered candidates can cause a superseding Commit. */
@@ -75,12 +75,15 @@ internal class MlsSelfUpdateCadenceCoordinator(
                 ?.filter { it.joinedEpoch > 0L }
                 ?.map { it.conversationId }
                 .orEmpty()
-            val scheduled = schedules.schedules(deviceId).orEmpty().map { it.conversationId }
-            val conversationIds = (joined + scheduled).distinct()
+            // A failed protected read is not an empty schedule. Do not mistake every joined
+            // conversation for newly due and start updates without knowing its retry marker.
+            val scheduled = schedules.schedules(deviceId) ?: return@withLock
+            val scheduleByConversation = scheduled.associateBy { it.conversationId }
+            val conversationIds = (joined + scheduleByConversation.keys).distinct()
             val now = nowMillis().takeIf { it >= 0L } ?: return@withLock
 
             for (conversationId in conversationIds) {
-                val state = schedules.schedule(deviceId, conversationId)
+                val state = scheduleByConversation[conversationId]
                 val due = state == null || state.immediate || isDue(state.lastAcceptedAtMillis, now)
                 if (!due) continue
                 try {
@@ -128,7 +131,11 @@ internal class MlsSelfUpdateCadenceCoordinator(
                 .orEmpty()
             if (joined.isEmpty()) return@withLock false
             val queued = mutableListOf<String>()
-            var allQueued = true
+            // At capacity the bounded ledger may have already evicted joined groups. Attempt
+            // known groups but do not report that all joined groups were queued.
+            var allQueued = ledger.record?.let { record ->
+                !record.mayBeTruncated && record.conversations.none { it.joinedEpoch <= 0L }
+            } == true
             for (conversationId in joined) {
                 if (schedules.requestImmediate(deviceId, conversationId)) {
                     queued += conversationId
@@ -156,6 +163,14 @@ internal class MlsSelfUpdateCadenceCoordinator(
                     ?: return@withLock MlsCommitRecoverySummary(available = false, refused = 1)
                 val ledger = leafProcessing.status(deviceId) as? MlsLeafProcessingStatus.Available
                     ?: return@withLock MlsCommitRecoverySummary(available = false, refused = 1)
+                // Refuse the all-groups recovery scan when the bounded ledger may have evicted
+                // candidates, or when local join evidence is missing; do not present a known
+                // partial scan as a complete result. A smaller ledger still is not a roster proof.
+                if (ledger.record == null || ledger.record.mayBeTruncated ||
+                    ledger.record.conversations.any { it.joinedEpoch <= 0L }
+                ) {
+                    return@withLock MlsCommitRecoverySummary(available = false, refused = 1)
+                }
                 val conversations = ledger.record?.conversations
                     ?.filter { it.joinedEpoch > 0L }
                     ?.map { it.conversationId }

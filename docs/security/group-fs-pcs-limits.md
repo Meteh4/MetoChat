@@ -51,9 +51,11 @@ changes the local leaf's credential/epoch secrets, but the two-device fingerprin
 that an attacker-controlled old leaf cannot derive the resulting epoch. Therefore no unqualified PCS claim follows.
 The separate compromised-member removal acceptance remains open under P04-010.
 
-ADR 0078 §3's cadence is now implemented: the app-foreground pass checks durable accepted timestamps after startup
-recovery, rotates joined groups every **7 days**, and consumes immediate markers after a successful Welcome or trusted
-compromise request. A failed attempt keeps its immediate marker for retry. The policy record is unchanged.
+ADR 0078 §3's cadence has an implementation: after startup recovery the app-foreground pass checks accepted timestamps
+for locally recorded candidates at a **7 days** threshold, and consumes immediate markers after a successful Welcome or
+trusted compromise request. A failed attempt keeps its immediate marker for retry. The bounded, best-effort leaf ledger is
+not an authoritative roster: omitted joins, full retention and cross-instance races can leave groups unchecked. An
+unreadable cadence snapshot now stops the pass instead of treating it as empty. The policy record is unchanged.
 
 ## The update round trip
 

@@ -139,7 +139,7 @@ prove cadence policy or host-side atomic batch acceptance.
 | ungated `commit_builder().force_self_update(true)` path | **implemented; native build and Rust tests passed** |
 | pending commit + exact DS epoch/hash receipt + staged flush | **physically exercised: A returned `UPDATED` at epoch 2 after the exact DS receipt; Supabase receipt `e828d947-2143-45d4-85b0-3f4e40e916b8`; B returned `SYNCED` at epoch 2** |
 | cadence state | **durable accepted-update counter implemented; A count advanced to 1 only after the receipt, B remains 0** |
-| seven-day active-device cadence | **implemented**; foreground pass checks the durable last accepted timestamp after startup recovery is ready |
+| seven-day active-device cadence | **implemented for recorded candidates**, not a complete-roster guarantee; foreground pass checks accepted timestamps after startup recovery is ready |
 | immediate post-join / suspected-compromise path | **implemented**: every accepted Welcome marks and attempts immediately; the Devices screen's explicit user-suspicion action queues and attempts self-updates for every locally joined group. It is not automatic compromise detection and does not evict another leaf |
 | `MlsProposalIntent.SelfUpdate` production caller | **implemented** in the Kotlin lifecycle dispatcher and native `propose_intent` dispatcher; native uses the ungated forced-Update commit builder |
 | Kotlin cadence and Devices-screen host tests | **owner-reported `BUILD SUCCESSFUL`** for `:core:data:testAndroidHostTest` and `:feature:profile:impl:jvmTest` on 2026-11-17; no test count was printed |

@@ -141,9 +141,9 @@ answers anything about rows.
 
 The leaf keeps its own half of the record, and a duplicate cannot rewrite it either: `fold` adopts only the *first*
 `Joined` epoch for a conversation (`if (current.joinedEpoch == null) … else current`) and moves `lastProcessedEpoch`
-with `maxOf(current.lastProcessedEpoch ?: 0L, event.epoch)` (`MlsLeafProcessingStore.kt:319-331`), so a stale replay
+with `maxOf(current.lastProcessedEpoch ?: 0L, event.epoch)` (`MlsLeafProcessingStore.kt:344-354`), so a stale replay
 cannot rewind the newest authenticated epoch and a second join cannot move the bound `reachFor` reads. A fold that
-changes nothing returns `MlsLeafProcessingMutation.Redundant` without a write (`MlsLeafProcessingStore.kt:214`).
+changes nothing returns `MlsLeafProcessingMutation.Redundant` without a write (`MlsLeafProcessingStore.kt:218`).
 
 ## 4. Proposals: the class the title deduplicates and the tree never receives
 
@@ -187,7 +187,7 @@ mutation" will need a key; today the queue has an identity for the payload and n
 - **0** per-epoch dedup table on the client. The MLS Room tables number **4** — `mls_commit_journal`,
   `mls_dedupe_markers`, `mls_incoming_events`, `mls_storage_records` — and neither the leaf ledger nor the
   welcome-acknowledgement ledger is one of them: both are JSON in the metadata table
-  (`MlsLeafProcessingStore.kt:194`, `MlsWelcomeAcknowledgementStore.kt:73-76`). Epoch identity for a replay is
+  (`MlsLeafProcessingStore.kt:198`, `MlsWelcomeAcknowledgementStore.kt:73-76`). Epoch identity for a replay is
   decided by comparing digests and tags, never by an epoch row.
 - **1** `lookupDedupe` default that answers `Missing` (`MlsAtomicCommit.kt:260-261`). A store that does not override
   it cannot detect a replay at all, and nothing in the types objects.

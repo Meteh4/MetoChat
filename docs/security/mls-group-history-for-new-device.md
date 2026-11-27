@@ -79,7 +79,7 @@ is only about the *distinction*, and the distinction is not made.
 
 This is the finding that is easy to miss, and it is why the first row is not a bug.
 
-`reachFor` (`MlsLeafProcessingStore.kt:81-85`) is:
+`reachFor` (`MlsLeafProcessingStore.kt:91-95`) is:
 
 ```kotlin
 internal fun MlsLeafConversationProcessing.reachFor(epoch: Long, currentEpoch: Long?): MlsLeafEpochReach = when {
