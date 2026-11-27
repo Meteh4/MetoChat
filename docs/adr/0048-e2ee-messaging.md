@@ -307,9 +307,11 @@ named symbols and inspect current code before relying on them.
   restart only `confirmCommitted(groupId, serializedGroupState)` may authorize the network retry
   (`:391-404`). The accident both prevent is specific and reachable: a server response for a *reused*
   client id being paired with different bytes.
-- **One client id owns one staged operation.** Once the candidate is handed to the pending map,
-  cancellation or a provider refusal must retry *that* operation — "not prepare a second MLS message"
-  (`:605-608`). Pairing the opaque message with a different RPC kind or quote under the same id returns
+- **One client id owns one staged operation.** Once handed to the pending map, uncertainty retains
+  the exact candidate rather than preparing a second MLS message. The native source refuses replay
+  or discard after an attempted flush fails; the existing post-fence confirmation remains separate
+  and is not a cross-process or crash-safe reconciliation protocol (`:715-718`; `native/mls-core/src/send.rs`).
+  Pairing the opaque message with a different RPC kind or quote under the same id returns
   `Refused` rather than reshaping the request for the server to apply (`:386-390`).
 - **Security refusals keep their own type.** `GroupUnresolved` and `CredentialChangeBlocked` are distinct
   outcomes so that a caller "must be able to keep the message blocked without re-encrypting it, and must

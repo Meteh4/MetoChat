@@ -713,9 +713,9 @@ internal class MlsOutgoingMessageSender(
                             replyToId = replyToId,
                         )
                         pending[clientMessageId] = waiting
-                        // The staged candidate is now owned by the pending map. If cancellation or
-                        // a provider refusal follows, retry must use this operation, not prepare a
-                        // second MLS message.
+                        // The pending map retains the exact candidate; never prepare a second MLS
+                        // message on uncertainty. Native source refuses replay after an attempted
+                        // flush; a matching post-fence may still be confirmed separately.
                         candidateNeedsDiscard = false
                         flushPending(clientMessageId, waiting)
                     }

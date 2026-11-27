@@ -349,7 +349,7 @@ The owner reported the combined core/profile filtered JVM command BUILD SUCCESSF
 The earlier owner JVM run in `docs/qa/e2ee-owner-handoff.md:16214` (`AUDIT-398`, 2026-11-17) reported
 `TOTAL 584 tests 0 failed 0 errors 0 skipped (76 classes)`. The Kotlin tests still drive the coordinator through a
 **fake** native adapter, so they verify Kotlin's own re-checks, not OpenMLS. `cargo`: ran on 2026-11-23 —
-the current source census is **58** `#[test]` functions; that historical run excludes later guard tests.
+the current source census is **60** `#[test]` functions; that historical run excludes later guard tests.
 `cargo test --offline` in `native/mls-core` passed all **55** `#[test]` functions (**2** of them test
 `binding_matches_sender` on standalone byte slices) with Homebrew Cargo 1.99 (not the pinned 1.91.0 toolchain, which
 `validate.sh` requires); these now call `process_existing_group_commit`, `join_group` and `rejoin_forked_group` with

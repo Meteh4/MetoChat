@@ -740,8 +740,9 @@ internal class AndroidMlsNativeOutgoingAdapter(
                 }
                 throw cancelled
             } catch (error: Throwable) {
-                // Native commit retains its staged candidate after a host flush refusal so the
-                // caller can retry the exact operation instead of preparing a second MLS message.
+                // Native source retains the candidate after an ambiguous host failure but refuses
+                // replay or discard on that processor. This needs rebuilt platform binaries and
+                // does not provide restart-safe or cross-processor reconciliation.
                 log.e {
                     "[MLS-DIAG] native commit failed code=${error.androidMlsFailureCode().value} " +
                         "operation=${operationId.diagId()}"

@@ -135,6 +135,8 @@ struct StagedOutgoing {
     group_id: Vec<u8>,
     pre_marker: Vec<u8>,
     post_marker: Vec<u8>,
+    // A callback may change provider state before reporting failure. This reservation is volatile.
+    commit_started: bool,
 }
 
 impl Drop for StagedOutgoing {
@@ -1004,12 +1006,24 @@ impl MlsNativeOutgoingProcessor {
         &self,
         operation_id: String,
     ) -> Result<(), MlsNativeOutgoingError> {
-        let staged = self
-            .pending
-            .lock()
-            .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
-            .remove(&operation_id)
-            .ok_or(MlsNativeOutgoingError::OperationUnavailable)?;
+        // Set the uncertainty guard before the first host callback. A failed callback may have
+        // applied its mutation, so neither replay nor writing the old fence is safe to assume.
+        let staged = {
+            let mut pending = self
+                .pending
+                .lock()
+                .map_err(|_| MlsNativeOutgoingError::InternalFailure)?;
+            let candidate = pending
+                .get_mut(&operation_id)
+                .ok_or(MlsNativeOutgoingError::OperationUnavailable)?;
+            if candidate.commit_started {
+                return Err(MlsNativeOutgoingError::OperationUnavailable);
+            }
+            candidate.commit_started = true;
+            pending
+                .remove(&operation_id)
+                .ok_or(MlsNativeOutgoingError::OperationUnavailable)?
+        };
         let group_id = staged.group_id.clone();
         let result = outgoing_boundary(|| self.commit_staged(&staged));
         if result.is_ok() {
@@ -1070,12 +1084,21 @@ impl MlsNativeOutgoingProcessor {
         &self,
         operation_id: String,
     ) -> Result<(), MlsNativeOutgoingError> {
-        let staged = self
-            .pending
-            .lock()
-            .map_err(|_| MlsNativeOutgoingError::InternalFailure)?
-            .remove(&operation_id)
-            .ok_or(MlsNativeOutgoingError::OperationUnavailable)?;
+        let staged = {
+            let mut pending = self
+                .pending
+                .lock()
+                .map_err(|_| MlsNativeOutgoingError::InternalFailure)?;
+            let candidate = pending
+                .get(&operation_id)
+                .ok_or(MlsNativeOutgoingError::OperationUnavailable)?;
+            if candidate.commit_started {
+                return Err(MlsNativeOutgoingError::OperationUnavailable);
+            }
+            pending
+                .remove(&operation_id)
+                .ok_or(MlsNativeOutgoingError::OperationUnavailable)?
+        };
         let group_id = staged.group_id.clone();
         let result = outgoing_boundary(|| {
             if group_is_deleted(
@@ -1265,6 +1288,7 @@ impl MlsNativeOutgoingProcessor {
                     group_id,
                     pre_marker: pre_marker.clone(),
                     post_marker: post_marker.clone(),
+                    commit_started: false,
                 },
             );
 
@@ -3544,5 +3568,141 @@ mod tests {
         let aad = context.authenticated_data().expect("valid context");
         assert!(!aad.is_empty());
         assert_ne!(aad, b"device-a-1");
+    }
+
+    #[test]
+    fn outbound_partial_flush_refuses_retry_and_pre_fence_restoration() {
+        let bridge = Arc::new(MemoryBridge::default());
+        let processor =
+            MlsNativeOutgoingProcessor::new(bridge.clone(), "device-a".to_owned()).unwrap();
+        let host = Arc::new(ForeignMlsStorageBackend::new(bridge.clone()));
+        let group_id = vec![1, 2, 3];
+        let operation_id = "outgoing-1".to_owned();
+        let fence_key = receive_fence_key(&group_id);
+        let pre = fence_marker(0, &[1; 32]);
+        let post = fence_marker(2, &[2; 32]);
+        host.write(b"state", b"key", b"old".to_vec()).unwrap();
+        host.write(RECEIVE_FENCE_LABEL, &fence_key, pre.clone())
+            .unwrap();
+        let storage = StagedMlsStorageBackend::new(host.clone());
+        storage.write(b"state", b"key", b"new".to_vec()).unwrap();
+        let progress = fence_marker(1, &storage.post_digest());
+        processor.pending.lock().unwrap().insert(
+            operation_id.clone(),
+            StagedOutgoing {
+                storage,
+                group_id: group_id.clone(),
+                pre_marker: pre,
+                post_marker: post.clone(),
+                commit_started: false,
+            },
+        );
+        processor
+            .active_groups
+            .lock()
+            .unwrap()
+            .push(group_id.clone());
+        bridge.fail_after_next_delete.store(true, Ordering::SeqCst);
+
+        assert!(matches!(
+            processor.commit_application_message(operation_id.clone()),
+            Err(MlsNativeOutgoingError::ProviderUnavailable)
+        ));
+        assert!(
+            host.read(b"state", b"key").unwrap().is_none(),
+            "the delete landed before refusal"
+        );
+        assert_eq!(
+            host.read(RECEIVE_FENCE_LABEL, &fence_key).unwrap(),
+            Some(progress.clone())
+        );
+        assert!(!processor
+            .confirm_application_message(group_id.clone(), post)
+            .unwrap());
+        let deletes = bridge.delete_calls.load(Ordering::SeqCst);
+        assert!(matches!(
+            processor.discard_application_message(operation_id.clone()),
+            Err(MlsNativeOutgoingError::OperationUnavailable)
+        ));
+        assert!(matches!(
+            processor.commit_application_message(operation_id.clone()),
+            Err(MlsNativeOutgoingError::OperationUnavailable)
+        ));
+        assert_eq!(bridge.delete_calls.load(Ordering::SeqCst), deletes);
+        assert_eq!(
+            host.read(RECEIVE_FENCE_LABEL, &fence_key).unwrap(),
+            Some(progress)
+        );
+        assert!(processor
+            .pending
+            .lock()
+            .unwrap()
+            .contains_key(&operation_id));
+        assert!(processor.active_groups.lock().unwrap().contains(&group_id));
+    }
+
+    #[test]
+    fn outbound_unstarted_discard_and_successful_commit_remain_available() {
+        let bridge = Arc::new(MemoryBridge::default());
+        let processor =
+            MlsNativeOutgoingProcessor::new(bridge.clone(), "device-a".to_owned()).unwrap();
+        let host = Arc::new(ForeignMlsStorageBackend::new(bridge));
+        let group_id = vec![4, 5, 6];
+        let fence_key = receive_fence_key(&group_id);
+        let pre = fence_marker(0, &[1; 32]);
+        let post = fence_marker(2, &[2; 32]);
+        host.write(b"state", b"key", b"old".to_vec()).unwrap();
+        let make_staged = || {
+            let storage = StagedMlsStorageBackend::new(host.clone());
+            storage.write(b"state", b"key", b"new".to_vec()).unwrap();
+            StagedOutgoing {
+                storage,
+                group_id: group_id.clone(),
+                pre_marker: pre.clone(),
+                post_marker: post.clone(),
+                commit_started: false,
+            }
+        };
+        processor
+            .pending
+            .lock()
+            .unwrap()
+            .insert("discard".to_owned(), make_staged());
+        processor
+            .active_groups
+            .lock()
+            .unwrap()
+            .push(group_id.clone());
+        processor
+            .discard_application_message("discard".to_owned())
+            .unwrap();
+        assert_eq!(host.read(b"state", b"key").unwrap(), Some(b"old".to_vec()));
+        assert_eq!(
+            host.read(RECEIVE_FENCE_LABEL, &fence_key).unwrap(),
+            Some(pre.clone())
+        );
+        assert!(!processor.active_groups.lock().unwrap().contains(&group_id));
+        processor
+            .pending
+            .lock()
+            .unwrap()
+            .insert("commit".to_owned(), make_staged());
+        processor
+            .active_groups
+            .lock()
+            .unwrap()
+            .push(group_id.clone());
+        processor
+            .commit_application_message("commit".to_owned())
+            .unwrap();
+        assert_eq!(host.read(b"state", b"key").unwrap(), Some(b"new".to_vec()));
+        assert_eq!(
+            host.read(RECEIVE_FENCE_LABEL, &fence_key).unwrap(),
+            Some(post.clone())
+        );
+        assert!(processor
+            .confirm_application_message(group_id.clone(), post)
+            .unwrap());
+        assert!(!processor.active_groups.lock().unwrap().contains(&group_id));
     }
 }

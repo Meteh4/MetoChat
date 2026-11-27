@@ -183,7 +183,7 @@ real is unrun. `cargo`: **initial check FAILED 2026-11-17 (1 error)** because Un
 on the foreign callback trait (`storage.rs:204`). The attempted callback was removed; `ForeignMlsStorageBackend`
 now inherits the generic trait's replay default. The user then reported successful `cargo check --all-targets` runs on
 2026-11-17 in **2.37s** and **0.46s**, each with zero errors and four `dead_code` warnings. The warnings are not failures. This verifies
-the correction at those points; it does not verify atomic host batching, nor the later P04-068 self-update edits. The user subsequently reported `native/mls-core/validate.sh` **passed** on 2026-11-17: Rust formatting passed; Cargo reported `test result: ok. 37 passed; 0 failed` (that run predates the self-update regression test; the current Rust source census is **58** `#[test]` functions); default build and default/bindgen feature audits passed, and UniFFI Kotlin binding generation completed. Four `dead_code` warnings were emitted by the build and are not failures; optional ktlint auto-formatting was unavailable (warning only). That historical run does not validate the new source or atomic host acceptance. Of `storage.rs`'s 4 unit tests exactly **1** names the queue
+the correction at those points; it does not verify atomic host batching, nor the later P04-068 self-update edits. The user subsequently reported `native/mls-core/validate.sh` **passed** on 2026-11-17: Rust formatting passed; Cargo reported `test result: ok. 37 passed; 0 failed` (that run predates the self-update regression test; the current Rust source census is **60** `#[test]` functions); default build and default/bindgen feature audits passed, and UniFFI Kotlin binding generation completed. Four `dead_code` warnings were emitted by the build and are not failures; optional ktlint auto-formatting was unavailable (warning only). That historical run does not validate the new source or atomic host acceptance. Of `storage.rs`'s 4 unit tests exactly **1** names the queue
 (`proposal_queue_uses_authenticated_item_deletion_and_hard_deletes_proposal`) and pins the call sequence, not durable
 atomicity; of `receive.rs`'s 5 exactly **1** (`restart_fence_rejects_in_progress_and_unknown_markers`) touches §5's
 fence. So `37 passed` does not certify the flush boundary. `unit-test`: ran on 2026-11-17 —
@@ -236,3 +236,26 @@ were test doubles. The previous source failed the retry and discard assertions i
 The full Rust crate and pinned toolchain validation were **not** run, and Android/iOS binaries were
 not rebuilt. Until those binaries are rebuilt and integrated, this source guard does not protect
 shipped applications. It does not justify enabling P04-059 recovery or closing P04-007.
+
+### Outgoing same-processor guard (AUDIT-482)
+
+The native application-message sender had the same uncertain-outcome hazard as the receive path:
+a host delete could land before its callback reported failure, after which retry replayed the staged
+flush and discard could write the pre-fence over partial provider state. The source now marks the
+candidate before its first commit callback and refuses retry or discard after an attempted failure,
+while retaining the group reservation. Unstarted discard and successful commit still release it.
+Even a genuine pre-write failure may therefore block the group for that processor's lifetime.
+
+The existing exact status-2 fence confirmation is unchanged: the managed sender may attempt that
+check after a failure and regard a matching result as confirmed, including when the final marker was
+written but the callback response was lost. This check is not a cross-process or crash-safe proof.
+The source guard does not release a retained native reservation on confirmation, so this route can
+leave subsequent same-processor work blocked. It does not protect a recreated processor, another
+instance, a database rollback, old binaries or already-started work. It cannot establish atomicity.
+
+Two checked-in Rust test bodies ran in an extracted-source harness with the real outgoing commit,
+discard, confirmation, staged flush and foreign replay methods and a fake host that deletes before
+refusing. Hash and external cryptography were test doubles; the compiler was Rust 1.99.0, not the
+pinned 1.91.0. Previous outgoing methods failed retry and discard negative controls. The complete
+crate, real native/Room integration and platform binaries were not built or run; the source guard
+has no effect in deployed binaries until those are rebuilt. P04-007 and P04-059 remain open.

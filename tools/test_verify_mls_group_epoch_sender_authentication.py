@@ -434,13 +434,13 @@ class Case(unittest.TestCase):
         root = stage()
         # A dated validate.sh quote may lag; an explicit census claim may not. F7 fires
         # when the page claims the census equals the cargo figure and the tree disagrees.
-        doc_edit(root, "current Rust source census is **58**", "current Rust source census is **36**")
+        doc_edit(root, "current Rust source census is **60**", "current Rust source census is **36**")
         self.assertTrue(any("F7" in f and "census" in f for f in fnd(root)), fnd(root))
 
     def test_a_new_crate_test_moves_the_peg_and_the_page_together(self) -> None:
         root = stage()
         # Align the page's census claim with the cargo figure so the relaxed F7 can fire.
-        doc_edit(root, "current Rust source census is **58**", "current Rust source census is **36**")
+        doc_edit(root, "current Rust source census is **60**", "current Rust source census is **36**")
         src = (root / guard.RECEIVE).read_text(encoding="utf-8")
         _write(root, guard.RECEIVE, src.replace("#[cfg(test)]\nmod tests {",
                                                 "#[cfg(test)]\nmod tests {\n    #[test]\n    fn one_more() {}", 1))

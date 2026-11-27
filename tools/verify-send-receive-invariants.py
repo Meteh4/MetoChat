@@ -7,8 +7,8 @@ serialize new ciphertext*. Measured first, the tree already refuses that acciden
 its own reason written down: `submit()` accepts no authority but the capability `prepareAndCommit` issues
 after the native fence and throws `MessageError.ConfirmationUnknown` otherwise; a durable outbox row must
 match its rebuilt transport byte-for-byte before the fence is consulted; after a restart only
-`confirmCommitted` may authorize the retry; a staged candidate handed to the pending map must be retried
-rather than re-prepared; and `GroupUnresolved` / `CredentialChangeBlocked` are typed separately so a security
+`confirmCommitted` may authorize the retry; a staged candidate handed to the pending map must remain exact
+rather than be re-prepared (native source refuses replay after an attempted flush); and `GroupUnresolved` / `CredentialChangeBlocked` are typed separately so a security
 refusal cannot be read as an ordinary encryption error that resets the prepared plan. On the receiving side
 the position is read from `native.currentGroupEpoch` and a page that cannot advance the cursor is refused as
 `GroupCommitCatchUpStalled` rather than reported as caught up.
