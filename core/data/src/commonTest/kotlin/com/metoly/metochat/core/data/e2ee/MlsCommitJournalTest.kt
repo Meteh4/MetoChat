@@ -125,29 +125,63 @@ class MlsCommitJournalTest {
     }
 
     @Test
-    fun postStateAfterProcessDeathRepairsAllAppEffectsAndRemovesTheJournal() = runTest {
+    fun preparedJournalWithPostStateStaysBlockedAcrossRecoveryAndStartup() = runTest {
         val journal = RecordingJournalStore()
-        val provider = RecordingProvider()
         val atomic = RecordingRecoveryAtomicCommit()
         val recovery = recovery(journal, atomic)
-        val pre = digest(1)
-        val post = digest(2)
+        assertEquals(MlsJournalMutation.Applied, recovery.prepareReceive(request(), digest(1), digest(2)))
+        val provider = RecordingProvider().also {
+            it.state = MlsProviderStateRead.Available(byteArrayOf(9, 9), digest(2))
+        }
 
-        assertEquals(MlsJournalMutation.Applied, recovery.prepareReceive(request(), pre, post))
-        // Simulate death after the provider mutation but before the phase update and app transaction.
-        provider.state = MlsProviderStateRead.Available(byteArrayOf(9, 9), post)
+        repeat(2) {
+            val run = assertIs<MlsRecoveryRun.Completed>(recovery.recover(provider))
+            assertIs<MlsRecoveryBlockReason.ProviderPostStateUnproven>(
+                assertIs<MlsRecoveryOutcome.Blocked>(run.outcomes.single()).reason,
+            )
+            assertTrue(journal.entry != null)
+            assertTrue(atomic.writes.isEmpty())
+        }
+        val startup = MlsReceiveRecoveryStartup(MlsReceiveRecoveryPort { recovery.recover(it) })
+        val blocked = assertIs<MlsStartupRecoveryState.Blocked>(startup.runAtStartup(provider))
+        assertEquals(listOf(MlsRecoveryBlockReason.ProviderPostStateUnproven), blocked.reasons)
+        assertFalse(startup.canAcceptReceives())
+        assertEquals(null, startup.withReadyReceive { "released" })
+        assertTrue(journal.entry != null)
+        assertTrue(atomic.writes.isEmpty())
+    }
 
-        val result = assertIs<MlsRecoveryRun.Completed>(recovery.recover(provider))
-        assertIs<MlsRecoveryOutcome.Recovered>(result.outcomes.single())
-        assertTrue(journal.entry == null, "journal removal is part of the repaired transaction")
+    @Test
+    fun postStateRecoveryDoesNotStealJournalFromAnInFlightWriter() = runTest {
+        val journal = RecordingJournalStore()
+        val atomic = RecordingRecoveryAtomicCommit()
+        val writer = recovery(journal, atomic)
+        val provider = RecordingProvider()
+        val providerApplied = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val inFlight = async {
+            writer.journalAndApply(request(), digest(1), digest(2)) {
+                // The host wrote the final fence, but the callback has not returned yet.
+                provider.state = MlsProviderStateRead.Available(byteArrayOf(9, 9), digest(2))
+                providerApplied.complete(Unit)
+                resume.await()
+                MlsProviderApplyResult.Applied(digest(2))
+            }
+        }
+        providerApplied.await()
+        try {
+            val run = assertIs<MlsRecoveryRun.Completed>(recovery(journal, atomic).recover(provider))
+            assertIs<MlsRecoveryBlockReason.ProviderPostStateUnproven>(
+                assertIs<MlsRecoveryOutcome.Blocked>(run.outcomes.single()).reason,
+            )
+            assertTrue(journal.entry != null, "recovery must not delete an active writer's journal")
+            assertTrue(atomic.writes.isEmpty())
+        } finally {
+            resume.complete(Unit)
+        }
+        assertIs<MlsJournaledReceiveResult.Completed>(inFlight.await())
+        assertTrue(journal.entry == null)
         assertEquals(listOf("message", "dedupe"), atomic.writes)
-        assertEquals(1, atomic.transactions.writes)
-
-        // In this fake, another recovery run sees no journal and makes no second app commit.
-        val secondStart = assertIs<MlsRecoveryRun.Completed>(recovery(journal, atomic).recover(provider))
-        assertTrue(secondStart.outcomes.isEmpty())
-        assertEquals(listOf("message", "dedupe"), atomic.writes)
-        assertEquals(1, atomic.transactions.writes)
     }
 
     @Test
@@ -171,23 +205,23 @@ class MlsCommitJournalTest {
     }
 
     @Test
-    fun providerAppliedPhaseAlsoRepairsAfterDeathBeforeTheAppTransaction() = runTest {
+    fun providerAppliedJournalWithPostStateAlsoStaysBlocked() = runTest {
         val journal = RecordingJournalStore()
-        val provider = RecordingProvider()
         val atomic = RecordingRecoveryAtomicCommit()
         val recovery = recovery(journal, atomic)
         val request = request()
-        val pre = digest(1)
-        val post = digest(2)
+        assertEquals(MlsJournalMutation.Applied, recovery.prepareReceive(request, digest(1), digest(2)))
+        assertEquals(MlsJournalMutation.Applied, recovery.providerApplied(requestKey(request), digest(2)))
+        val provider = RecordingProvider().also {
+            it.state = MlsProviderStateRead.Available(byteArrayOf(9, 9), digest(2))
+        }
 
-        assertEquals(MlsJournalMutation.Applied, recovery.prepareReceive(request, pre, post))
-        assertEquals(MlsJournalMutation.Applied, recovery.providerApplied(requestKey(request), post))
-        provider.state = MlsProviderStateRead.Available(byteArrayOf(9, 9), post)
-
-        val result = assertIs<MlsRecoveryRun.Completed>(recovery.recover(provider))
-        assertIs<MlsRecoveryOutcome.Recovered>(result.outcomes.single())
-        assertTrue(journal.entry == null)
-        assertEquals(listOf("message", "dedupe"), atomic.writes)
+        val run = assertIs<MlsRecoveryRun.Completed>(recovery.recover(provider))
+        assertIs<MlsRecoveryBlockReason.ProviderPostStateUnproven>(
+            assertIs<MlsRecoveryOutcome.Blocked>(run.outcomes.single()).reason,
+        )
+        assertTrue(journal.entry != null)
+        assertTrue(atomic.writes.isEmpty())
     }
 
     @Test

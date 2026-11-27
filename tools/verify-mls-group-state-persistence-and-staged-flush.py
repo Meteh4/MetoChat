@@ -454,6 +454,13 @@ def check(root: Path) -> tuple[list[str], list[str]]:
     if ("MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderPreStateUnproven)" not in pre_branch
             or "journal.delete(" in pre_branch):
         findings.append("F4: an unproven PREPARED pre-state must remain blocked without deleting the journal")
+    post_condition = "digest.contentEquals(entry.copyPostStateDigest())"
+    post_start = recovery.find(post_condition)
+    post_end = recovery.find("else ->", post_start + len(post_condition)) if post_start >= 0 else -1
+    post_branch = recovery[post_start:post_end] if post_start >= 0 and post_end >= 0 else ""
+    if ("MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderPostStateUnproven)" not in post_branch
+            or "journal.delete(" in post_branch or "commitProviderBackedReceive(" in post_branch):
+        findings.append("F4: an unproven post-state must remain blocked without app repair or journal deletion")
     if "transactions.write" not in read(root / PRIMITIVES):
         findings.append("F4: the four mutating primitives no longer open their own `transactions.write { }`, "
                         "which is the whole of §1 row 5's and §3's last paragraph")

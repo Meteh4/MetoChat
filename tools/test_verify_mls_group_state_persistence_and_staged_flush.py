@@ -346,6 +346,28 @@ class Case(unittest.TestCase):
              "{ journal.delete(key); MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderPreStateUnproven) }")
         self.assertTrue(any("F4" in f and "unproven PREPARED pre-state" in f for f in fnd(root)), fnd(root))
 
+    def test_unproven_poststate_cannot_be_declared_recovered(self) -> None:
+        root = stage()
+        edit(root, guard.JOURNAL,
+             "MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderPostStateUnproven)",
+             "MlsRecoveryOutcome.Recovered(key)")
+        self.assertTrue(any("F4" in f and "unproven post-state" in f for f in fnd(root)), fnd(root))
+
+    def test_unproven_poststate_cannot_repair_then_claim_to_block(self) -> None:
+        root = stage()
+        edit(root, guard.JOURNAL,
+             "MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderPostStateUnproven)",
+             "{ atomicCommit.commitProviderBackedReceive(request, key); "
+             "MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderPostStateUnproven) }")
+        self.assertTrue(any("F4" in f and "unproven post-state" in f for f in fnd(root)), fnd(root))
+
+    def test_unproven_poststate_cannot_delete_then_claim_to_block(self) -> None:
+        root = stage()
+        edit(root, guard.JOURNAL,
+             "MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderPostStateUnproven)",
+             "{ journal.delete(key); MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderPostStateUnproven) }")
+        self.assertTrue(any("F4" in f and "unproven post-state" in f for f in fnd(root)), fnd(root))
+
     # ---- F5: overreach on the page ------------------------------------------------------------------------------
 
     def test_calling_the_flush_atomic_is_a_finding(self) -> None:

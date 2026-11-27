@@ -141,14 +141,14 @@ fence writes plus two host calls per dirty key (delete, then a write or one appe
 `receive.rs:736-783`), every one committed on its own, and across `storage.rs`, `receive.rs`,
 `MlsStoragePrimitives.kt`, and the Android factory there are **0** occurrences of `savepoint`,
 `BEGIN IMMEDIATE`, or `beginTransaction`. What stands in place of a rollback is the crash journal
-(`MlsCommitJournal.kt:162-178`), but it does not serialize independent processes or make flush atomic.
+(`MlsCommitJournal.kt:164-180`), but it does not serialize independent processes or make flush atomic.
 On startup the coordinator compares the authenticated provider digest with the journal. A PREPARED
-pre-state now leaves the journal blocked (`MlsCommitJournal.kt:322-325`): another instance might still
-be about to apply it. A matching post-state takes the existing app-repair path, while a divergent
-state blocks. These point-in-time checks do not prove the post-state is stable against other writers.
+pre-state now leaves the journal blocked (`MlsCommitJournal.kt:324-327`): another instance might still
+be about to apply it. A matching post-state also blocks (`MlsCommitJournal.kt:330-334`); neither
+observation proves exclusive ownership. Divergent or unavailable states remain blocked as well.
 When a partial flush exposes the in-progress marker, the journal remains blocked; no global guarantee
 is made for callbacks still in flight, older clients or other instances. `MlsCommitJournalTest` now
-contains 10 source cases, including a fake interleaving where recovery observes pre-state while another
+contains 11 source cases, including a fake interleaving where recovery observes pre-state while another
 provider call is suspended (`:73-105`), and
 `restart_fence_rejects_in_progress_and_unknown_markers` (`receive.rs:1029`) pins the native half of the
 same boundary. The journal, for its part, never stores state: its payload is "enough to repair
@@ -267,12 +267,12 @@ apply. The old recovery path deleted the journal and declared rollback in that w
 process could then resume its write without the journal. Recovery now keeps the row and returns
 `ProviderPreStateUnproven`, so startup receive admission stays blocked instead of declaring Ready.
 The PROVIDER_APPLIED/pre-state mismatch retains its separate blocked reason. The post-state repair
-path is unchanged.
+path was unchanged by AUDIT-483; AUDIT-485 below later disabled it for the same ownership gap.
 
 This deliberately reduces availability: if the original process really died before applying, there
 is no implemented proof of exclusive ownership or safe release, so the journal and startup receive
-gate may remain blocked indefinitely. A later recovery run can proceed only if the observed state
-and journal are resolved through existing paths; no general operator repair is supplied here. This
+gate may remain blocked indefinitely. A foreground writer that is still alive can finish its own
+operation; there is no general operator repair or automatic release for a truly abandoned journal. This
 change does not prevent an existing in-flight provider call, serialize separate processes, stabilize
 post-state checks, or stop old clients. Other cross-process races and the non-atomic native flush
 remain open; this is not a crash-safe recovery protocol.
@@ -308,3 +308,28 @@ in extracted-source Rust 1.99 harnesses with fake storage and hash; old discard 
 newer-marker and matching-marker/no-write negative controls. Neither full pinned Rust 1.91, real Room/vault/native integration,
 concurrent processes, process death nor platform binaries were run. Source changes have no effect
 in deployed binaries until rebuilt and integrated.
+
+### Unproven receive post-state (AUDIT-485)
+
+A matching status-2 provider marker is also only a point-in-time observation. The original receive
+writer may have persisted that marker but still be suspended inside the callback, before recording
+PROVIDER_APPLIED and completing its app transaction. A second recovery instance previously wrote the
+canonical event and dedupe marker and deleted that writer's journal in this window. On resumption,
+the original writer could no longer mark its journal and release its plaintext. A later writer could
+also change provider state after the recovery read; a second read would not establish exclusive
+ownership. Neither the startup mutex nor the group-operation admission serializes other instances.
+
+For either valid journal phase, a matching post-state now returns `ProviderPostStateUnproven`
+without app repair or journal deletion. Foreground processing after its own successful provider
+callback is unchanged; this does not stop a writer already in flight. **Availability impact:** even
+a genuine crash after a completed provider flush now leaves that journal and startup receive
+admission blocked indefinitely. No safe automatic or operator unblock is provided. Restoring recovery
+requires durable ownership/fencing, stable provider observations and atomic, idempotent reconciliation;
+this change does not provide them, protect older binaries or make provider flush atomic.
+
+Eight checked-in Kotlin test bodies ran against the production recovery coordinator and extracted
+startup admission in a standalone JVM harness with fake journal, provider and app transaction. They
+cover PREPARED and PROVIDER_APPLIED post-state retention, repeated startup blocking, and an original
+writer suspended after its final marker. The previous post-state branch failed three independent
+negative controls. Real Room/native concurrency, process death and full Gradle/platform builds were
+not run. P04-007/059 remain open; recovery/readd/reboot remain disabled.

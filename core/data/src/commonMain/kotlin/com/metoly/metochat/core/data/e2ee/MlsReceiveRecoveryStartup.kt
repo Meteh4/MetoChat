@@ -72,8 +72,8 @@ internal object UnavailableMlsProviderStateReaderFactory : MlsProviderStateReade
  *
  * The app/native entry point supplies a provider reader only after the authenticated OpenMLS core is
  * initialized and the local owner is active. Calling this more than once is safe: the underlying
- * journal/dedupe boundary is idempotent, while the mutex prevents two workers from inspecting or
- * repairing the same pending receive concurrently.
+ * journal/dedupe boundary is idempotent, while this instance's mutex serializes its own workers.
+ * It does not lock other instances or processes, and blocked journals have no automatic release.
  */
 internal class MlsReceiveRecoveryStartup(
     private val recovery: MlsReceiveRecoveryPort,
