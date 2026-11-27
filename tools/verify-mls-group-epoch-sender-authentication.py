@@ -98,14 +98,14 @@ HOPS = (
 
 # F5 — the line cites the page leans hardest on, each with what must be found inside the cited range.
 PINS = {
-    (RECEIVE, 441, 492): r"if group_is_deleted\(host\.as_ref\(\), &deletion_key\)\?",
-    (RECEIVE, 444, 446): r"return Err\(MlsNativeReceiveError::GroupUnavailable\)",
-    (RECEIVE, 477, 484): (r"if let Some\(\(_, expected_digest\)\) = existing_fence\.as_ref\(\)",
+    (RECEIVE, 462, 513): r"if group_is_deleted\(host\.as_ref\(\), &deletion_key\)\?",
+    (RECEIVE, 466, 466): r"return Err\(MlsNativeReceiveError::GroupUnavailable\)",
+    (RECEIVE, 497, 505): (r"if let Some\(\(_, expected_digest\)\) = existing_fence\.as_ref\(\)",
                         r"A fence from an earlier receive must agree with the authenticated provider view"),
-    (RECEIVE, 505, 512): r"MlsMessageIn::tls_deserialize_exact\(serialized_message\.as_slice\(\)\)",
-    (RECEIVE, 511, 511): r"\.process_message\(&provider, protocol\)",
-    (RECEIVE, 512, 512): r"map_err\(\|_\| MlsNativeReceiveError::MessageInvalid\)\?",
-    (RECEIVE, 513, 518): r"ProcessedMessageContent::ApplicationMessage\(application\)",
+    (RECEIVE, 525, 532): r"MlsMessageIn::tls_deserialize_exact\(serialized_message\.as_slice\(\)\)",
+    (RECEIVE, 531, 531): r"\.process_message\(&provider, protocol\)",
+    (RECEIVE, 532, 532): r"map_err\(\|_\| MlsNativeReceiveError::MessageInvalid\)\?",
+    (RECEIVE, 534, 539): r"ProcessedMessageContent::ApplicationMessage\(application\)",
     (LIFECYCLE, 967, 967): r"\.sender\(\)",
     (LIFECYCLE, 1231, 1231): r"\.sender\(\)",
     (LIFECYCLE, 1384, 1384): r"matches!\(message\.sender\(\), Sender::Member",

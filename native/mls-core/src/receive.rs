@@ -105,6 +105,9 @@ struct StagedReceive {
     group_id: Vec<u8>,
     pre_marker: Vec<u8>,
     post_marker: Vec<u8>,
+    // Once a host commit is attempted, its outcome may be partial even when it reports failure.
+    // This is process-local; it does not replace durable recovery or a cross-instance fence.
+    commit_started: bool,
 }
 
 impl Drop for StagedReceive {
@@ -197,15 +200,24 @@ impl MlsNativeReceiveProcessor {
         &self,
         operation_id: String,
     ) -> Result<(), MlsNativeReceiveError> {
-        // Keep the staged operation owned by this method until the entire host flush and final
-        // fence write succeed. Removing it before the first callback made a transient Room/vault
-        // refusal permanently strand the active group and made an in-process retry impossible.
-        let staged = self
-            .pending
-            .lock()
-            .map_err(|_| MlsNativeReceiveError::InternalFailure)?
-            .remove(&operation_id)
-            .ok_or(MlsNativeReceiveError::OperationUnavailable)?;
+        // Claim and mark before any host callback. A callback can take effect and then fail;
+        // replaying the batch or restoring the pre-marker would misrepresent partial state.
+        let staged = {
+            let mut pending = self
+                .pending
+                .lock()
+                .map_err(|_| MlsNativeReceiveError::InternalFailure)?;
+            let candidate = pending
+                .get_mut(&operation_id)
+                .ok_or(MlsNativeReceiveError::OperationUnavailable)?;
+            if candidate.commit_started {
+                return Err(MlsNativeReceiveError::OperationUnavailable);
+            }
+            candidate.commit_started = true;
+            pending
+                .remove(&operation_id)
+                .ok_or(MlsNativeReceiveError::OperationUnavailable)?
+        };
         let group_id = staged.group_id.clone();
         let result = receive_boundary(|| self.commit_staged(&staged));
         if result.is_ok() {
@@ -213,9 +225,8 @@ impl MlsNativeReceiveProcessor {
                 active.remove(&group_id);
             }
         } else {
-            // The in-progress fence remains durable when the first commit write succeeded. Keeping
-            // the operation lets the caller retry the exact staged mutation; a process death still
-            // leaves the journal/fence for startup recovery instead of reprocessing the ciphertext.
+            // Retain the reservation, but do not retry or discard this potentially partial flush.
+            // The volatile flag cannot protect against process recreation or another processor.
             self.restore_pending(operation_id, staged);
         }
         result
@@ -305,12 +316,21 @@ impl MlsNativeReceiveProcessor {
         &self,
         operation_id: String,
     ) -> Result<(), MlsNativeReceiveError> {
-        let staged = self
-            .pending
-            .lock()
-            .map_err(|_| MlsNativeReceiveError::InternalFailure)?
-            .remove(&operation_id)
-            .ok_or(MlsNativeReceiveError::OperationUnavailable)?;
+        let staged = {
+            let mut pending = self
+                .pending
+                .lock()
+                .map_err(|_| MlsNativeReceiveError::InternalFailure)?;
+            let candidate = pending
+                .get(&operation_id)
+                .ok_or(MlsNativeReceiveError::OperationUnavailable)?;
+            if candidate.commit_started {
+                return Err(MlsNativeReceiveError::OperationUnavailable);
+            }
+            pending
+                .remove(&operation_id)
+                .ok_or(MlsNativeReceiveError::OperationUnavailable)?
+        };
         let group_id = staged.group_id.clone();
         let result = receive_boundary(|| self.discard_staged(&staged));
         if result.is_ok() {
@@ -549,6 +569,7 @@ impl MlsNativeReceiveProcessor {
                     group_id,
                     pre_marker: pre_marker.clone(),
                     post_marker: post_marker.clone(),
+                    commit_started: false,
                 },
             );
 
@@ -1154,6 +1175,7 @@ mod tests {
             group_id,
             pre_marker: fence_marker(0, &[1; 32]),
             post_marker: fence_marker(2, &[2; 32]),
+            commit_started: false,
         };
 
         assert!(matches!(
@@ -1175,6 +1197,7 @@ mod tests {
             group_id: group_id.clone(),
             pre_marker: fence_marker(0, &[1; 32]),
             post_marker: fence_marker(2, &[2; 32]),
+            commit_started: false,
         };
         processor
             .pending
@@ -1197,5 +1220,226 @@ mod tests {
             .unwrap()
             .contains_key(&operation_id));
         assert!(processor.active_groups.lock().unwrap().contains(&group_id));
+    }
+
+    // Test bridge simulates a host callback which deletes a row and only then reports failure.
+    #[derive(Debug, Default)]
+    struct PartialDeleteBackend {
+        rows: Mutex<BTreeMap<(Vec<u8>, Vec<u8>), Vec<Vec<u8>>>>,
+        fail_after_delete: std::sync::atomic::AtomicBool,
+        deletes: std::sync::atomic::AtomicUsize,
+    }
+
+    impl MlsStorageBackendBridge for PartialDeleteBackend {
+        fn read(
+            &self,
+            label: Vec<u8>,
+            key: Vec<u8>,
+        ) -> Result<Option<Vec<u8>>, crate::storage::MlsStorageBridgeError> {
+            Ok(self
+                .rows
+                .lock()
+                .unwrap()
+                .get(&(label, key))
+                .and_then(|v| v.first().cloned()))
+        }
+
+        fn read_list(
+            &self,
+            label: Vec<u8>,
+            key: Vec<u8>,
+        ) -> Result<Vec<Vec<u8>>, crate::storage::MlsStorageBridgeError> {
+            Ok(self
+                .rows
+                .lock()
+                .unwrap()
+                .get(&(label, key))
+                .cloned()
+                .unwrap_or_default())
+        }
+
+        fn write(
+            &self,
+            label: Vec<u8>,
+            key: Vec<u8>,
+            value: Vec<u8>,
+        ) -> Result<(), crate::storage::MlsStorageBridgeError> {
+            self.rows.lock().unwrap().insert((label, key), vec![value]);
+            Ok(())
+        }
+
+        fn append(
+            &self,
+            label: Vec<u8>,
+            key: Vec<u8>,
+            value: Vec<u8>,
+        ) -> Result<(), crate::storage::MlsStorageBridgeError> {
+            self.rows
+                .lock()
+                .unwrap()
+                .entry((label, key))
+                .or_default()
+                .push(value);
+            Ok(())
+        }
+
+        fn delete(
+            &self,
+            label: Vec<u8>,
+            key: Vec<u8>,
+        ) -> Result<(), crate::storage::MlsStorageBridgeError> {
+            self.rows.lock().unwrap().remove(&(label, key));
+            self.deletes.fetch_add(1, Ordering::SeqCst);
+            if self.fail_after_delete.swap(false, Ordering::SeqCst) {
+                return Err(crate::storage::MlsStorageBridgeError::Unavailable);
+            }
+            Ok(())
+        }
+
+        fn delete_list(
+            &self,
+            label: Vec<u8>,
+            key: Vec<u8>,
+            value: Vec<u8>,
+        ) -> Result<(), crate::storage::MlsStorageBridgeError> {
+            if let Some(rows) = self.rows.lock().unwrap().get_mut(&(label, key)) {
+                if let Some(index) = rows.iter().position(|row| *row == value) {
+                    rows.remove(index);
+                }
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn receive_partial_flush_refuses_retry_and_pre_fence_restoration() {
+        let backend = Arc::new(PartialDeleteBackend::default());
+        let processor =
+            MlsNativeReceiveProcessor::new(backend.clone(), "device-a".to_owned()).unwrap();
+        let host = Arc::new(ForeignMlsStorageBackend::new(backend.clone()));
+        let group_id = vec![1, 2, 3];
+        let operation_id = "device-a-1".to_owned();
+        let fence_key = receive_fence_key(&group_id);
+        host.write(b"state", b"key", b"old".to_vec()).unwrap();
+        host.write(RECEIVE_FENCE_LABEL, &fence_key, fence_marker(0, &[1; 32]))
+            .unwrap();
+        let storage = StagedMlsStorageBackend::new(host.clone());
+        storage.write(b"state", b"key", b"new".to_vec()).unwrap();
+        let progress = fence_marker(1, &storage.post_digest());
+        let staged = StagedReceive {
+            storage,
+            group_id: group_id.clone(),
+            pre_marker: fence_marker(0, &[1; 32]),
+            post_marker: fence_marker(2, &[2; 32]),
+            commit_started: false,
+        };
+        processor
+            .pending
+            .lock()
+            .unwrap()
+            .insert(operation_id.clone(), staged);
+        processor
+            .active_groups
+            .lock()
+            .unwrap()
+            .insert(group_id.clone());
+        backend.fail_after_delete.store(true, Ordering::SeqCst);
+
+        assert!(matches!(
+            processor.commit_application_message(operation_id.clone()),
+            Err(MlsNativeReceiveError::ProviderUnavailable)
+        ));
+        assert!(
+            host.read(b"state", b"key").unwrap().is_none(),
+            "the callback deleted before failing"
+        );
+        assert_eq!(
+            host.read(RECEIVE_FENCE_LABEL, &fence_key).unwrap(),
+            Some(progress.clone())
+        );
+        let deletes = backend.deletes.load(Ordering::SeqCst);
+        assert!(matches!(
+            processor.discard_application_message(operation_id.clone()),
+            Err(MlsNativeReceiveError::OperationUnavailable)
+        ));
+        assert!(matches!(
+            processor.commit_application_message(operation_id.clone()),
+            Err(MlsNativeReceiveError::OperationUnavailable)
+        ));
+        assert_eq!(backend.deletes.load(Ordering::SeqCst), deletes);
+        assert_eq!(
+            host.read(RECEIVE_FENCE_LABEL, &fence_key).unwrap(),
+            Some(progress)
+        );
+        assert!(processor
+            .pending
+            .lock()
+            .unwrap()
+            .contains_key(&operation_id));
+        assert!(processor.active_groups.lock().unwrap().contains(&group_id));
+        assert!(matches!(
+            processor.prepare_application_message("device-a".to_owned(), group_id, vec![9]),
+            Err(MlsNativeReceiveError::OperationUnavailable)
+        ));
+    }
+
+    #[test]
+    fn receive_unstarted_discard_and_successful_commit_still_release_reservation() {
+        let backend = Arc::new(PartialDeleteBackend::default());
+        let processor =
+            MlsNativeReceiveProcessor::new(backend.clone(), "device-a".to_owned()).unwrap();
+        let host = Arc::new(ForeignMlsStorageBackend::new(backend));
+        let group_id = vec![4, 5, 6];
+        let fence_key = receive_fence_key(&group_id);
+        host.write(b"state", b"key", b"old".to_vec()).unwrap();
+        let make_staged = || {
+            let storage = StagedMlsStorageBackend::new(host.clone());
+            storage.write(b"state", b"key", b"new".to_vec()).unwrap();
+            StagedReceive {
+                storage,
+                group_id: group_id.clone(),
+                pre_marker: fence_marker(0, &[1; 32]),
+                post_marker: fence_marker(2, &[2; 32]),
+                commit_started: false,
+            }
+        };
+        processor
+            .pending
+            .lock()
+            .unwrap()
+            .insert("discard".to_owned(), make_staged());
+        processor
+            .active_groups
+            .lock()
+            .unwrap()
+            .insert(group_id.clone());
+        processor
+            .discard_application_message("discard".to_owned())
+            .unwrap();
+        assert_eq!(host.read(b"state", b"key").unwrap(), Some(b"old".to_vec()));
+        assert_eq!(
+            host.read(RECEIVE_FENCE_LABEL, &fence_key).unwrap(),
+            Some(fence_marker(0, &[1; 32]))
+        );
+        assert!(!processor.active_groups.lock().unwrap().contains(&group_id));
+        processor
+            .pending
+            .lock()
+            .unwrap()
+            .insert("commit".to_owned(), make_staged());
+        processor
+            .active_groups
+            .lock()
+            .unwrap()
+            .insert(group_id.clone());
+        processor
+            .commit_application_message("commit".to_owned())
+            .unwrap();
+        assert_eq!(host.read(b"state", b"key").unwrap(), Some(b"new".to_vec()));
+        assert_eq!(
+            host.read(RECEIVE_FENCE_LABEL, &fence_key).unwrap(),
+            Some(fence_marker(2, &[2; 32]))
+        );
+        assert!(!processor.active_groups.lock().unwrap().contains(&group_id));
     }
 }

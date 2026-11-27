@@ -289,7 +289,7 @@ group-key read RPCs (`is_conversation_participant`, `is_group_participant`, `get
 **Layer status.** `gradle`: not re-run in this session (no JDK/Gradle toolchain in this environment); the last
 recorded owner JVM suite in `docs/qa/e2ee-owner-handoff.md:16214` (`AUDIT-398`, 2026-11-17) reported
 `TOTAL 584 tests 0 failed 0 errors 0 skipped (76 classes)`, and no fresh Kotlin test result is claimed for this
-box. `cargo`: not re-run here (no Rust toolchain on `PATH`); the checked-in `native/mls-core/src` tree holds **56**
+box. `cargo`: not re-run here (no Rust toolchain on `PATH`); the checked-in `native/mls-core/src` tree holds **58**
 `#[test]` functions; the owner's 2026-11-17 `validate.sh` run predates this source. `unit-test`: ran on 2026-11-17
 — `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 1189 tests`, OK, including this gate's **64**
 mutation cases in `tools/test_verify_mls_group_commit_log_and_welcome_tables.py`. `device`: not run, and blocked on

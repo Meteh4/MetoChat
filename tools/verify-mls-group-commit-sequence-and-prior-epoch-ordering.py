@@ -188,7 +188,7 @@ PINS: tuple[tuple[str, int, int, str], ...] = (
     (RS_LIFE, 839, 839, r"accepted_epoch != pending\.epoch"),
     (RS_LIFE, 952, 968, r"MlsMessageIn::tls_deserialize_exact"),
     (RS_LIFE, 1170, 1171, r"staged_storage\s*\.\s*flush"),
-    (RS_RECEIVE, 510, 512, r"group\s*\.\s*process_message"),
+    (RS_RECEIVE, 530, 532, r"group\s*\.\s*process_message"),
     (RS_POLICY, 97, 98, r"The DS needs to order and recipients need to bind"),
     (PGLITE, 76, 78, r"Buffer\.alloc\(32, 7\)"),
     (PGLITE, 133, 145, r"welcome-envelope.*commit_seq.*claimed_prior_epoch"),

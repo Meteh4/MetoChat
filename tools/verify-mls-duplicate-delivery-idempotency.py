@@ -169,7 +169,7 @@ PINS = {
     (LIFECYCLE, 1276, 1276): r"if group\.members\(\)\.count\(\) >",
     (LIFECYCLE, 1471, 1471): r"if group_tag != accepted_tag",
     (LIFECYCLE, 325, 325): r"\.flush\(\)",
-    (RECEIVE, 516, 519): r"return Err\(MlsNativeReceiveError::UnsupportedContent\)",
+    (RECEIVE, 537, 540): r"return Err\(MlsNativeReceiveError::UnsupportedContent\)",
     (STORAGE, 434, 439): r"self\.append::<CURRENT_VERSION>\(PROPOSAL_QUEUE_REFS_LABEL",
     (STORAGE, 550, 550): r"\.collect::<Result<Vec<_>, _>>\(\)",
     (STORAGE, 244, 244): r"MissingRequiredValue",

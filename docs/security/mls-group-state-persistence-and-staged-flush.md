@@ -183,7 +183,7 @@ real is unrun. `cargo`: **initial check FAILED 2026-11-17 (1 error)** because Un
 on the foreign callback trait (`storage.rs:204`). The attempted callback was removed; `ForeignMlsStorageBackend`
 now inherits the generic trait's replay default. The user then reported successful `cargo check --all-targets` runs on
 2026-11-17 in **2.37s** and **0.46s**, each with zero errors and four `dead_code` warnings. The warnings are not failures. This verifies
-the correction at those points; it does not verify atomic host batching, nor the later P04-068 self-update edits. The user subsequently reported `native/mls-core/validate.sh` **passed** on 2026-11-17: Rust formatting passed; Cargo reported `test result: ok. 37 passed; 0 failed` (that run predates the self-update regression test; the current Rust source census is **56** `#[test]` functions); default build and default/bindgen feature audits passed, and UniFFI Kotlin binding generation completed. Four `dead_code` warnings were emitted by the build and are not failures; optional ktlint auto-formatting was unavailable (warning only). That historical run does not validate the new source or atomic host acceptance. Of `storage.rs`'s 4 unit tests exactly **1** names the queue
+the correction at those points; it does not verify atomic host batching, nor the later P04-068 self-update edits. The user subsequently reported `native/mls-core/validate.sh` **passed** on 2026-11-17: Rust formatting passed; Cargo reported `test result: ok. 37 passed; 0 failed` (that run predates the self-update regression test; the current Rust source census is **58** `#[test]` functions); default build and default/bindgen feature audits passed, and UniFFI Kotlin binding generation completed. Four `dead_code` warnings were emitted by the build and are not failures; optional ktlint auto-formatting was unavailable (warning only). That historical run does not validate the new source or atomic host acceptance. Of `storage.rs`'s 4 unit tests exactly **1** names the queue
 (`proposal_queue_uses_authenticated_item_deletion_and_hard_deletes_proposal`) and pins the call sequence, not durable
 atomicity; of `receive.rs`'s 5 exactly **1** (`restart_fence_rejects_in_progress_and_unknown_markers`) touches §5's
 fence. So `37 passed` does not certify the flush boundary. `unit-test`: ran on 2026-11-17 —
@@ -217,3 +217,22 @@ checkpoint error. A local Kotlin 2.4.21/JVM harness ran the six checked-in test 
 actual primitive with fake protected storage, DAO and transaction semantics; the prior implementation
 failed the rollback test as a negative control. This is not real Room, vault, process-death or native
 integration evidence. The native callback still does not call `applyBatch`; P04-007 remains open.
+
+### Receive same-processor guard (AUDIT-481)
+
+A receive-side flush may partially mutate the host before a callback returns an error. Previously,
+its retained native operation could be committed again or discarded; discard wrote the old pre-fence
+back even after partial mutation. The native source now marks the operation before the first commit
+callback and refuses same-processor retry and discard after an attempted commit fails, retaining the
+group reservation. Unstarted discard and successful commit still release it. This is a conservative
+availability trade-off, including for errors that actually occurred before any host write. It is not
+an atomic flush, durable native candidate, cross-processor lock or restart guarantee. In particular,
+startup recovery's pre-state observation does not by itself exclude another in-flight operation.
+
+Two checked-in Rust test bodies exercised the actual relevant source methods, staged flush and
+foreign replay in a temporary extracted-source harness, with a fake callback that deletes before
+reporting failure. A newer, non-pinned Rust compiler ran that harness; the hash and OpenMLS admission
+were test doubles. The previous source failed the retry and discard assertions in negative controls.
+The full Rust crate and pinned toolchain validation were **not** run, and Android/iOS binaries were
+not rebuilt. Until those binaries are rebuilt and integrated, this source guard does not protect
+shipped applications. It does not justify enabling P04-059 recovery or closing P04-007.

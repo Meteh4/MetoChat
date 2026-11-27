@@ -206,7 +206,7 @@ class Case(unittest.TestCase):
         self.assertEqual(1, keys(root)[K[0]])
         self.assertTrue(any("F3" in x and "admission sites 1" in x for x in f), f)
         self.assertTrue(any("F4" in x and "hop 6" in x for x in f), f)
-        self.assertTrue(any("F5" in x and "receive.rs:511" in x for x in f), f)
+        self.assertTrue(any("F5" in x and "receive.rs:531" in x for x in f), f)
 
     # ---- F4: hop by hop, the code behind each row ---------------------------------------------------------------
 
@@ -228,7 +228,7 @@ class Case(unittest.TestCase):
         edit(root, guard.RECEIVE, "if group_is_deleted(host.as_ref(), &deletion_key)? {", "if false {")
         f = fnd(root)
         self.assertTrue(any("F4" in x and "hop 5" in x for x in f), f)
-        self.assertTrue(any("F5" in x and "receive.rs:441-492" in x for x in f), f)
+        self.assertTrue(any("F5" in x and "receive.rs:462-513" in x for x in f), f)
 
     def test_releasing_a_second_content_kind_is_a_finding(self) -> None:
         root = stage()
@@ -281,8 +281,8 @@ class Case(unittest.TestCase):
         root = stage()
         _write(root, guard.RECEIVE, "\n" + (root / guard.RECEIVE).read_text(encoding="utf-8"))
         f = fnd(root)
-        self.assertTrue(any("F5" in x and "receive.rs:444-446" in x for x in f), f)
-        self.assertTrue(any("F5" in x and "receive.rs:511" in x for x in f), f)
+        self.assertTrue(any("F5" in x and "receive.rs:466" in x for x in f), f)
+        self.assertTrue(any("F5" in x and "receive.rs:531" in x for x in f), f)
 
     def test_renumbering_the_page_alone_does_not_move_the_pins(self) -> None:
         # A line at the top of `receive.rs`, with the page's cites renumbered to match: the gate still refuses,
@@ -298,7 +298,7 @@ class Case(unittest.TestCase):
 
         _write(root, guard.DOC, re.sub(r"`receive\.rs:(\d+)(?:-(\d+))?`", bump, raw))
         f = fnd(root)
-        self.assertTrue(any("F5" in x and "no longer carries `receive.rs:505-512`" in x for x in f), f)
+        self.assertTrue(any("F5" in x and "no longer carries `receive.rs:525-532`" in x for x in f), f)
 
         # …and with the gate's pins shifted by the same line, the page is exactly as true as it was.
         moved = {(rel, a + (1 if rel == guard.RECEIVE else 0), b + (1 if rel == guard.RECEIVE else 0)): needle
@@ -317,9 +317,9 @@ class Case(unittest.TestCase):
 
     def test_a_dropped_cite_drops_its_pin(self) -> None:
         root = stage()
-        doc_edit(root, "(`receive.rs:512`, `map_err(|_| MlsNativeReceiveError::MessageInvalid)`)",
+        doc_edit(root, "(`receive.rs:532`, `map_err(|_| MlsNativeReceiveError::MessageInvalid)`)",
                  "(the `map_err` at the admission site)")
-        self.assertTrue(any("F5" in f and "no longer carries `receive.rs:512`" in f for f in fnd(root)), fnd(root))
+        self.assertTrue(any("F5" in f and "no longer carries `receive.rs:532`" in f for f in fnd(root)), fnd(root))
 
     def test_a_device_field_that_decides_something_ends_the_pages_zero(self) -> None:
         root = stage()
@@ -434,13 +434,13 @@ class Case(unittest.TestCase):
         root = stage()
         # A dated validate.sh quote may lag; an explicit census claim may not. F7 fires
         # when the page claims the census equals the cargo figure and the tree disagrees.
-        doc_edit(root, "current Rust source census is **56**", "current Rust source census is **36**")
+        doc_edit(root, "current Rust source census is **58**", "current Rust source census is **36**")
         self.assertTrue(any("F7" in f and "census" in f for f in fnd(root)), fnd(root))
 
     def test_a_new_crate_test_moves_the_peg_and_the_page_together(self) -> None:
         root = stage()
         # Align the page's census claim with the cargo figure so the relaxed F7 can fire.
-        doc_edit(root, "current Rust source census is **56**", "current Rust source census is **36**")
+        doc_edit(root, "current Rust source census is **58**", "current Rust source census is **36**")
         src = (root / guard.RECEIVE).read_text(encoding="utf-8")
         _write(root, guard.RECEIVE, src.replace("#[cfg(test)]\nmod tests {",
                                                 "#[cfg(test)]\nmod tests {\n    #[test]\n    fn one_more() {}", 1))
