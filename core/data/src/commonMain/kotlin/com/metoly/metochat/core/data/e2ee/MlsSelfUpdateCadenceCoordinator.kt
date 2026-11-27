@@ -2,7 +2,6 @@
 
 package com.metoly.metochat.core.data.e2ee
 
-import com.metoly.metochat.core.crypto.MlsProposalIntent
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.domain.device.MlsCommitRecoverySummary
 import com.metoly.metochat.core.domain.device.MlsForkIncident
@@ -19,7 +18,8 @@ import kotlinx.coroutines.withContext
 /**
  * ADR 0078 §2 self-update cadence. The foreground hook calls [runDue] only after startup recovery is
  * ready. It checks every locally joined conversation and advances its durable schedule only after the
- * lifecycle returns success, which means the exact DS receipt was checked and native state was flushed.
+ * lifecycle reports an applied self-update, meaning the exact DS receipt was checked and native state was flushed.
+ * A divergent echo remains unresolved, and a previously staged update cannot clear a later immediate request.
  *
  * Newly joined groups are marked immediate by the lifecycle coordinator. This intentionally covers
  * last-resort joins conservatively even though the current directory RPC does not expose whether a
@@ -84,13 +84,9 @@ internal class MlsSelfUpdateCadenceCoordinator(
                 val due = state == null || state.immediate || isDue(state.lastAcceptedAtMillis, now)
                 if (!due) continue
                 try {
-                    // This typed intent is the production Kotlin caller; the lifecycle maps it to
-                    // the native staged self-update operation and rejects unsupported intents.
-                    val accepted = lifecycle.propose(
-                        conversationId,
-                        MlsProposalIntent.SelfUpdate,
-                    )
-                    if (accepted && !schedules.recordAccepted(deviceId, conversationId, now)) {
+                    // The typed outcome separates an applied update from unresolved fork evidence.
+                    val outcome = lifecycle.proposeSelfUpdate(conversationId)
+                    if (outcome.selfUpdateApplied && !schedules.recordSelfUpdateOutcome(outcome, deviceId, conversationId, now)) {
                         log.w { "Self-update accepted but cadence timestamp could not be stored; it will retry" }
                     }
                 } catch (cancelled: CancellationException) {
@@ -242,8 +238,9 @@ internal class MlsSelfUpdateCadenceCoordinator(
         startup.withReadyReceive {
             val now = nowMillis().takeIf { it >= 0L } ?: return@withReadyReceive
             try {
-                if (lifecycle.propose(conversationId, MlsProposalIntent.SelfUpdate)) {
-                    schedules.recordAccepted(deviceId, conversationId, now)
+                val outcome = lifecycle.proposeSelfUpdate(conversationId)
+                if (outcome.selfUpdateApplied) {
+                    schedules.recordSelfUpdateOutcome(outcome, deviceId, conversationId, now)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -263,4 +260,18 @@ internal class MlsSelfUpdateCadenceCoordinator(
     private companion object {
         const val CADENCE_MILLIS: Long = 7L * 24L * 60L * 60L * 1000L
     }
+}
+
+/** A previously staged self-update is not proof that a later security request has been satisfied. */
+internal suspend fun MlsSelfUpdateCadenceStore.recordSelfUpdateOutcome(
+    outcome: MlsSelfUpdateProposalResult,
+    deviceId: String,
+    conversationId: String,
+    acceptedAtMillis: Long,
+): Boolean = if (!outcome.selfUpdateApplied) {
+    false
+} else if (outcome is MlsSelfUpdateProposalResult.DivergentAfterApply && outcome.pending) {
+    recordPendingAccepted(deviceId, conversationId, acceptedAtMillis)
+} else {
+    recordAccepted(deviceId, conversationId, acceptedAtMillis)
 }

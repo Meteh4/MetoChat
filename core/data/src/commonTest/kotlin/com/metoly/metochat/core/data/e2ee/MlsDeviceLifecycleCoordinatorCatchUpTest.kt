@@ -776,6 +776,59 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
     }
 
     @Test
+    fun freshSelfUpdateDivergenceReportsAppliedButIsNotBooleanSuccess() = runTest {
+        val h = harness(dispatcher = UnconfinedTestDispatcher(testScheduler), heldEpoch = MlsNativeGroupEpoch.Present(5),
+            suspicions = RefusingVerdictStore(), echoMode = EchoMode.Divergent) { _, _ -> emptyList() }
+        assertEquals(MlsSelfUpdateProposalResult.DivergentAfterApply(true), h.coordinator.proposeSelfUpdate(conversationId))
+        assertEquals(6L, h.native.currentEpoch)
+        assertEquals(1, h.native.groupCommitAttempts)
+        assertEquals(0, h.native.discardGroupCalls)
+        assertEquals(MlsSelfUpdateProposalResult.Refused, h.coordinator.proposeSelfUpdate(conversationId))
+
+        val boolPath = harness(dispatcher = UnconfinedTestDispatcher(testScheduler), heldEpoch = MlsNativeGroupEpoch.Present(5),
+            suspicions = RefusingVerdictStore(), echoMode = EchoMode.Divergent) { _, _ -> emptyList() }
+        assertFalse(boolPath.coordinator.selfUpdateConversation(conversationId))
+        assertEquals(6L, boolPath.native.currentEpoch)
+    }
+
+    @Test
+    fun pendingSelfUpdateDivergenceAccountsAppliedUpdateButMembershipDoesNot() = runTest {
+        val update = harness(dispatcher = UnconfinedTestDispatcher(testScheduler), heldEpoch = MlsNativeGroupEpoch.Present(5),
+            suspicions = RefusingVerdictStore(), echoMode = EchoMode.Divergent, failFirstGroupCommit = true) { _, _ -> emptyList() }
+        assertEquals(MlsSelfUpdateProposalResult.Refused, update.coordinator.proposeSelfUpdate(conversationId))
+        assertEquals(MlsSelfUpdateProposalResult.DivergentAfterApply(true, pending = true), update.coordinator.proposeSelfUpdate(conversationId))
+        assertEquals(6L, update.native.currentEpoch)
+        assertEquals(2, update.native.groupCommitAttempts)
+        assertEquals(0, update.native.discardGroupCalls)
+
+        val membership = harness(dispatcher = UnconfinedTestDispatcher(testScheduler), heldEpoch = MlsNativeGroupEpoch.Present(5),
+            suspicions = RefusingVerdictStore(), echoMode = EchoMode.Divergent, failFirstGroupCommit = true,
+            freshMembershipCommit = true) { _, _ -> emptyList() }
+        assertEquals(null, membership.coordinator.ensureConversation(conversationId))
+        assertEquals(MlsSelfUpdateProposalResult.DivergentAfterApply(false, pending = true), membership.coordinator.proposeSelfUpdate(conversationId))
+        assertEquals(6L, membership.native.currentEpoch)
+        assertEquals(2, membership.native.groupCommitAttempts)
+        assertEquals(0, membership.native.discardGroupCalls)
+    }
+
+    @Test
+    fun pendingRecoveryFlushedBySelfUpdateReportsAppliedReplacementOnDivergence() = runTest {
+        val rejected = commitEvent(sequence = 7, epoch = 6, claimedPriorEpoch = 5)
+        val h = harness(dispatcher = UnconfinedTestDispatcher(testScheduler), heldEpoch = MlsNativeGroupEpoch.Present(5),
+            nativeOutcomes = listOf(MlsNativeGroupCommitOutcome.Rejected), suspicions = RefusingVerdictStore(),
+            echoMode = EchoMode.Divergent, failFirstGroupCommit = true) { epoch, sequence ->
+            if (epoch == 5L && sequence < rejected.commitSeq) listOf(rejected) else emptyList()
+        }
+        assertEquals(MlsRejectedCommitRecoveryResult.Refused, h.coordinator.recoverRejectedCommitAfterUserConfirmation(conversationId))
+        val pages = h.directory.requestedCursors.size
+        assertEquals(MlsSelfUpdateProposalResult.DivergentAfterApply(true, pending = true), h.coordinator.proposeSelfUpdate(conversationId))
+        assertEquals(pages, h.directory.requestedCursors.size)
+        assertEquals(6L, h.native.currentEpoch)
+        assertEquals(2, h.native.groupCommitAttempts)
+        assertEquals(0, h.native.discardGroupCalls)
+    }
+
+    @Test
     fun selfUpdateContinuesAfterMatchingPendingEcho() = runTest {
         val h = harness(
             dispatcher = UnconfinedTestDispatcher(testScheduler),
@@ -994,6 +1047,65 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         assertEquals(2, h.native.echoVerificationCalls)
         assertEquals(0, verdicts.writes)
         assertEquals(0, h.native.discardGroupCalls)
+    }
+
+    @Test
+    fun matchingEchoDoesNotErasePriorWarningAfterVerdictWriteFailureAndRecreation() = runTest {
+        val incidents = ProtectedMlsSelfUpdateCadenceStore(FakeVerdictVault(), ownerId = { accountId })
+        assertTrue(incidents.recordForkIncident(myDeviceId, conversationId, 5, 1, 100))
+        // Simulates another coordinator after an earlier verdict write failed: None is not a clean bill of health.
+        val h = harness(dispatcher = UnconfinedTestDispatcher(testScheduler), heldEpoch = MlsNativeGroupEpoch.Present(5),
+            suspicions = RefusingVerdictStore(), schedules = object : MlsSelfUpdateCadenceStore by incidents {
+                override suspend fun forkIncidents(deviceId: String): List<com.metoly.metochat.core.domain.device.MlsForkIncident>? = null
+            }, echoMode = EchoMode.Matching, freshMembershipCommit = true) { _, _ -> emptyList() }
+        assertEquals(null, h.coordinator.ensureConversation(conversationId)) // fake checkpoint is malformed
+        assertEquals(2, h.native.echoVerificationCalls)
+        assertEquals(1, incidents.forkIncidents(myDeviceId)?.size)
+        assertEquals(5L, incidents.forkIncidents(myDeviceId)?.single()?.epoch)
+    }
+
+    @Test
+    fun persistedIncidentBlocksAfterCoordinatorRecreationWhenVerdictWriteFailed() = runTest {
+        val vault = FakeVerdictVault()
+        val incidents = ProtectedMlsSelfUpdateCadenceStore(vault, ownerId = { accountId })
+        val verdicts = RefusingVerdictStore()
+        val first = harness(dispatcher = UnconfinedTestDispatcher(testScheduler), heldEpoch = MlsNativeGroupEpoch.Present(5),
+            suspicions = verdicts, schedules = incidents, echoMode = EchoMode.Divergent, freshMembershipCommit = true) { _, _ -> emptyList() }
+        assertEquals(null, first.coordinator.ensureConversation(conversationId))
+        assertEquals(1, verdicts.writes)
+        assertEquals(1, incidents.forkIncidents(myDeviceId)?.size)
+
+        val reopened = ProtectedMlsSelfUpdateCadenceStore(vault, ownerId = { accountId })
+        val second = harness(dispatcher = UnconfinedTestDispatcher(testScheduler), heldEpoch = MlsNativeGroupEpoch.Present(6),
+            suspicions = verdicts, schedules = reopened) { _, _ -> emptyList() }
+        assertFalse(second.coordinator.maySubmitPreparedMessage(conversationId, accountId, myDeviceId))
+        assertEquals(null, second.coordinator.ensureConversation(conversationId))
+        assertEquals(MlsSelfUpdateProposalResult.Refused, second.coordinator.proposeSelfUpdate(conversationId))
+        assertEquals(MlsRejectedCommitRecoveryResult.Refused, second.coordinator.recoverRejectedCommitAfterUserConfirmation(conversationId))
+        assertFalse(second.coordinator.validateCommittedLeafSet(conversationId, byteArrayOf(1), MlsCommittedLeafSetCheckpoint(6, emptyList()), 6))
+        assertFalse(second.coordinator.synchronizeAcceptedEvents(conversationId))
+        assertFalse(second.coordinator.joinAcceptedEvent(conversationId, commitEvent(2, 7, 6)))
+        assertTrue(second.coordinator.maySubmitPreparedMessage("other", accountId, myDeviceId))
+        assertEquals(0, second.native.epochReads)
+        assertEquals(0, second.native.commitAttempts)
+        assertTrue(second.directory.requestedCursors.isEmpty())
+    }
+
+    @Test
+    fun incidentReadCancellationPropagatesButMissingOrThrowingListCannotProveClean() = runTest {
+        val throwing = object : MlsSelfUpdateCadenceStore by UnavailableMlsSelfUpdateCadenceStore {
+            override suspend fun forkIncidents(deviceId: String): List<com.metoly.metochat.core.domain.device.MlsForkIncident>? = error("unreadable incidents")
+        }
+        val cancelling = object : MlsSelfUpdateCadenceStore by UnavailableMlsSelfUpdateCadenceStore {
+            override suspend fun forkIncidents(deviceId: String): List<com.metoly.metochat.core.domain.device.MlsForkIncident>? = throw CancellationException("incident read cancelled")
+        }
+        for (store in listOf(UnavailableMlsSelfUpdateCadenceStore, throwing)) {
+            val h = harness(dispatcher = UnconfinedTestDispatcher(testScheduler), schedules = store) { _, _ -> emptyList() }
+            // Existing verdict preflight permits this case; no conclusion about consistency follows.
+            assertTrue(h.coordinator.maySubmitPreparedMessage(conversationId, accountId, myDeviceId))
+        }
+        val h = harness(dispatcher = UnconfinedTestDispatcher(testScheduler), schedules = cancelling) { _, _ -> emptyList() }
+        assertFailsWith<CancellationException> { h.coordinator.maySubmitPreparedMessage(conversationId, accountId, myDeviceId) }
     }
 
     @Test

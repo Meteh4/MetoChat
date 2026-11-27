@@ -22,6 +22,8 @@ internal interface MlsSelfUpdateCadenceStore {
     suspend fun schedules(deviceId: String): List<MlsSelfUpdateSchedule>?
     suspend fun schedule(deviceId: String, conversationId: String): MlsSelfUpdateSchedule?
     suspend fun recordAccepted(deviceId: String, conversationId: String, acceptedAtMillis: Long): Boolean
+    /** A previously staged update may predate an immediate security request; do not clear that marker. */
+    suspend fun recordPendingAccepted(deviceId: String, conversationId: String, acceptedAtMillis: Long): Boolean = false
     suspend fun requestImmediate(deviceId: String, conversationId: String): Boolean
 
     /** Persist an authenticated same-epoch disagreement without asserting malicious intent. */
@@ -33,7 +35,7 @@ internal interface MlsSelfUpdateCadenceStore {
         detectedAtMillis: Long,
     ): Boolean = false
 
-    /** Clear only incidents at or below a fully comparable, complete, consistent observation. */
+    /** Storage primitive only; a later matching echo alone must not authorize incident resolution. */
     suspend fun resolveForkIncidents(deviceId: String, conversationId: String, consistentEpoch: Long): Boolean = false
 
     /** Null means the protected status could not be read; an empty list means no unresolved incidents. */
@@ -91,6 +93,12 @@ internal class ProtectedMlsSelfUpdateCadenceStore(
         if (acceptedAtMillis < 0L) return@mutate null
         current.copy(lastAcceptedAtMillis = acceptedAtMillis, immediate = false)
     }
+
+    override suspend fun recordPendingAccepted(deviceId: String, conversationId: String, acceptedAtMillis: Long): Boolean =
+        mutate(deviceId, conversationId) { current ->
+            if (acceptedAtMillis < 0L) return@mutate null
+            current.copy(lastAcceptedAtMillis = acceptedAtMillis)
+        }
 
     override suspend fun requestImmediate(deviceId: String, conversationId: String): Boolean =
         mutate(deviceId, conversationId) { it.copy(immediate = true) }

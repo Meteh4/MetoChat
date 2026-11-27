@@ -50,7 +50,7 @@ before the atomic write:
 
 - `resolveOutgoingConversationLocked` re-enters native lifecycle, parses the committed leaf projection, loads the
   conversation directory and calls `resolveCommittedLeafSet`, which returns `null` unless the native leaf set and
-  the active directory agree **exactly** (`MlsDeviceLifecycleCoordinator.kt:424`, whose leaf set keeps only
+  the active directory agree **exactly** (`MlsDeviceLifecycleCoordinator.kt:425`, whose leaf set keeps only
   `DeviceLifecycle.Active` rows — `MlsCommittedLeafSet.kt:71`).
 - `validateCommittedLeafSet` re-runs that check after native preparation and before the outbox write, so a directory
   change that arrived mid-send blocks the write rather than sealing against a stale epoch.

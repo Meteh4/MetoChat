@@ -24,7 +24,7 @@ Figures pinned here:
   FORK_HELPERS                     2  - readd/reboot call sites (orchestration; native executor wired, P04-059)
   COMMIT_LOG_RPC_CALLS             1  - get_mls_group_commit_events, the catch-up read
   STALE_CURSOR_SKIPS               1  - skips a stale event; does NOT surface divergence
-  DIVERGENCE_SURFACED              10  - internal fork result/diagnostic branches, not controlled recovery
+  DIVERGENCE_SURFACED              14  - internal fork result/diagnostic branches, not controlled recovery
   DURABLE_INCIDENT_WRITES          1  - persisted by the protected local status store
   INCIDENT_UI_RENDERERS            1  - Devices security screen
   RETRY_BOUND                      4  - fork-recovery attempt limit constant + comparisons
@@ -50,7 +50,7 @@ LOCAL_ACCEPTED_ECHO_CALLS = 6
 FORK_HELPERS = 2
 COMMIT_LOG_RPC_CALLS = 1
 STALE_CURSOR_SKIPS = 1
-DIVERGENCE_SURFACED = 10
+DIVERGENCE_SURFACED = 14
 DURABLE_INCIDENT_WRITES = 1
 INCIDENT_UI_RENDERERS = 1
 RETRY_BOUND = 4
@@ -205,7 +205,7 @@ if not (0 <= verdict_refusal < ack_retry):
 # past writes and a divergence detected later in the call remain outside this source-shape pin.
 rejected_recovery = coordinator.partition("override suspend fun recoverRejectedCommitAfterUserConfirmation(")[2].partition("override suspend fun propose(")[0]
 propose = coordinator.partition("override suspend fun propose(")[2].partition("override suspend fun synchronizeAcceptedEvents(")[0]
-for label, body, result in (("rejected-Commit recovery", rejected_recovery, "MlsRejectedCommitRecoveryResult.Refused"), ("self-update proposal", propose, "false")):
+for label, body, result in (("rejected-Commit recovery", rejected_recovery, "MlsRejectedCommitRecoveryResult.Refused"), ("self-update proposal", propose, "MlsSelfUpdateProposalResult.Refused")):
     check = f"if (!forkVerdictIsClear(accountId, deviceId, conversationId)) return@withLifecycleLock {result}"
     if not (0 <= body.find(check) < body.find("retryPendingAcknowledgements()")):
         failures.append(f"{label} must refuse suspected or unreadable fork verdict before side effects")
@@ -224,8 +224,8 @@ if not all(part in submit_preflight for part in (
 )):
     failures.append("submit preflight must bind owner/device and refuse known or unreadable fork verdict")
 verdict_helper = coordinator.partition("private suspend fun forkVerdictIsClear(")[2].partition("private suspend fun retryPendingAcknowledgements(")[0]
-if not (0 <= verdict_helper.find("observedForks.blocks(accountId, deviceId, conversationId)") < verdict_helper.find("suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() == MlsForkSuspicionRead.None")):
-    failures.append("fork verdict helper must check observed fork and refuse unreadable store")
+if not (0 <= verdict_helper.find("observedForks.blocks(accountId, deviceId, conversationId)") < verdict_helper.find("suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() != MlsForkSuspicionRead.None) return false") < verdict_helper.find("suspendRunCatching { selfUpdateSchedules.forkIncidents(deviceId) }.getOrNull()") < verdict_helper.find("incidents?.none { it.conversationId == conversationId } != false")):
+    failures.append("fork verdict helper must check observed fork and refuse unreadable store or a known incident")
 incoming = coordinator.partition("private suspend fun synchronizeAcceptedEventsLocked(")[2].partition("private suspend fun replenishOwnKeyPackagesLocked(")[0]
 join = coordinator.partition("private suspend fun joinAcceptedEventInternal(")[2].partition("private suspend fun publishAcceptedGroupStateEcho(")[0]
 if not (0 <= incoming.find("if (!forkVerdictIsClear(accountId, deviceId, conversationId)) return false") < incoming.find("source.loadOrCreateGroupId(")):
@@ -267,9 +267,23 @@ if not re.search(r"is MlsRejectedCommitRecoveryResult\.DivergentAfterApply -> \{
 
 # A self-update must not submit a new proposal when its just-flushed pending echo diverges.
 proposal_pending = propose.partition("val accepted = acceptedPending")[2].partition("if (!synchronizeAcceptedEventsLocked(conversationId))")[0]
-if not (0 <= proposal_pending.find("val divergent = try") < proposal_pending.find("acceptedPending = null") < proposal_pending.find("if (divergent) return@withLifecycleLock false")):
+if not (0 <= proposal_pending.find("val divergent = try") < proposal_pending.find("acceptedPending = null") < proposal_pending.find("if (divergent) return@withLifecycleLock MlsSelfUpdateProposalResult.DivergentAfterApply(")):
     failures.append("self-update must stop after pending divergence and receipt cleanup")
 
+# Fresh divergence remains distinct from success after an exact accepted native commit.
+if not re.search(r"val divergent = try\s*\{\s*publishLocallyAcceptedGroupStateEcho\(.*?\} finally \{\s*localHash.fill\(0\)\s*\}\s*if \(divergent\) MlsSelfUpdateProposalResult\.DivergentAfterApply\(selfUpdateApplied = true\)", propose, re.S):
+    failures.append("fresh self-update divergence must report applied but unresolved")
+if "selfUpdateApplied = accepted.selfUpdate || accepted.recovery" not in proposal_pending or "selfUpdate = true" not in propose:
+    failures.append("pending self-update divergence must preserve applied commit kind")
+if cadence.count("lifecycle.proposeSelfUpdate(conversationId)") != 2 or cadence.count("outcome.selfUpdateApplied") != 3:
+    failures.append("scheduled and immediate cadence must account only applied self-updates")
+if not all(x in cadence for x in ("if (!outcome.selfUpdateApplied)", "outcome.pending", "recordPendingAccepted(deviceId, conversationId, acceptedAtMillis)")):
+    failures.append("pending self-update accounting must preserve immediate security markers")
+schedule_path = ROOT / "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsSelfUpdateCadenceStore.kt"
+schedule_store = schedule_path.read_text(encoding="utf-8") if schedule_path.is_file() else ""
+pending_store = schedule_store.partition("override suspend fun recordPendingAccepted(")[2].partition("override suspend fun requestImmediate(")[0]
+if "current.copy(lastAcceptedAtMillis = acceptedAtMillis)" not in pending_store or "immediate = false" in pending_store:
+    failures.append("pending schedule write must retain immediate security marker")
 # Identity lookup must not translate coroutine cancellation into a normal refusal.
 if re.search(r"(?<!suspend)runCatching\s*\{\s*identity\.deviceInfo\(\)\.deviceId\s*\}", coordinator):
     failures.append("identity lookup must propagate cancellation")
@@ -298,6 +312,8 @@ if "return comparison is MlsGroupStateEchoComparison.Divergent" not in helper:
 # A failed clock must not suppress an already computed comparison or skip the separate verdict;
 # cancellation-safe wrapping is source-shape coverage, not proof of persistence or real clocks.
 compare_echo = coordinator.partition("private suspend fun compareAcceptedGroupStateEcho(")[2].partition("private suspend fun recordLeafJoin(")[0]
+if "selfUpdateSchedules.resolveForkIncidents(" in compare_echo:
+    failures.append("matching echo must not automatically erase an unresolved fork warning")
 clock = "val now = suspendRunCatching { nowMillis() }.getOrNull()?.takeIf { it >= 0L }"
 if not (0 <= compare_echo.find("observedForks.remember(accountId, deviceId, conversationId)") < compare_echo.find(clock) < compare_echo.find("when (comparison)") < compare_echo.find("suspicions.record(")):
     failures.append("clock failure must not suppress comparison or skip fork verdict attempt")
@@ -390,7 +406,7 @@ if log_reads != COMMIT_LOG_RPC_CALLS:
     )
 
 # There is exactly one place that compares the local epoch to a log event's claimed
-# prior epoch: MlsDeviceLifecycleCoordinator.kt:922. It is a staleness skip inside the
+# prior epoch: MlsDeviceLifecycleCoordinator.kt:923. It is a staleness skip inside the
 # catch-up loop - a later event in the same page that claims an epoch behind local is
 # stepped over so the cursor can advance. The surrounding comment says plainly that
 # "advancing this DS cursor does not advance MLS". It never reports a disagreement.
@@ -489,7 +505,7 @@ else:
         "local accepted-Commit echo call sites = **6**",
         "durable incident-record calls = **1**",
         "Devices-screen incident renderers = **1**",
-        "internal divergence result/diagnostic symbols = **10**",
+        "internal divergence result/diagnostic symbols = **14**",
         "`readd`/`reboot` call sites = **2**",
     ):
         if claim not in page:

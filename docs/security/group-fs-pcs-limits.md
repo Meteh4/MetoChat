@@ -63,7 +63,7 @@ obligations, not one:
 
 | Step | Who can do it | Measured state |
 | --- | --- | --- |
-| Produce an Update (or Remove) proposal | Kotlin cadence/lifecycle dispatcher and native `propose_intent` | self-update: **3** Kotlin call sites and **1** native dispatcher/invocation pair; Remove: **0** |
+| Produce an Update (or Remove) proposal | Kotlin cadence/lifecycle dispatcher and native `propose_intent` | self-update: **3** counted production qualified dispatch sites (`propose`/`proposeSelfUpdate`, excluding the serialization wrapper) and **1** native dispatcher/invocation pair; Remove: **0** |
 | Bind it into a commit and hand it to the DS | any member permitted by `accept_mls_group_commit`'s checks | the DS orders and stores commits; it does not sign them, and there is no admin/owner concept on that path (P04-012) |
 | Merge the commit on every device | each recipient's `apply_existing_group_commit` / merge arms | present, size- and leaf-bounded (150 leaves, P04-030) |
 

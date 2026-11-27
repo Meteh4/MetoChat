@@ -119,6 +119,7 @@ internal class MlsDeviceLifecycleCoordinator(
         val echoEvent: MlsGroupCommitEvent,
         val conversationId: String? = null,
         val recovery: Boolean = false,
+        val selfUpdate: Boolean = false,
     ) {
         fun clear() = commitHash.fill(0)
     }
@@ -1122,15 +1123,8 @@ internal class MlsDeviceLifecycleCoordinator(
                     }
                 }
             }
-            is MlsGroupStateEchoComparison.Consistent -> {
-                if (now != null) {
-                    selfUpdateSchedules.resolveForkIncidents(
-                        deviceId = deviceId,
-                        conversationId = conversationId,
-                        consistentEpoch = localEcho.epoch,
-                    )
-                }
-            }
+            // A later matching observation does not prove that the first divergent branch was
+            // safely reconciled. Retain the warning until an authorized recovery can resolve it.
             else -> Unit
         }
         return comparison
@@ -1500,28 +1494,29 @@ internal class MlsDeviceLifecycleCoordinator(
         }
     }
 
-    override suspend fun propose(
-        conversationId: String,
-        intent: MlsProposalIntent,
-    ): Boolean = withContext(ioDispatcher) {
+    override suspend fun propose(conversationId: String, intent: MlsProposalIntent): Boolean {
+        if (intent != MlsProposalIntent.SelfUpdate) return false
+        return proposeSelfUpdate(conversationId) == MlsSelfUpdateProposalResult.Applied
+    }
+
+    override suspend fun proposeSelfUpdate(conversationId: String): MlsSelfUpdateProposalResult = withContext(ioDispatcher) {
         withLifecycleLock {
-            if (intent != MlsProposalIntent.SelfUpdate) return@withLifecycleLock false
             val accountId = owner.userId.value?.takeIf { it.isNotBlank() }
-                ?: return@withLifecycleLock false
+                ?: return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
             val deviceId = suspendRunCatching { identity.deviceInfo().deviceId }
                 .getOrNull()
                 ?.takeIf { it.isNotBlank() }
-                ?: return@withLifecycleLock false
-            if (!forkVerdictIsClear(accountId, deviceId, conversationId)) return@withLifecycleLock false
-            if (!retryPendingAcknowledgements()) return@withLifecycleLock false
+                ?: return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
+            if (!forkVerdictIsClear(accountId, deviceId, conversationId)) return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
+            if (!retryPendingAcknowledgements()) return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
             val accepted = acceptedPending
             if (accepted != null) {
-                if (accepted.accountId != accountId || accepted.deviceId != deviceId) return@withLifecycleLock false
+                if (accepted.accountId != accountId || accepted.deviceId != deviceId) return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
                 if (accepted.conversationId != null && accepted.conversationId != conversationId) {
-                    return@withLifecycleLock false
+                    return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
                 }
                 if (!native.commitGroup(accepted.operationId, accepted.epoch, accepted.commitHash.copyOf())) {
-                    return@withLifecycleLock false
+                    return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
                 }
                 val divergent = try {
                     accepted.conversationId?.let { acceptedConversation ->
@@ -1538,31 +1533,34 @@ internal class MlsDeviceLifecycleCoordinator(
                 }
                 // The pending Commit was already applied, but this invocation has not submitted
                 // a new self-update. Do not advance membership after a detected divergence.
-                if (divergent) return@withLifecycleLock false
+                if (divergent) return@withLifecycleLock MlsSelfUpdateProposalResult.DivergentAfterApply(
+                    selfUpdateApplied = accepted.selfUpdate || accepted.recovery,
+                    pending = true,
+                )
             }
-            if (!synchronizeAcceptedEventsLocked(conversationId)) return@withLifecycleLock false
+            if (!synchronizeAcceptedEventsLocked(conversationId)) return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
             val groupIdText = when (val result = source.loadOrCreateGroupId(conversationId)) {
                 is AppResult.Success -> result.data
-                is AppResult.Failure -> return@withLifecycleLock false
+                is AppResult.Failure -> return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
             }
             val groupId = try {
                 groupIdBase64.decode(groupIdText)
             } catch (_: IllegalArgumentException) {
-                return@withLifecycleLock false
+                return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
             }
             try {
                 val current = native.ensureGroup(accountId, deviceId, groupId, emptyList())
-                    ?: return@withLifecycleLock false
+                    ?: return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
                 val priorEpoch = try {
                     if (current.kind == MlsNativeGroupLifecycle.Kind.Joined || current.epoch < 1) {
-                        return@withLifecycleLock false
+                        return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
                     }
                     current.epoch
                 } finally {
                     current.clear()
                 }
                 val prepared = native.selfUpdateGroup(accountId, deviceId, groupId)
-                    ?: return@withLifecycleLock false
+                    ?: return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
                 try {
                     if (
                         prepared.kind != MlsNativeGroupLifecycle.Kind.SelfUpdated ||
@@ -1574,7 +1572,7 @@ internal class MlsDeviceLifecycleCoordinator(
                         prepared.selectedKeyPackages.isNotEmpty()
                     ) {
                         native.discardGroup(prepared.operationId)
-                        return@withLifecycleLock false
+                        return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
                     }
                     val localHash = prepared.commitHash.copyOf()
                     val receipt = when (
@@ -1594,7 +1592,7 @@ internal class MlsDeviceLifecycleCoordinator(
                         is AppResult.Failure -> {
                             native.discardGroup(prepared.operationId)
                             localHash.fill(0)
-                            return@withLifecycleLock false
+                            return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
                         }
                     }
                     if (
@@ -1608,7 +1606,7 @@ internal class MlsDeviceLifecycleCoordinator(
                     ) {
                         native.discardGroup(prepared.operationId)
                         localHash.fill(0)
-                        return@withLifecycleLock false
+                        return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
                     }
                     if (!native.commitGroup(prepared.operationId, receipt.epoch, localHash.copyOf())) {
                         acceptedPending = AcceptedPending(
@@ -1619,10 +1617,11 @@ internal class MlsDeviceLifecycleCoordinator(
                             localHash,
                             echoEvent = receipt.toEchoEvent(accountId, deviceId),
                             conversationId = conversationId,
+                            selfUpdate = true,
                         )
-                        return@withLifecycleLock false
+                        return@withLifecycleLock MlsSelfUpdateProposalResult.Refused
                     }
-                    try {
+                    val divergent = try {
                         publishLocallyAcceptedGroupStateEcho(
                             conversationId = conversationId,
                             accountId = accountId,
@@ -1632,7 +1631,8 @@ internal class MlsDeviceLifecycleCoordinator(
                     } finally {
                         localHash.fill(0)
                     }
-                    true
+                    if (divergent) MlsSelfUpdateProposalResult.DivergentAfterApply(selfUpdateApplied = true)
+                    else MlsSelfUpdateProposalResult.Applied
                 } finally {
                     prepared.clear()
                 }
@@ -1668,17 +1668,15 @@ internal class MlsDeviceLifecycleCoordinator(
             ?.takeIf { it.isNotBlank() }
             ?: return false
         if (!force && selfUpdateSchedules.schedule(deviceId, conversationId)?.immediate != true) return false
-        val accepted = propose(conversationId, MlsProposalIntent.SelfUpdate)
-        if (accepted) {
+        val outcome = proposeSelfUpdate(conversationId)
+        if (outcome.selfUpdateApplied) {
             suspendRunCatching {
-                selfUpdateSchedules.recordAccepted(
-                    deviceId,
-                    conversationId,
-                    nowMillis().coerceAtLeast(0L),
+                selfUpdateSchedules.recordSelfUpdateOutcome(
+                    outcome, deviceId, conversationId, nowMillis().coerceAtLeast(0L),
                 )
             }
         }
-        return accepted
+        return outcome == MlsSelfUpdateProposalResult.Applied
     }
 
     private suspend fun synchronizeAcceptedEventsLocked(
@@ -2060,7 +2058,11 @@ internal class MlsDeviceLifecycleCoordinator(
     /** Caller holds lifecycleMutex. None is not proof of consistency or of a past successful write. */
     private suspend fun forkVerdictIsClear(accountId: String, deviceId: String, conversationId: String): Boolean {
         if (observedForks.blocks(accountId, deviceId, conversationId)) return false
-        return suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() == MlsForkSuspicionRead.None
+        if (suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull() != MlsForkSuspicionRead.None) return false
+        // A persisted warning can survive a failed separate verdict write and coordinator recreation.
+        // An unreadable/missing incident list is NOT evidence that no earlier divergence occurred.
+        val incidents = suspendRunCatching { selfUpdateSchedules.forkIncidents(deviceId) }.getOrNull()
+        return incidents?.none { it.conversationId == conversationId } != false
     }
 
     private suspend fun retryPendingAcknowledgements(): Boolean {
@@ -2125,6 +2127,14 @@ internal sealed interface MlsRejectedCommitRecoveryResult {
     data object Refused : MlsRejectedCommitRecoveryResult
 }
 
+/** A fork result is unresolved even if a self-update Commit was already applied. */
+internal sealed interface MlsSelfUpdateProposalResult {
+    val selfUpdateApplied: Boolean
+    data object Refused : MlsSelfUpdateProposalResult { override val selfUpdateApplied = false }
+    data object Applied : MlsSelfUpdateProposalResult { override val selfUpdateApplied = true }
+    data class DivergentAfterApply(override val selfUpdateApplied: Boolean, val pending: Boolean = false) : MlsSelfUpdateProposalResult
+}
+
 internal interface MlsOutgoingLifecycle {
     /**
      * Ensures native state for the conversation and returns the exact server-issued opaque GroupId
@@ -2134,6 +2144,11 @@ internal interface MlsOutgoingLifecycle {
 
     /** Dispatches a typed proposal intent through the production native/DS lifecycle path. */
     suspend fun propose(conversationId: String, intent: MlsProposalIntent): Boolean = false
+
+    /** Preserves whether a divergent result already applied a self-update, for cadence accounting. */
+    suspend fun proposeSelfUpdate(conversationId: String): MlsSelfUpdateProposalResult =
+        if (propose(conversationId, MlsProposalIntent.SelfUpdate)) MlsSelfUpdateProposalResult.Applied
+        else MlsSelfUpdateProposalResult.Refused
 
     /** Performs an explicitly scheduled leaf self-update through the typed intent caller. */
     suspend fun selfUpdateConversation(conversationId: String): Boolean =

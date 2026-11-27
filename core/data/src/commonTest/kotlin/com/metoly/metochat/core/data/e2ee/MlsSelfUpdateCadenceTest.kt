@@ -33,6 +33,19 @@ class MlsSelfUpdateCadenceTest {
     }
 
     @Test
+    fun pendingAcceptedUpdateDoesNotEraseImmediateSecurityMarker() = runTest {
+        val vault = CadenceFakeVault()
+        val store = ProtectedMlsSelfUpdateCadenceStore(vault, ownerId = { "owner-a" })
+        assertTrue(store.requestImmediate("device-a", "conversation-a"))
+        assertTrue(store.recordPendingAccepted("device-a", "conversation-a", 100L))
+        val reopened = ProtectedMlsSelfUpdateCadenceStore(vault, ownerId = { "owner-a" })
+        assertEquals(MlsSelfUpdateSchedule("conversation-a", 100L, immediate = true), reopened.schedule("device-a", "conversation-a"))
+        assertFalse(reopened.recordPendingAccepted("device-a", "conversation-a", -1L))
+        assertTrue(reopened.recordAccepted("device-a", "conversation-a", 101L))
+        assertEquals(MlsSelfUpdateSchedule("conversation-a", 101L, immediate = false), reopened.schedule("device-a", "conversation-a"))
+    }
+
+    @Test
     fun forkIncidentIsDurableAndClearsOnlyAfterConsistentEpoch() = runTest {
         val vault = CadenceFakeVault()
         val first = ProtectedMlsSelfUpdateCadenceStore(vault, ownerId = { "owner-a" })
@@ -159,6 +172,47 @@ class MlsSelfUpdateCadenceTest {
         assertEquals(NOW, store.schedule("device-a", "conversation-new")?.lastAcceptedAtMillis)
         assertEquals(NOW, store.schedule("device-a", "conversation-due")?.lastAcceptedAtMillis)
         assertEquals(NOW - SEVEN_DAYS + 1L, store.schedule("device-a", "conversation-fresh")?.lastAcceptedAtMillis)
+    }
+
+    @Test
+    fun scheduledCadenceRecordsOnlyAppliedSelfUpdatesWhenEchoDiverges() = runTest {
+        val store = FakeCadenceStore()
+        val lifecycle = FakeCadenceLifecycle().apply {
+            proposalResults["conversation-new"] = MlsSelfUpdateProposalResult.DivergentAfterApply(true)
+            proposalResults["conversation-fresh"] = MlsSelfUpdateProposalResult.DivergentAfterApply(false)
+            proposalResults["conversation-due"] = MlsSelfUpdateProposalResult.Refused
+        }
+        scheduler(store, lifecycle, now = NOW).runDue()
+        assertEquals(NOW, store.schedule("device-a", "conversation-new")?.lastAcceptedAtMillis)
+        assertNull(store.schedule("device-a", "conversation-fresh")?.lastAcceptedAtMillis)
+        assertNull(store.schedule("device-a", "conversation-due")?.lastAcceptedAtMillis)
+        assertEquals(3, lifecycle.intents.size)
+    }
+
+    @Test
+    fun immediateCadenceRecordsDivergentAppliedUpdateButKeepsUnappliedMarker() = runTest {
+        val store = FakeCadenceStore()
+        val lifecycle = FakeCadenceLifecycle().apply {
+            proposalResults["conversation-new"] = MlsSelfUpdateProposalResult.DivergentAfterApply(true)
+            proposalResults["conversation-fresh"] = MlsSelfUpdateProposalResult.DivergentAfterApply(false)
+            proposalResults["conversation-due"] = MlsSelfUpdateProposalResult.Refused
+        }
+        assertTrue(scheduler(store, lifecycle, now = NOW).requestImmediateForJoinedGroups())
+        assertEquals(NOW, store.schedule("device-a", "conversation-new")?.lastAcceptedAtMillis)
+        assertEquals(false, store.schedule("device-a", "conversation-new")?.immediate)
+        assertEquals(true, store.schedule("device-a", "conversation-fresh")?.immediate)
+        assertEquals(true, store.schedule("device-a", "conversation-due")?.immediate)
+    }
+
+    @Test
+    fun pendingDivergentUpdateKeepsImmediateMarkerDespiteRecordingItsAcceptance() = runTest {
+        val store = FakeCadenceStore()
+        val lifecycle = FakeCadenceLifecycle().apply {
+            proposalResults["conversation-new"] = MlsSelfUpdateProposalResult.DivergentAfterApply(true, pending = true)
+        }
+        assertTrue(scheduler(store, lifecycle, now = NOW).requestImmediate("conversation-new"))
+        assertEquals(NOW, store.schedule("device-a", "conversation-new")?.lastAcceptedAtMillis)
+        assertEquals(true, store.schedule("device-a", "conversation-new")?.immediate)
     }
 
     @Test
@@ -335,12 +389,22 @@ private class FakeCadenceLeafStore : MlsLeafProcessingStore {
 
 private class FakeCadenceLifecycle(var success: Boolean = true) : MlsOutgoingLifecycle {
     val intents = mutableListOf<Pair<String, MlsProposalIntent>>()
+    val proposalResults = mutableMapOf<String, MlsSelfUpdateProposalResult>()
     val recoveryAttempts = mutableListOf<String>()
     val recoveryResults = mutableMapOf<String, MlsRejectedCommitRecoveryResult>()
     override suspend fun ensureConversation(conversationId: String): MlsOutgoingConversation? = null
     override suspend fun propose(conversationId: String, intent: MlsProposalIntent): Boolean {
         intents += conversationId to intent
         return success
+    }
+    override suspend fun proposeSelfUpdate(conversationId: String): MlsSelfUpdateProposalResult {
+        val result = proposalResults[conversationId]
+        if (result != null) {
+            intents += conversationId to MlsProposalIntent.SelfUpdate
+            return result
+        }
+        return if (propose(conversationId, MlsProposalIntent.SelfUpdate)) MlsSelfUpdateProposalResult.Applied
+        else MlsSelfUpdateProposalResult.Refused
     }
     override suspend fun recoverRejectedCommitAfterUserConfirmation(
         conversationId: String,
@@ -363,6 +427,11 @@ private class FakeCadenceStore : MlsSelfUpdateCadenceStore {
         entries[conversationId]?.let { MlsSelfUpdateSchedule(conversationId, it.lastAcceptedAtMillis, it.immediate) }
     override suspend fun recordAccepted(deviceId: String, conversationId: String, acceptedAtMillis: Long): Boolean {
         entries[conversationId] = FakeCadenceStoreEntry(acceptedAtMillis, immediate = false)
+        return true
+    }
+    override suspend fun recordPendingAccepted(deviceId: String, conversationId: String, acceptedAtMillis: Long): Boolean {
+        val old = entries[conversationId]
+        entries[conversationId] = FakeCadenceStoreEntry(acceptedAtMillis, immediate = old?.immediate ?: false)
         return true
     }
     override suspend fun requestImmediate(deviceId: String, conversationId: String): Boolean {

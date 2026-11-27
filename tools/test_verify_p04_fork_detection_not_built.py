@@ -29,6 +29,7 @@ TOUCHED = (
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsSelfUpdateCadenceCoordinator.kt",
+    "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsSelfUpdateCadenceStore.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkIncidentWrite.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsObservedForkBarrier.kt",
     "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsGroupStateEchoComparison.kt",
@@ -117,8 +118,8 @@ class GateTest(unittest.TestCase):
     def test_proposal_verdict_preflight_is_required(self) -> None:
         self.edit(
             "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
-            "!forkVerdictIsClear(accountId, deviceId, conversationId)) return@withLifecycleLock false\n            if (!retryPendingAcknowledgements())",
-            "false) return@withLifecycleLock false\n            if (!retryPendingAcknowledgements())",
+            "!forkVerdictIsClear(accountId, deviceId, conversationId)) return@withLifecycleLock MlsSelfUpdateProposalResult.Refused\n            if (!retryPendingAcknowledgements())",
+            "false) return@withLifecycleLock MlsSelfUpdateProposalResult.Refused\n            if (!retryPendingAcknowledgements())",
         )
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
@@ -177,8 +178,8 @@ class GateTest(unittest.TestCase):
     def test_proposal_pending_divergence_must_stop(self) -> None:
         self.edit(
             "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
-            "if (divergent) return@withLifecycleLock false",
-            "if (false) return@withLifecycleLock false",
+            "if (divergent) return@withLifecycleLock MlsSelfUpdateProposalResult.DivergentAfterApply(",
+            "if (false) return@withLifecycleLock MlsSelfUpdateProposalResult.DivergentAfterApply(",
         )
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
@@ -216,11 +217,11 @@ class GateTest(unittest.TestCase):
             """                    } finally {
                         localHash.fill(0)
                     }
-                    true""",
+                    if (divergent) MlsSelfUpdateProposalResult.DivergentAfterApply(selfUpdateApplied = true)""",
             """                    }.also {
                         localHash.fill(0)
                     }
-                    true""",
+                    if (divergent) MlsSelfUpdateProposalResult.DivergentAfterApply(selfUpdateApplied = true)""",
         )
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
@@ -290,6 +291,66 @@ class GateTest(unittest.TestCase):
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("fork-suspected recovery must count unresolved", result.stdout)
+
+    def test_fresh_self_update_cannot_report_success_on_divergence(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "if (divergent) MlsSelfUpdateProposalResult.DivergentAfterApply(selfUpdateApplied = true)",
+            "if (false) MlsSelfUpdateProposalResult.DivergentAfterApply(selfUpdateApplied = true)",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("fresh self-update divergence must report", result.stdout)
+
+    def test_matching_echo_cannot_erase_warning(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "// A later matching observation does not prove that the first divergent branch was",
+            "selfUpdateSchedules.resolveForkIncidents(deviceId, conversationId, localEcho.epoch)\n            // A later matching observation does not prove that the first divergent branch was",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("matching echo must not automatically erase", result.stdout)
+
+    def test_cadence_must_account_typed_self_update_result(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsSelfUpdateCadenceCoordinator.kt",
+            "outcome.selfUpdateApplied",
+            "false",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("scheduled and immediate cadence must account", result.stdout)
+
+    def test_pending_cadence_must_not_erase_immediate_marker(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsSelfUpdateCadenceCoordinator.kt",
+            "recordPendingAccepted(deviceId, conversationId, acceptedAtMillis)",
+            "recordAccepted(deviceId, conversationId, acceptedAtMillis)",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pending self-update accounting must preserve", result.stdout)
+
+    def test_persisted_incident_must_block_matching_route(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "incidents?.none { it.conversationId == conversationId } != false",
+            "true",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("known incident", result.stdout)
+
+    def test_pending_store_write_must_retain_immediate_marker(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsSelfUpdateCadenceStore.kt",
+            "current.copy(lastAcceptedAtMillis = acceptedAtMillis)\n        }",
+            "current.copy(lastAcceptedAtMillis = acceptedAtMillis, immediate = false)\n        }",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pending schedule write must retain", result.stdout)
 
     def test_incoming_catchup_requires_verdict_preflight(self) -> None:
         self.edit(
