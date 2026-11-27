@@ -415,6 +415,22 @@ def check(root: Path) -> tuple[list[str], list[str]]:
     if not re.search(r"fence_marker\(1, &staged\.storage\.post_digest\(\)\)", receive_prod):
         findings.append("F4: the in-progress fence write is gone from `commit_staged`, which is the only thing "
                         "between a torn flush and a silent half-apply (§5)")
+    # Same-processor barrier only; this does not establish durable or cross-process ownership.
+    receive_prepare = fn_body(receive_prod, "prepare_application_message")
+    receive_claim = fn_body(receive_prod, "with_prepare_reservation")
+    receive_inner = fn_body(receive_prod, "prepare_inner")
+    pre_fence_write = fn_body(receive_prod, "write_receive_pre_fence")
+    if not re.search(r"self\.with_prepare_reservation\(.*?\|pre_fence_write_started\|.*?"
+                     r"self\.prepare_inner\(.*?pre_fence_write_started", receive_prepare, re.S):
+        findings.append("F4: receive prepare must pass the reservation flag into native preparation")
+    if not re.search(r"write_receive_pre_fence\(.*?pre_fence_write_started", receive_inner, re.S) or not re.search(
+        r"\*write_started = true;\s*host\.write\(RECEIVE_FENCE_LABEL", pre_fence_write
+    ):
+        findings.append("F4: receive pre-fence write must arm before the host callback")
+    if not re.search(r"if result\.is_err\(\) && claimed_group && !pre_fence_write_started\s*\{.*?active\.remove\(group_id\)",
+                     receive_claim, re.S):
+        findings.append("F4: uncertain pre-fence write must retain same-processor reservation")
+
     if "never flush a group that contains an unaccepted Add" not in lifecycle_prod:
         findings.append("F4: the bootstrap comment binding `lifecycle.rs:315` to the flush at :318 is gone; §2 "
                         "quotes it as the reason the epoch-0 flush is conditional")

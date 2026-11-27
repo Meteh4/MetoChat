@@ -155,7 +155,7 @@ The honest measurement of the middle class is a set of counts, none of them flat
 
 - `receive.rs` mentions proposals **0** times. Its `into_content()` match has **1** arm,
   `ProcessedMessageContent::ApplicationMessage`, and every other variant, `Proposal` included, returns
-  `MlsNativeReceiveError::UnsupportedContent` (`receive.rs:528-531`).
+  `MlsNativeReceiveError::UnsupportedContent` (`receive.rs:555-558`).
 - The shared data source set `core/data/src/commonMain` contains **0** files mentioning a proposal. The only
   data-layer mention anywhere of the queue is `AndroidMlsProviderStateReaderFactory.kt:42-43`, which maps the two
   storage labels to the names the recovery reader reports them under.
@@ -253,7 +253,7 @@ and `pg_proc.prosrc`. Nothing below is quoted from a migration file; where the t
 the last recorded figure remains the AUDIT-398 quote (`TOTAL 584 tests, 0 failed, 0 errors, 0 skipped (76 classes)`,
 2026-11-17) in `docs/qa/e2ee-owner-handoff.md`. `cargo`: not re-run here; the crate's `#[test]` census is what this
 gate re-counts behind the last recorded `validate.sh` figure (36 passed, 2026-11-17, dated and
-now lagging); the current Rust source census is **60** `#[test]` functions. `unit-test`: ran on 2026-11-17 —
+now lagging); the current Rust source census is **63** `#[test]` functions. `unit-test`: ran on 2026-11-17 —
 `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 1061 tests`, OK, which counts this gate's own 61 cases
 inside the run that shows them passing. `device`: **not run, and blocked for the reason the owner recorded the same
 day** — the connected attempt stopped at `adb: no devices/emulators found` and Gradle's

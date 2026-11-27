@@ -61,7 +61,7 @@ pending reads and its paging state (`OfflineFirstGroupRepository.kt:472-482`). D
 `transactions.write` matters — a partial clear would leave a group that is gone from the roster with
 its ciphertext still on disk.
 
-The native side is real too. `receive.rs:281` exposes `delete_group_state`, and the coordinator's
+The native side is real too. `receive.rs:270` exposes `delete_group_state`, and the coordinator's
 guarded form at `MlsGroupStateDeletion.kt:108-148` does not simply delete: it writes a tombstone first,
 deletes the native state second, and returns
 `tombstoneWritten && nativeDeleted && isCurrentOwner(ownerSnapshot)` — so an owner or generation
@@ -142,7 +142,7 @@ between turns either into a roster change.
 - `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/group/OfflineFirstGroupRepository.kt:480-492`
 - `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsGroupStateDeletion.kt:151`
 - `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsGroupStateDeletion.kt:108-148`
-- `native/mls-core/src/receive.rs:281`
+- `native/mls-core/src/receive.rs:270`
 - `supabase/migrations/20261015120800_group_photos_and_membership_events.sql:482-537`
 - `MetoChat_E2EE_Remediation_Roadmap.md` — P04-017 and the MEASURED note beneath it
 - `docs/security/mls-cached-leaf-set-invalidation.md` — P04-019 (closed by measurement): retirement deletes

@@ -294,12 +294,12 @@ class P04017VerifierMutationTests(unittest.TestCase):
 
     def test_30_f4_rejects_an_unknown_file(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.DOC, "- `native/mls-core/src/receive.rs:281`", "- `receiveX.rs:270`")
+        self.replace_once(root, gate.DOC, "- `native/mls-core/src/receive.rs:270`", "- `receiveX.rs:270`")
         self.assert_fails_with(root, "cites unknown file")
 
     def test_31_f4_rejects_a_range_past_eof(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.DOC, "`native/mls-core/src/receive.rs:281`",
+        self.replace_once(root, gate.DOC, "`native/mls-core/src/receive.rs:270`",
                           "`native/mls-core/src/receive.rs:9000-9002`")
         self.assert_fails_with(root, "outside")
 

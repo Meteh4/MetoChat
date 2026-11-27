@@ -86,7 +86,7 @@ PINS: dict[tuple[str, int, int], str] = {
     (KT_REPO, 88, 88): r"private val groupStateDeletion: MlsGroupStateDeletionCoordinator\? = null,",
     (KT_DELETION, 151, 151): r"conversationIdToGroupId\(conversationId\)\?\.let \{ deleteGroupState\(it\) \} \?: false",
     (KT_DELETION, 108, 148): r"tombstoneWritten && nativeDeleted && isCurrentOwner\(ownerSnapshot\)",
-    (RS_RECEIVE, 281, 281): r"pub fn delete_group_state\(",
+    (RS_RECEIVE, 270, 270): r"pub fn delete_group_state\(",
     (SQL_LEAVE, 482, 537): r"create or replace function public\.leave_group_conversation",
 }
 

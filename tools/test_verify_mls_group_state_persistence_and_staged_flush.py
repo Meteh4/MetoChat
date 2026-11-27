@@ -388,6 +388,22 @@ class Case(unittest.TestCase):
                  "The bridge wraps the sequence in a transaction.")
         self.assertTrue(any("F5" in f and "bridge" in f for f in fnd(root)), fnd(root))
 
+    def test_receive_prepare_must_pass_its_reservation_flag(self) -> None:
+        root = stage()
+        edit(root, guard.RECEIVE, "self.with_prepare_reservation(", "self.other_prepare(")
+        self.assertTrue(any("receive prepare must pass the reservation flag" in x for x in fnd(root)), fnd(root))
+
+    def test_receive_pre_fence_callback_must_arm_first(self) -> None:
+        root = stage()
+        edit(root, guard.RECEIVE, "*write_started = true;", "*write_started = false;")
+        self.assertTrue(any("receive pre-fence write must arm before" in x for x in fnd(root)), fnd(root))
+
+    def test_receive_prepare_must_retain_reservation_after_uncertain_write(self) -> None:
+        root = stage()
+        edit(root, guard.RECEIVE, "result.is_err() && claimed_group && !pre_fence_write_started",
+             "result.is_err() && claimed_group")
+        self.assertTrue(any("uncertain pre-fence write must retain" in x for x in fnd(root)), fnd(root))
+
     def test_claiming_a_rollback_for_a_torn_flush_is_a_finding(self) -> None:
         root = stage()
         doc_edit(root, "When a partial flush exposes the in-progress marker, the journal remains blocked;",

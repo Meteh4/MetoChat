@@ -64,22 +64,22 @@ a `runBlocking` (`:205`, `:389`) into one primitives call, with no ambient trans
 
 ## 2. The staged view: one OpenMLS operation's worth of atomicity, in memory
 
-`StagedMlsStorageBackend` (`native/mls-core/src/receive.rs:610-616`) is the tree's answer to
+`StagedMlsStorageBackend` (`native/mls-core/src/receive.rs:634-640`) is the tree's answer to
 "one operation, many records": *reads are loaded lazily from the authenticated host; all writes are
-retained until `flush()`*. Its cache is one `BTreeMap` of `(kind, label, key)` rows (`:623`) plus a
-`dirty` set of touched logical keys (`:626`), and its `Drop` (`:629-648`) zeroizes every owned buffer
+retained until `flush()`*. Its cache is one `BTreeMap` of `(kind, label, key)` rows (`:647`) plus a
+`dirty` set of touched logical keys (`:650`), and its `Drop` (`:653-672`) zeroizes every owned buffer
 because the map holds decrypted OpenMLS state and private keys while it lives. Reads inside the
 operation see the buffer, so a multi-record advance — tree, context, confirmation tag, proposal queue —
-behaves like a transaction *while it is in memory*. `state_digest()` (`:714`) hashes the whole projected
+behaves like a transaction *while it is in memory*. `state_digest()` (`:738`) hashes the whole projected
 view; that hash is what the fence marker (§5) carries and what the journal stores as
 `post_state_digest`.
 
 Six production sites flush a buffer into the host: four lifecycle paths (`lifecycle.rs:325`,
-`:853`, `:1171`, `:1495`) and the two fenced application-message commit paths (`receive.rs:361`,
+`:853`, `:1171`, `:1495`) and the two fenced application-message commit paths (`receive.rs:387`,
 `send.rs:1315`). The staged-construction scanner reports nine matches and the direct-construction
 scanner twelve; these are source-pattern counts, not proof of durable transaction boundaries. For
-example, application-message preparation constructs staged providers (`receive.rs:467`, `send.rs:1145`),
-while receive maintenance constructs a provider over the bare host (`receive.rs:387`, `:426`).
+example, application-message preparation constructs staged providers (`receive.rs:494`, `send.rs:1145`),
+while receive maintenance constructs a provider over the bare host (`receive.rs:413`, `:452`).
 
 ## 3. What does commit atomically: the app-side parts, one Room transaction
 
@@ -134,11 +134,11 @@ not the same thing as atomic.
 
 `commit_staged` is the flush's transactional substitute. Before touching the durable rows it writes an
 in-progress fence — `fence_marker(1, post_digest)`, the digest of the projected staged view —
-(`receive.rs:352-358`), then calls `flush()` (`:361`), then rewrites the fence with the post-marker
-(`:363-364`); the outgoing direction repeats the sequence around its own flush (`send.rs:1303-1325`).
+(`receive.rs:378-384`), then calls `flush()` (`:387`), then rewrites the fence with the post-marker
+(`:389-390`); the outgoing direction repeats the sequence around its own flush (`send.rs:1303-1325`).
 Neither the fence writes nor the flush's per-key calls share a transaction: the durable step is two
 fence writes plus two host calls per dirty key (delete, then a write or one append per list row —
-`receive.rs:736-783`), every one committed on its own, and across `storage.rs`, `receive.rs`,
+`receive.rs:760-807`), every one committed on its own, and across `storage.rs`, `receive.rs`,
 `MlsStoragePrimitives.kt`, and the Android factory there are **0** occurrences of `savepoint`,
 `BEGIN IMMEDIATE`, or `beginTransaction`. What stands in place of a rollback is the crash journal
 (`MlsCommitJournal.kt:164-180`), but it does not serialize independent processes or make flush atomic.
@@ -150,7 +150,7 @@ When a partial flush exposes the in-progress marker, the journal remains blocked
 is made for callbacks still in flight, older clients or other instances. `MlsCommitJournalTest` now
 contains 11 source cases, including a fake interleaving where recovery observes pre-state while another
 provider call is suspended (`:73-105`), and
-`restart_fence_rejects_in_progress_and_unknown_markers` (`receive.rs:1029`) pins the native half of the
+`restart_fence_rejects_in_progress_and_unknown_markers` (`receive.rs:1068`) pins the native half of the
 same boundary. The journal, for its part, never stores state: its payload is "enough to repair
 application rows, but not enough to decrypt a message", and it "never creates or writes a second MLS
 state snapshot" (`MlsCommitJournal.kt:23-28`); `RoomMlsCommitJournalStore.kt` opens 0 transactions of
@@ -181,14 +181,14 @@ real is unrun. `cargo`: **initial check FAILED 2026-11-17 (1 error)** because Un
 on the foreign callback trait (`storage.rs:204`). The attempted callback was removed; `ForeignMlsStorageBackend`
 now inherits the generic trait's replay default. The user then reported successful `cargo check --all-targets` runs on
 2026-11-17 in **2.37s** and **0.46s**, each with zero errors and four `dead_code` warnings. The warnings are not failures. This verifies
-the correction at those points; it does not verify atomic host batching, nor the later P04-068 self-update edits. The user subsequently reported `native/mls-core/validate.sh` **passed** on 2026-11-17: Rust formatting passed; Cargo reported `test result: ok. 37 passed; 0 failed` (that run predates the self-update regression test; the current Rust source census is **60** `#[test]` functions); default build and default/bindgen feature audits passed, and UniFFI Kotlin binding generation completed. Four `dead_code` warnings were emitted by the build and are not failures; optional ktlint auto-formatting was unavailable (warning only). That historical run does not validate the new source or atomic host acceptance. Of `storage.rs`'s 4 unit tests exactly **1** names the queue
+the correction at those points; it does not verify atomic host batching, nor the later P04-068 self-update edits. The user subsequently reported `native/mls-core/validate.sh` **passed** on 2026-11-17: Rust formatting passed; Cargo reported `test result: ok. 37 passed; 0 failed` (that run predates the self-update regression test; the current Rust source census is **63** `#[test]` functions); default build and default/bindgen feature audits passed, and UniFFI Kotlin binding generation completed. Four `dead_code` warnings were emitted by the build and are not failures; optional ktlint auto-formatting was unavailable (warning only). That historical run does not validate the new source or atomic host acceptance. Of `storage.rs`'s 4 unit tests exactly **1** names the queue
 (`proposal_queue_uses_authenticated_item_deletion_and_hard_deletes_proposal`) and pins the call sequence, not durable
 atomicity; of `receive.rs`'s 5 exactly **1** (`restart_fence_rejects_in_progress_and_unknown_markers`) touches §5's
 fence. So `37 passed` does not certify the flush boundary. `unit-test`: ran on 2026-11-17 —
 `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 946 tests`, OK, which counts this
 gate's own cases inside the run that shows them passing rather than asserting them beside it. `device`:
 none — the experiment this box would want is a kill between the first and last host call of
-`receive.rs:361`'s flush on real hardware, timed so the provider is provably mid-loop; nothing in this
+`receive.rs:387`'s flush on real hardware, timed so the provider is provably mid-loop; nothing in this
 checkout observes it. `probe`: present, not run — `MlsReceiveProcessDeathProbe.kt` writes a real
 owner/device journal row and a real protected fence record and lets a debug Activity kill the process
 "because a random `am force-stop` cannot prove which commit boundary was interrupted" (`:22-25`); no
@@ -402,7 +402,8 @@ This is intentionally availability-biased: a discarded response, owner change or
 block the whole startup instance indefinitely. It only covers candidates actually returned to the
 common path. `prepare` can return null or throw after an uncertain native pre-fence write, and a
 `withContext` result can be lost before a candidate is delivered; those pre-return cases still do not
-arm this quarantine. The adapter currently collapses ordinary native refusals and unknown outcomes,
+arm this Kotlin quarantine. AUDIT-490 below adds a narrower same-processor group reservation after
+the native pre-fence write starts. The adapter currently collapses ordinary native refusals and unknown outcomes,
 so blindly quarantining every null would let a malformed message block the instance. Correctly closing
 that gap needs typed outcome propagation and durable ownership, not an inferred success.
 
@@ -414,3 +415,28 @@ coordinator and extracted admission, receive and provider-backed commit methods;
 transaction and provider were fakes. Five old-source negative controls failed, including epoch/AAD
 mismatches with false/throwing discard and cancellation with a waiting receive. No real Room/KSP,
 Android/Gradle, native integration, process-death or cross-process behavior was tested.
+
+### AUDIT-490: retain the native group after an uncertain prepare fence write
+
+Native preparation writes a status-0 pre-fence before returning its candidate. The host callback can
+persist that marker and then return an error or panic; the old code released the same processor's group
+reservation on every prepare error. It could therefore admit a later prepare against a marker whose
+write outcome was not acknowledged. The native path now records that the pre-fence write has started
+before calling the host. On an error or panic from that point onward, the same processor retains the
+group reservation, so its next prepare for that group refuses. A failure before the write begins still
+releases the reservation; an ordinary successful candidate follows its existing commit/discard path.
+
+This is a per-processor, per-group in-memory barrier only. It intentionally retains the group even if
+the callback actually wrote nothing, potentially indefinitely. It does not quarantine Kotlin startup
+when a result is lost, bind a durable journal to this operation, serialize another processor or process,
+protect old binaries, or resolve pre-fence state on restart. A successful native prepare whose response
+is lost still retains its ordinary pending reservation only in that processor. Native provider writes
+remain separate host operations; the pre-marker itself is not proof of exclusive ownership. The Android
+library must be rebuilt before the source change affects a device. Recovery/readd/reboot stay disabled.
+
+Three new checked-in Rust test bodies plus two earlier bodies passed in a standalone Rust 1.99 extracted
+harness using production prepare wrapper, reservation and pre-fence-write helpers with fake host and a
+fake OpenMLS prepare body. The tests cover a callback that persists then returns error or panics, an
+error after an acknowledged write, and a clean pre-write refusal; four old/mutated behavior controls
+failed. The pinned 1.91 full crate, actual OpenMLS, generated platform libraries, Room/vault, restart
+and cross-process behavior were not tested. P04-007/014/058/059/060/061 remain open.
