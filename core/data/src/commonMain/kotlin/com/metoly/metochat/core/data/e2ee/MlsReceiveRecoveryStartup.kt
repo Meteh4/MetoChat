@@ -25,7 +25,7 @@ internal sealed interface MlsStartupRecoveryState {
     /** Recovery is the only operation allowed to inspect pending receive fences at this moment. */
     data object Running : MlsStartupRecoveryState
 
-    /** Every pending row is either repaired or safely discarded at its authenticated pre-state. */
+    /** Every pending row has a resolved recovery outcome; unproven pre-state rows stay blocked. */
     data class Ready(
         val repaired: Int,
         val rolledBack: Int,

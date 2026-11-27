@@ -148,7 +148,7 @@ PINS = {
     (STORE, 65, 65): r"incomingEvents\.insert\(entity\) < 0L",
     (STORE, 92, 92): r"dedupeMarkers\.insert\(entity\) < 0L",
     (STORE, 106, 139): r"marker\.contentDigest\.contentEquals\(requestDigest\)",
-    (JOURNAL, 256, 256): r"MlsJournalMutation\.AlreadyExists -> MlsJournaledReceiveResult\.JournalAlreadyExists",
+    (JOURNAL, 260, 260): r"MlsJournalMutation\.AlreadyExists -> MlsJournaledReceiveResult\.JournalAlreadyExists",
     (JSTORE, 24, 39): r"existing != null && existing\.samePayload\(entry\)",
     (COORD, 734, 734): r"Native state is already durable; retry only the exact DS",
     (COORD, 890, 890): r"MlsWelcomeAcknowledgementMutation\.AlreadyExists -> \{",

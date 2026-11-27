@@ -8,8 +8,11 @@ import com.metoly.metochat.core.database.dao.MlsStorageRecordDao
 import com.metoly.metochat.core.database.entity.MlsStorageRecordEntity
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 
 class MlsCommitJournalTest {
@@ -40,7 +43,7 @@ class MlsCommitJournalTest {
     }
 
     @Test
-    fun preparedJournalWithThePreStateIsRolledBackWithoutReprocessingCiphertext() = runTest {
+    fun preparedJournalWithThePreStateRemainsBlockedAcrossRecoveryRuns() = runTest {
         val journal = RecordingJournalStore()
         val provider = RecordingProvider()
         val atomic = RecordingRecoveryAtomicCommit()
@@ -55,14 +58,70 @@ class MlsCommitJournalTest {
         provider.state = MlsProviderStateRead.Available(byteArrayOf(8, 8), pre)
 
         val result = assertIs<MlsRecoveryRun.Completed>(recovery.recover(provider))
-        assertIs<MlsRecoveryOutcome.RolledBack>(result.outcomes.single())
-        assertTrue(journal.entry == null)
-        assertTrue(atomic.writes.isEmpty(), "a pre-state means the provider never consumed the receive")
-
-        // A second process start sees no fence and therefore cannot process the ciphertext either.
-        val secondStart = assertIs<MlsRecoveryRun.Completed>(recovery(journal, atomic).recover(provider))
-        assertTrue(secondStart.outcomes.isEmpty())
+        val blocked = assertIs<MlsRecoveryOutcome.Blocked>(result.outcomes.single())
+        assertIs<MlsRecoveryBlockReason.ProviderPreStateUnproven>(blocked.reason)
+        assertTrue(journal.entry != null, "the observed pre-state cannot prove no writer is in flight")
         assertTrue(atomic.writes.isEmpty())
+
+        val secondStart = assertIs<MlsRecoveryRun.Completed>(recovery(journal, atomic).recover(provider))
+        assertIs<MlsRecoveryBlockReason.ProviderPreStateUnproven>(
+            assertIs<MlsRecoveryOutcome.Blocked>(secondStart.outcomes.single()).reason,
+        )
+        assertTrue(journal.entry != null)
+        assertTrue(atomic.writes.isEmpty())
+    }
+
+    @Test
+    fun anUnprovenPreStateKeepsStartupReceiveAdmissionClosed() = runTest {
+        val journal = RecordingJournalStore()
+        val recovery = recovery(journal, RecordingRecoveryAtomicCommit())
+        assertEquals(MlsJournalMutation.Applied, recovery.prepareReceive(request(), digest(1), digest(2)))
+        val provider = RecordingProvider().also {
+            it.state = MlsProviderStateRead.Available(byteArrayOf(8, 8), digest(1))
+        }
+        val startup = MlsReceiveRecoveryStartup(MlsReceiveRecoveryPort { recovery.recover(it) })
+
+        val blocked = assertIs<MlsStartupRecoveryState.Blocked>(startup.runAtStartup(provider))
+        assertEquals(listOf(MlsRecoveryBlockReason.ProviderPreStateUnproven), blocked.reasons)
+        assertFalse(startup.canAcceptReceives())
+        var released = false
+        assertEquals(null, startup.withReadyReceive { released = true; "released" })
+        assertFalse(released)
+        assertTrue(journal.entry != null)
+    }
+
+    @Test
+    fun recoveryDoesNotEraseJournalWhileAnotherProviderCallIsInFlight() = runTest {
+        val journal = RecordingJournalStore()
+        val atomic = RecordingRecoveryAtomicCommit()
+        val writer = recovery(journal, atomic)
+        val provider = RecordingProvider().also {
+            it.state = MlsProviderStateRead.Available(byteArrayOf(8, 8), digest(1))
+        }
+        val entered = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val inFlight = async {
+            writer.journalAndApply(request(), digest(1), digest(2)) {
+                entered.complete(Unit)
+                resume.await()
+                MlsProviderApplyResult.Applied(digest(2))
+            }
+        }
+        entered.await()
+
+        try {
+            val run = assertIs<MlsRecoveryRun.Completed>(recovery(journal, atomic).recover(provider))
+            assertIs<MlsRecoveryBlockReason.ProviderPreStateUnproven>(
+                assertIs<MlsRecoveryOutcome.Blocked>(run.outcomes.single()).reason,
+            )
+            assertTrue(journal.entry != null, "the writer must still own its durable journal")
+            assertTrue(atomic.writes.isEmpty())
+        } finally {
+            resume.complete(Unit)
+        }
+        assertIs<MlsJournaledReceiveResult.Completed>(inFlight.await())
+        assertTrue(journal.entry == null)
+        assertEquals(listOf("message", "dedupe"), atomic.writes)
     }
 
     @Test
@@ -84,12 +143,31 @@ class MlsCommitJournalTest {
         assertEquals(listOf("message", "dedupe"), atomic.writes)
         assertEquals(1, atomic.transactions.writes)
 
-        // Simulate another process start: the repaired fence is gone, so no second commit or
-        // sender-ratchet consumption is possible.
+        // In this fake, another recovery run sees no journal and makes no second app commit.
         val secondStart = assertIs<MlsRecoveryRun.Completed>(recovery(journal, atomic).recover(provider))
         assertTrue(secondStart.outcomes.isEmpty())
         assertEquals(listOf("message", "dedupe"), atomic.writes)
         assertEquals(1, atomic.transactions.writes)
+    }
+
+    @Test
+    fun preStateAfterProviderAppliedRemainsBlockedWithItsDistinctReason() = runTest {
+        val journal = RecordingJournalStore()
+        val atomic = RecordingRecoveryAtomicCommit()
+        val recovery = recovery(journal, atomic)
+        val request = request()
+        assertEquals(MlsJournalMutation.Applied, recovery.prepareReceive(request, digest(1), digest(2)))
+        assertEquals(MlsJournalMutation.Applied, recovery.providerApplied(requestKey(request), digest(2)))
+        val provider = RecordingProvider().also {
+            it.state = MlsProviderStateRead.Available(byteArrayOf(8, 8), digest(1))
+        }
+
+        val run = assertIs<MlsRecoveryRun.Completed>(recovery.recover(provider))
+        assertIs<MlsRecoveryBlockReason.ProviderRolledBackAfterApply>(
+            assertIs<MlsRecoveryOutcome.Blocked>(run.outcomes.single()).reason,
+        )
+        assertTrue(journal.entry != null)
+        assertTrue(atomic.writes.isEmpty())
     }
 
     @Test
@@ -260,6 +338,8 @@ private class RecordingProvider : MlsProviderStateReader {
     var state: MlsProviderStateRead = MlsProviderStateRead.Unavailable
 
     override suspend fun read(localDeviceId: String, groupId: ByteArray): MlsProviderStateRead = state
+
+    override suspend fun checkAvailability(): MlsProviderStateAvailability = MlsProviderStateAvailability.Available
 }
 
 private class RecordingRecoveryAtomicCommit {

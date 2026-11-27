@@ -395,7 +395,7 @@ class Cites(Case):
     def test_a_cite_onto_blank_lines_is_a_finding(self):
         root = stage()
         a, b = blank_line(root, guard.ATOMIC)
-        doc_edit(root, "`MlsCommitJournal.kt:256`", f"`MlsAtomicCommit.kt:{a}-{b}`")
+        doc_edit(root, "`MlsCommitJournal.kt:260`", f"`MlsAtomicCommit.kt:{a}-{b}`")
         self.has(root, "lands on blank lines only")
 
     def test_a_pinned_range_that_stops_holding_its_needle_is_a_finding(self):

@@ -121,6 +121,8 @@ internal sealed interface MlsRecoveryBlockReason {
     data object ProviderUnavailable : MlsRecoveryBlockReason
     data object ProviderStateMissing : MlsRecoveryBlockReason
     data object ProviderStateDiverged : MlsRecoveryBlockReason
+    /** The observed pre-state does not rule out another in-flight provider operation. */
+    data object ProviderPreStateUnproven : MlsRecoveryBlockReason
     data object ProviderRolledBackAfterApply : MlsRecoveryBlockReason
     data object InvalidJournalPhase : MlsRecoveryBlockReason
     data object JournalUnavailable : MlsRecoveryBlockReason
@@ -158,7 +160,8 @@ internal sealed interface MlsJournaledReceiveResult {
 }
 
 /**
- * Crash-safe boundary between a provider mutation and the app-database transaction.
+ * Receive-journal boundary between a provider mutation and the app-database transaction. This
+ * boundary alone does not serialize independent processes or make the provider flush atomic.
  *
  * Required call order for a new receive:
  *
@@ -168,10 +171,11 @@ internal sealed interface MlsJournaledReceiveResult {
  * 4. Commit the canonical application effects through [MlsAtomicCommitCoordinator]. The native
  * provider state is not rewritten from the fence checkpoint.
  *
- * A process death at any point leaves a prepared row. On the next startup [recover] compares the
- * provider's authenticated state with both recorded digests: a pre-state is safely rolled back,
- * an expected post-state is repaired into the app transaction, and anything else remains blocked.
- * No retry reprocesses the MLS ciphertext, so a sender ratchet cannot be consumed twice.
+ * A failure after journal preparation can leave a row for startup [recover], which compares the
+ * provider's authenticated state with both recorded digests. A pre-state observation alone cannot
+ * exclude another still-running provider operation, so the journal is retained and recovery blocks.
+ * An expected post-state follows the existing app-repair path; other states remain blocked. This
+ * does not serialize separate processes or prove the post-state is stable against other writers.
  */
 internal class MlsCrashRecoveryCoordinator(
     private val journal: MlsCommitJournalStore,
@@ -315,12 +319,10 @@ internal class MlsCrashRecoveryCoordinator(
         val key = entry.key
         val digest = state.copyStateDigest()
         return when {
-            digest.contentEquals(entry.copyPreStateDigest()) && entry.phase == MlsCommitJournalPhase.PREPARED -> {
-                when (journal.delete(key)) {
-                    MlsJournalMutation.Applied -> MlsRecoveryOutcome.RolledBack(key)
-                    else -> MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.JournalUnavailable)
-                }
-            }
+            digest.contentEquals(entry.copyPreStateDigest()) && entry.phase == MlsCommitJournalPhase.PREPARED ->
+                // A second instance may have prepared the journal and still be about to apply it.
+                // Deleting on this point-in-time read could erase that in-flight operation's fence.
+                MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderPreStateUnproven)
             digest.contentEquals(entry.copyPreStateDigest()) ->
                 MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderRolledBackAfterApply)
             digest.contentEquals(entry.copyPostStateDigest()) -> {

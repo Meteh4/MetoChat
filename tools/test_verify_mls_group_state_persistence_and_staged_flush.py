@@ -332,6 +332,20 @@ class Case(unittest.TestCase):
         self.assertGreater(got[guard.MEASURED_KEYS[7]], 0)
         self.assertTrue(any("F4" in f and "transaction-shaped" in f for f in fnd(root)), fnd(root))
 
+    def test_unproven_prestate_cannot_be_turned_into_rollback(self) -> None:
+        root = stage()
+        edit(root, guard.JOURNAL,
+             "MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderPreStateUnproven)",
+             "MlsRecoveryOutcome.RolledBack(key)")
+        self.assertTrue(any("F4" in f and "unproven PREPARED pre-state" in f for f in fnd(root)), fnd(root))
+
+    def test_unproven_prestate_cannot_delete_then_still_claim_to_block(self) -> None:
+        root = stage()
+        edit(root, guard.JOURNAL,
+             "MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderPreStateUnproven)",
+             "{ journal.delete(key); MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderPreStateUnproven) }")
+        self.assertTrue(any("F4" in f and "unproven PREPARED pre-state" in f for f in fnd(root)), fnd(root))
+
     # ---- F5: overreach on the page ------------------------------------------------------------------------------
 
     def test_calling_the_flush_atomic_is_a_finding(self) -> None:
@@ -354,16 +368,15 @@ class Case(unittest.TestCase):
 
     def test_claiming_a_rollback_for_a_torn_flush_is_a_finding(self) -> None:
         root = stage()
-        doc_edit(root, "A flush that died halfway is \"anything else\": the journal row stays,",
-                 "A flush that died halfway is automatically rolled back now. The journal row stays,")
+        doc_edit(root, "When a partial flush exposes the in-progress marker, the journal remains blocked;",
+                 "A partial flush is automatically rolled back now. The journal row remains blocked;")
         # The finding text truncates its quote at 110 chars, so assert the rule, not the substring.
         self.assertTrue(any("F5" in f for f in fnd(root)), fnd(root))
 
     def test_a_paraphrased_rollback_claim_is_a_finding(self) -> None:
         root = stage()
-        # The quoted contract ("a pre-state is safely rolled back…") sits inside a sentence that also carries
-        # "no retry reprocesses", so the negator exempts it on the real page — correctly. A rollback claim in
-        # its own short sentence has no such excuse.
+        # A rollback claim in its own short sentence must be rejected, regardless of the page's
+        # separate fail-closed descriptions of pre-state and partial-flush outcomes.
         doc_edit(root, "is the flush's transactional substitute.",
                  "is the flush's rollback mechanism: a failed flush is rolled back and retried.")
         self.assertTrue(any("F5" in f and "rolled back" in f for f in fnd(root)), fnd(root))

@@ -145,13 +145,15 @@ fence writes plus two host calls per dirty key (delete, then a write or one appe
 `receive.rs:740-752`), every one committed on its own, and across `storage.rs`, `receive.rs`,
 `MlsStoragePrimitives.kt`, and the Android factory there are **0** occurrences of `savepoint`,
 `BEGIN IMMEDIATE`, or `beginTransaction`. What stands in place of a rollback is the crash journal
-(`MlsCommitJournal.kt:159-173`), whose documented contract turns a torn flush into a *refusal*: startup
-recovery compares the provider's authenticated state with both recorded digests — "a pre-state is safely
-rolled back, an expected post-state is repaired into the app transaction, and anything else remains
-blocked." A flush that died halfway is "anything else": the journal row stays, `providerApplied`
-refuses (`:274`, wired at `MlsReceiveRecoveryStartup.kt:410`), and no retry reprocesses the ciphertext.
-`MlsCommitJournalTest` pins that outcome — 7 cases, the divergent one asserting
-`MlsRecoveryBlockReason.ProviderStateDiverged` (`:129-130`) — and
+(`MlsCommitJournal.kt:162-178`), but it does not serialize independent processes or make flush atomic.
+On startup the coordinator compares the authenticated provider digest with the journal. A PREPARED
+pre-state now leaves the journal blocked (`MlsCommitJournal.kt:322-325`): another instance might still
+be about to apply it. A matching post-state takes the existing app-repair path, while a divergent
+state blocks. These point-in-time checks do not prove the post-state is stable against other writers.
+When a partial flush exposes the in-progress marker, the journal remains blocked; no global guarantee
+is made for callbacks still in flight, older clients or other instances. `MlsCommitJournalTest` now
+contains 10 source cases, including a fake interleaving where recovery observes pre-state while another
+provider call is suspended (`:73-105`), and
 `restart_fence_rejects_in_progress_and_unknown_markers` (`receive.rs:1012`) pins the native half of the
 same boundary. The journal, for its part, never stores state: its payload is "enough to repair
 application rows, but not enough to decrypt a message", and it "never creates or writes a second MLS
@@ -177,7 +179,7 @@ box at exactly zero points.
 recorded in `docs/qa/e2ee-owner-handoff.md` (AUDIT-398) and read from JUnit XML. The classes closest to
 this box, same batch, all `0 failed`: `MlsAtomicCommitTest 30`, `RoomMlsAtomicCommitStoreTest 5`,
 `RoomMlsCommitJournalStoreTest 4`, `MlsStoragePrimitivesTest 12`, `MlsGroupStateDeletionTest 11`;
-`MlsCommitJournalTest` adds the 7 recovery cases §5 quotes. **None of them executes a real partial flush
+`MlsCommitJournalTest` contains 10 recovery source cases, including the in-flight interleaving §5 notes. **None of them executes a real partial flush
 under process death** — the divergent-state case is a faked digest, and the probe that could make it
 real is unrun. `cargo`: **initial check FAILED 2026-11-17 (1 error)** because UniFFI does not allow a default implementation
 on the foreign callback trait (`storage.rs:204`). The attempted callback was removed; `ForeignMlsStorageBackend`
@@ -259,3 +261,28 @@ refusing. Hash and external cryptography were test doubles; the compiler was Rus
 pinned 1.91.0. Previous outgoing methods failed retry and discard negative controls. The complete
 crate, real native/Room integration and platform binaries were not built or run; the source guard
 has no effect in deployed binaries until those are rebuilt. P04-007 and P04-059 remain open.
+
+### Unproven receive pre-state (AUDIT-483)
+
+A PREPARED journal and an authenticated pre-state are only point-in-time observations. A second
+process can read them while the first process is paused between journal preparation and provider
+apply. The old recovery path deleted the journal and declared rollback in that window; the first
+process could then resume its write without the journal. Recovery now keeps the row and returns
+`ProviderPreStateUnproven`, so startup receive admission stays blocked instead of declaring Ready.
+The PROVIDER_APPLIED/pre-state mismatch retains its separate blocked reason. The post-state repair
+path is unchanged.
+
+This deliberately reduces availability: if the original process really died before applying, there
+is no implemented proof of exclusive ownership or safe release, so the journal and startup receive
+gate may remain blocked indefinitely. A later recovery run can proceed only if the observed state
+and journal are resolved through existing paths; no general operator repair is supplied here. This
+change does not prevent an existing in-flight provider call, serialize separate processes, stabilize
+post-state checks, or stop old clients. Other cross-process races and the non-atomic native flush
+remain open; this is not a crash-safe recovery protocol.
+
+Six checked-in Kotlin test bodies were compiled against the actual journal coordinator and extracted
+startup admission class in a temporary standalone JVM harness. They include a controlled suspended
+writer interleaving and verify blocked admission, repeat recovery, post-state and divergent outcomes.
+The database, transaction, provider and atomic commit were fakes; real Room, native callbacks,
+process death, concurrent processes and the full Gradle suite were not run. The previous coordinator
+failed the pre-state, interleaving and startup negative controls. P04-007 and P04-059 remain open.

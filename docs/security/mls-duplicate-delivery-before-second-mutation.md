@@ -68,7 +68,7 @@ same one. While the first delivery is in flight its journal row exists, keyed
 `(owner_id, local_device_id, group_id, canonical_id)`, and `RoomMlsCommitJournalStore.prepare` maps a conflicting
 insert to `AlreadyExists` when `samePayload` holds and `Conflict` when it does not
 (`RoomMlsCommitJournalStore.kt:24-39`); `prepareReceive` refuses anything that is not `Applied`
-(`MlsCommitJournal.kt:256`). Once the first delivery has finished its journal row is gone — the Applied arm deletes it
+(`MlsCommitJournal.kt:260`). Once the first delivery has finished its journal row is gone — the Applied arm deletes it
 — so the only thing left that can recognise the duplicate is the marker table, which is why the marker is written in
 the same transaction as the event (`MlsAtomicCommit.kt:498-503`).
 
