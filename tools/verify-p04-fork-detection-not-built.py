@@ -249,7 +249,7 @@ if not (0 <= submit.find("native.confirmCommitted(") < submit.find("lifecycle.ma
 # already-applied receipt queued for a second native commit. This does not gate divergence.
 for label, body in (("rejected-Commit recovery", rejected_recovery), ("self-update proposal", propose)):
     pending_flush = body.partition("val accepted = acceptedPending")[2].partition("if (!synchronizeAcceptedEventsLocked(conversationId))")[0]
-    pattern = r"val flushed = native\.commitGroup\(accepted\.operationId, accepted\.epoch, accepted\.commitHash\.copyOf\(\)\).*?uncertainCommits\.finishKnownReceipt\(accountId, deviceId, conversationId\).*?if \(!flushed\) return@withLifecycleLock.*?(?:val wasRecovery = accepted\.recovery\s*)?(?:val divergent = )?try \{\s*accepted\.conversationId\?\.let \{.*?publishLocallyAcceptedGroupStateEcho\(.*?\}\s*(?:== true\s*)?\} finally \{\s*accepted\.clear\(\)\s*acceptedPending = null\s*\}"
+    pattern = r"val flushed = native\.commitGroupChecked\(accepted\.operationId, accepted\.epoch, accepted\.commitHash\.copyOf\(\)\).*?uncertainCommits\.finishKnownReceipt\(accountId, deviceId, conversationId\).*?if \(flushed != MlsGroupCommitFlushResult\.Applied\) return@withLifecycleLock.*?(?:val wasRecovery = accepted\.recovery\s*)?(?:val divergent = )?try \{\s*accepted\.conversationId\?\.let \{.*?publishLocallyAcceptedGroupStateEcho\(.*?\}\s*(?:== true\s*)?\} finally \{\s*accepted\.clear\(\)\s*acceptedPending = null\s*\}"
     if not re.search(pattern, pending_flush, re.S):
         failures.append(f"{label} must clear applied pending receipt in finally after echo")
 
@@ -276,21 +276,35 @@ for label, body in (("membership", ensure), ("rejected-Commit recovery", rejecte
     accepted = body.find("source.acceptGroupCommit(")
     begin = body.rfind("uncertainCommits.begin(accountId, deviceId, conversationId)", 0, accepted)
     local_hash = body.rfind("val localHash =", 0, accepted)
-    commit = body.find("native.commitGroup(", accepted)
+    commit = body.find("native.commitGroupChecked(", accepted)
     pending = body.find("acceptedPending = AcceptedPending(", commit)
     release = body.find("uncertainCommits.finishKnownReceipt(accountId, deviceId, conversationId)", pending)
     quarantine = body[accepted:body.find("val divergent = try", release)] if accepted >= 0 and release >= 0 else ""
     if not (0 <= local_hash < begin < accepted < commit < pending < release) or "native.discardGroup(" in quarantine or "receipt.receiptId.is" not in quarantine or "localHash.fill(0)\n" not in quarantine:
         failures.append(f"{label} must quarantine unknown accept outcomes and retain exact pending receipt")
+    if not re.search(r"if \(committed == MlsGroupCommitFlushResult\.NotStarted\) \{\s*uncertainCommits\.finishKnownReceipt\(accountId, deviceId, conversationId\)\s*\}", body[pending:release + 100]):
+        failures.append(f"{label} must quarantine a fresh unknown native flush")
 for label, body in (("membership", ensure), ("rejected-Commit recovery", rejected_recovery), ("self-update", propose)):
     pending = body.partition("val accepted = acceptedPending")[2].partition("val divergent = try")[0]
     begin = pending.find("uncertainCommits.begin(accountId, deviceId, conversationId)")
-    flush = pending.find("native.commitGroup(", begin)
+    flush = pending.find("native.commitGroupChecked(", begin)
     release = pending.find("uncertainCommits.finishKnownReceipt(accountId, deviceId, conversationId)", flush)
     if not (0 <= begin < flush < release) or "catch (" in pending[flush:release]:
         failures.append(f"{label} pending flush must retain quarantine on exception or cancellation")
+    if not re.search(r"if \(\w+ != MlsGroupCommitFlushResult\.Unknown\) \{\s*uncertainCommits\.finishKnownReceipt\(accountId, deviceId, conversationId\)\s*\}", pending[flush:]):
+        failures.append(f"{label} pending unknown native flush must retain quarantine")
+checked = sender.partition("suspend fun commitGroupChecked(")[2].partition("/** Discards an unaccepted")[0]
+if not re.search(r"if \(commitGroup\(operationId, acceptedEpoch, acceptedCommitHash\)\) \{\s*MlsGroupCommitFlushResult\.Applied\s*\} else \{\s*MlsGroupCommitFlushResult\.Unknown", checked):
+    failures.append("legacy Boolean native flush false must map to unknown")
+if re.search(r"override\s+suspend\s+fun\s+commitGroupChecked\(", combined):
+    failures.append("production checked flush override requires separate proof of non-mutation")
 if "uncertainCommits.blocks(accountId, deviceId, conversationId)" not in verdict_helper:
     failures.append("uncertain commit must fence same-instance lifecycle routes")
+for label, start, end in (("count", "override suspend fun selfUpdateCountConversation(", "override suspend fun snapshot("),
+                          ("debug snapshot", "override suspend fun inspectSnapshot(", "override suspend fun performSelfUpdate(")):
+    body = coordinator.partition(start)[2].partition(end)[0]
+    if not (0 <= body.find("uncertainCommits.blocks(accountId, deviceId, conversationId)") < body.find("source.loadOrCreateGroupId(")):
+        failures.append(f"uncertain commit must fence {label} before group lookup")
 if not all(x in barrier for x in ("class MlsUncertainCommitBarrier", "if (keys.size >= capacity)", "overflow = true", "fun finishKnownReceipt(")):
     failures.append("uncertain commit barrier must be bounded and fail closed on overflow")
 
@@ -326,7 +340,7 @@ for label, body in (("rejected-Commit recovery", rejected_recovery), ("self-upda
 # Same-call local divergence fence only for outgoing preparation. The native Commit is already
 # applied: pending receipt/hash cleanup must precede refusal (including cancellation), never discard.
 pending = ensure.partition("val accepted = acceptedPending")[2].partition("val entries = when")[0]
-fresh = ensure.partition("val committed = native.commitGroup(")[2].partition("private fun observeDirectoryKeyHistory(")[0]
+fresh = ensure.partition("source.acceptGroupCommit(")[2].partition("private fun observeDirectoryKeyHistory(")[0]
 helper = coordinator.partition("private suspend fun publishLocallyAcceptedGroupStateEcho(")[2].partition("private fun MlsGroupCommitReceipt.toEchoEvent(")[0]
 refusal = "if (divergent) return@withLifecycleLock null"
 if not ("} finally {" in pending and "accepted.clear()" in pending and "acceptedPending = null" in pending
@@ -388,6 +402,9 @@ history_catches = re.findall(
 if len(history_catches) != 2:
     failures.append("checkpoint key-history cancellation must propagate in both routes")
 
+fork_receipt = native_section.partition("source.acceptGroupCommit(")[2].partition("native.commitGroup(")[0]
+if "receipt.receiptId.isBlank()" not in fork_receipt:
+    failures.append("disabled fork executor must reject blank receipt before native flush")
 coordinator_section = recovery_text.partition("internal class MlsForkRecoveryCoordinator(")[2]
 if "suspendRunCatching { identity.deviceInfo().deviceId }" not in coordinator_section:
     failures.append("fork recovery identity cancellation must propagate before reservation")
@@ -444,7 +461,7 @@ if log_reads != COMMIT_LOG_RPC_CALLS:
     )
 
 # There is exactly one place that compares the local epoch to a log event's claimed
-# prior epoch: MlsDeviceLifecycleCoordinator.kt:945. It is a staleness skip inside the
+# prior epoch: MlsDeviceLifecycleCoordinator.kt:948. It is a staleness skip inside the
 # catch-up loop - a later event in the same page that claims an epoch behind local is
 # stepped over so the cursor can advance. The surrounding comment says plainly that
 # "advancing this DS cursor does not advance MLS". It never reports a disagreement.

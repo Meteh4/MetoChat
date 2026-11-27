@@ -88,6 +88,15 @@ internal sealed interface MlsNativeGroupCommitOutcome {
     data object Unavailable : MlsNativeGroupCommitOutcome
 }
 
+/** Result of one exact-receipt group flush attempt; uncertainty is never proof of non-mutation. */
+internal enum class MlsGroupCommitFlushResult {
+    Applied,
+    /** The adapter proves it never invoked native merge/flush and made no provider mutation. */
+    NotStarted,
+    /** A failed or ambiguous native call may already have merged or partially flushed state. */
+    Unknown,
+}
+
 internal interface MlsNativeOutgoingAdapter {
     /** True only on a target that has the approved native outbound processor installed. */
     val enabled: Boolean
@@ -173,6 +182,21 @@ internal interface MlsNativeOutgoingAdapter {
         acceptedEpoch: Long,
         acceptedCommitHash: ByteArray,
     ): Boolean = false
+
+    /**
+     * Conservative bridge for legacy Boolean adapters. A false result carries no evidence that
+     * native merge or provider flush did not start. Only a separately proven pre-call refusal may
+     * return NotStarted; exceptions and cancellation must propagate.
+     */
+    suspend fun commitGroupChecked(
+        operationId: String,
+        acceptedEpoch: Long,
+        acceptedCommitHash: ByteArray,
+    ): MlsGroupCommitFlushResult = if (commitGroup(operationId, acceptedEpoch, acceptedCommitHash)) {
+        MlsGroupCommitFlushResult.Applied
+    } else {
+        MlsGroupCommitFlushResult.Unknown
+    }
 
     /** Discards an unaccepted membership mutation without flushing its staged provider writes. */
     suspend fun discardGroup(operationId: String): Boolean = false

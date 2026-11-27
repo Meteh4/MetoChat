@@ -427,6 +427,55 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
     }
 
     @Test
+    fun ambiguousFalseNativeFlushNeverRetriesOnSameCoordinator() = runTest {
+        val rejected = commitEvent(sequence = 7, epoch = 6, claimedPriorEpoch = 5)
+        for (path in listOf("membership", "self-update", "recovery")) {
+            for (pending in listOf(false, true)) {
+                val h = harness(
+                    dispatcher = UnconfinedTestDispatcher(testScheduler), heldEpoch = MlsNativeGroupEpoch.Present(5),
+                    nativeOutcomes = if (path == "recovery") listOf(MlsNativeGroupCommitOutcome.Rejected) else emptyList(),
+                    freshMembershipCommit = path == "membership", failFirstGroupCommit = pending,
+                    commitMode = CommitMode.ApplyThenFalse,
+                ) { epoch, sequence ->
+                    if (path == "recovery" && epoch == 5L && sequence < rejected.commitSeq) listOf(rejected) else emptyList()
+                }
+                suspend fun attempt() {
+                    when (path) {
+                        "membership" -> assertEquals(null, h.coordinator.ensureConversation(conversationId))
+                        "self-update" -> assertEquals(MlsSelfUpdateProposalResult.Refused, h.coordinator.proposeSelfUpdate(conversationId))
+                        else -> assertEquals(MlsRejectedCommitRecoveryResult.Refused, h.coordinator.recoverRejectedCommitAfterUserConfirmation(conversationId))
+                    }
+                }
+                attempt() // pending case first returns a proven pre-call refusal
+                if (pending) attempt() // next flush mutates then returns false
+                assertEquals(6L, h.native.currentEpoch)
+                assertEquals(if (pending) 2 else 1, h.native.groupCommitAttempts)
+                assertEquals(1, h.directory.acceptCalls)
+                assertFalse(h.coordinator.maySubmitPreparedMessage(conversationId, accountId, myDeviceId))
+                assertFalse(h.coordinator.synchronizeAcceptedEvents(conversationId))
+                val epochReads = h.native.epochReads
+                assertEquals(MlsSelfUpdateProbeResult.Refused("commit_state_unknown"), h.coordinator.inspectSnapshot(conversationId))
+                assertEquals(null, h.coordinator.snapshot(conversationId))
+                assertEquals(null, h.coordinator.selfUpdateCountConversation(conversationId))
+                assertEquals(epochReads, h.native.epochReads)
+                assertEquals(null, h.coordinator.ensureConversation(conversationId))
+                assertEquals(MlsSelfUpdateProposalResult.Refused, h.coordinator.proposeSelfUpdate(conversationId))
+                assertEquals(MlsRejectedCommitRecoveryResult.Refused, h.coordinator.recoverRejectedCommitAfterUserConfirmation(conversationId))
+                assertEquals(if (pending) 2 else 1, h.native.groupCommitAttempts)
+                assertEquals(0, h.native.discardGroupCalls)
+            }
+        }
+    }
+
+    @Test
+    fun legacyBooleanNativeAdapterFalseMeansUnknownNotNotStarted() = runTest {
+        assertEquals(
+            MlsGroupCommitFlushResult.Unknown,
+            UnavailableMlsNativeOutgoingAdapter.commitGroupChecked("operation", 6, ByteArray(32)),
+        )
+    }
+
+    @Test
     fun rejectedCommitMovesOnlyTheSequenceCursorAndStillReportsCatchUpFailure() = runTest {
         val rejected = commitEvent(sequence = 1L, epoch = 6L, claimedPriorEpoch = 5L)
         val h = harness(
@@ -1625,6 +1674,23 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
             groupId: ByteArray,
         ): Long = acceptedSelfUpdateCount
 
+        override suspend fun commitGroupChecked(
+            operationId: String,
+            acceptedEpoch: Long,
+            acceptedCommitHash: ByteArray,
+        ): MlsGroupCommitFlushResult {
+            // This fake's first refusal happens before any native/provider work, unlike production's
+            // Boolean false. Old pending-receipt tests model only this explicitly proven case.
+            val definitelyNotStarted = failFirstGroupCommit && groupCommitAttempts == 0
+            return if (commitGroup(operationId, acceptedEpoch, acceptedCommitHash)) {
+                MlsGroupCommitFlushResult.Applied
+            } else if (definitelyNotStarted) {
+                MlsGroupCommitFlushResult.NotStarted
+            } else {
+                MlsGroupCommitFlushResult.Unknown
+            }
+        }
+
         override suspend fun commitGroup(
             operationId: String,
             acceptedEpoch: Long,
@@ -1635,6 +1701,7 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
             if (commitMode != CommitMode.Normal) {
                 currentEpoch = acceptedEpoch // simulate native state changing before an interrupted flush result
                 if (commitMode == CommitMode.ApplyThenCancel) throw CancellationException("native flush interrupted")
+                if (commitMode == CommitMode.ApplyThenFalse) return false
                 error("native flush interrupted")
             }
             val expectedOperation = if (freshMembershipCommit) "pending-membership" else "pending-self-update"
@@ -1863,7 +1930,7 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
 private const val TEST_ECHO_PIN = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 private enum class EchoMode { Off, Matching, Divergent, Cancel }
 private enum class AcceptMode { Valid, Failure, Mismatch, BlankReceipt, Cancel, Throw }
-private enum class CommitMode { Normal, ApplyThenCancel, ApplyThenThrow }
+private enum class CommitMode { Normal, ApplyThenCancel, ApplyThenThrow, ApplyThenFalse }
 
 private fun testEchoFrame(group: ByteArray, account: String, device: String, epoch: Long, sequence: Long, hash: ByteArray, fingerprint: Int): ByteArray {
     fun longBytes(value: Long) = ByteArray(8) { index -> (value ushr (56 - index * 8)).toByte() }

@@ -105,6 +105,16 @@ class GateTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("checkpoint key-history cancellation must propagate", result.stdout)
 
+    def test_disabled_fork_executor_still_requires_receipt_id(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt",
+            "receipt.receiptId.isBlank() ||\n                receipt.groupId != receiptGroupId",
+            "receipt.groupId != receiptGroupId",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("disabled fork executor must reject blank receipt", result.stdout)
+
     def test_fork_recovery_identity_cancellation_is_not_swallowed(self) -> None:
         self.edit(
             "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt",
@@ -390,12 +400,52 @@ class GateTest(unittest.TestCase):
     def test_pending_flush_cancellation_cannot_release_quarantine(self) -> None:
         self.edit(
             "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
-            "val flushed = native.commitGroup(accepted.operationId, accepted.epoch, accepted.commitHash.copyOf())",
-            "val flushed = try { native.commitGroup(accepted.operationId, accepted.epoch, accepted.commitHash.copyOf()) } catch (e: Exception) { false }",
+            "val flushed = native.commitGroupChecked(accepted.operationId, accepted.epoch, accepted.commitHash.copyOf())",
+            "val flushed = try { native.commitGroupChecked(accepted.operationId, accepted.epoch, accepted.commitHash.copyOf()) } catch (e: Exception) { MlsGroupCommitFlushResult.Unknown }",
         )
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("pending flush must retain quarantine", result.stdout)
+
+    def test_uncertain_commit_cannot_produce_a_debug_snapshot(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            'if (uncertainCommits.blocks(accountId, deviceId, conversationId)) {\n                    return@withLifecycleLock MlsSelfUpdateProbeResult.Refused("commit_state_unknown")',
+            'if (false) {\n                    return@withLifecycleLock MlsSelfUpdateProbeResult.Refused("commit_state_unknown")',
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("uncertain commit must fence debug snapshot", result.stdout)
+
+    def test_fresh_false_flush_must_not_release_quarantine(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "if (committed == MlsGroupCommitFlushResult.NotStarted) {",
+            "if (committed != MlsGroupCommitFlushResult.Applied) {",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("fresh unknown native flush", result.stdout)
+
+    def test_pending_false_flush_must_not_release_quarantine(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "if (flushed != MlsGroupCommitFlushResult.Unknown) {",
+            "if (flushed != MlsGroupCommitFlushResult.Applied) {",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pending unknown native flush", result.stdout)
+
+    def test_boolean_false_must_not_be_treated_as_proven_not_started(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt",
+            "        MlsGroupCommitFlushResult.Unknown\n    }",
+            "        MlsGroupCommitFlushResult.NotStarted\n    }",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("legacy Boolean native flush false must map to unknown", result.stdout)
 
     def test_quarantine_must_fence_lifecycle_preflight(self) -> None:
         self.edit(

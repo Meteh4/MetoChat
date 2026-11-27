@@ -280,7 +280,7 @@ named symbols and inspect current code before relying on them.
 
 - **Serialization happens once, before the fence.** An outgoing MLS message is prepared into an opaque
   native candidate and lands as one of the typed outcomes of `MlsOutgoingCommitResult`
-  (`MlsOutgoingMessageSender.kt:285-303`). `Committed` means "it is now legal to submit the exact
+  (`MlsOutgoingMessageSender.kt:309-327`). `Committed` means "it is now legal to submit the exact
   transport", subject to `submit` rechecking the capability and fence. AUDIT-457 also adds a local fork-verdict
   preflight before transport RPCs; this read is not atomic with a later verdict or an in-flight RPC. `ProviderPending` keeps an existing
   outbox envelope from network submission when provider flush or confirmation is incomplete or the
@@ -321,11 +321,11 @@ On the receiving side the same discipline is about the epoch rather than the can
 
 - **The position is read, never stored.** MLS Commit catch-up starts from `native.currentGroupEpoch`;
   `Unavailable` refuses and `Missing` supplies a zero epoch filter. Its independent sequence cursor is
-  in-call state, reset to zero on a new run (`MlsDeviceLifecycleCoordinator.kt:1728-1765`). The P03-051
+  in-call state, reset to zero on a new run (`MlsDeviceLifecycleCoordinator.kt:1743-1780`). The P03-051
   gate covers this cursor, not every other acknowledgement or local-storage record.
 - **Only an empty page means caught up.** A short nonempty Commit page is not a completion signal;
   a non-increasing sequence, refusal or authenticated divergence stops the loop. An empty page returns
-  success only if there is no unresolved rejected candidate (`MlsDeviceLifecycleCoordinator.kt:1766-1839`).
+  success only if there is no unresolved rejected candidate (`MlsDeviceLifecycleCoordinator.kt:1781-1854`).
   The DS checks that the submitted epoch equals the *claimed* prior epoch plus one, not that it equals
   the real MLS current epoch. `commit_seq` is DS-assigned within a group; claimed epochs are untrusted
   and clients validate the transition. A bounded page can contain competing claims and more pages may

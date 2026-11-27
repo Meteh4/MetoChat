@@ -71,10 +71,10 @@ MEASURED_KEYS = (
 )
 
 PINS: dict[tuple[str, int, int], str] = {
-    (KT_SENDER, 293, 293): r"data object Refused : MlsOutgoingCommitResult",
-    (KT_SENDER, 555, 555): r"candidate\.epoch != conversation\.checkpoint\.epoch",
-    (KT_SENDER, 585, 585): r"committed leaf checkpoint changed before atomic write",
-    (KT_SENDER, 546, 546): r"native candidate failed post-fence validation",
+    (KT_SENDER, 317, 317): r"data object Refused : MlsOutgoingCommitResult",
+    (KT_SENDER, 579, 579): r"candidate\.epoch != conversation\.checkpoint\.epoch",
+    (KT_SENDER, 609, 609): r"committed leaf checkpoint changed before atomic write",
+    (KT_SENDER, 570, 570): r"native candidate failed post-fence validation",
     (KT_REPO, 2004, 2005): r"MlsOutgoingCommitResult\.Refused -> \{\s*\n\s*fail\(store, clientId, MessageError\.EncryptionFailed\)",
     (KT_ERROR, 116, 118): r"the content could not be encrypted, so nothing was sent",
     (KT_REJECTION, 265, 265): r"is Rejection -> !rejection\.retryable",

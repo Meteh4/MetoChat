@@ -40,7 +40,7 @@ recovery path at `MlsAtomicCommit.kt:698`). The refusal is typed: `ConstraintVio
 
 **A retry reconstructs nothing.** When a delivery is resumed with an envelope present, `commit` passes an empty
 plaintext to the coordinator (`OfflineFirstMessageRepository.kt:1904`) and the sender takes the `existing != null`
-branch (`MlsOutgoingMessageSender.kt:357`) instead of ever calling `native.prepare`. There is no plaintext to
+branch (`MlsOutgoingMessageSender.kt:381`) instead of ever calling `native.prepare`. There is no plaintext to
 seal
 and no preparation call to seal it with.
 
@@ -49,7 +49,7 @@ and no preparation call to seal it with.
 
 The exact bytes are re-verified before the network sees them.** `matchesExactTransport` rebuilds the one
 canonical transport projection from the row's immutable fields and compares it byte for byte — digest, group id,
-authenticated data, transport string (`MlsOutgoingMessageSender.kt:743`). It runs **3** times: before the provider
+authenticated data, transport string (`MlsOutgoingMessageSender.kt:767`). It runs **3** times: before the provider
 fence on the retry path, before `submit`, and as the gate on the recovery path. A row that cannot prove itself is
 kept as `ProviderPending`, never re-encrypted.
 

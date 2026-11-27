@@ -58,8 +58,8 @@ PINS = (
     (SQL_LIFECYCLE, 42, 42, "mls_group_commit_events_hash_unique"),
     (SQL_LIFECYCLE, 7, 16, "create table if not exists public.mls_conversation_groups ("),
     (KT_COORD, 96, 96, "private var acceptedPending: AcceptedPending? = null"),
-    (KT_COORD, 351, 358, "receipt.groupId != groupIdText"),
-    (KT_COORD, 250, 250, "native.ensureGroup("),
+    (KT_COORD, 352, 359, "receipt.groupId != groupIdText"),
+    (KT_COORD, 251, 251, "native.ensureGroup("),
 )
 
 COMPANIONS_OPEN = ("P04-024", "P04-026")

@@ -18,7 +18,7 @@ build a standalone proposal or a commit from proposals=0
 
 | # | Layer | Site | What it decides | What it produces on refusal |
 |---|-------|------|-----------------|-----------------------------|
-| 1 | client, Kotlin | `MlsDeviceLifecycleCoordinator.kt:232` | pull the mailbox for *this conversation* — the only input the Add set is built from | `null`, nothing staged |
+| 1 | client, Kotlin | `MlsDeviceLifecycleCoordinator.kt:233` | pull the mailbox for *this conversation* — the only input the Add set is built from | `null`, nothing staged |
 | 2 | client, Kotlin | `:246-247` | drop this installation's own rows, then one row per `(accountId, deviceId)` | the extra rows never reach native |
 | 3 | client, Kotlin | `:250-254` | decode each row; a row that will not decode is skipped, loudly (log with `MlsFailureCode.InvalidInput`) | that device is not added |
 | 4 | native | `send.rs:199-236` | identifiers, group-id length, and "this group is not already mid-flight" before any work | `InvalidInput`, `OperationUnavailable` |
@@ -73,7 +73,7 @@ The tree enforces this with an **equality on one state**, not a blacklist, at tw
 - **At the client's leaf-set resolution.** The directory read deliberately carries non-active rows — *"so a
   committed group leaf cannot be silently treated as active after revoke, replacement, or a pending approval"*
   (`MlsDeviceDirectorySource.kt:180-182`), and the coordinator refuses to resolve an outgoing group whose
-  committed leaves no longer match (`MlsDeviceLifecycleCoordinator.kt:574-581`).
+  committed leaves no longer match (`MlsDeviceLifecycleCoordinator.kt:577-584`).
 
 The state space this equality ranges over is fixed by the schema: `mls_devices_lifecycle_known` admits exactly five
 values — `pending_approval`, `active`, `revoked`, `replaced`, `legacy_only`
@@ -107,7 +107,7 @@ The set is exact in three senses the tree can show, and incomplete in one it can
 - **Recorded, then read back.** The store appends each consumed row's `device_id` to `recipient_device_ids`
   (`:152`) and writes it into `mls_group_commit_events` with the package array (`:155-160`); the client reads it
   again on the catch-up path to decide whether a commit targeted this device
-  (`MlsDeviceLifecycleCoordinator.kt:549-550`). The set is therefore an artefact of the accepted commit, not an
+  (`MlsDeviceLifecycleCoordinator.kt:552-553`). The set is therefore an artefact of the accepted commit, not an
   inference from the sender's logs.
 
 ## 5. What this box does not settle

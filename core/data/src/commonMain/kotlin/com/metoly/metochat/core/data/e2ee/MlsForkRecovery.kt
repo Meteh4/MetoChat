@@ -310,6 +310,7 @@ internal class NativeMlsForkRecoveryExecutor(
                 }
             }
             if (
+                receipt.receiptId.isBlank() ||
                 receipt.groupId != receiptGroupId ||
                 receipt.epoch != staged.epoch ||
                 receipt.claimedPriorEpoch != staged.epoch - 1 ||
@@ -327,9 +328,8 @@ internal class NativeMlsForkRecoveryExecutor(
                 acceptedCommitHash = localHash.copyOf(),
             )
             if (!committed) {
-                // The DS accepted the claim but the provider refused the flush. The membership
-                // path keeps such an accepted commit pending for a later retry; fork recovery
-                // has no retry store, so the attempt fails closed instead.
+                // The DS accepted the claim but the provider outcome is uncertain. Fork recovery
+                // has no retry store or safe reconciliation, so the attempt remains blocked.
                 log.w { "[MLS-DIAG] fork recovery stopped stage=accepted_commit_flush code=${MlsFailureCode.ProviderUnavailable.value}" }
                 return MlsForkRecoveryOutcome.Uncertain
             }

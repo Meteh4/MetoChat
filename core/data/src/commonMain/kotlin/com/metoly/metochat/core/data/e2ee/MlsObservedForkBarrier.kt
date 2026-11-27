@@ -49,7 +49,7 @@ internal class MlsUncertainCommitBarrier(private val capacity: Int = 256) {
         return true
     }
 
-    /** Only an exact receipt plus successful native flush, or a retained exact receipt, authorizes release. */
+    /** Release only after successful flush or a proven-not-started flush with a retained exact receipt. */
     fun finishKnownReceipt(accountId: String, deviceId: String, conversationId: String) {
         keys.remove(Triple(accountId, deviceId, conversationId))
     }

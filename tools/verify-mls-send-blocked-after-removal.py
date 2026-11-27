@@ -57,7 +57,7 @@ PINS = (
     (KT_REJECTION, 197, 197, 'AcceptDeviceNotActive("accept_mls_group_commit", "EE025"'),
     (KT_REJECTION, 200, 200, 'AckDeviceNotActive("acknowledge_mls_group_commit", "EE025"'),
     (KT_REJECTION, 216, 216, 'Unclassified("", "", MlsFailureCode.RemoteRefused, true)'),
-    (KT_COORD, 522, 522, "private suspend fun resolveOutgoingConversationLocked("),
+    (KT_COORD, 525, 525, "private suspend fun resolveOutgoingConversationLocked("),
     (KT_LEAFSET, 71, 71, "Only active rows are expected in the set."),
 )
 

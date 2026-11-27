@@ -22,7 +22,7 @@ named for refreshing an epoch, and nothing in the send path calls one.
 
 That is not an oversight in naming. Epoch advancement is driven from the other side: P04-019 measured
 that `ensureConversation` runs on every send
-(`core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt:397`)
+(`core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt:421`)
 and rebuilds the checkpoint from native state, so a sender never holds an epoch it could "refresh".
 There is nothing to renew, because nothing is retained.
 
@@ -44,7 +44,7 @@ The one condition that keeps the loop going is `error.isAttachmentMissing()` at
 `OfflineFirstMessageRepository.kt:1624`. Nothing about an epoch reaches it:
 
 - A stale epoch inside the sender returns `MlsOutgoingCommitResult.Refused`
-  (`MlsOutgoingMessageSender.kt:555`) on the first detection. There is no second attempt, and no
+  (`MlsOutgoingMessageSender.kt:579`) on the first detection. There is no second attempt, and no
   loop for it to be inside of.
 - The remote epoch refusal `EM020` / `CommitEpochConflict`
   (`MlsRemoteRejection.kt:173`) is classified as retryable in the table, but nothing in the send path
@@ -57,12 +57,12 @@ upload retry that happens to be bounded by the same constant.
 
 "Revalidates membership/credentials" holds today, on every send, twice:
 
-- membership — `MlsOutgoingMessageSender.kt:566` calls `lifecycle.validateCommittedLeafSet(...)`
-  after the candidate is prepared, and `MlsOutgoingMessageSender.kt:344` resolves the conversation
+- membership — `MlsOutgoingMessageSender.kt:590` calls `lifecycle.validateCommittedLeafSet(...)`
+  after the candidate is prepared, and `MlsOutgoingMessageSender.kt:368` resolves the conversation
   before it;
-- credentials — `CredentialChangeBlocked` is declared at `MlsOutgoingMessageSender.kt:303` and returned
-  at `MlsOutgoingMessageSender.kt:432` when the committed directory contains an unapproved credential
-  change, with the reviewed device ids counted at `MlsOutgoingMessageSender.kt:374`.
+- credentials — `CredentialChangeBlocked` is declared at `MlsOutgoingMessageSender.kt:327` and returned
+  at `MlsOutgoingMessageSender.kt:456` when the committed directory contains an unapproved credential
+  change, with the reviewed device ids counted at `MlsOutgoingMessageSender.kt:398`.
 
 That is the P04-019 machinery, measured from the other end. It means the acceptance's clause cannot
 distinguish this box from an unstarted one: a reviewer checking only that sentence would tick it today.

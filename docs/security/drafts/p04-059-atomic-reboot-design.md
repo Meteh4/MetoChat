@@ -151,3 +151,14 @@ policy, server authorization, stable receipt identifier and replay authorization
 ID retention on deletion, and generation cursor format. The guard in `MlsForkRecovery.kt` stays closed
 until these are implemented and validated. No migration, database writes or device run are implied by
 this document.
+
+
+## Ordinary accepted flush: fail-closed refinement (AUDIT-469)
+
+The ordinary lifecycle now interprets a legacy Boolean `false` native group flush as **Unknown**,
+retains the exact receipt/candidate and keeps its per-coordinator quarantine rather than assuming a
+safe retry. The typed `NotStarted` path requires proof no native call/provider mutation began; only
+fakes currently use it. A local debug snapshot/count does not return a purported ready value while
+this quarantine is active. This narrows same-instance replay risk at the cost of availability; it does
+not survive process death, prevent other native callers or reconstruct protected staged state. A full
+P04-059 protocol still needs durable recovery and transaction validation.

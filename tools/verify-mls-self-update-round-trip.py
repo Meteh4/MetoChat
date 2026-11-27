@@ -76,7 +76,7 @@ checks = (
     ("native dispatcher consumes SelfUpdate intent", "pub(crate) fn propose_intent(" in lifecycle and "MlsProposalIntent::SelfUpdate" in send),
     ("coordinator dispatches typed Kotlin SelfUpdate intent", "override suspend fun propose(" in coordinator and "intent != MlsProposalIntent.SelfUpdate" in coordinator),
     ("coordinator submits welcomeless DS commit", "welcome = \"\"" in coordinator),
-    ("coordinator checks hash receipt before native flush", "receipt.commitHash.equals(localHash.toLowerHex(), ignoreCase = true)" in coordinator and "native.commitGroup(prepared.operationId" in coordinator),
+    ("coordinator checks hash receipt before native flush", "receipt.commitHash.equals(localHash.toLowerHex(), ignoreCase = true)" in coordinator and "native.commitGroupChecked(prepared.operationId" in coordinator),
     ("checked-in UniFFI surface has both new methods", "fun `selfUpdateGroup`" in bindings and "fun `selfUpdateCount`" in bindings),
     ("Kotlin test covers the DS-gated lifecycle and count", "selfUpdateUsesWelcomelessDsReceiptAndAdvancesCadenceOnlyAfterNativeCommit" in kotlin_test),
     ("seven-day scheduler is measured from accepted timestamps", "CADENCE_MILLIS: Long = 7L * 24L * 60L * 60L * 1000L" in scheduler and "isDue(state.lastAcceptedAtMillis, now)" in scheduler),
