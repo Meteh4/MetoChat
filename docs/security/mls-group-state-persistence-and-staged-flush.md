@@ -344,8 +344,9 @@ marks startup Failed on every exit unless an Applied or Replayed result was ackn
 those results require an acknowledged journal delete call in the app transaction. At AUDIT-487 the Room adapter
 reported Applied even when no row matched; AUDIT-488 below changes that behavior. Neither result
 proves ownership. Reset or an empty later
-journal read cannot clear this instance-lifetime quarantine. A pre-journal refusal does not arm it;
-post-commit maintenance or release failure does not undo the acknowledged commit.
+journal read cannot clear this instance-lifetime quarantine. At AUDIT-487 a pre-journal refusal did
+not arm it; AUDIT-489 extends it to returned native candidates. Post-commit maintenance or release
+failure does not undo the acknowledged commit.
 
 This deliberately trades availability for a narrower safety boundary: even an `AlreadyExists` or
 invalid prepare result can require replacing the admission instance. That replacement is **not**
@@ -385,3 +386,31 @@ four old-behavior negative controls failed. Three SQLite tests execute the extra
 a simplified in-memory schema, including a simulated transaction rollback; four removed-key-predicate
 mutations are rejected. This is not Room/KSP transaction or crash testing, a full Gradle build, or a
 native/cross-process proof.
+
+### AUDIT-489: returned candidate cleanup can be uncertain
+
+A native receive candidate holds a processor-local reservation. On an epoch or AAD mismatch, the old
+path ignored a false or lost `discard` result and left startup Ready. This could admit another operation
+while the original reservation or cleanup outcome was unresolved. A returned candidate now arms the
+same instance-local quarantine before validation; a pre-journal discard must return true before it is
+disarmed. Exceptions and cancellation keep it armed unless a later cleanup is acknowledged. Once
+journal preparation starts, even an acknowledged native discard cannot clear the journal uncertainty.
+The admission mutex ensures a waiting receive sees the Failed state before it can enter. A clean
+validation refusal still leaves the admission ready if discard returns true.
+
+This is intentionally availability-biased: a discarded response, owner change or false cleanup can
+block the whole startup instance indefinitely. It only covers candidates actually returned to the
+common path. `prepare` can return null or throw after an uncertain native pre-fence write, and a
+`withContext` result can be lost before a candidate is delivered; those pre-return cases still do not
+arm this quarantine. The adapter currently collapses ordinary native refusals and unknown outcomes,
+so blindly quarantining every null would let a malformed message block the instance. Correctly closing
+that gap needs typed outcome propagation and durable ownership, not an inferred success.
+
+A successful discard is a point-in-time native check, not proof against another processor, process,
+old binary, tombstone change or an ABA marker. There is no durable fence, native atomic flush, safe
+restart resolution, automatic recovery, readd or reboot here. P04-007/014/058/059/060/061 remain open.
+Ten checked-in receive test bodies passed in a standalone Kotlin/JVM harness with the production journal
+coordinator and extracted admission, receive and provider-backed commit methods; native adapter, store,
+transaction and provider were fakes. Five old-source negative controls failed, including epoch/AAD
+mismatches with false/throwing discard and cancellation with a waiting receive. No real Room/KSP,
+Android/Gradle, native integration, process-death or cross-process behavior was tested.

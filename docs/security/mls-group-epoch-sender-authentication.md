@@ -33,8 +33,8 @@ production call sites of the native-side AAD release gate beyond its own file=0
 | 5 | native | `receive.rs:453-504` | pre-admission guards: deletion tombstone (`receive.rs:457`), fence-vs-loaded-state digest comparison (`receive.rs:488-496`), group load, past-epoch policy consistency | `GroupUnavailable` / `ProviderUnavailable` |
 | 6 | native | `receive.rs:516-523` | `MlsMessageIn::tls_deserialize_exact`, `try_into_protocol_message`, `group.process_message(…)` — OpenMLS's own boundary: signature, ratchet, epoch, group | `MessageInvalid` for every variant; nothing downstream runs |
 | 7 | native | `receive.rs:525-530` | content kind: only `ApplicationMessage` yields plaintext; a commit or proposal on this path is refused | `UnsupportedContent` |
-| 8 | client, Kotlin | `MlsReceiveRecoveryStartup.kt:365-392` | the two post-native gates: `preparedCandidate.epoch` vs `expectedEpoch` (`MlsReceiveRecoveryStartup.kt:365`), candidate AAD vs the recomputed projection (`MlsReceiveRecoveryStartup.kt:376-382`) | `ConstraintViolation` on either, with the plaintext zeroed and `discard(operationId)` — the staged native operation is torn down |
-| 9 | client, Kotlin | `MlsAtomicCommit.kt:551` | plaintext releases only through `commitInsideAdmission`: the same durable-commit gate P04-006 measured, reached by `MlsReceiveRecoveryStartup.kt` | no release path — the gate's own contract at `MlsReceiveRecoveryStartup.kt:303` releases plaintext only after the commit reports success |
+| 8 | client, Kotlin | `MlsReceiveRecoveryStartup.kt:377-404` | the two post-native gates: `preparedCandidate.epoch` vs `expectedEpoch` (`MlsReceiveRecoveryStartup.kt:377`), candidate AAD vs the recomputed projection (`MlsReceiveRecoveryStartup.kt:388-394`) | `ConstraintViolation` on either, with the plaintext zeroed and `discard(operationId)` — the staged native operation is torn down |
+| 9 | client, Kotlin | `MlsAtomicCommit.kt:551` | plaintext releases only through `commitInsideAdmission`: the same durable-commit gate P04-006 measured, reached by `MlsReceiveRecoveryStartup.kt` | no release path — the gate's own contract at `MlsReceiveRecoveryStartup.kt:312` releases plaintext only after the commit reports success |
 
 Hop 4 is the transport's identity question, and hops 3 and 8 wrap it: the envelope was parsed under the row's
 conversation and epoch, its six projection fields go into the AAD, and the AAD must come back byte-equal from the
@@ -75,7 +75,7 @@ The four nouns of the title land in three places, and each is measurable:
 | sender leaf | OpenMLS tree signature at both admission sites; for commits, a second sender-index test | `receive.rs:522`, `lifecycle.rs:1407` |
 | epoch | OpenMLS inside `process_message`; the row/parse/gate chain (hops 3, 4, 8); the commit path's `+1` adjacency | `MlsIncomingMessageProcessor.kt:107-125`, `lifecycle.rs:963` |
 | group | the message's own group binding inside `process_message`, `group_id` of the loaded group, the row↔envelope GroupId conjunction, the deletion tombstone | `receive.rs:453-504`, `MlsIncomingMessageProcessor.kt:150` |
-| client ID | at membership time only (`parse_device_binding`, `lifecycle.rs:1648`, is step 5 of P04-006's chain); at receive time the claim is authenticated, the identity behind it is not compared | `MlsTransportEnvelope.kt:66`, `MlsReceiveRecoveryStartup.kt:376` |
+| client ID | at membership time only (`parse_device_binding`, `lifecycle.rs:1648`, is step 5 of P04-006's chain); at receive time the claim is authenticated, the identity behind it is not compared | `MlsTransportEnvelope.kt:66`, `MlsReceiveRecoveryStartup.kt:388` |
 
 What "the claim is authenticated" means mechanically: the sender puts the six-field projection
 (`transport_aad.rs:23-38` — account, conversation, GroupId, sender device, client message id, epoch, each

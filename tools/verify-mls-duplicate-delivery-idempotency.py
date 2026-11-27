@@ -130,15 +130,15 @@ PINS = {
     (PROC, 161, 162): r"var observation: MlsLeafProcessingEvent\? = null",
     (PROC, 225, 225): r"is MlsIncomingReceiveResult\.Replayed -> keepSealed",
     (PROC, 287, 288): r"if \(event == null\) return",
-    (RECOV, 331, 338): r"if \(!maintenance\.registerGroup\(groupId\)\)",
-    (RECOV, 340, 346): r"val recovery = crashRecovery",
-    (RECOV, 351, 363): r"nativeAdapter\.prepare\(",
-    (RECOV, 365, 390): r"preparedCandidate\.plaintext\.fill\(0\)",
-    (RECOV, 393, 411): r"digest = preparedCandidate\.contentDigest\.copyOf\(\)",
-    (RECOV, 416, 428): r"MlsJournalMutation\.Applied -> journalPrepared = true",
-    (RECOV, 429, 437): r"nativeAdapter\.commit\(preparedCandidate\.operationId\)",
-    (RECOV, 438, 451): r"recovery\.providerApplied\(key",
-    (RECOV, 452, 476): r"when \(val committed = recovery\.commitProviderAppliedReceive",
+    (RECOV, 340, 347): r"if \(!maintenance\.registerGroup\(groupId\)\)",
+    (RECOV, 349, 355): r"val recovery = crashRecovery",
+    (RECOV, 360, 372): r"nativeAdapter\.prepare\(",
+    (RECOV, 377, 402): r"preparedCandidate\.plaintext\.fill\(0\)",
+    (RECOV, 405, 423): r"digest = preparedCandidate\.contentDigest\.copyOf\(\)",
+    (RECOV, 428, 440): r"MlsJournalMutation\.Applied -> journalPrepared = true",
+    (RECOV, 441, 449): r"nativeAdapter\.commit\(preparedCandidate\.operationId\)",
+    (RECOV, 450, 463): r"recovery\.providerApplied\(key",
+    (RECOV, 464, 488): r"when \(val committed = recovery\.commitProviderAppliedReceive",
     (ATOMIC, 260, 261): r"MlsIncomingDedupeLookup\.Missing",
     (ATOMIC, 301, 301): r"when \(val lookup = store\.lookupDedupe\(request\)\) \{",
     (ATOMIC, 457, 457): r"when \(val lookup = store\.lookupDedupe\(request\)\) \{",
@@ -718,6 +718,18 @@ def check(root: Path) -> tuple[list[str], list[str]]:
         findings.append("F5: unresolved receive must quarantine under admission lock")
     if not re.search(r"if \(unresolvedReceiveAttempt\).*?return@withLock MlsStartupRecoveryState\.Failed", startup_run, re.S):
         findings.append("F5: startup must not clear unresolved receive quarantine")
+    candidate_token = receive_code.split("internal class MlsReceiveJournalAttempt", 1)[-1].split(
+        "internal interface MlsReceiveAdmission", 1)[0]
+    if not re.search(r"fun beforeCandidateValidation\(\)\s*\{\s*unresolved = true\s*\}", candidate_token) or not re.search(
+        r"candidate = preparedCandidate\s*attempt\.beforeCandidateValidation\(\)", native_receive
+    ):
+        findings.append("F5: returned native candidate must arm local quarantine before validation")
+    discard_gate = r"if \(nativeAdapter\.discard\(preparedCandidate\.operationId\)\) attempt\.afterCandidateDiscard\(\)"
+    cleanup_gate = r"if \(!journalPrepared && discardPreparedCandidate\(candidate\)\)\s*\{\s*attempt\.afterCandidateDiscard\(\)"
+    if len(re.findall(discard_gate, native_receive)) != 2 or len(re.findall(cleanup_gate, native_receive)) != 2 or not re.search(
+        r"fun afterCandidateDiscard\(\)\s*\{\s*if \(!journalAttemptStarted\) unresolved = false", candidate_token
+    ) or not re.search(r"fun beforeJournalPrepare\(\)\s*\{\s*journalAttemptStarted = true\s*unresolved = true", candidate_token) or native_receive.count("attempt.afterCandidateDiscard()") != 4:
+        findings.append("F5: only acknowledged pre-journal discard may disarm candidate quarantine")
     if not re.search(r"attempt\.beforeJournalPrepare\(\)\s*when \(recovery\.prepareReceive", native_receive):
         findings.append("F5: quarantine must arm before journal prepare")
     if not re.search(r"MlsAtomicCommitResult\.Applied -> \{\s*attempt\.afterJournalCommit\(\)", native_receive) or not re.search(

@@ -211,8 +211,8 @@ class HonestMovesStayGreen(Case):
         root = stage()
         doc_edit(
             root,
-            "(`MlsReceiveRecoveryStartup.kt:332` and `MlsReceiveRecoveryStartup.kt:460`",
-            "(`MlsReceiveRecoveryStartup.kt:332` and `:460`",
+            "(`MlsReceiveRecoveryStartup.kt:341` and `MlsReceiveRecoveryStartup.kt:472`",
+            "(`MlsReceiveRecoveryStartup.kt:341` and `:472`",
         )
         self.assertGreen(root)
 

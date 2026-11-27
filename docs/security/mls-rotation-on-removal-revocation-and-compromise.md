@@ -100,7 +100,7 @@ non-cooperative sender without checking whether the sending device row is still 
    `lifecycle.rs:940`, `:1211`, `:1521`;
    `receive.rs:349`, `:382`, `:455`, `:903`; `send.rs:544`, `:689`, `:828`, `:1064`, `:1130`, `:1295`).
    Only receive recovery feeds the real opaque `groupId` into
-   `registerGroup` (`MlsReceiveRecoveryStartup.kt:332` and `MlsReceiveRecoveryStartup.kt:460` via
+   `registerGroup` (`MlsReceiveRecoveryStartup.kt:341` and `MlsReceiveRecoveryStartup.kt:472` via
    `MlsPastEpochSecretCleanup.kt:133`), which reaches `deleteGroupState` only when the local device wipes itself
    on revocation (`MlsGroupStateDeletion.kt:172-176`).
 5. **Device revocation stops at `mls_devices` and uneven RPC checks.** Calling `revoke_mls_device` flips

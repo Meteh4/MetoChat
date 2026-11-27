@@ -152,7 +152,7 @@ PINS: dict[tuple[str, int, int], str] = {
     (SQL_LIFECYCLE, 90, 90): "value := encode(uuid_send(gen_random_uuid()), 'base64')",
     (RECEIVE, 404, 406): ".delete_past_epoch_secrets(&provider, self.operational_policy.past_epoch_cleanup())",
     (RECEIVE, 430, 436): ".delete(provider.storage())",
-    (RECOV, 332, 332): "if (!maintenance.registerGroup(groupId))",
+    (RECOV, 341, 341): "if (!maintenance.registerGroup(groupId))",
     (CLEANUP, 133, 133): "val allowed = groupStateDeletion?.registerGroup(groupId) ?: true",
     (SQL_REVOKE, 259, 278): "set lifecycle = 'revoked'",
     (SQL_REVOKE, 283, 287): "it does not evict the device from an MLS",

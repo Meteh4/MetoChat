@@ -420,6 +420,70 @@ class MlsCommitJournalTest {
     }
 
     @Test
+    fun validationDiscardMustBeAcknowledgedBeforeAdmissionReopens() = runTest {
+        for (aadMismatch in listOf(false, true)) {
+            for (mode in listOf("ok", "refused", "exception")) {
+                val journal = RecordingJournalStore()
+                val atomic = RecordingRecoveryAtomicCommit()
+                val recovery = recovery(journal, atomic)
+                val startup = MlsReceiveRecoveryStartup(MlsReceiveRecoveryPort { recovery.recover(it) })
+                startup.runAtStartup(RecordingProvider())
+                val native = TestReceiveAdapter().also {
+                    it.discardResult = mode != "refused"
+                    if (mode == "exception") it.onDiscard = { error("discard outcome lost") }
+                }
+                val path = MlsIncomingReceivePath(startup, atomic.coordinator(journal), recovery, native)
+                var released = false
+                val result = process(
+                    path,
+                    expectedEpoch = if (aadMismatch) 4 else 5,
+                    expectedAuthenticatedData = if (aadMismatch) byteArrayOf(9) else byteArrayOf(6),
+                    release = { released = true; "released" },
+                )
+                assertIs<MlsIncomingReceiveResult.Refused>(result, "$aadMismatch / $mode")
+                assertFalse(released)
+                assertTrue(journal.entry == null)
+                assertEquals(0, native.commitCalls)
+                assertTrue(native.lastCandidate!!.plaintext.all { it == 0.toByte() })
+                if (mode == "ok") {
+                    assertTrue(startup.canAcceptReceives(), "$aadMismatch / $mode")
+                } else {
+                    assertIs<MlsStartupRecoveryState.Failed>(startup.state.value, "$aadMismatch / $mode")
+                    assertEquals(MlsIncomingReceiveResult.RecoveryNotReady, process(path))
+                    assertEquals(1, native.prepareCalls)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun cancellationDuringValidationDiscardQuarantinesBeforeWaitingReceive() = runTest {
+        val journal = RecordingJournalStore()
+        val atomic = RecordingRecoveryAtomicCommit()
+        val recovery = recovery(journal, atomic)
+        val startup = MlsReceiveRecoveryStartup(MlsReceiveRecoveryPort { recovery.recover(it) })
+        startup.runAtStartup(RecordingProvider())
+        val entered = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val native = TestReceiveAdapter().also {
+            it.onDiscard = { entered.complete(Unit); resume.await(); true }
+        }
+        val path = MlsIncomingReceivePath(startup, atomic.coordinator(journal), recovery, native)
+        val first = async { process(path, expectedEpoch = 5) }
+        entered.await()
+        var released = false
+        val second = async { startup.withReadyReceive { released = true; "released" } }
+        yield()
+        assertFalse(second.isCompleted)
+        first.cancelAndJoin()
+        assertEquals(null, second.await())
+        assertFalse(released)
+        assertTrue(journal.entry == null)
+        assertIs<MlsStartupRecoveryState.Failed>(startup.state.value)
+        assertTrue(native.lastCandidate!!.plaintext.all { it == 0.toByte() })
+    }
+
+    @Test
     fun cancellationQuarantinesBeforeAWaitingReceiveCanEnter() = runTest {
         val journal = RecordingJournalStore()
         val atomic = RecordingRecoveryAtomicCommit()
@@ -449,13 +513,14 @@ class MlsCommitJournalTest {
     private suspend fun process(
         path: MlsIncomingReceivePath,
         expectedEpoch: Long = 4,
+        expectedAuthenticatedData: ByteArray = byteArrayOf(6),
         release: suspend (ByteArray) -> String = { "released" },
     ): MlsIncomingReceiveResult<String> =
         path.processNativeApplication(
             localDeviceId = "device-a", groupId = byteArrayOf(1, 2, 3),
             conversationId = "conversation-a", canonicalId = "canonical-1", eventKind = "application",
             serializedMessage = byteArrayOf(7, 8, 9), expectedEpoch = expectedEpoch,
-            expectedAuthenticatedData = byteArrayOf(6), release = release,
+            expectedAuthenticatedData = expectedAuthenticatedData, release = release,
         )
 
     private fun recovery(
@@ -656,6 +721,8 @@ private class TestReceiveAdapter : MlsNativeReceiveAdapter {
     var commitCalls = 0
     var discardCalls = 0
     var commitResult = true
+    var discardResult = true
+    var onDiscard: (suspend () -> Boolean)? = null
     var onCommit: (suspend () -> Boolean)? = null
     var lastCandidate: MlsNativeReceiveCandidate? = null
 
@@ -673,5 +740,8 @@ private class TestReceiveAdapter : MlsNativeReceiveAdapter {
         return onCommit?.invoke() ?: commitResult
     }
 
-    override suspend fun discard(operationId: String): Boolean { discardCalls++; return true }
+    override suspend fun discard(operationId: String): Boolean {
+        discardCalls++
+        return onDiscard?.invoke() ?: discardResult
+    }
 }

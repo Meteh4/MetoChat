@@ -80,7 +80,7 @@ internal class MlsReceiveRecoveryStartup(
 ) {
     private val mutex = Mutex()
     private val _state = MutableStateFlow<MlsStartupRecoveryState>(MlsStartupRecoveryState.NotStarted)
-    // A lost journal/provider outcome is not cleared by a later empty read or an owner reset.
+    // A lost candidate/journal/provider outcome is not cleared by an empty read or owner reset.
     // This process-local quarantine lasts for this admission instance's lifetime.
     private var unresolvedReceiveAttempt = false
 
@@ -141,7 +141,7 @@ internal class MlsReceiveRecoveryStartup(
         operation()
     }
 
-    /** Tracks an uncertain journal attempt while holding the same lock as receive admission. */
+    /** Tracks a returned candidate and journal attempt under the same lock as receive admission. */
     suspend fun <T> withReadyJournalReceive(operation: suspend (MlsReceiveJournalAttempt) -> T): T? = mutex.withLock {
         if (_state.value !is MlsStartupRecoveryState.Ready) return@withLock null
         val attempt = MlsReceiveJournalAttempt()
@@ -174,12 +174,21 @@ internal class MlsReceiveRecoveryStartup(
     }
 }
 
-/** A local admission token, not a durable fence or cross-instance ownership proof. */
+/** A local candidate/journal token, not a durable fence or cross-instance ownership proof. */
 internal class MlsReceiveJournalAttempt {
     var unresolved: Boolean = false
         private set
 
-    fun beforeJournalPrepare() { unresolved = true }
+    private var journalAttemptStarted = false
+
+    fun beforeCandidateValidation() { unresolved = true }
+    fun afterCandidateDiscard() {
+        if (!journalAttemptStarted) unresolved = false
+    }
+    fun beforeJournalPrepare() {
+        journalAttemptStarted = true
+        unresolved = true
+    }
     fun afterJournalCommit() { unresolved = false }
 }
 
@@ -362,10 +371,13 @@ internal class MlsIncomingReceivePath(
                 ),
             )
             candidate = preparedCandidate
+            // A returned native candidate owns a process-local reservation until commit/discard.
+            // Keep admission closed if validation or cleanup leaves that outcome uncertain.
+            attempt.beforeCandidateValidation()
             val epochMatches = expectedEpoch == null || preparedCandidate.epoch == expectedEpoch
             if (!epochMatches) {
                 preparedCandidate.plaintext.fill(0)
-                nativeAdapter.discard(preparedCandidate.operationId)
+                if (nativeAdapter.discard(preparedCandidate.operationId)) attempt.afterCandidateDiscard()
                 return@withReadyJournalReceive MlsIncomingReceiveResult.Refused(
                     MlsAtomicCommitRefusal.Write(
                         MlsAtomicCommitPart.CanonicalMessage,
@@ -382,7 +394,7 @@ internal class MlsIncomingReceivePath(
             }
             if (!authenticatedDataMatches) {
                 preparedCandidate.plaintext.fill(0)
-                nativeAdapter.discard(preparedCandidate.operationId)
+                if (nativeAdapter.discard(preparedCandidate.operationId)) attempt.afterCandidateDiscard()
                 return@withReadyJournalReceive MlsIncomingReceiveResult.Refused(
                     MlsAtomicCommitRefusal.Write(
                         MlsAtomicCommitPart.CanonicalMessage,
@@ -478,11 +490,15 @@ internal class MlsIncomingReceivePath(
                 }
             }
         } catch (cancelled: CancellationException) {
-            if (!journalPrepared) discardPreparedCandidate(candidate)
+            if (!journalPrepared && discardPreparedCandidate(candidate)) {
+                attempt.afterCandidateDiscard()
+            }
             candidate?.plaintext?.fill(0)
             throw cancelled
         } catch (_: Exception) {
-            if (!journalPrepared) discardPreparedCandidate(candidate)
+            if (!journalPrepared && discardPreparedCandidate(candidate)) {
+                attempt.afterCandidateDiscard()
+            }
             candidate?.plaintext?.fill(0)
             MlsIncomingReceiveResult.Refused(
                 MlsAtomicCommitRefusal.Write(
@@ -496,15 +512,15 @@ internal class MlsIncomingReceivePath(
         }
     } ?: MlsIncomingReceiveResult.RecoveryNotReady
 
-    private suspend fun discardPreparedCandidate(candidate: MlsNativeReceiveCandidate?) {
-        candidate ?: return
-        try {
+    private suspend fun discardPreparedCandidate(candidate: MlsNativeReceiveCandidate?): Boolean {
+        candidate ?: return false
+        return try {
             nativeAdapter.discard(candidate.operationId)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            // If cleanup is unavailable, the pre-fence and the durable recovery gate remain the
-            // authority; never retry the ciphertext merely because in-memory cleanup failed.
+            // A lost or refused cleanup is not evidence that the reservation was released.
+            false
         }
     }
 

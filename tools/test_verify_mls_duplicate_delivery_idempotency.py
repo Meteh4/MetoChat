@@ -508,6 +508,23 @@ class JournalDeleteAcknowledgement(Case):
 
 
 class ReceiveQuarantine(Case):
+    def test_candidate_must_arm_before_validation(self):
+        root = stage()
+        edit(root, guard.RECOV, "attempt.beforeCandidateValidation()", "Unit")
+        self.has(root, "returned native candidate must arm local quarantine")
+
+    def test_false_discard_cannot_clear_quarantine(self):
+        root = stage()
+        edit(root, guard.RECOV,
+             "if (nativeAdapter.discard(preparedCandidate.operationId)) attempt.afterCandidateDiscard()",
+             "nativeAdapter.discard(preparedCandidate.operationId); attempt.afterCandidateDiscard()")
+        self.has(root, "only acknowledged pre-journal discard may disarm candidate quarantine")
+
+    def test_lost_journal_prepare_cannot_be_cleared_by_discard(self):
+        root = stage()
+        edit(root, guard.RECOV, "if (!journalAttemptStarted) unresolved = false", "unresolved = false")
+        self.has(root, "only acknowledged pre-journal discard may disarm candidate quarantine")
+
     def test_removing_quarantine_fails(self):
         root = stage()
         edit(root, guard.RECOV, "unresolvedReceiveAttempt = true", "unresolvedReceiveAttempt = false")
