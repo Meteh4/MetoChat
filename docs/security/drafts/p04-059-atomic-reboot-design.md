@@ -40,6 +40,35 @@ policy. The DS orders opaque bytes; it cannot verify MLS validity, UI consent or
    draft for details. Current `prepare_fork_reboot` checks its provided KeyPackages against the old
    native group membership, but this is not a proof that a DS-provided directory is complete.
 
+## Local execution witness — existing replay and historical foreign keys (AUDIT-467)
+
+`tools/mls-group-lifecycle-tests` replays eight listed migrations, including both echo migrations, in
+an isolated PGlite fixture with simplified auth/device tables and fixture crypto helpers. The ordinary
+accept RPC returns the original exact receipt on the same request, but checks current membership,
+active sender device and current group binding **before** its hash-keyed replay lookup. The fixture
+observed EE007 after membership removal, EE025 after sender revocation, and EM017 after a hypothetical
+binding change, even for the exact old request. Altering the KeyPackage list under the same hash
+produced a conflict. This is not a general replay authority after rotation or revocation, nor a native
+candidate journal.
+
+Existing commit history references `mls_conversation_groups.group_id`; the echo table independently
+references the same group ID. With local history and an echo, an ordinary binding update failed
+with SQLSTATE 23503 at the history FK, then at the echo FK when only the history FK was temporarily
+removed. To examine other hazards, the fixture temporarily removes **both** FKs inside a transaction,
+changes the binding and submits a synthetic first new-group event. That deliberately weakened,
+rollback-only test is not a migration or recommended transition. It observed duplicate sequence 1
+across old/new group, the new row hidden independently by an old sequence cursor or old prior-epoch
+cursor, and an old-group echo read refused after the hypothetical switch. A deliberately invalid
+follow-up accept rolled back to a savepoint left the new binding with no event inside the transaction;
+the previous leaf count was also carried over before and after a zero-package synthetic acceptance.
+This demonstrates a potential split-operation gap and stale accounting, not a concurrent race or the
+correct MLS leaf count. Full rollback restored both FKs, the old receipt and the old echo. A redesign must preserve historical event and echo referential
+integrity and define authorized historical echo access rather than dropping constraints.
+
+This single-connection fixture does not demonstrate real Supabase deployment, concurrency, complete
+RLS behavior, authentic MLS/echo cryptography, durable client state or crash recovery. The rejected
+rotation SQL was not executed, and no live Supabase mutation occurred. Readd and reboot remain disabled.
+
 ## Proposed implementation contract — all must hold together
 
 ### Server transaction and recovery receipt

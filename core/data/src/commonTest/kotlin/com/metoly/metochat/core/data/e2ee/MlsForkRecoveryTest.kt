@@ -232,16 +232,49 @@ class MlsForkRecoveryTest {
         assertEquals(0, executor.calls)
     }
 
-    private fun coordinator(store: MlsForkSuspicionStore, executor: MlsForkRecoveryExecutor) =
-        MlsForkRecoveryCoordinator(
+    @Test
+    fun identityCancellationPropagatesBeforeRecoveryReservation() = runTest {
+        val store = InMemoryMlsForkSuspicionStore().also { it.record(DEVICE, suspicion) }
+        val executor = ScriptedExecutor(MlsForkRecoveryOutcome.Recovered)
+        val identity = object : DeviceIdentity {
+            override fun deviceInfo(): LocalDeviceInfo = throw CancellationException("identity cancelled")
+        }
+        assertFailsWith<CancellationException> {
+            coordinator(store, executor, identity).recoverAfterUserConfirmation(CONVERSATION)
+        }
+        val saved = assertIs<MlsForkSuspicionRead.Suspected>(store.read(DEVICE, CONVERSATION)).suspicion
+        assertEquals(0, saved.recoveryAttemptsStarted)
+        assertEquals(false, saved.recoveryInFlight)
+        assertEquals(0, executor.calls)
+    }
+
+    @Test
+    fun identityFailureRefusesWithoutRecoveryReservation() = runTest {
+        val store = InMemoryMlsForkSuspicionStore().also { it.record(DEVICE, suspicion) }
+        val executor = ScriptedExecutor(MlsForkRecoveryOutcome.Recovered)
+        val identity = object : DeviceIdentity {
+            override fun deviceInfo(): LocalDeviceInfo = error("identity unavailable")
+        }
+        assertEquals(MlsForkRecoveryResult.Unavailable, coordinator(store, executor, identity).recoverAfterUserConfirmation(CONVERSATION))
+        val saved = assertIs<MlsForkSuspicionRead.Suspected>(store.read(DEVICE, CONVERSATION)).suspicion
+        assertEquals(0, saved.recoveryAttemptsStarted)
+        assertEquals(false, saved.recoveryInFlight)
+        assertEquals(0, executor.calls)
+    }
+
+    private fun coordinator(
+        store: MlsForkSuspicionStore,
+        executor: MlsForkRecoveryExecutor,
+        deviceIdentity: DeviceIdentity = object : DeviceIdentity {
+            override fun deviceInfo() = LocalDeviceInfo(DEVICE, "recovery-test", DevicePlatform.ANDROID)
+        },
+    ) = MlsForkRecoveryCoordinator(
             suspicions = store,
             executor = executor,
             owner = object : LocalDataOwner {
                 override val userId = MutableStateFlow<String?>(OWNER)
             },
-            identity = object : DeviceIdentity {
-                override fun deviceInfo() = LocalDeviceInfo(DEVICE, "recovery-test", DevicePlatform.ANDROID)
-            },
+            identity = deviceIdentity,
         )
 
     private class ScriptedExecutor(

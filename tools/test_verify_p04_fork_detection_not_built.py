@@ -95,6 +95,26 @@ class GateTest(unittest.TestCase):
         result = self.run_gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_checkpoint_history_cancellation_must_propagate(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",
+            "observeDirectoryKeyHistory(directory)\n            } catch (cancelled: CancellationException) {\n                throw cancelled\n            } catch (_: Throwable)",
+            "observeDirectoryKeyHistory(directory)\n            } catch (_: Throwable)",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("checkpoint key-history cancellation must propagate", result.stdout)
+
+    def test_fork_recovery_identity_cancellation_is_not_swallowed(self) -> None:
+        self.edit(
+            "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt",
+            "suspendRunCatching { identity.deviceInfo().deviceId }",
+            "runCatching { identity.deviceInfo().deviceId }",
+        )
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("fork recovery identity cancellation must propagate", result.stdout)
+
     def test_preparation_refuses_unreadable_fork_verdict(self) -> None:
         self.edit(
             "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt",

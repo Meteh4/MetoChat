@@ -590,8 +590,8 @@ impl MlsNativeOutgoingProcessor {
             drop(pending.take());
             self.release_group(&group_id);
         } else if let Some(pending) = pending.take() {
-            // Keep the exact staged group available for an idempotent retry after a transient
-            // protected-store refusal. The receipt hash is never replaced with a new commit.
+            // Retain the candidate on error; this does not prove retry is safe after a partial
+            // merge or flush. The exact receipt hash is never replaced with a new commit.
             if let Ok(mut pending_groups) = self.pending_group_commits.lock() {
                 pending_groups.insert(operation_id, pending);
             }

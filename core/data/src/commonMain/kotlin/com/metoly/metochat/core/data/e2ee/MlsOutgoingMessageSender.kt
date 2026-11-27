@@ -167,7 +167,7 @@ internal interface MlsNativeOutgoingAdapter {
         groupId: ByteArray,
     ): Long? = null
 
-    /** Commits a pending membership mutation only after the exact DS receipt was persisted. */
+    /** Commits a pending membership mutation only after the caller checks the exact DS receipt. */
     suspend fun commitGroup(
         operationId: String,
         acceptedEpoch: Long,

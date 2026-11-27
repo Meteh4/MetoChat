@@ -386,7 +386,7 @@ internal class MlsForkRecoveryCoordinator(
 
     suspend fun recoverAfterUserConfirmation(conversationId: String): MlsForkRecoveryResult = mutex.withLock {
         val accountId = owner.userId.value?.takeIf { it.isNotBlank() } ?: return@withLock MlsForkRecoveryResult.Unavailable
-        val deviceId = runCatching { identity.deviceInfo().deviceId }.getOrNull()?.takeIf { it.isNotBlank() }
+        val deviceId = suspendRunCatching { identity.deviceInfo().deviceId }.getOrNull()?.takeIf { it.isNotBlank() }
             ?: return@withLock MlsForkRecoveryResult.Unavailable
         val suspicion = when (val read = suspendRunCatching { suspicions.read(deviceId, conversationId) }.getOrNull()) {
             MlsForkSuspicionRead.None -> return@withLock MlsForkRecoveryResult.NotSuspected

@@ -431,11 +431,15 @@ class P04013VerifierMutationTests(unittest.TestCase):
             gate.KT_COORD,
             "            val credentialReviewDeviceIds = try {\n"
             "                observeDirectoryKeyHistory(directory)\n"
+            "            } catch (cancelled: CancellationException) {\n"
+            "                throw cancelled\n"
             "            } catch (_: Throwable) {\n"
             "                return@withLifecycleLock false\n"
             "            }",
             "            val credentialReviewDeviceIds = try {\n"
             "                emptySet<String>()\n"
+            "            } catch (cancelled: CancellationException) {\n"
+            "                throw cancelled\n"
             "            } catch (_: Throwable) {\n"
             "                return@withLifecycleLock false\n"
             "            }",

@@ -77,7 +77,7 @@ PINS: dict[tuple[str, int, int], str] = {
     (KT_SENDER, 566, 566): r"lifecycle\.validateCommittedLeafSet\(",
     (KT_SENDER, 585, 585): r"committed leaf checkpoint changed before atomic write",
     (KT_COORD, 552, 552): r"takeIf \{ it\.epoch == nativeLifecycle\.epoch \}",
-    (KT_COORD, 572, 572): r"resolveCommittedLeafSet\(",
+    (KT_COORD, 574, 574): r"resolveCommittedLeafSet\(",
     (KT_LEAF, 35, 39): r"internal class MlsCommittedLeafSetCheckpoint",
     (KT_LEAF, 45, 49): r"epoch == other\.epoch && leaves == other\.leaves",
     (KT_LEAF, 48, 49): r"epoch == native\.epoch && leaves == native\.leaves",

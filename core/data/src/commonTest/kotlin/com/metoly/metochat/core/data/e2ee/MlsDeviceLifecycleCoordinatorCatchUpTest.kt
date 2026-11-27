@@ -173,6 +173,31 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
     }
 
     @Test
+    fun checkpointKeyHistoryCancellationPropagatesAndOrdinaryFailureRefuses() = runTest {
+        val checkpoint = MlsCommittedLeafSetCheckpoint(epoch = 5, leaves = emptyList())
+        for (cancel in listOf(true, false)) {
+            var reads = 0
+            val storage = object : KeyHistoryStorage {
+                override fun read(): String? {
+                    reads++
+                    if (cancel) throw CancellationException("history cancelled")
+                    error("history unavailable")
+                }
+                override fun write(text: String) = Unit
+            }
+            val h = harness(
+                dispatcher = UnconfinedTestDispatcher(testScheduler),
+                heldEpoch = MlsNativeGroupEpoch.Present(5),
+                historyStorage = storage,
+            ) { _, _ -> emptyList() }
+            if (cancel) assertFailsWith<CancellationException> {
+                h.coordinator.validateCommittedLeafSet(conversationId, byteArrayOf(1), checkpoint, 5)
+            } else assertFalse(h.coordinator.validateCommittedLeafSet(conversationId, byteArrayOf(1), checkpoint, 5))
+            assertTrue(reads > 0)
+        }
+    }
+
+    @Test
     fun preparedMessagePreflightsPropagateVerdictCancellationAndBindOwnerDevice() = runTest {
         val cancelling = object : MlsForkSuspicionStore {
             override suspend fun read(deviceId: String, conversationId: String): MlsForkSuspicionRead =
@@ -1769,12 +1794,13 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         freshMembershipCommit: Boolean = false,
         acceptMode: AcceptMode = AcceptMode.Valid,
         commitMode: CommitMode = CommitMode.Normal,
+        historyStorage: KeyHistoryStorage = InMemoryKeyHistoryStorage(),
         identity: DeviceIdentity = FakeIdentity(myDeviceId),
         nowMillis: () -> Long = { 1_700_000_000_000L },
         pageFor: (Long, Long) -> List<MlsGroupCommitEvent>,
     ): Harness {
         val directory = FakeDirectory(groupIdText, pageFor, echoMode, accountId, myDeviceId, senderAccountId, senderDeviceId, freshMembershipCommit, acceptMode)
-        val history = KeyHistoryRepository(InMemoryKeyHistoryStorage())
+        val history = KeyHistoryRepository(historyStorage)
         if (echoMode != EchoMode.Off) {
             val peer = DeviceKeyRecord(senderAccountId, senderDeviceId, 1, TEST_ECHO_PIN)
             history.observe(peer)

@@ -73,7 +73,7 @@ The tree enforces this with an **equality on one state**, not a blacklist, at tw
 - **At the client's leaf-set resolution.** The directory read deliberately carries non-active rows — *"so a
   committed group leaf cannot be silently treated as active after revoke, replacement, or a pending approval"*
   (`MlsDeviceDirectorySource.kt:180-182`), and the coordinator refuses to resolve an outgoing group whose
-  committed leaves no longer match (`MlsDeviceLifecycleCoordinator.kt:572-579`).
+  committed leaves no longer match (`MlsDeviceLifecycleCoordinator.kt:574-581`).
 
 The state space this equality ranges over is fixed by the schema: `mls_devices_lifecycle_known` admits exactly five
 values — `pending_approval`, `active`, `revoked`, `replaced`, `legacy_only`

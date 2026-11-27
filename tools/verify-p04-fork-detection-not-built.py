@@ -381,7 +381,16 @@ if helper_sites != FORK_HELPERS:
 recovery_path = ROOT / "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt"
 recovery_text = recovery_path.read_text(encoding="utf-8") if recovery_path.is_file() else ""
 native_section = recovery_text.partition("internal class NativeMlsForkRecoveryExecutor(")[2].partition("internal sealed interface MlsForkRecoveryResult")[0]
+# Each key-history observation must rethrow cancellation before its refusal catch.
+history_catches = re.findall(
+    r"observeDirectoryKeyHistory\(directory\)\s*\} catch \(cancelled: CancellationException\) \{\s*throw cancelled\s*\} catch \(_:\s*Throwable\)", coordinator
+)
+if len(history_catches) != 2:
+    failures.append("checkpoint key-history cancellation must propagate in both routes")
+
 coordinator_section = recovery_text.partition("internal class MlsForkRecoveryCoordinator(")[2]
+if "suspendRunCatching { identity.deviceInfo().deviceId }" not in coordinator_section:
+    failures.append("fork recovery identity cancellation must propagate before reservation")
 if not re.search(r"override\s+val\s+available:\s*Boolean\s*=\s*false", native_section):
     failures.append("unready native recovery must not report availability")
 if not re.search(r"is\s+MlsForkRecoveryPlan\.Readd\s*->\s*false", native_section):
@@ -435,7 +444,7 @@ if log_reads != COMMIT_LOG_RPC_CALLS:
     )
 
 # There is exactly one place that compares the local epoch to a log event's claimed
-# prior epoch: MlsDeviceLifecycleCoordinator.kt:941. It is a staleness skip inside the
+# prior epoch: MlsDeviceLifecycleCoordinator.kt:945. It is a staleness skip inside the
 # catch-up loop - a later event in the same page that claims an epoch behind local is
 # stepped over so the cursor can advance. The surrounding comment says plainly that
 # "advancing this DS cursor does not advance MLS". It never reports a disagreement.

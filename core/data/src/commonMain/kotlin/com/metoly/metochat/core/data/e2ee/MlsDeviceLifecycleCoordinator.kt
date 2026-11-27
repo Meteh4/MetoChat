@@ -565,6 +565,8 @@ internal class MlsDeviceLifecycleCoordinator(
         }
         val credentialReviewDeviceIds = try {
             observeDirectoryKeyHistory(directory)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Throwable) {
             log.w { "[MLS-DIAG] committed leaf key history unavailable code=${MlsFailureCode.CredentialUnavailable.value}" }
             return null
@@ -609,6 +611,8 @@ internal class MlsDeviceLifecycleCoordinator(
             }
             val credentialReviewDeviceIds = try {
                 observeDirectoryKeyHistory(directory)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Throwable) {
                 return@withLifecycleLock false
             }
