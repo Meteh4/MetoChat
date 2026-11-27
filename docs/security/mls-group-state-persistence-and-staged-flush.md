@@ -203,3 +203,17 @@ missing: persistence through the encrypted provider is implemented for all three
 this page withholds the tick for is the acceptance clause's adverb. No claim that a build passed as of
 this writing: the `gradle` and `cargo` verdicts above are dated quotes of recorded runs, and no gate here
 asserts them.
+
+### AUDIT-479 — batch refusal rollback correction
+
+The previously unwired `MlsStoragePrimitives.applyBatch` could return an authentication refusal from
+inside `transactions.write` after earlier mutations; a normal return commits the transaction. It now
+throws an internal abort inside the write block and translates that specific abort to `Refused` only
+after the transaction exits. It also checkpoints successful replacement writes and avoids sealing a
+`DeleteItem` comparison value. Other exceptions and cancellation propagate; a checkpoint exception
+occurs **after** commit and does not prove rollback. The new source tests cover rollback after a
+refusal, ordering, cancellation, pre-transaction vault refusal, a DAO exception and a post-commit
+checkpoint error. A local Kotlin 2.4.21/JVM harness ran the six checked-in test bodies against the
+actual primitive with fake protected storage, DAO and transaction semantics; the prior implementation
+failed the rollback test as a negative control. This is not real Room, vault, process-death or native
+integration evidence. The native callback still does not call `applyBatch`; P04-007 remains open.
