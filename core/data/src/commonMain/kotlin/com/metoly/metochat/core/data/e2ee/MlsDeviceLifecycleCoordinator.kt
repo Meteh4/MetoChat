@@ -636,18 +636,23 @@ internal class MlsDeviceLifecycleCoordinator(
         event: MlsGroupCommitEvent,
         ratchetTree: ByteArray = ByteArray(0),
     ): Boolean {
-        val ownerId = owner.userId.value?.takeIf { it.isNotBlank() }
+        val ownerId = owner.userId.value?.takeIf { it.isNotBlank() } ?: return false
+        val deviceId = suspendRunCatching { identity.deviceInfo().deviceId }.getOrNull()?.takeIf { it.isNotBlank() }
             ?: return false
         // Release the lifecycle lock before staging the immediate self-update: proposal dispatch uses
         // the same lock and must not re-enter it from the Welcome application path.
-        val result = withLifecycleLock { joinAcceptedEventInternal(conversationId, event, ratchetTree) }
-        if (
-            result is MlsAcceptedGroupCommitResult.Applied && result.joinedWelcome &&
-            owner.userId.value == ownerId
-        ) {
+        val result = withLifecycleLock {
+            if (suspendRunCatching { incomingIdentityMatches(ownerId, deviceId) }.getOrNull() != true) MlsAcceptedGroupCommitResult.Refused
+            else joinAcceptedEventInternal(conversationId, event, ratchetTree)
+        }
+        if (result !is MlsAcceptedGroupCommitResult.Applied && result != MlsAcceptedGroupCommitResult.Skipped) return false
+        if (result is MlsAcceptedGroupCommitResult.Applied && result.joinedWelcome) {
+            if (!incomingPostflight(ownerId, deviceId, conversationId)) return false
             attemptImmediateSelfUpdate(conversationId, force = true)
         }
-        return result is MlsAcceptedGroupCommitResult.Applied || result == MlsAcceptedGroupCommitResult.Skipped
+        // The event may already be applied even when the immediate update observes a fork or an
+        // uncertain accept/flush. Do not report readiness to the caller in that situation.
+        return incomingPostflight(ownerId, deviceId, conversationId)
     }
 
     private suspend fun joinAcceptedEventInternal(
@@ -1725,15 +1730,19 @@ internal class MlsDeviceLifecycleCoordinator(
      */
     override suspend fun synchronizeAcceptedEvents(conversationId: String): Boolean {
         val ownerId = owner.userId.value?.takeIf { it.isNotBlank() } ?: return false
+        val deviceId = suspendRunCatching { identity.deviceInfo().deviceId }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: return false
         val synchronized = withContext(ioDispatcher) {
             withLifecycleLock {
-                synchronizeAcceptedEventsLocked(conversationId)
+                suspendRunCatching { incomingIdentityMatches(ownerId, deviceId) }.getOrNull() == true &&
+                    synchronizeAcceptedEventsLocked(conversationId)
             }
         }
-        if (synchronized && owner.userId.value == ownerId) {
-            attemptImmediateSelfUpdate(conversationId, force = false)
-        }
-        return synchronized
+        if (!synchronized || !incomingPostflight(ownerId, deviceId, conversationId)) return false
+        attemptImmediateSelfUpdate(conversationId, force = false)
+        // An immediate update may itself have observed divergence or an uncertain Commit outcome.
+        // The earlier successful catch-up cannot authorize native application receive in that case.
+        return incomingPostflight(ownerId, deviceId, conversationId)
     }
 
     /** Attempts a persisted immediate marker only after the lifecycle lock has been released. */
@@ -2114,6 +2123,22 @@ internal class MlsDeviceLifecycleCoordinator(
             material.clear()
         }
     }
+
+    /** Compare identity again because catch-up and the immediate update release the lifecycle lock. */
+    private fun incomingIdentityMatches(accountId: String, deviceId: String): Boolean =
+        owner.userId.value == accountId && identity.deviceInfo().deviceId == deviceId
+
+    /**
+     * Recheck after work that may have observed divergence or uncertain submission. This is still
+     * only a same-instance preflight: native application receive happens after this lock is released.
+     */
+    private suspend fun incomingPostflight(accountId: String, deviceId: String, conversationId: String): Boolean =
+        withContext(ioDispatcher) {
+            withLifecycleLock {
+                val sameIdentity = suspendRunCatching { incomingIdentityMatches(accountId, deviceId) }.getOrNull() == true
+                sameIdentity && forkVerdictIsClear(accountId, deviceId, conversationId)
+            }
+        }
 
     /** Narrow just-before-submit preflight; it cannot serialize a later verdict write with an RPC. */
     override suspend fun maySubmitPreparedMessage(

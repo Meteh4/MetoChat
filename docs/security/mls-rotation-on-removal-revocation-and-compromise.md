@@ -15,7 +15,7 @@ because self-update does not satisfy leaf removal. **Cross-references:** ADR 006
 requirements `SR-09` (`docs/security/e2ee-security-requirements.md:31`) and `SR-11`
 (`docs/security/e2ee-security-requirements.md:33`), and open boxes `P03-098`
 (`MetoChat_E2EE_Remediation_Roadmap.md:1245`), `P03-102` (`MetoChat_E2EE_Remediation_Roadmap.md:1117`), and
-`P04-068` (`MetoChat_E2EE_Remediation_Roadmap.md:1544`).
+`P04-068` (`MetoChat_E2EE_Remediation_Roadmap.md:1545`).
 
 MEASURED: production native Remove or Update commit sites=1; production native Add commit sites
 advancing the key schedule=1; production client callers constructing a RemoveDevice or SelfUpdate

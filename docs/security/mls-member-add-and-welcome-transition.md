@@ -96,10 +96,10 @@ that charged for bytes it did not return would make the reader's paging estimate
 direction that stalls a catch-up.
 
 On the client that produces three catch-up loops and a refusal. The loops page with
-`source.loadGroupCommitEventPage(` at `MlsDeviceLifecycleCoordinator.kt:921-930`. The refusal is the
+`source.loadGroupCommitEventPage(` at `MlsDeviceLifecycleCoordinator.kt:926-935`. The refusal is the
 one path that consumes Welcome bytes: for a device with no local group, a blank Welcome is a
 transport defect rather than a candidate to skip, logged with `GroupCommitWelcomeRedacted` and
-returned as `Refused` at `MlsDeviceLifecycleCoordinator.kt:668-690`. An event not addressed to this
+returned as `Refused` at `MlsDeviceLifecycleCoordinator.kt:673-695`. An event not addressed to this
 device, arriving while there is still no local group, is `Skipped` instead —
 `MlsDeviceLifecycleCoordinator.kt:610`, with the predicate computed at
 `MlsDeviceLifecycleCoordinator.kt:598` — which is what lets an invitee walk past every earlier
@@ -111,7 +111,7 @@ loop would stop before the row that matters.
 
 ## 4. Where the Welcome actually enters native
 
-Only one call site hands Welcome bytes to the crate: `MlsDeviceLifecycleCoordinator.kt:709-719` passes
+Only one call site hands Welcome bytes to the crate: `MlsDeviceLifecycleCoordinator.kt:714-724` passes
 the decoded Welcome with the accepted epoch, the commit bytes, the hash, and the expected sender
 identity. The same file has exactly one commit-acceptance RPC call, at
 `MlsDeviceLifecycleCoordinator.kt:335-346`, and it carries the commit, its hash, the Welcome, and the
@@ -173,11 +173,11 @@ client does when it runs, not what the system prevents.
 - `native/mls-core/src/lifecycle.rs:988`, `:532-542`, `:536-542`
 - `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:397`
 - `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:165`
-- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:694`
-- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:706`
-- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:780`
-- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:816`
-- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:1422`
+- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:699`
+- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:711`
+- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:785`
+- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:821`
+- `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt:1427`
 - `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/device/MlsDeviceDirectorySource.kt:660`
 - `supabase/migrations/20261114143626_mls_group_welcome_acknowledgements.sql:8-24`
 - `MetoChat_E2EE_Remediation_Roadmap.md` — P04-015 and the MEASURED note beneath it

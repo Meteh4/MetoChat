@@ -171,11 +171,10 @@ internal class MlsSelfUpdateCadenceCoordinator(
                 ) {
                     return@withLock MlsCommitRecoverySummary(available = false, refused = 1)
                 }
-                val conversations = ledger.record?.conversations
-                    ?.filter { it.joinedEpoch > 0L }
-                    ?.map { it.conversationId }
-                    ?.distinct()
-                    .orEmpty()
+                val conversations = ledger.record.conversations
+                    .filter { it.joinedEpoch > 0L }
+                    .map { it.conversationId }
+                    .distinct()
                 if (conversations.isEmpty()) return@withLock MlsCommitRecoverySummary()
                 val now = nowMillis().takeIf { it >= 0L }
                     ?: return@withLock MlsCommitRecoverySummary(

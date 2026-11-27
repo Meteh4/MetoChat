@@ -41,7 +41,7 @@ This is worth stating precisely, because the acceptance fails for a subtler reas
 
 ## 3. What the gap half does not do
 
-At `MlsDeviceLifecycleCoordinator.kt:945-991` the loop reads a page, skips candidates with
+At `MlsDeviceLifecycleCoordinator.kt:950-996` the loop reads a page, skips candidates with
 `claimedPriorEpoch < localEpoch`, and otherwise hands the event to `joinAcceptedEventInternal`. That function
 (`:537-...`) validates shape, computes the local epoch, and either joins or refuses — but it never asks whether
 `event.claimedPriorEpoch == localEpoch`.

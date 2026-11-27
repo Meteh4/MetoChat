@@ -28,9 +28,11 @@ import com.metoly.metochat.core.network.message.dto.MessageDto
 import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertIs
+import kotlin.test.assertFailsWith
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 
 class MlsIncomingMessageProcessorTest {
@@ -99,6 +101,31 @@ class MlsIncomingMessageProcessorTest {
         // P03-047: the row stays sealed. Rewriting it to "needs a newer version" would both say the
         // wrong thing and persist it, so a leaf that could open the message later never gets the chance.
         assertIs<MessageContent.Encrypted>(message.content)
+    }
+
+    @Test
+    fun refusedOrCancelledCatchUpNeverInvokesNativeAndPreservesExistingContent() = runTest {
+        val receiver = RecordingReceiver(byteArrayOf())
+        var cancelled = false
+        val lifecycle = object : MlsIncomingLifecycle {
+            override suspend fun synchronizeAcceptedEvents(conversationId: String): Boolean {
+                if (cancelled) throw CancellationException("catch-up cancelled")
+                return false
+            }
+        }
+        val processor = DefaultMlsIncomingMessageProcessor(
+            receiver = receiver, owner = FakeLocalDataOwner(OWNER), identity = TestIdentity, lifecycle = lifecycle,
+        )
+        val row = dto("opaque-transport")
+        val sealed = processor.process(row, existing = null)
+        assertIs<MessageContent.Encrypted>(sealed.content)
+        assertEquals(0, receiver.calls)
+        val existing = sealed.copy(content = MessageContent.Text("previously released"))
+        assertEquals(existing.content, processor.process(row, existing).content)
+        assertEquals(0, receiver.calls)
+        cancelled = true
+        assertFailsWith<CancellationException> { processor.process(row, existing = null) }
+        assertEquals(0, receiver.calls)
     }
 
     @Test
@@ -287,6 +314,8 @@ private class RecordingReceiver(
     lateinit var groupId: ByteArray
     lateinit var canonicalId: String
     lateinit var eventKind: String
+    var calls: Int = 0
+        private set
 
     override suspend fun <T> processNativeApplication(
         localDeviceId: String,
@@ -299,6 +328,7 @@ private class RecordingReceiver(
         expectedAuthenticatedData: ByteArray?,
         release: suspend (ByteArray) -> T,
     ): MlsIncomingReceiveResult<T> {
+        calls++
         this.localDeviceId = localDeviceId
         this.groupId = groupId.copyOf()
         this.canonicalId = canonicalId

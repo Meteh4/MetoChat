@@ -264,6 +264,98 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
     }
 
     @Test
+    fun catchUpDoesNotAuthorizeReceiveAfterImmediateUpdateObservesForkOrUnknownAccept() = runTest {
+        val schedules = object : MlsSelfUpdateCadenceStore by UnavailableMlsSelfUpdateCadenceStore {
+            override suspend fun schedule(deviceId: String, conversationId: String) =
+                MlsSelfUpdateSchedule(conversationId, null, immediate = true)
+            override suspend fun recordForkIncident(deviceId: String, conversationId: String, epoch: Long, divergentPeerCount: Int, detectedAtMillis: Long): Boolean = false
+        }
+        val fork = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler), heldEpoch = MlsNativeGroupEpoch.Present(5),
+            suspicions = RefusingVerdictStore(), schedules = schedules, echoMode = EchoMode.Divergent,
+        ) { _, _ -> emptyList() }
+        assertFalse(fork.coordinator.synchronizeAcceptedEvents(conversationId))
+        assertEquals(6L, fork.native.currentEpoch) // the update did apply; divergence still blocks receive
+        assertEquals(1, fork.native.groupCommitAttempts)
+        assertEquals(0, fork.native.discardGroupCalls)
+
+        val uncertain = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler), heldEpoch = MlsNativeGroupEpoch.Present(5),
+            schedules = schedules, acceptMode = AcceptMode.Failure,
+        ) { _, _ -> emptyList() }
+        assertFalse(uncertain.coordinator.synchronizeAcceptedEvents(conversationId))
+        assertEquals(1, uncertain.directory.acceptCalls)
+        assertEquals(0, uncertain.native.groupCommitAttempts)
+        assertEquals(0, uncertain.native.discardGroupCalls)
+
+        val matching = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler), heldEpoch = MlsNativeGroupEpoch.Present(5),
+            schedules = schedules, echoMode = EchoMode.Matching,
+        ) { _, _ -> emptyList() }
+        assertTrue(matching.coordinator.synchronizeAcceptedEvents(conversationId))
+        assertEquals(6L, matching.native.currentEpoch)
+    }
+
+    @Test
+    fun directJoinDoesNotClaimReadyAfterItsForcedUpdateHasUnknownOutcome() = runTest {
+        val event = commitEvent(1, 6, 5).copy(recipientDeviceIds = listOf(myDeviceId))
+        val staged = MlsWelcomeAcknowledgement(conversationId, event.receiptId, event.groupId, event.epoch, event.commitHash, myDeviceId, joined = true)
+        val h = harness(
+            dispatcher = UnconfinedTestDispatcher(testScheduler), heldEpoch = MlsNativeGroupEpoch.Present(6),
+            acknowledgements = FakeAcknowledgementQueue(listOf(staged)), acceptMode = AcceptMode.Failure,
+        ) { _, _ -> emptyList() }
+        assertFalse(h.coordinator.joinAcceptedEvent(conversationId, event))
+        assertEquals(1, h.directory.acceptCalls)
+        assertEquals(0, h.native.discardGroupCalls)
+    }
+
+    @Test
+    fun catchUpRejectsOwnerOrDeviceChangesDuringPageRead() = runTest {
+        val owner = FakeOwner(accountId)
+        val accountChanged = harness(dispatcher = UnconfinedTestDispatcher(testScheduler), owner = owner,
+            heldEpoch = MlsNativeGroupEpoch.Present(5)) { _, _ ->
+            owner.userId.value = "different-account"
+            emptyList()
+        }
+        assertFalse(accountChanged.coordinator.synchronizeAcceptedEvents(conversationId))
+        assertEquals(0, accountChanged.directory.acceptCalls)
+
+        var currentDevice = myDeviceId
+        val identity = object : DeviceIdentity {
+            override fun deviceInfo() = LocalDeviceInfo(currentDevice, "changing device", DevicePlatform.ANDROID)
+        }
+        val deviceChanged = harness(dispatcher = UnconfinedTestDispatcher(testScheduler), identity = identity,
+            heldEpoch = MlsNativeGroupEpoch.Present(5)) { _, _ ->
+            currentDevice = "different-device"
+            emptyList()
+        }
+        assertFalse(deviceChanged.coordinator.synchronizeAcceptedEvents(conversationId))
+        assertEquals(0, deviceChanged.directory.acceptCalls)
+    }
+
+    @Test
+    fun postflightDoesNotConvertCancellationOrUnavailableVerdictToReady() = runTest {
+        for (cancel in listOf(false, true)) {
+            var reads = 0
+            val store = object : MlsForkSuspicionStore {
+                override suspend fun read(deviceId: String, conversationId: String): MlsForkSuspicionRead {
+                    reads++
+                    if (reads < 3) return MlsForkSuspicionRead.None
+                    if (cancel) throw CancellationException("postflight cancelled")
+                    return MlsForkSuspicionRead.Unavailable
+                }
+                override suspend fun suspicions(deviceId: String): List<MlsForkSuspicion>? = null
+                override suspend fun record(deviceId: String, suspicion: MlsForkSuspicion) = false
+            }
+            val h = harness(dispatcher = UnconfinedTestDispatcher(testScheduler), suspicions = store,
+                heldEpoch = MlsNativeGroupEpoch.Present(5)) { _, _ -> emptyList() }
+            if (cancel) assertFailsWith<CancellationException> { h.coordinator.synchronizeAcceptedEvents(conversationId) }
+            else assertFalse(h.coordinator.synchronizeAcceptedEvents(conversationId))
+            assertEquals(3, reads)
+        }
+    }
+
+    @Test
     fun failedVerdictWriteStillFencesTheObservedConversationInThisCoordinatorOnly() = runTest {
         val verdicts = RefusingVerdictStore()
         val h = harness(
@@ -1525,6 +1617,10 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
             }
         }
 
+        override suspend fun acknowledgeGroupCommit(
+            receiptId: String, groupId: String, epoch: Long, commitHash: String, deviceId: String,
+        ): AppResult<Unit, String> = AppResult.Success(Unit)
+
         override suspend fun requestChallenge(deviceId: String): AppResult<String, String> = AppResult.Success("challenge")
 
         override suspend fun publishKeyPackageAttempt(
@@ -1863,6 +1959,7 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         commitMode: CommitMode = CommitMode.Normal,
         historyStorage: KeyHistoryStorage = InMemoryKeyHistoryStorage(),
         identity: DeviceIdentity = FakeIdentity(myDeviceId),
+        owner: LocalDataOwner = FakeOwner(accountId),
         nowMillis: () -> Long = { 1_700_000_000_000L },
         pageFor: (Long, Long) -> List<MlsGroupCommitEvent>,
     ): Harness {
@@ -1884,7 +1981,7 @@ class MlsDeviceLifecycleCoordinatorCatchUpTest {
         val coordinator = MlsDeviceLifecycleCoordinator(
             source = directory,
             native = native,
-            owner = FakeOwner(accountId),
+            owner = owner,
             identity = identity,
             keyHistory = history,
             acknowledgements = acknowledgements,
