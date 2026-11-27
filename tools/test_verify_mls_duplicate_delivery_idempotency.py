@@ -483,6 +483,29 @@ class Overreach(Case):
         self.green(root)
 
 
+class ReceiveQuarantine(Case):
+    def test_removing_quarantine_fails(self):
+        root = stage()
+        edit(root, guard.RECOV, "unresolvedReceiveAttempt = true", "unresolvedReceiveAttempt = false")
+        self.has(root, "unresolved receive must quarantine")
+
+    def test_startup_cannot_ignore_quarantine(self):
+        root = stage()
+        edit(root, guard.RECOV, "if (unresolvedReceiveAttempt) {", "if (false) {")
+        self.has(root, "startup must not clear unresolved receive quarantine")
+
+    def test_prepare_must_arm_quarantine(self):
+        root = stage()
+        edit(root, guard.RECOV, "attempt.beforeJournalPrepare()", "Unit")
+        self.has(root, "quarantine must arm before journal prepare")
+
+    def test_replay_must_disarm_only_after_acknowledgement(self):
+        root = stage()
+        edit(root, guard.RECOV, "is MlsAtomicCommitResult.Replayed -> {\n                    attempt.afterJournalCommit()",
+             "is MlsAtomicCommitResult.Replayed -> {\n                    Unit")
+        self.has(root, "only acknowledged applied or replay outcomes disarm quarantine")
+
+
 class DeployedReadAndLayerVerdicts(Case):
     def test_a_read_without_its_marker_is_a_finding(self):
         root = stage()

@@ -13,6 +13,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.test.runTest
 
 class MlsCommitJournalTest {
@@ -269,6 +271,172 @@ class MlsCommitJournalTest {
         assertIs<MlsRecoveryRun.JournalUnavailable>(recovery.recover(RecordingProvider()))
     }
 
+    @Test
+    fun failedNativeCommitQuarantinesFurtherReceivesInTheSameAdmission() = runTest {
+        val journal = RecordingJournalStore()
+        val atomic = RecordingRecoveryAtomicCommit()
+        val recovery = recovery(journal, atomic)
+        val startup = MlsReceiveRecoveryStartup(MlsReceiveRecoveryPort { recovery.recover(it) })
+        val provider = RecordingProvider().also {
+            it.state = MlsProviderStateRead.Available(byteArrayOf(8, 8), digest(1))
+        }
+        startup.runAtStartup(provider)
+        val native = TestReceiveAdapter().also { it.commitResult = false }
+        val path = MlsIncomingReceivePath(startup, atomic.coordinator(journal), recovery, native)
+
+        assertIs<MlsIncomingReceiveResult.Refused>(process(path))
+        assertTrue(journal.entry != null)
+        assertIs<MlsStartupRecoveryState.Failed>(startup.state.value)
+        assertFalse(startup.canAcceptReceives())
+        assertEquals(MlsIncomingReceiveResult.RecoveryNotReady, process(path))
+        assertEquals(1, native.prepareCalls)
+        assertEquals(null, startup.withReadyReceive { "must-not-release" })
+        // An empty later read or a reset is not proof the uncertain writer cannot resume.
+        journal.entry = null
+        startup.reset()
+        assertIs<MlsStartupRecoveryState.Failed>(startup.runAtStartup(provider))
+    }
+
+    @Test
+    fun unknownJournalPrepareOutcomeAlsoQuarantinesAdmission() = runTest {
+        val journal = RecordingJournalStore().also { it.prepareResult = MlsJournalMutation.Unavailable }
+        val atomic = RecordingRecoveryAtomicCommit()
+        val recovery = recovery(journal, atomic)
+        val startup = MlsReceiveRecoveryStartup(MlsReceiveRecoveryPort { recovery.recover(it) })
+        startup.runAtStartup(RecordingProvider())
+        val native = TestReceiveAdapter()
+        val path = MlsIncomingReceivePath(startup, atomic.coordinator(journal), recovery, native)
+
+        assertIs<MlsIncomingReceiveResult.Refused>(process(path))
+        assertTrue(journal.entry != null, "a reported failure can follow a landed journal write")
+        assertEquals(0, native.commitCalls)
+        assertEquals(1, native.discardCalls)
+        assertIs<MlsStartupRecoveryState.Failed>(startup.state.value)
+        assertFalse(startup.canAcceptReceives())
+    }
+
+    @Test
+    fun successfulJournalCommitAndPreJournalRefusalDoNotQuarantineAdmission() = runTest {
+        val journal = RecordingJournalStore()
+        val atomic = RecordingRecoveryAtomicCommit()
+        val recovery = recovery(journal, atomic)
+        val startup = MlsReceiveRecoveryStartup(MlsReceiveRecoveryPort { recovery.recover(it) })
+        startup.runAtStartup(RecordingProvider())
+        val native = TestReceiveAdapter()
+        val path = MlsIncomingReceivePath(startup, atomic.coordinator(journal), recovery, native)
+
+        assertIs<MlsIncomingReceiveResult.Refused>(process(path, expectedEpoch = 5))
+        assertTrue(journal.entry == null)
+        assertTrue(startup.canAcceptReceives())
+        assertEquals(MlsIncomingReceiveResult.Released("released"), process(path))
+        assertTrue(journal.entry == null)
+        assertTrue(startup.canAcceptReceives())
+        assertEquals(listOf("message", "dedupe"), atomic.writes)
+    }
+
+    @Test
+    fun failedProviderMarkAndAtomicCommitQuarantineAdmission() = runTest {
+        for (failure in listOf("mark", "message", "delete", "replay-delete")) {
+            val journal = RecordingJournalStore().also {
+                if (failure == "mark") it.markResult = MlsJournalMutation.Unavailable
+                if (failure.endsWith("delete")) it.deleteResult = MlsJournalMutation.Unavailable
+            }
+            val atomic = RecordingRecoveryAtomicCommit().also {
+                it.refuseMessage = failure == "message"
+                it.forceReplay = failure == "replay-delete"
+            }
+            val recovery = recovery(journal, atomic)
+            val startup = MlsReceiveRecoveryStartup(MlsReceiveRecoveryPort { recovery.recover(it) })
+            startup.runAtStartup(RecordingProvider())
+            val native = TestReceiveAdapter()
+            val path = MlsIncomingReceivePath(startup, atomic.coordinator(journal), recovery, native)
+
+            assertIs<MlsIncomingReceiveResult.Refused>(process(path), failure)
+            assertTrue(journal.entry != null, failure)
+            assertEquals(1, native.commitCalls, failure)
+            assertIs<MlsStartupRecoveryState.Failed>(startup.state.value, failure)
+            assertEquals(MlsIncomingReceiveResult.RecoveryNotReady, process(path), failure)
+            assertEquals(1, native.prepareCalls, failure)
+        }
+    }
+
+    @Test
+    fun exceptionDuringJournalPrepareQuarantinesButPostCommitReleaseExceptionDoesNot() = runTest {
+        val journal = RecordingJournalStore().also { it.throwAfterPrepare = true }
+        val atomic = RecordingRecoveryAtomicCommit()
+        val recovery = recovery(journal, atomic)
+        val startup = MlsReceiveRecoveryStartup(MlsReceiveRecoveryPort { recovery.recover(it) })
+        startup.runAtStartup(RecordingProvider())
+        val path = MlsIncomingReceivePath(startup, atomic.coordinator(journal), recovery, TestReceiveAdapter())
+        assertIs<MlsIncomingReceiveResult.Refused>(process(path))
+        assertTrue(journal.entry != null)
+        assertIs<MlsStartupRecoveryState.Failed>(startup.state.value)
+
+        val cleanJournal = RecordingJournalStore()
+        val cleanAtomic = RecordingRecoveryAtomicCommit()
+        val cleanRecovery = recovery(cleanJournal, cleanAtomic)
+        val cleanStartup = MlsReceiveRecoveryStartup(MlsReceiveRecoveryPort { cleanRecovery.recover(it) })
+        cleanStartup.runAtStartup(RecordingProvider())
+        val cleanPath = MlsIncomingReceivePath(cleanStartup, cleanAtomic.coordinator(cleanJournal), cleanRecovery, TestReceiveAdapter())
+        assertIs<MlsIncomingReceiveResult.Refused>(process(cleanPath, release = { error("release failed") }))
+        assertTrue(cleanJournal.entry == null)
+        assertTrue(cleanStartup.canAcceptReceives())
+    }
+
+    @Test
+    fun acknowledgedReplayDeletesJournalAndKeepsAdmissionReady() = runTest {
+        val journal = RecordingJournalStore()
+        val atomic = RecordingRecoveryAtomicCommit().also { it.forceReplay = true }
+        val recovery = recovery(journal, atomic)
+        val startup = MlsReceiveRecoveryStartup(MlsReceiveRecoveryPort { recovery.recover(it) })
+        startup.runAtStartup(RecordingProvider())
+        val path = MlsIncomingReceivePath(startup, atomic.coordinator(journal), recovery, TestReceiveAdapter())
+        var released = false
+        assertIs<MlsIncomingReceiveResult.Replayed>(process(path, release = { released = true; "released" }))
+        assertFalse(released)
+        assertTrue(journal.entry == null)
+        assertTrue(startup.canAcceptReceives())
+    }
+
+    @Test
+    fun cancellationQuarantinesBeforeAWaitingReceiveCanEnter() = runTest {
+        val journal = RecordingJournalStore()
+        val atomic = RecordingRecoveryAtomicCommit()
+        val recovery = recovery(journal, atomic)
+        val startup = MlsReceiveRecoveryStartup(MlsReceiveRecoveryPort { recovery.recover(it) })
+        startup.runAtStartup(RecordingProvider())
+        val entered = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val native = TestReceiveAdapter().also {
+            it.onCommit = { entered.complete(Unit); resume.await(); true }
+        }
+        val path = MlsIncomingReceivePath(startup, atomic.coordinator(journal), recovery, native)
+        val first = async { process(path) }
+        entered.await()
+        var released = false
+        val second = async { startup.withReadyReceive { released = true; "released" } }
+        yield()
+        assertFalse(second.isCompleted)
+        first.cancelAndJoin()
+        assertEquals(null, second.await())
+        assertFalse(released)
+        assertTrue(journal.entry != null)
+        assertIs<MlsStartupRecoveryState.Failed>(startup.state.value)
+        assertTrue(native.lastCandidate!!.plaintext.all { it == 0.toByte() })
+    }
+
+    private suspend fun process(
+        path: MlsIncomingReceivePath,
+        expectedEpoch: Long = 4,
+        release: suspend (ByteArray) -> String = { "released" },
+    ): MlsIncomingReceiveResult<String> =
+        path.processNativeApplication(
+            localDeviceId = "device-a", groupId = byteArrayOf(1, 2, 3),
+            conversationId = "conversation-a", canonicalId = "canonical-1", eventKind = "application",
+            serializedMessage = byteArrayOf(7, 8, 9), expectedEpoch = expectedEpoch,
+            expectedAuthenticatedData = byteArrayOf(6), release = release,
+        )
+
     private fun recovery(
         journal: RecordingJournalStore,
         atomic: RecordingRecoveryAtomicCommit,
@@ -314,11 +482,16 @@ class MlsCommitJournalTest {
 private class RecordingJournalStore : MlsCommitJournalStore {
     var entry: MlsCommitJournalEntry? = null
     var readUnavailable: Boolean = false
+    var prepareResult: MlsJournalMutation = MlsJournalMutation.Applied
+    var markResult: MlsJournalMutation = MlsJournalMutation.Applied
+    var deleteResult: MlsJournalMutation = MlsJournalMutation.Applied
+    var throwAfterPrepare = false
 
     override suspend fun prepare(entry: MlsCommitJournalEntry): MlsJournalMutation {
         if (this.entry != null) return MlsJournalMutation.AlreadyExists
         this.entry = entry
-        return MlsJournalMutation.Applied
+        if (throwAfterPrepare) error("journal outcome lost")
+        return prepareResult
     }
 
     override suspend fun markProviderApplied(
@@ -326,6 +499,7 @@ private class RecordingJournalStore : MlsCommitJournalStore {
         observedPostStateDigest: ByteArray,
         updatedAtMillis: Long,
     ): MlsJournalMutation {
+        if (markResult != MlsJournalMutation.Applied) return markResult
         val current = entry ?: return MlsJournalMutation.Missing
         if (!sameKey(current.key, key)) return MlsJournalMutation.Missing
         if (current.phase != MlsCommitJournalPhase.PREPARED ||
@@ -342,6 +516,7 @@ private class RecordingJournalStore : MlsCommitJournalStore {
         else MlsJournalPending.Available(listOfNotNull(entry))
 
     override suspend fun delete(key: MlsCommitJournalKey): MlsJournalMutation {
+        if (deleteResult != MlsJournalMutation.Applied) return deleteResult
         if (entry == null || !sameKey(entry!!.key, key)) return MlsJournalMutation.Applied
         entry = null
         return MlsJournalMutation.Applied
@@ -380,6 +555,8 @@ private class RecordingRecoveryAtomicCommit {
     val writes = mutableListOf<String>()
     val transactions = RecoveryTransactions()
     private var committed = false
+    var forceReplay = false
+    var refuseMessage = false
 
     fun coordinator(journal: MlsCommitJournalStore): MlsAtomicCommitCoordinator = MlsAtomicCommitCoordinator(
         groupState = MlsGroupStateStorage(
@@ -396,7 +573,7 @@ private class RecordingRecoveryAtomicCommit {
         transactions = transactions,
         store = object : MlsAtomicCommitStore {
             override suspend fun lookupDedupe(request: MlsAtomicCommitRequest): MlsIncomingDedupeLookup =
-                if (committed) MlsIncomingDedupeLookup.Existing(request.canonicalMessage)
+                if (committed || forceReplay) MlsIncomingDedupeLookup.Existing(request.canonicalMessage)
                 else MlsIncomingDedupeLookup.Missing
 
             override suspend fun writeGroupState(
@@ -411,6 +588,7 @@ private class RecordingRecoveryAtomicCommit {
                 message: MlsCanonicalMessageRecord,
             ): MlsAtomicCommitWriteResult {
                 writes += "message"
+                if (refuseMessage) return MlsAtomicCommitWriteResult.Refused(MlsAtomicCommitWriteRefusal.Unavailable)
                 return MlsAtomicCommitWriteResult.Applied
             }
 
@@ -448,4 +626,29 @@ private object EmptyStorageDao : MlsStorageRecordDao {
     override suspend fun delete(ownerId: String, label: String, recordKey: String) = Unit
 
     override suspend fun deleteListItem(ownerId: String, label: String, recordKey: String, itemIndex: Long) = Unit
+}
+
+private class TestReceiveAdapter : MlsNativeReceiveAdapter {
+    var prepareCalls = 0
+    var commitCalls = 0
+    var discardCalls = 0
+    var commitResult = true
+    var onCommit: (suspend () -> Boolean)? = null
+    var lastCandidate: MlsNativeReceiveCandidate? = null
+
+    override suspend fun prepare(localDeviceId: String, groupId: ByteArray, serializedMessage: ByteArray): MlsNativeReceiveCandidate {
+        prepareCalls++
+        return MlsNativeReceiveCandidate(
+            operationId = "native-1", plaintext = byteArrayOf(1, 2), authenticatedData = byteArrayOf(6),
+            epoch = 4, serializedGroupState = byteArrayOf(1, 2), preStateDigest = ByteArray(32) { 1 },
+            postStateDigest = ByteArray(32) { 2 }, contentDigest = ByteArray(32) { 4 },
+        ).also { lastCandidate = it }
+    }
+
+    override suspend fun commit(operationId: String): Boolean {
+        commitCalls++
+        return onCommit?.invoke() ?: commitResult
+    }
+
+    override suspend fun discard(operationId: String): Boolean { discardCalls++; return true }
 }

@@ -333,3 +333,30 @@ cover PREPARED and PROVIDER_APPLIED post-state retention, repeated startup block
 writer suspended after its final marker. The previous post-state branch failed three independent
 negative controls. Real Room/native concurrency, process death and full Gradle/platform builds were
 not run. P04-007/059 remain open; recovery/readd/reboot remain disabled.
+
+### AUDIT-487: uncertain foreground receive admission
+
+A failed or cancelled journal prepare, provider flush, phase update or application transaction can
+leave a journal or provider operation with an unknown outcome. Previously the same startup instance
+could remain Ready and admit another receive immediately. The native receive path now arms an
+instance-local quarantine immediately before journal prepare. While holding the admission mutex, it
+marks startup Failed on every exit unless an Applied or Replayed result was acknowledged. Both of
+those results require an acknowledged journal delete call in the app transaction. The Room adapter
+reports Applied even when no row matched, so this acknowledgment is not proof of ownership or that
+a row was actually removed. Reset or an empty later
+journal read cannot clear this instance-lifetime quarantine. A pre-journal refusal does not arm it;
+post-commit maintenance or release failure does not undo the acknowledged commit.
+
+This deliberately trades availability for a narrower safety boundary: even an `AlreadyExists` or
+invalid prepare result can require replacing the admission instance. That replacement is **not**
+a safe recovery protocol: a different instance, process, older binary or in-flight native provider
+can still race, and restart cannot establish durable ownership. The native candidate and provider writes remain separate without an enclosing transaction. No automatic recovery, readd or reboot is enabled by this change.
+
+Seven checked-in Kotlin test bodies ran in a standalone JVM harness using the production journal
+coordinator and extracted admission/receive path, request models and provider-backed atomic-commit
+methods. The journal, provider, group admission, atomic store and transaction were fakes; transaction
+rollback and real Room semantics were not tested. Cases include a waiting receive during cancellation,
+uncertain prepare, native and phase failures, app write and replay-delete refusal, acknowledged replay,
+and post-commit release failure. Eight earlier-source negative controls failed as expected. This is not
+an Android/Gradle build, native integration, process-death or cross-process proof. P04-007/014/058/059/
+060/061 remain open.

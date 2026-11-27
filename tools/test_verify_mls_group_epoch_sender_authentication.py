@@ -252,7 +252,7 @@ class Case(unittest.TestCase):
              "                    true")
         f = fnd(root)
         self.assertTrue(any("F4" in x and "hop 8" in x for x in f), f)
-        self.assertTrue(any("F5" in x and "MlsReceiveRecoveryStartup.kt:346-352" in x for x in f), f)
+        self.assertTrue(any("F5" in x and "MlsReceiveRecoveryStartup.kt:376-382" in x for x in f), f)
 
     def test_a_reworded_fence_comment_moves_the_quote_it_was_giving(self) -> None:
         root = stage()

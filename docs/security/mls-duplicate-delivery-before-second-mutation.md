@@ -50,17 +50,17 @@ at the cited line does.
 | --- | --- | --- | --- |
 | 1 | local row supplied to the route | `OfflineFirstMessageRepository.kt:1304-1312` | `messages.get(row.id)` reads the already-released copy first, so a replay cannot overwrite it with the server's sealed copy |
 | 2 | single entry into native processing | `MlsIncomingMessageProcessor.kt:165-172` | `canonicalId = row.id` and `eventKind = row.kind` are the dedupe identity; the tree holds **1** production caller of `processNativeApplication` |
-| 3 | maintenance registration | `MlsReceiveRecoveryStartup.kt:301-308` | refuses `GroupState / Unavailable` if the group cannot be claimed |
-| 4 | recovery authorization | `MlsReceiveRecoveryStartup.kt:310-316` | refuses `Journal / Unavailable` with no `crashRecovery`; no native call is made |
-| 5 | native prepare (staged only) | `MlsReceiveRecoveryStartup.kt:321-333` | OpenMLS verifies and the result stays staged behind `nativeAdapter.prepare`; nothing durable yet |
-| 6 | epoch and AAD gates | `MlsReceiveRecoveryStartup.kt:335-360` | zero the plaintext, `discard` the staged operation, refuse `CanonicalMessage / ConstraintViolation` |
-| 7 | request assembly | `MlsReceiveRecoveryStartup.kt:363-381` | builds the canonical event record and the marker `(canonicalId, groupId, contentDigest)` |
-| 8 | journal insert | `MlsReceiveRecoveryStartup.kt:383-395` | only `MlsJournalMutation.Applied` proceeds; `AlreadyExists` and `Conflict` both fall to the `else` arm and refuse — this is the in-flight window |
-| 9 | provider flush | `MlsReceiveRecoveryStartup.kt:396-404` | `nativeAdapter.commit` runs ahead of the gate: the marker cannot stop a second native flush, only a second application mutation |
-| 10 | provider-applied phase | `MlsReceiveRecoveryStartup.kt:405-418` | advances the journal to `provider_applied` with the post-state digest |
+| 3 | maintenance registration | `MlsReceiveRecoveryStartup.kt:331-338` | refuses `GroupState / Unavailable` if the group cannot be claimed |
+| 4 | recovery authorization | `MlsReceiveRecoveryStartup.kt:340-346` | refuses `Journal / Unavailable` with no `crashRecovery`; no native call is made |
+| 5 | native prepare (staged only) | `MlsReceiveRecoveryStartup.kt:351-363` | OpenMLS verifies and the candidate stays staged behind `nativeAdapter.prepare`; its pre-fence may already be durable |
+| 6 | epoch and AAD gates | `MlsReceiveRecoveryStartup.kt:365-390` | zero the plaintext, `discard` the staged operation, refuse `CanonicalMessage / ConstraintViolation` |
+| 7 | request assembly | `MlsReceiveRecoveryStartup.kt:393-411` | builds the canonical event record and the marker `(canonicalId, groupId, contentDigest)` |
+| 8 | journal insert | `MlsReceiveRecoveryStartup.kt:416-428` | only `MlsJournalMutation.Applied` proceeds; `AlreadyExists` and `Conflict` both fall to the `else` arm and refuse — this is the in-flight window |
+| 9 | provider flush | `MlsReceiveRecoveryStartup.kt:429-437` | `nativeAdapter.commit` runs ahead of the gate: the marker cannot stop a second native flush, only a second application mutation |
+| 10 | provider-applied phase | `MlsReceiveRecoveryStartup.kt:438-451` | advances the journal to `provider_applied` with the post-state digest |
 | 11 | dedupe lookup | `MlsAtomicCommit.kt:457` (and `MlsAtomicCommit.kt:301` on the legacy direct path) | the `lookupDedupe` decision: `Missing` → write; `Existing` → `Replayed`; `Refused` → `DedupeMarker / <reason>` |
 | 12 | the write, or its omission | `MlsAtomicCommit.kt:495-506` vs `:459-462` | first delivery: event + marker + journal deletion in one `transactions.write`; replay: `deleteJournalOrAbort` only |
-| 13 | release gate | `MlsReceiveRecoveryStartup.kt:419-441` | plaintext is released on `Applied` only; `Replayed` and `Refused` both call `plaintext.fill(0)` and return without a release path |
+| 13 | release gate | `MlsReceiveRecoveryStartup.kt:452-476` | plaintext is released on `Applied` only; `Replayed` and `Refused` both call `plaintext.fill(0)` and return without a release path |
 | 14 | route disposition | `MlsIncomingMessageProcessor.kt:225` | `is MlsIncomingReceiveResult.Replayed -> keepSealed(base, existing)` — no insert, no content rewrite |
 | 15 | leaf-side counting | `MlsIncomingMessageProcessor.kt:161-162` and `MlsIncomingMessageProcessor.kt:287-288` | `observation` stays unset on a replay, so `record(null)` returns at once: a replay is not counted twice |
 Hop 8 and hop 11 are two different mechanisms covering two different windows, and it matters that they are not the
@@ -181,7 +181,7 @@ mutation" will need a key; today the queue has an identity for the payload and n
 ## 5. What is measured absent
 
 - **0** deduplication ahead of the provider flush on the application path. Hop 9
-  (`MlsReceiveRecoveryStartup.kt:396-404`) runs before hop 11's lookup; what closes the in-flight window is the
+  (`MlsReceiveRecoveryStartup.kt:429-437`) runs before hop 11's lookup; what closes the in-flight window is the
   journal key, and what closes the after-the-fact window is the marker. A duplicate application ciphertext is
   therefore refused at the application mutation, not at the native one.
 - **0** content-keyed replay keys. The client identity is `(owner_id, group_id, canonical_id)`; the ledger keys are

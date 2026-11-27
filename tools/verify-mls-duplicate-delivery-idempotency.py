@@ -129,15 +129,15 @@ PINS = {
     (PROC, 161, 162): r"var observation: MlsLeafProcessingEvent\? = null",
     (PROC, 225, 225): r"is MlsIncomingReceiveResult\.Replayed -> keepSealed",
     (PROC, 287, 288): r"if \(event == null\) return",
-    (RECOV, 301, 308): r"if \(!maintenance\.registerGroup\(groupId\)\)",
-    (RECOV, 310, 316): r"val recovery = crashRecovery",
-    (RECOV, 321, 333): r"nativeAdapter\.prepare\(",
-    (RECOV, 335, 360): r"preparedCandidate\.plaintext\.fill\(0\)",
-    (RECOV, 363, 381): r"digest = preparedCandidate\.contentDigest\.copyOf\(\)",
-    (RECOV, 383, 395): r"MlsJournalMutation\.Applied -> journalPrepared = true",
-    (RECOV, 396, 404): r"nativeAdapter\.commit\(preparedCandidate\.operationId\)",
-    (RECOV, 405, 418): r"recovery\.providerApplied\(key",
-    (RECOV, 419, 441): r"when \(val committed = recovery\.commitProviderAppliedReceive",
+    (RECOV, 331, 338): r"if \(!maintenance\.registerGroup\(groupId\)\)",
+    (RECOV, 340, 346): r"val recovery = crashRecovery",
+    (RECOV, 351, 363): r"nativeAdapter\.prepare\(",
+    (RECOV, 365, 390): r"preparedCandidate\.plaintext\.fill\(0\)",
+    (RECOV, 393, 411): r"digest = preparedCandidate\.contentDigest\.copyOf\(\)",
+    (RECOV, 416, 428): r"MlsJournalMutation\.Applied -> journalPrepared = true",
+    (RECOV, 429, 437): r"nativeAdapter\.commit\(preparedCandidate\.operationId\)",
+    (RECOV, 438, 451): r"recovery\.providerApplied\(key",
+    (RECOV, 452, 476): r"when \(val committed = recovery\.commitProviderAppliedReceive",
     (ATOMIC, 260, 261): r"MlsIncomingDedupeLookup\.Missing",
     (ATOMIC, 301, 301): r"when \(val lookup = store\.lookupDedupe\(request\)\) \{",
     (ATOMIC, 457, 457): r"when \(val lookup = store\.lookupDedupe\(request\)\) \{",
@@ -684,6 +684,26 @@ def check(root: Path) -> tuple[list[str], list[str]]:
                        prod_code(root, ATOMIC))) != 2:
         findings.append("F5: the two receive entry points no longer each return `Replayed(lookup.canonicalMessage)` "
                         "on an existing marker; §1's replay column counts them")
+
+    # Local quarantine is an availability-biased structural guard, not durable ownership.
+    receive_code = prod_code(root, RECOV)
+    journal_admission = receive_code.split("suspend fun <T> withReadyJournalReceive", 1)[-1].split(
+        "private fun MlsRecoveryRun.toStartupState", 1)[0]
+    startup_run = receive_code.split("suspend fun runAtStartup", 1)[-1].split(
+        "suspend fun markProviderUnavailable", 1)[0]
+    native_receive = receive_code.split("override suspend fun <T> processNativeApplication", 1)[-1].split(
+        "private suspend fun discardPreparedCandidate", 1)[0]
+    if not re.search(r"finally\s*\{\s*if \(attempt\.unresolved\)\s*\{\s*"
+                     r"unresolvedReceiveAttempt = true\s*_state\.value = MlsStartupRecoveryState\.Failed", journal_admission):
+        findings.append("F5: unresolved receive must quarantine under admission lock")
+    if not re.search(r"if \(unresolvedReceiveAttempt\).*?return@withLock MlsStartupRecoveryState\.Failed", startup_run, re.S):
+        findings.append("F5: startup must not clear unresolved receive quarantine")
+    if not re.search(r"attempt\.beforeJournalPrepare\(\)\s*when \(recovery\.prepareReceive", native_receive):
+        findings.append("F5: quarantine must arm before journal prepare")
+    if not re.search(r"MlsAtomicCommitResult\.Applied -> \{\s*attempt\.afterJournalCommit\(\)", native_receive) or not re.search(
+        r"is MlsAtomicCommitResult\.Replayed -> \{\s*attempt\.afterJournalCommit\(\)", native_receive
+    ) or native_receive.count("attempt.afterJournalCommit()") != 2:
+        findings.append("F5: only acknowledged applied or replay outcomes disarm quarantine")
 
     # F6 — overreach, negation-aware; split on sentences and across paragraphs.
     for sentence in re.split(r"(?<=[.!?])\s+|\n\n+", prose(raw)):
