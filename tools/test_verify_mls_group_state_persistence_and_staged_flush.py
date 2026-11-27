@@ -404,6 +404,22 @@ class Case(unittest.TestCase):
              "result.is_err() && claimed_group")
         self.assertTrue(any("uncertain pre-fence write must retain" in x for x in fnd(root)), fnd(root))
 
+    def test_outgoing_prepare_must_pass_its_reservation_flag(self) -> None:
+        root = stage()
+        edit(root, guard.SEND, "self.with_prepare_reservation(", "self.other_prepare(")
+        self.assertTrue(any("outgoing prepare must pass the reservation flag" in x for x in fnd(root)), fnd(root))
+
+    def test_outgoing_pre_fence_callback_must_arm_first(self) -> None:
+        root = stage()
+        edit(root, guard.SEND, "*write_started = true;", "*write_started = false;")
+        self.assertTrue(any("outgoing pre-fence write must arm before" in x for x in fnd(root)), fnd(root))
+
+    def test_outgoing_prepare_must_retain_reservation_after_uncertain_write(self) -> None:
+        root = stage()
+        edit(root, guard.SEND, "result.is_err() && claimed_group && !pre_fence_write_started",
+             "result.is_err() && claimed_group")
+        self.assertTrue(any("outgoing uncertain pre-fence write must retain" in x for x in fnd(root)), fnd(root))
+
     def test_claiming_a_rollback_for_a_torn_flush_is_a_finding(self) -> None:
         root = stage()
         doc_edit(root, "When a partial flush exposes the in-progress marker, the journal remains blocked;",

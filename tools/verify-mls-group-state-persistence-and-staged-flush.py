@@ -431,6 +431,24 @@ def check(root: Path) -> tuple[list[str], list[str]]:
                      receive_claim, re.S):
         findings.append("F4: uncertain pre-fence write must retain same-processor reservation")
 
+    # Outgoing holds a processor-wide mutex through preparation. Panic poisoning is fail-closed.
+    send_prod = production(read(root / SEND))
+    send_prepare = fn_body(send_prod, "prepare_application_message")
+    send_claim = fn_body(send_prod, "with_prepare_reservation")
+    send_inner = fn_body(send_prod, "prepare_inner")
+    send_pre_fence = fn_body(send_prod, "write_outgoing_pre_fence")
+    if not re.search(r"self\.with_prepare_reservation\(.*?\|pre_fence_write_started\|.*?"
+                     r"self\.prepare_inner\(.*?pre_fence_write_started", send_prepare, re.S):
+        findings.append("F4: outgoing prepare must pass the reservation flag into native preparation")
+    if not re.search(r"write_outgoing_pre_fence\(.*?pre_fence_write_started", send_inner, re.S) or not re.search(
+        r"\*write_started = true;\s*host\.write\(crate::receive::RECEIVE_FENCE_LABEL", send_pre_fence
+    ):
+        findings.append("F4: outgoing pre-fence write must arm before the host callback")
+    if not re.search(r"outgoing_boundary\(\|\|.*?prepare\(&mut pre_fence_write_started\)", send_claim, re.S) or not re.search(
+        r"if result\.is_err\(\) && claimed_group && !pre_fence_write_started\s*\{.*?active\.retain\(", send_claim, re.S
+    ):
+        findings.append("F4: outgoing uncertain pre-fence write must retain same-processor reservation")
+
     if "never flush a group that contains an unaccepted Add" not in lifecycle_prod:
         findings.append("F4: the bootstrap comment binding `lifecycle.rs:315` to the flush at :318 is gone; §2 "
                         "quotes it as the reason the epoch-0 flush is conditional")

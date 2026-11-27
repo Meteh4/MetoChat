@@ -187,7 +187,7 @@ class HonestMovesStayGreen(Case):
         root = stage()
         # Align the page's census claim with the cargo figure so the relaxed F7 can fire.
         raw0 = (root / guard.DOC).read_text(encoding="utf-8")
-        _write(root, guard.DOC, raw0.replace("current Rust source census is **63**",
+        _write(root, guard.DOC, raw0.replace("current Rust source census is **66**",
                                              "current Rust source census is **36**"))
         policy = root / guard.NATIVE_DIR / "operational_policy.rs"
         policy.write_text(policy.read_text(encoding="utf-8")

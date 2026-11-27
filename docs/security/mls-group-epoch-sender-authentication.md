@@ -80,7 +80,7 @@ The four nouns of the title land in three places, and each is measurable:
 What "the claim is authenticated" means mechanically: the sender puts the six-field projection
 (`transport_aad.rs:23-38` — account, conversation, GroupId, sender device, client message id, epoch, each
 length-prefixed and framed by a domain separator and the version/ciphersuite bytes) into `set_aad` before encrypting
-(`send.rs:1224`), so the AEAD of the MLS ciphertext covers those bytes; the receiver recomputes the projection from the
+(`send.rs:1241`), so the AEAD of the MLS ciphertext covers those bytes; the receiver recomputes the projection from the
 parsed envelope with the *row's* account (`MlsTransportEnvelope.kt:57-71`) and the candidate's AAD must be byte-equal
 to it (hop 8). A member that signs a message claiming a foreign sender device passes hop 8 only by passing it honestly
 — the bytes it signed *are* the claim, and the tree never asks whether that device string is the leaf's. The
@@ -94,7 +94,7 @@ the row.
 `transport_aad.rs` exports a native-side equivalent of hop 8's comparison — `require_expected_aad` and
 `release_application_plaintext(processed, &expected_aad)` (`transport_aad.rs:73-95`) — comparing `processed.aad()` to
 the expected projection inside native, before plaintext is returned. Its production call sites beyond its own file:
-**0**. The one call site elsewhere in the crate is `send.rs:1881`, inside the test module that opens at `send.rs:1414`;
+**0**. The one call site elsewhere in the crate is `send.rs:1910`, inside the test module that opens at `send.rs:1443`;
 inside `transport_aad.rs` the only production use is `release_application_plaintext` calling `require_expected_aad`
 (`transport_aad.rs:86`), and `transport_aad.rs:95` is the test-module boundary itself. The crate's own test
 `openmls_authenticates_aad_and_moved_context_is_rejected_before_plaintext` (`transport_aad.rs:143`) is the witness
@@ -116,7 +116,7 @@ rather than argued:
   appears **5** times in the crate's production code, all in `lifecycle.rs` (`lifecycle.rs:967`, `lifecycle.rs:1231`,
   `lifecycle.rs:1384`, `lifecycle.rs:1407`, `lifecycle.rs:1710`) — the membership side, which is P04-005's ground. - **0** production call
   sites of the native release gate beyond its own file (§4), counted over `receive.rs`, `lifecycle.rs` and `send.rs`
-  with test modules stripped: `send.rs:1881` is the only call anywhere outside `transport_aad.rs`, and it is a test. -
+  with test modules stripped: `send.rs:1910` is the only call anywhere outside `transport_aad.rs`, and it is a test. -
   **0** places where a claimed sender device changes a decision on the receive path. `sender_device_id` appears **0**
   times in `receive.rs` — the receive path never builds the projection in Rust; the Kotlin field name appears **0**
   times in `MlsIncomingMessageProcessor.kt` and **0** times in `MlsReceiveRecoveryStartup.kt`. The one receive-path
@@ -161,7 +161,7 @@ at every step and `TOTAL 584 tests, 0 failed, 0 errors, 0 skipped (76 classes)`,
 `MlsIncomingMessageProcessorTest` 6 — none of them sends a real ciphertext from a removed member; they cover the
 sealed-row refusals and the release gate's shapes. `cargo`: the last recorded run (2026-11-17) of
 `native/mls-core/validate.sh` is `test result: ok. 36 passed; 0 failed` (dated 2026-11-17, predates later
-crate growth); the current Rust source census is **63** `#[test]` functions, and that census is what this
+crate growth); the current Rust source census is **66** `#[test]` functions, and that census is what this
 gate re-counts behind that number, and of `transport_aad.rs`'s 2 tests exactly **1**
 (`openmls_authenticates_aad_and_moved_context_is_rejected_before_plaintext`) names this box. `unit-test`: ran on
 2026-11-17 — `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 1000 tests`, OK, which counts this gate's

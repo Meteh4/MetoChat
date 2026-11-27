@@ -965,8 +965,7 @@ impl MlsNativeOutgoingProcessor {
         // Wrap before even input validation: rejected/duplicate-group calls must zero plaintext
         // too, not only the OpenMLS path that reaches prepare_inner.
         let plaintext = ZeroizingBytes(plaintext);
-        let mut claimed_group = false;
-        let result = outgoing_boundary(|| {
+        outgoing_boundary(|| {
             validate_prepare_input(
                 &self.bound_device_id,
                 &account_id,
@@ -976,30 +975,18 @@ impl MlsNativeOutgoingProcessor {
                 &group_id,
                 &plaintext.0,
             )?;
-            let mut active_groups = self
-                .active_groups
-                .lock()
-                .map_err(|_| MlsNativeOutgoingError::InternalFailure)?;
-            if active_groups.iter().any(|active| active == &group_id) {
-                return Err(MlsNativeOutgoingError::OperationUnavailable);
-            }
-            active_groups.push(group_id.clone());
-            claimed_group = true;
-            self.prepare_inner(
-                account_id,
-                conversation_id,
-                local_device_id,
-                client_message_id,
-                group_id.clone(),
-                plaintext,
-            )
-        });
-        if result.is_err() && claimed_group {
-            if let Ok(mut active) = self.active_groups.lock() {
-                active.retain(|group| group != &group_id);
-            }
-        }
-        result
+            self.with_prepare_reservation(&group_id, |pre_fence_write_started| {
+                self.prepare_inner(
+                    account_id,
+                    conversation_id,
+                    local_device_id,
+                    client_message_id,
+                    group_id.clone(),
+                    plaintext,
+                    pre_fence_write_started,
+                )
+            })
+        })
     }
 
     /// Flushes one staged provider operation after the application boundary has returned Applied.
@@ -1115,6 +1102,35 @@ impl MlsNativeOutgoingProcessor {
 }
 
 impl MlsNativeOutgoingProcessor {
+    // Preserve the existing processor-wide prepare lock. Once the pre-fence write starts, a lost
+    // host response cannot establish that the marker was not persisted.
+    fn with_prepare_reservation<T>(
+        &self,
+        group_id: &[u8],
+        prepare: impl FnOnce(&mut bool) -> Result<T, MlsNativeOutgoingError>,
+    ) -> Result<T, MlsNativeOutgoingError> {
+        let mut claimed_group = false;
+        let mut pre_fence_write_started = false;
+        let result = outgoing_boundary(|| {
+            let mut active_groups = self
+                .active_groups
+                .lock()
+                .map_err(|_| MlsNativeOutgoingError::InternalFailure)?;
+            if active_groups.iter().any(|active| active == group_id) {
+                return Err(MlsNativeOutgoingError::OperationUnavailable);
+            }
+            active_groups.push(group_id.to_vec());
+            claimed_group = true;
+            prepare(&mut pre_fence_write_started)
+        });
+        if result.is_err() && claimed_group && !pre_fence_write_started {
+            if let Ok(mut active) = self.active_groups.lock() {
+                active.retain(|group| group != group_id);
+            }
+        }
+        result
+    }
+
     fn prepare_inner(
         &self,
         account_id: String,
@@ -1123,6 +1139,7 @@ impl MlsNativeOutgoingProcessor {
         client_message_id: String,
         group_id: Vec<u8>,
         plaintext: ZeroizingBytes,
+        pre_fence_write_started: &mut bool,
     ) -> Result<MlsNativeOutgoingResult, MlsNativeOutgoingError> {
         crate::native_mls_diag("outgoing.prepare.begin");
         let host = Arc::new(ForeignMlsStorageBackend::new(self.backend.clone()));
@@ -1248,15 +1265,12 @@ impl MlsNativeOutgoingProcessor {
         let pre_marker = fence_marker(0, &pre_digest);
         let post_marker = fence_marker(2, &post_digest);
         crate::native_mls_diag("outgoing.pre-fence.write.begin");
-        host.write(
-            crate::receive::RECEIVE_FENCE_LABEL,
+        write_outgoing_pre_fence(
+            host.as_ref(),
             &fence_key,
             pre_marker.clone(),
-        )
-        .map_err(|_| {
-            crate::native_mls_diag("outgoing.pre-fence.write.failed");
-            MlsNativeOutgoingError::ProviderUnavailable
-        })?;
+            pre_fence_write_started,
+        )?;
         crate::native_mls_diag("outgoing.pre-fence.write.ok");
 
         let operation_id = format!(
@@ -1349,6 +1363,21 @@ impl MlsNativeOutgoingProcessor {
             active.retain(|active_group| active_group != group_id);
         }
     }
+}
+
+// A callback can persist the marker and still report an error or panic.
+fn write_outgoing_pre_fence(
+    host: &ForeignMlsStorageBackend,
+    fence_key: &[u8],
+    pre_marker: Vec<u8>,
+    write_started: &mut bool,
+) -> Result<(), MlsNativeOutgoingError> {
+    *write_started = true;
+    host.write(crate::receive::RECEIVE_FENCE_LABEL, fence_key, pre_marker)
+        .map_err(|_| {
+            crate::native_mls_diag("outgoing.pre-fence.write.failed");
+            MlsNativeOutgoingError::ProviderUnavailable
+        })
 }
 
 fn validate_prepare_input(
@@ -3556,6 +3585,183 @@ mod tests {
         let aad = context.authenticated_data().expect("valid context");
         assert!(!aad.is_empty());
         assert_ne!(aad, b"device-a-1");
+    }
+
+    #[derive(Debug)]
+    struct PrepareWriteBackend {
+        inner: MemoryBridge,
+        panic_after_write: bool,
+    }
+
+    impl MlsStorageBackendBridge for PrepareWriteBackend {
+        fn read(
+            &self,
+            label: Vec<u8>,
+            key: Vec<u8>,
+        ) -> Result<Option<Vec<u8>>, MlsStorageBridgeError> {
+            self.inner.read(label, key)
+        }
+
+        fn read_list(
+            &self,
+            label: Vec<u8>,
+            key: Vec<u8>,
+        ) -> Result<Vec<Vec<u8>>, MlsStorageBridgeError> {
+            self.inner.read_list(label, key)
+        }
+
+        fn write(
+            &self,
+            label: Vec<u8>,
+            key: Vec<u8>,
+            value: Vec<u8>,
+        ) -> Result<(), MlsStorageBridgeError> {
+            self.inner.write(label, key, value)?;
+            if self.panic_after_write {
+                panic!("outgoing pre-fence callback lost after write");
+            }
+            Err(MlsStorageBridgeError::Unavailable)
+        }
+
+        fn append(
+            &self,
+            label: Vec<u8>,
+            key: Vec<u8>,
+            value: Vec<u8>,
+        ) -> Result<(), MlsStorageBridgeError> {
+            self.inner.append(label, key, value)
+        }
+
+        fn delete(&self, label: Vec<u8>, key: Vec<u8>) -> Result<(), MlsStorageBridgeError> {
+            self.inner.delete(label, key)
+        }
+
+        fn delete_list(
+            &self,
+            label: Vec<u8>,
+            key: Vec<u8>,
+            value: Vec<u8>,
+        ) -> Result<(), MlsStorageBridgeError> {
+            self.inner.delete_list(label, key, value)
+        }
+    }
+
+    #[test]
+    fn outgoing_prepare_rejection_before_fence_releases_reservation() {
+        let backend = Arc::new(MemoryBridge::default());
+        let processor = MlsNativeOutgoingProcessor::new(backend, "device-a".to_owned()).unwrap();
+        let group_id = vec![1, 2, 3];
+        for _ in 0..2 {
+            let result: Result<(), MlsNativeOutgoingError> = processor
+                .with_prepare_reservation(&group_id, |_| {
+                    Err(MlsNativeOutgoingError::MessageInvalid)
+                });
+            assert!(matches!(
+                result,
+                Err(MlsNativeOutgoingError::MessageInvalid)
+            ));
+            assert!(!processor.active_groups.lock().unwrap().contains(&group_id));
+        }
+    }
+
+    #[test]
+    fn outgoing_prepare_unknown_pre_fence_write_keeps_group_blocked() {
+        for panic_after_write in [false, true] {
+            let backend = Arc::new(PrepareWriteBackend {
+                inner: MemoryBridge::default(),
+                panic_after_write,
+            });
+            let processor =
+                MlsNativeOutgoingProcessor::new(backend.clone(), "device-a".to_owned()).unwrap();
+            let host = ForeignMlsStorageBackend::new(backend.clone());
+            let group_id = vec![1, 2, 3];
+            let marker = fence_marker(0, &[7; 32]);
+            let result: Result<(), MlsNativeOutgoingError> =
+                processor.with_prepare_reservation(&group_id, |started| {
+                    write_outgoing_pre_fence(
+                        &host,
+                        &receive_fence_key(&group_id),
+                        marker.clone(),
+                        started,
+                    )
+                });
+            assert!(result.is_err());
+            assert_eq!(
+                backend
+                    .inner
+                    .read(RECEIVE_FENCE_LABEL.to_vec(), receive_fence_key(&group_id))
+                    .unwrap(),
+                Some(marker)
+            );
+            // A panic poisons the existing processor-wide prepare mutex; an ordinary error keeps
+            // the group's explicit reservation. Both block the next prepare on this processor.
+            let poisoned = processor.active_groups.is_poisoned();
+            assert_eq!(poisoned, panic_after_write);
+            let active = processor
+                .active_groups
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            assert!(active.contains(&group_id));
+            drop(active);
+            let mut retried = false;
+            let retry: Result<(), MlsNativeOutgoingError> =
+                processor.with_prepare_reservation(&group_id, |_| {
+                    retried = true;
+                    Ok(())
+                });
+            if panic_after_write {
+                assert!(matches!(
+                    retry,
+                    Err(MlsNativeOutgoingError::InternalFailure)
+                ));
+            } else {
+                assert!(matches!(
+                    retry,
+                    Err(MlsNativeOutgoingError::OperationUnavailable)
+                ));
+            }
+            assert!(!retried);
+            let mut other_called = false;
+            let other: Result<(), MlsNativeOutgoingError> =
+                processor.with_prepare_reservation(&[9], |_| {
+                    other_called = true;
+                    Err(MlsNativeOutgoingError::MessageInvalid)
+                });
+            if panic_after_write {
+                assert!(matches!(
+                    other,
+                    Err(MlsNativeOutgoingError::InternalFailure)
+                ));
+                assert!(!other_called);
+            } else {
+                assert!(matches!(other, Err(MlsNativeOutgoingError::MessageInvalid)));
+                assert!(other_called);
+            }
+        }
+    }
+
+    #[test]
+    fn outgoing_prepare_error_after_acknowledged_fence_keeps_reservation() {
+        let backend = Arc::new(MemoryBridge::default());
+        let processor =
+            MlsNativeOutgoingProcessor::new(backend.clone(), "device-a".to_owned()).unwrap();
+        let host = ForeignMlsStorageBackend::new(backend);
+        let group_id = vec![7, 8, 9];
+        let result: Result<(), MlsNativeOutgoingError> =
+            processor.with_prepare_reservation(&group_id, |started| {
+                write_outgoing_pre_fence(
+                    &host,
+                    &receive_fence_key(&group_id),
+                    fence_marker(0, &[7; 32]),
+                    started,
+                )?;
+                Err(MlsNativeOutgoingError::InternalFailure)
+            });
+        assert!(matches!(
+            result,
+            Err(MlsNativeOutgoingError::InternalFailure)
+        ));
+        assert!(processor.active_groups.lock().unwrap().contains(&group_id));
     }
 
     #[test]

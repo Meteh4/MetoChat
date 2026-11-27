@@ -76,9 +76,9 @@ view; that hash is what the fence marker (§5) carries and what the journal stor
 
 Six production sites flush a buffer into the host: four lifecycle paths (`lifecycle.rs:325`,
 `:853`, `:1171`, `:1495`) and the two fenced application-message commit paths (`receive.rs:387`,
-`send.rs:1315`). The staged-construction scanner reports nine matches and the direct-construction
+`send.rs:1329`). The staged-construction scanner reports nine matches and the direct-construction
 scanner twelve; these are source-pattern counts, not proof of durable transaction boundaries. For
-example, application-message preparation constructs staged providers (`receive.rs:494`, `send.rs:1145`),
+example, application-message preparation constructs staged providers (`receive.rs:494`, `send.rs:1162`),
 while receive maintenance constructs a provider over the bare host (`receive.rs:413`, `:452`).
 
 ## 3. What does commit atomically: the app-side parts, one Room transaction
@@ -135,7 +135,7 @@ not the same thing as atomic.
 `commit_staged` is the flush's transactional substitute. Before touching the durable rows it writes an
 in-progress fence — `fence_marker(1, post_digest)`, the digest of the projected staged view —
 (`receive.rs:378-384`), then calls `flush()` (`:387`), then rewrites the fence with the post-marker
-(`:389-390`); the outgoing direction repeats the sequence around its own flush (`send.rs:1303-1325`).
+(`:389-390`); the outgoing direction repeats the sequence around its own flush (`send.rs:1317-1339`).
 Neither the fence writes nor the flush's per-key calls share a transaction: the durable step is two
 fence writes plus two host calls per dirty key (delete, then a write or one append per list row —
 `receive.rs:760-807`), every one committed on its own, and across `storage.rs`, `receive.rs`,
@@ -181,7 +181,7 @@ real is unrun. `cargo`: **initial check FAILED 2026-11-17 (1 error)** because Un
 on the foreign callback trait (`storage.rs:204`). The attempted callback was removed; `ForeignMlsStorageBackend`
 now inherits the generic trait's replay default. The user then reported successful `cargo check --all-targets` runs on
 2026-11-17 in **2.37s** and **0.46s**, each with zero errors and four `dead_code` warnings. The warnings are not failures. This verifies
-the correction at those points; it does not verify atomic host batching, nor the later P04-068 self-update edits. The user subsequently reported `native/mls-core/validate.sh` **passed** on 2026-11-17: Rust formatting passed; Cargo reported `test result: ok. 37 passed; 0 failed` (that run predates the self-update regression test; the current Rust source census is **63** `#[test]` functions); default build and default/bindgen feature audits passed, and UniFFI Kotlin binding generation completed. Four `dead_code` warnings were emitted by the build and are not failures; optional ktlint auto-formatting was unavailable (warning only). That historical run does not validate the new source or atomic host acceptance. Of `storage.rs`'s 4 unit tests exactly **1** names the queue
+the correction at those points; it does not verify atomic host batching, nor the later P04-068 self-update edits. The user subsequently reported `native/mls-core/validate.sh` **passed** on 2026-11-17: Rust formatting passed; Cargo reported `test result: ok. 37 passed; 0 failed` (that run predates the self-update regression test; the current Rust source census is **66** `#[test]` functions); default build and default/bindgen feature audits passed, and UniFFI Kotlin binding generation completed. Four `dead_code` warnings were emitted by the build and are not failures; optional ktlint auto-formatting was unavailable (warning only). That historical run does not validate the new source or atomic host acceptance. Of `storage.rs`'s 4 unit tests exactly **1** names the queue
 (`proposal_queue_uses_authenticated_item_deletion_and_hard_deletes_proposal`) and pins the call sequence, not durable
 atomicity; of `receive.rs`'s 5 exactly **1** (`restart_fence_rejects_in_progress_and_unknown_markers`) touches §5's
 fence. So `37 passed` does not certify the flush boundary. `unit-test`: ran on 2026-11-17 —
@@ -440,3 +440,23 @@ fake OpenMLS prepare body. The tests cover a callback that persists then returns
 error after an acknowledged write, and a clean pre-write refusal; four old/mutated behavior controls
 failed. The pinned 1.91 full crate, actual OpenMLS, generated platform libraries, Room/vault, restart
 and cross-process behavior were not tested. P04-007/014/058/059/060/061 remain open.
+
+### AUDIT-491: outgoing prepare's uncertain pre-fence write
+
+The outgoing application-message prepare had the same unconditional error cleanup. It now arms a
+flag immediately before the status-0 host write and retains the same processor/group reservation
+on any later error or panic. A normal refusal before the write releases the reservation; a different
+group remains available after an ordinary callback error. The existing processor-wide prepare mutex
+is held through the callback: a panic poisons it, so *all* groups on that processor subsequently
+refuse, including if the panic occurred before the write. This is an availability cost, not recovery.
+Plaintext is still wrapped in `ZeroizingBytes` before validation and the exported panic boundary remains.
+
+Three checked-in fake-host test bodies, two existing outgoing tests and three wrapper witnesses passed
+(8/8) in an extracted Rust 1.99 harness using the production wrapper, reservation and pre-fence helper but a **stubbed OpenMLS
+prepare body**. Write-then-error/panic, a later error after acknowledged write, pre-write refusal and
+other-group behavior were exercised; four deliberately broken cleanup/arming controls failed. This
+is not a full pinned Rust crate, OpenMLS, UniFFI, Android or process-death integration test.
+
+This volatile reservation is not durable ownership or cross-processor exclusion. A lost successful
+result, processor replacement, restart, other clients, ABA and non-atomic provider flush remain open.
+Recovery/readd/reboot stay disabled; P04-007/014/058/059/060/061 remain open.
