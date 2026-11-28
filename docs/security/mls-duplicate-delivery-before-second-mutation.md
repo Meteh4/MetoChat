@@ -198,7 +198,7 @@ mutation" will need a key; today the queue has an identity for the payload and n
 - **0** typed arms for `EM027` in the remote-rejection table (`MlsRemoteRejection.kt`). That table carries **12**
   `(function, code)` pairs naming one of the two ledger RPCs — **10** for `accept_mls_group_commit`, **2** for
   `commit_mls_message` — and `EM019` and `EM020` each have one. The message-ledger conflict is mapped instead in
-  `MlsOutgoingMessageSender.mapMlsRemoteFailure` at `MlsOutgoingMessageSender.kt:1216`, where an `EM027` or any
+  `MlsOutgoingMessageSender.mapMlsRemoteFailure` at `MlsOutgoingMessageSender.kt:1232`, where an `EM027` or any
   `EM` code becomes `MessagePreparationException(MessageError.ConfirmationUnknown)` and stops retrying: same verdict,
   different owner, and this page does not pretend the table covers it.
 

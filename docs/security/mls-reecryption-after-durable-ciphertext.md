@@ -27,8 +27,8 @@ The immunity is not a check that could be forgotten; it is the shape of the data
 which alone would prevent re-sealing:
 
 **The envelope is written once and never cleared.** `Delivery.mlsEnvelope` is assigned from
-`MlsOutgoingCommitResult.Committed` (`OfflineFirstMessageRepository.kt:1942`) and from `ProviderPending`
-(`OfflineFirstMessageRepository.kt:1970`), and at no other point in production Kotlin. There is
+`MlsOutgoingCommitResult.Committed` (`OfflineFirstMessageRepository.kt:1965`) and from `ProviderPending`
+(`OfflineFirstMessageRepository.kt:1993`), and at no other point in production Kotlin. There is
 no `mlsEnvelope = null` anywhere: **0** sites. A value that is never removed cannot be re-derived from plaintext,
 because nothing later in the pipeline sees plaintext at all.
 
@@ -39,17 +39,17 @@ transport string, group state, client message id, digest (`MlsAtomicCommit.kt:35
 recovery path at `MlsAtomicCommit.kt:698`). The refusal is typed: `ConstraintViolation`, not a silent overwrite.
 
 **A retry reconstructs nothing.** When a delivery is resumed with an envelope present, `commit` passes an empty
-plaintext to the coordinator (`OfflineFirstMessageRepository.kt:1904`) and the sender takes the `existing != null`
-branch (`MlsOutgoingMessageSender.kt:381`) instead of ever calling `native.prepare`. There is no plaintext to
+plaintext to the coordinator (`OfflineFirstMessageRepository.kt:1927`) and the sender takes the `existing != null`
+branch (`MlsOutgoingMessageSender.kt:475`) instead of ever calling `native.prepare`. There is no plaintext to
 seal
 and no preparation call to seal it with.
 
 **The retry's confirmation flag comes from the same fact — `confirmBeforeSubmit = prior.mlsEnvelope != null`
-(`OfflineFirstMessageRepository.kt:1960`).
+(`OfflineFirstMessageRepository.kt:1983`).
 
 The exact bytes are re-verified before the network sees them.** `matchesExactTransport` rebuilds the one
 canonical transport projection from the row's immutable fields and compares it byte for byte — digest, group id,
-authenticated data, transport string (`MlsOutgoingMessageSender.kt:767`). It runs **3** times: before the provider
+authenticated data, transport string (`MlsOutgoingMessageSender.kt:860`). It runs **3** times: before the provider
 fence on the retry path, before `submit`, and as the gate on the recovery path. A row that cannot prove itself is
 kept as `ProviderPending`, never re-encrypted.
 

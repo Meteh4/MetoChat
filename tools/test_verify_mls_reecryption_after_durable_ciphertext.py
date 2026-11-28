@@ -333,7 +333,7 @@ class P04024VerifierMutationTests(unittest.TestCase):
         self.replace_once(
             root,
             gate.DOC,
-            "(`OfflineFirstMessageRepository.kt:1960`)",
+            "(`OfflineFirstMessageRepository.kt:1983`)",
             "(the retry flag)",
         )
         self.assert_fails_with(root, "no longer cites pinned witness")

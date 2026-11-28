@@ -51,15 +51,15 @@ MEASURED_KEYS = (
 
 # (file, line, line count, expected snippet) — every pin must also be cited on the page.
 PINS = (
-    (KT_REPO, 1904, 1904, "prior.mlsEnvelope == null"),
-    (KT_REPO, 1942, 1942, "mlsEnvelope = committed.envelope"),
-    (KT_REPO, 1960, 1960, "confirmBeforeSubmit = prior.mlsEnvelope != null"),
-    (KT_REPO, 1970, 1970, "mlsEnvelope = committed.envelope"),
+    (KT_REPO, 1927, 1927, "prior.mlsEnvelope == null"),
+    (KT_REPO, 1965, 1965, "mlsEnvelope = committed.envelope"),
+    (KT_REPO, 1983, 1983, "confirmBeforeSubmit = prior.mlsEnvelope != null"),
+    (KT_REPO, 1993, 1993, "mlsEnvelope = committed.envelope"),
     (KT_REPO, 915, 915, "private suspend fun editGroupEncrypted("),
     (KT_REPO, 941, 941, "val sealed = session.seal(groupId"),
     (KT_REPO, 951, 951, "epoch = sealed.epoch"),
-    (KT_SENDER, 381, 381, "if (existing != null)"),
-    (KT_SENDER, 767, 767, "private fun matchesExactTransport("),
+    (KT_SENDER, 475, 475, "if (existing != null)"),
+    (KT_SENDER, 860, 860, "private fun matchesExactTransport("),
     (KT_ATOMIC, 352, 352, "existing != null && !existing.matches("),
     (KT_ATOMIC, 373, 373, "mlsEnvelope = MlsOutboxEnvelope("),
     (KT_ATOMIC, 698, 698, "existing != null && !existing.matches("),

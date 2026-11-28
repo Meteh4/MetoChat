@@ -230,10 +230,10 @@ class P04022VerifierMutationTests(unittest.TestCase):
         self.replace_once(
             root,
             gate.DOC,
-            "MlsOutgoingCommitResult.Refused return sites=13",
-            "MlsOutgoingCommitResult.Refused return sites=12",
+            "MlsOutgoingCommitResult.Refused return sites=11",
+            "MlsOutgoingCommitResult.Refused return sites=10",
         )
-        self.assert_fails_with(root, "says 12 but the tree measures 13")
+        self.assert_fails_with(root, "says 10 but the tree measures 11")
 
     # ---- F3: the fold stands, and must stand until the mapping lands ----
 
@@ -336,7 +336,7 @@ class P04022VerifierMutationTests(unittest.TestCase):
 
     def test_33_f4_rejects_an_unknown_file(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.DOC, "MlsOutgoingMessageSender.kt:317`", "NotAFile.kt:221`")
+        self.replace_once(root, gate.DOC, "MlsOutgoingMessageSender.kt:320`", "NotAFile.kt:221`")
         self.assert_fails_with(root, "cites unknown file")
 
     def test_34_f4_rejects_a_cite_past_the_end(self) -> None:
@@ -344,7 +344,7 @@ class P04022VerifierMutationTests(unittest.TestCase):
         self.replace_once(
             root,
             gate.DOC,
-            "`MlsOutgoingMessageSender.kt:579`",
+            "`MlsOutgoingMessageSender.kt:593`",
             "`MlsOutgoingMessageSender.kt:55500`",
         )
         self.assert_fails_with(root, "outside")
@@ -364,7 +364,7 @@ class P04022VerifierMutationTests(unittest.TestCase):
         self.replace_once(
             root,
             gate.DOC,
-            "`data object Refused` at\n`core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt:317`",
+            "`data object Refused` at\n`core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt:320`",
             "`data object Refused` in the sender",
         )
         self.assert_fails_with(root, "no longer cites pinned witness")

@@ -127,7 +127,7 @@ addressed but empty or redacted Welcome is a refusal, not a successful join. Dir
 both cursors and sender binding. Incoming failures keep messages sealed; outgoing preparation catches
 up first. Current coordinator pins are `MlsDeviceLifecycleCoordinator.kt:422-422, :858-868, :1818-1841`.
 Directory pins: `MlsDeviceDirectorySource.kt:88-142, :558-564, :600-613, :639-642`.
-Outgoing call sites: `MlsOutgoingMessageSender.kt:1100, :1138`.
+Outgoing call sites: `MlsOutgoingMessageSender.kt:1116, :1154`.
 Legacy rejection mappings: `MlsRemoteRejection.kt:166, :173, :203`.
 
 The isolated PostgreSQL fixture passed locally with the new migration. It verifies first sequence 1,

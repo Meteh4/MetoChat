@@ -341,7 +341,7 @@ class P04023VerifierMutationTests(unittest.TestCase):
 
     def test_32_f4_rejects_an_unknown_file(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.DOC, "`OfflineFirstMessageRepository.kt:1600`", "`NotAFile.kt:1582`")
+        self.replace_once(root, gate.DOC, "`OfflineFirstMessageRepository.kt:1603`", "`NotAFile.kt:1582`")
         self.assert_fails_with(root, "cites unknown file")
 
     def test_33_f4_rejects_a_cite_past_the_end(self) -> None:
@@ -349,7 +349,7 @@ class P04023VerifierMutationTests(unittest.TestCase):
         self.replace_once(
             root,
             gate.DOC,
-            "`OfflineFirstMessageRepository.kt:1600`",
+            "`OfflineFirstMessageRepository.kt:1603`",
             "`OfflineFirstMessageRepository.kt:16000`",
         )
         self.assert_fails_with(root, "outside")
@@ -359,7 +359,7 @@ class P04023VerifierMutationTests(unittest.TestCase):
         self.replace_once(
             root,
             gate.DOC,
-            "- membership — `MlsOutgoingMessageSender.kt:590` calls `lifecycle.validateCommittedLeafSet(...)`",
+            "- membership — `MlsOutgoingMessageSender.kt:604` calls `lifecycle.validateCommittedLeafSet(...)`",
             "- membership — see `:999` for the other one",
         )
         self.assert_fails_with(root, "orphan bare cite")
@@ -369,7 +369,7 @@ class P04023VerifierMutationTests(unittest.TestCase):
         self.replace_once(
             root,
             gate.DOC,
-            "The constant is `MAX_COMMIT_ATTEMPTS = 2` at `OfflineFirstMessageRepository.kt:2481`.",
+            "The constant is `MAX_COMMIT_ATTEMPTS = 2` at `OfflineFirstMessageRepository.kt:2491`.",
             "The constant is `MAX_COMMIT_ATTEMPTS = 2`.",
         )
         self.assert_fails_with(root, "no longer cites pinned witness")

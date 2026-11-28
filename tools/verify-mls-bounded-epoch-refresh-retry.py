@@ -75,14 +75,14 @@ MEASURED_KEYS = (
 )
 
 PINS: dict[tuple[str, int, int], str] = {
-    (KT_REPO, 1588, 1588): r"if \(!persistDurably\(store, clientId\)\)",
-    (KT_REPO, 1600, 1600): r"repeat\(MAX_COMMIT_ATTEMPTS\) \{ attempt ->",
-    (KT_REPO, 1624, 1624): r"!error\.isAttachmentMissing\(\)",
-    (KT_REPO, 2481, 2481): r"private const val MAX_COMMIT_ATTEMPTS = 2",
-    (KT_SENDER, 421, 421): r"lifecycle\.ensureConversation\(conversationId\)",
-    (KT_SENDER, 456, 456): r"MlsOutgoingCommitResult\.CredentialChangeBlocked",
-    (KT_SENDER, 579, 579): r"candidate\.epoch != conversation\.checkpoint\.epoch",
-    (KT_SENDER, 590, 590): r"lifecycle\.validateCommittedLeafSet\(",
+    (KT_REPO, 1591, 1591): r"if \(!persistDurably\(store, clientId\)\)",
+    (KT_REPO, 1603, 1603): r"repeat\(MAX_COMMIT_ATTEMPTS\) \{ attempt ->",
+    (KT_REPO, 1627, 1627): r"!error\.isAttachmentMissing\(\)",
+    (KT_REPO, 2491, 2491): r"private const val MAX_COMMIT_ATTEMPTS = 2",
+    (KT_SENDER, 435, 435): r"lifecycle\.ensureConversation\(conversationId\)",
+    (KT_SENDER, 470, 470): r"MlsOutgoingCommitResult\.CredentialChangeBlocked",
+    (KT_SENDER, 593, 593): r"candidate\.epoch != conversation\.checkpoint\.epoch",
+    (KT_SENDER, 604, 604): r"lifecycle\.validateCommittedLeafSet\(",
     (KT_REJECTION, 173, 173): r"CommitEpochConflict\(\"commit_mls_message\", \"EM020\"",
 }
 

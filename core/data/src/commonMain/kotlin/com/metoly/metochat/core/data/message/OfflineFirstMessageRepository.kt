@@ -1513,6 +1513,9 @@ internal class OfflineFirstMessageRepository(
     }
 
     private suspend fun runDelivery(store: ConversationStore, clientId: ClientMessageId) {
+        // Avoid a new delivery's own preparation/persistence after this sender observed an
+        // uncertain local commit. This point-in-time check is not a cross-writer transaction.
+        if (mlsOutgoing?.isLocalCommitUncertain() == true) return
         val initial = store.deliveries.value[clientId] ?: return
         // An MLS envelope is resumed by the dedicated MLS transport branch in commit(). It is never
         // reinterpreted as a direct or sender-key ciphertext, and its exact Base64url bytes remain
@@ -1909,7 +1912,9 @@ internal class OfflineFirstMessageRepository(
                 }
                 if (!e2eeState.isE2ee && attemptedSeal == null) {
                     if (!store.updateDelivery(clientId) { it.copy(committing = true) }) return
-                    persist(store, clientId)
+                    // MLS writes its candidate in the atomic outbox boundary below. A queued stale
+                    // delivery write here could otherwise overtake an ambiguously committed row.
+                    if (!useMls) persist(store, clientId)
                 }
                 if (useMls) {
                     val sender = mlsOutgoing ?: run {
@@ -1992,6 +1997,11 @@ internal class OfflineFirstMessageRepository(
                             // commitOutgoing already made the exact envelope durable with the
                             // candidate state. Keep it pending without a second queue write while
                             // the provider fence is unresolved.
+                            return
+                        }
+                        MlsOutgoingCommitResult.LocalCommitUnknown -> {
+                            // The local transaction may already have sealed this candidate. Do not
+                            // persist the stale in-memory delivery or reset its plan over that row.
                             return
                         }
                         MlsOutgoingCommitResult.GroupUnresolved -> {

@@ -460,3 +460,36 @@ is not a full pinned Rust crate, OpenMLS, UniFFI, Android or process-death integ
 This volatile reservation is not durable ownership or cross-processor exclusion. A lost successful
 result, processor replacement, restart, other clients, ABA and non-atomic provider flush remain open.
 Recovery/readd/reboot stay disabled; P04-007/014/058/059/060/061 remain open.
+
+### AUDIT-492: uncertain outgoing local commit acknowledgment
+
+The outgoing sender previously treated any exception from the local outbox/state commit as a
+pre-flush failure, discarded the native candidate and returned `Refused`. A transaction can instead
+commit and lose its reply; the repository's ordinary `Refused` handling would then persist a stale
+in-memory delivery over the possibly committed envelope. The sender now arms an instance-local
+quarantine immediately before invoking the local commit, stops automatic candidate discard, and
+clears quarantine only after `Applied` has been handed into its pending map. Refusal, replay,
+exception or cancellation leaves it armed. Subsequent preparation and submission through this sender
+refuse; `LocalCommitUnknown` directs the repository to return without its immediate stale `fail`/
+persist path. The repository checks the quarantine before starting a delivery and no longer queues
+its otherwise unnecessary pre-commit delivery write on the MLS route. The new delivery check is a
+point-in-time check, not a lock spanning the repository work.
+
+This deliberately sacrifices availability: even a clean, acknowledged local refusal blocks all
+further deliveries through this sender instance, including unrelated groups, until replacement. That
+replacement is **not** a proven safe recovery procedure. The quarantine and native candidate are
+volatile; this change does not provide an outgoing journal, durable group ownership, cross-process or
+cross-instance exclusion, atomic native flush, proof of Room rollback, or crash reconciliation. Other
+repository paths and already queued or concurrent outbox writers can still write a stale view; the
+point-in-time admission cannot serialize them. A result lost at native prepare before the candidate
+reaches this path remains a separate gap. No in-flight RPC is retracted. Recovery/readd/reboot remain
+disabled; P04-007/014/058/059/060/061 remain open.
+
+Two checked-in Kotlin regression tests model an outbox commit followed by an exception or cancellation
+and an explicit refusal, including preservation of an earlier submit capability behind the quarantine.
+The full Gradle/Room/native tests were not run here. A standalone Kotlin 2.4.21/JVM fake-backed harness
+extracted the production `prepareAndCommit` body and passed six scenarios: lost error, cancellation,
+refusal, replay, acknowledged handoff and a waiting retry. Four broken arming/cleanup/admission/release
+controls failed. The extracted harness stubs the atomic coordinator, native, lifecycle, transport and
+storage; it does not execute the repository, Room, Android or OpenMLS. The separate static mutation
+checks cover the repository branches, not their runtime concurrency.

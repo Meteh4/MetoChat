@@ -313,7 +313,10 @@ internal sealed interface MlsOutgoingCommitResult {
     /** The local outbox/state row is durable, but the provider flush needs a retry before network. */
     data class ProviderPending(val envelope: MlsOutboxEnvelope) : MlsOutgoingCommitResult
 
-    /** Preparation, AAD binding, or the local atomic write was refused. */
+    /** The local write may have committed; do not overwrite the outbox from a stale memory view. */
+    data object LocalCommitUnknown : MlsOutgoingCommitResult
+
+    /** Preparation or AAD binding was refused before the local commit boundary. */
     data object Refused : MlsOutgoingCommitResult
 
     /**
@@ -365,6 +368,14 @@ internal class MlsOutgoingMessageSender(
 
     private val mutex = Mutex()
     private val pending = mutableMapOf<String, PendingProviderCommit>()
+    // A local outbox transaction can commit and then lose its response. Until durable ownership
+    // and reconciliation exist, neither another prepare nor submit may proceed on this instance.
+    // This is guarded by mutex and deliberately has no in-process reset.
+    private var uncertainOutgoingCommit = false
+
+    /** Point-in-time admission only; callers and independent writers are not serialized by it. */
+    suspend fun isLocalCommitUncertain(): Boolean = mutex.withLock { uncertainOutgoingCommit }
+
     /**
      * An in-memory capability issued only after the exact native status-2 fence was observed. It is
      * intentionally not durable: after process death [prepareAndCommit] must reconstruct the exact
@@ -386,6 +397,9 @@ internal class MlsOutgoingMessageSender(
     ): MlsOutgoingCommitResult {
         try {
             return mutex.withLock {
+        if (uncertainOutgoingCommit) {
+            return@withLock MlsOutgoingCommitResult.LocalCommitUnknown
+        }
         if (kind.isBlank()) {
             plaintext.fill(0)
             return@withLock MlsOutgoingCommitResult.Refused
@@ -681,18 +695,18 @@ internal class MlsOutgoingMessageSender(
             // provider fence as one cancellation-resistant handoff. Otherwise cancellation after
             // the Room transaction but before the pending map update could leave a durable envelope
             // paired with an in-memory native operation that no retry can name.
+            // Arm before entering the local boundary: an exception, cancellation, or refusal does
+            // not prove that the outbox transaction did not commit. Do not discard this candidate
+            // or allow another operation on this sender until Applied has been handed to pending.
+            uncertainOutgoingCommit = true
+            candidateNeedsDiscard = false
             val commitResult = try {
                 withContext(NonCancellable) {
                     try {
                         atomicCommit.commitOutgoing(request, record)
                     } catch (cancelled: CancellationException) {
-                        if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
                         throw cancelled
                     } catch (_: Throwable) {
-                        // A database/vault refusal is before the provider flush. Do not leave the
-                        // native group reservation or the staged candidate alive when the local
-                        // boundary throws.
-                        if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
                         MlsAtomicCommitResult.Refused(MlsAtomicCommitRefusal.InvalidInput)
                     }
                 }
@@ -713,6 +727,7 @@ internal class MlsOutgoingMessageSender(
                             replyToId = replyToId,
                         )
                         pending[clientMessageId] = waiting
+                        uncertainOutgoingCommit = false
                         // The pending map retains the exact candidate; never prepare a second MLS
                         // message on uncertainty. Native source refuses replay after an attempted
                         // flush; a matching post-fence may still be confirmed separately.
@@ -725,8 +740,7 @@ internal class MlsOutgoingMessageSender(
                                 "operation=${candidate.operationId.mlsDiagId()} client=${clientMessageId.mlsDiagId()} " +
                                 "code=${commitResult.reason.mlsFailureCode().value}"
                         }
-                        if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
-                        MlsOutgoingCommitResult.Refused
+                        MlsOutgoingCommitResult.LocalCommitUnknown
                     }
                     is MlsAtomicCommitResult.Replayed -> {
                         log.w {
@@ -734,8 +748,7 @@ internal class MlsOutgoingMessageSender(
                                 "code=${MlsFailureCode.AlreadyExists.value} " +
                                 "operation=${candidate.operationId.mlsDiagId()} client=${clientMessageId.mlsDiagId()}"
                         }
-                        if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
-                        MlsOutgoingCommitResult.Refused
+                        MlsOutgoingCommitResult.LocalCommitUnknown
                     }
                 }
             }
@@ -961,6 +974,9 @@ internal class MlsOutgoingMessageSender(
         replyToId: String?,
         confirmBeforeSubmit: Boolean = false,
     ): MessageDto = mutex.withLock {
+        if (uncertainOutgoingCommit) {
+            throw MessagePreparationException(MessageError.ConfirmationUnknown)
+        }
         val authorization = ready[clientMessageId]
             ?: throw MessagePreparationException(MessageError.ConfirmationUnknown)
         if (authorization.kind != kind || authorization.replyToId != replyToId ||

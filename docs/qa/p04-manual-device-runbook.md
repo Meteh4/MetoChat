@@ -305,22 +305,23 @@ passed. Say so and re-run.
 
 **Prediction:** the message stays blocked/pending with a typed reason.
 
-**What a typed reason looks like here.** `MlsOutgoingCommitResult` has **5** outcomes and only one of
+**What a typed reason looks like here.** `MlsOutgoingCommitResult` has **6** outcomes and only one of
 them is success, so "blocked with a reason" is checkable rather than vague:
 
 | outcome | what it means | what you should see |
 |---|---|---|
 | `Committed` | the only success | message goes out |
-| `ProviderPending` | native accepted, transport not done | pending, will retry |
+| `ProviderPending` | provider flush or confirmation not established | pending; safe recovery may remain blocked |
+| `LocalCommitUnknown` | local commit may have persisted; no safe retry established | blocked; do not overwrite the outbox from memory |
 | `Refused` | **fieldless** — see P04-022 | blocked, but the reason is lost |
 | `GroupUnresolved` | no GroupId/checkpoint to prepare against | blocked with its own reason |
 | `CredentialChangeBlocked` | an unapproved credential change | blocked, review needed |
 
 A `Refused` here is a **partial** pass: the message did not leak, but the reason was thrown away one
-line after it was logged. Record which of the five you got.
+line after it was logged. Record which of the six you got.
 
 1. Force a commit failure — take the network down mid-commit, or revoke the sender's KeyPackage first.
-2. Observe the outbox entry: which of the five outcomes it is, and whether it retries.
+2. Observe the outbox entry: which of the six outcomes it is, and whether it retries.
 3. Confirm no ciphertext reached the server.
 4. Repeat with the group unresolvable (delete the local GroupId) and with an unapproved credential.
 

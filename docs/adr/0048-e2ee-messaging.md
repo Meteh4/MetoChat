@@ -280,12 +280,13 @@ named symbols and inspect current code before relying on them.
 
 - **Serialization happens once, before the fence.** An outgoing MLS message is prepared into an opaque
   native candidate and lands as one of the typed outcomes of `MlsOutgoingCommitResult`
-  (`MlsOutgoingMessageSender.kt:309-327`). `Committed` means "it is now legal to submit the exact
+  (`MlsOutgoingMessageSender.kt:309-330`). `Committed` means "it is now legal to submit the exact
   transport", subject to `submit` rechecking the capability and fence. AUDIT-457 also adds a local fork-verdict
   preflight before transport RPCs; this read is not atomic with a later verdict or an in-flight RPC. `ProviderPending` keeps an existing
   outbox envelope from network submission when provider flush or confirmation is incomplete or the
   exact route/fence cannot be established. It is not proof that retrying a flush will succeed, and it
-  is not permission to serialize new ciphertext.
+  is not permission to serialize new ciphertext. `LocalCommitUnknown` means the local transaction
+  outcome is not established; that caller does not immediately overwrite the outbox from its stale memory view.
 - **An unknown RPC result is not permission to serialize new ciphertext.** `submit()` accepts no
   authority but the capability `prepareAndCommit` issues after native commit and status-2 confirmation,
   bound to the RPC kind, the quote and the exact envelope, rechecked against the owner-bound native fence
