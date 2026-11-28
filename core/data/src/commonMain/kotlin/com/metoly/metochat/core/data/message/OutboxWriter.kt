@@ -123,9 +123,10 @@ internal class OutboxWriter(
     ): T? = atomicWriteMutex.withLock {
         val userId = owner.userId.value ?: return@withLock null
         val generation = owner.generation.value
-        // The caller's record may be a stale in-memory view. Never replace an already stored
-        // MLS envelope with a missing or different one through this writer instance.
-        if (!preservesStoredMlsEnvelope(userId, record)) return@withLock null
+        // Carry the exact inspected row into the outer transaction. A different writer may change
+        // it while this instance seals the candidate, so the insert/update must compare it again.
+        val expected = outbox.get(record.message.clientId.value)
+        if (!preservesStoredMlsEnvelope(userId, record, expected)) return@withLock null
         val entity = try {
             record.toEntity(userId)
         } catch (cancelled: CancellationException) {
@@ -133,7 +134,7 @@ internal class OutboxWriter(
         } catch (_: Exception) {
             return@withLock null
         }
-        block(MlsPreparedOutboxWrite(ownerId = userId, generation = generation, entity = entity))
+        block(MlsPreparedOutboxWrite(ownerId = userId, generation = generation, entity = entity, expectedEntity = expected))
     }
 
     /**
@@ -151,8 +152,11 @@ internal class OutboxWriter(
             )
         }
         return try {
-            outbox.upsert(prepared.entity)
-            MlsAtomicCommitWriteResult.Applied
+            if (replaceObserved(prepared.entity, prepared.expectedEntity)) {
+                MlsAtomicCommitWriteResult.Applied
+            } else {
+                MlsAtomicCommitWriteResult.Refused(MlsAtomicCommitWriteRefusal.ConstraintViolation)
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -178,19 +182,37 @@ internal class OutboxWriter(
      * barrier the direct-encryption path waits on before any RPC, so a message is never sent with an outbox row that does not exist.
      */
     private suspend fun persist(userId: String, record: OutboxRecord) {
-        // Ordinary queued saves can have been captured before an MLS transaction inserted its
-        // candidate. The queue and atomic path share atomicWriteMutex while this check and write run.
-        check(preservesStoredMlsEnvelope(userId, record)) { "Refusing to replace an existing MLS outbox envelope" }
-        outbox.upsert(record.toEntity(userId))
+        val expected = outbox.get(record.message.clientId.value)
+        check(preservesStoredMlsEnvelope(userId, record, expected)) { "Refusing to replace an existing MLS outbox envelope" }
+        check(replaceObserved(record.toEntity(userId), expected)) { "The outbox row changed before the save" }
+    }
+
+    /** The row read for validation must still match at the atomic SQL mutation point. */
+    private suspend fun replaceObserved(replacement: OutboxEntity, expected: OutboxEntity?): Boolean {
+        if (expected == null) return outbox.insertIfAbsent(replacement) >= 0L
+        if (replacement.clientId != expected.clientId) return false
+        return outbox.replaceIfUnchanged(
+            clientId = replacement.clientId,
+            conversationId = replacement.conversationId,
+            createdAtMicros = replacement.createdAtMicros,
+            contentJson = replacement.contentJson,
+            failureJson = replacement.failureJson,
+            deliveryJson = replacement.deliveryJson,
+            expectedConversationId = expected.conversationId,
+            expectedCreatedAtMicros = expected.createdAtMicros,
+            expectedContentJson = expected.contentJson,
+            expectedFailureJson = expected.failureJson,
+            expectedDeliveryJson = expected.deliveryJson,
+        ) == 1
     }
 
     /**
-     * Read-only, point-in-time guard shared by the queued and atomic write paths. An unreadable or
-     * undecodable stored row cannot prove that it has no MLS envelope. This is not a database CAS:
-     * another writer or process can still change the row between this read and the later upsert.
+     * Refuses an unreadable row or a changed MLS envelope. The SQL comparison binds this check to
+     * the observed row, but cannot detect ABA, deletion/reinsertion of an identical row, old clients
+     * or writes that bypass the conditional DAO methods.
      */
-    private suspend fun preservesStoredMlsEnvelope(userId: String, record: OutboxRecord): Boolean {
-        val existing = outbox.get(record.message.clientId.value) ?: return true
+    private suspend fun preservesStoredMlsEnvelope(userId: String, record: OutboxRecord, existing: OutboxEntity?): Boolean {
+        if (existing == null) return true
         val deliveryJson = when (val opened = protector.open(userId, existing.clientId, existing.contentJson)) {
             is OutboxOpen.Sealed -> opened.payload.deliveryJson
             OutboxOpen.Legacy -> existing.deliveryJson

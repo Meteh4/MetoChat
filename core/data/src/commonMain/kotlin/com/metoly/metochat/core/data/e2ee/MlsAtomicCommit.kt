@@ -212,6 +212,8 @@ internal class MlsPreparedOutboxWrite(
     val ownerId: String,
     val generation: Long,
     val entity: OutboxEntity,
+    /** Exact row inspected before sealing; null means that client id was absent. */
+    val expectedEntity: OutboxEntity? = null,
 )
 
 /**

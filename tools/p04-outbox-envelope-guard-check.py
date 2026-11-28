@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Structural checks for the same-writer stored MLS envelope preservation guard.
 
-This cannot prove Room transactions, authenticated storage, or cross-writer exclusion.
+This cannot prove generated Room SQL, authenticated ownership, or ABA protection.
 """
 from pathlib import Path
 import re
@@ -9,6 +9,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 WRITER = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/message/OutboxWriter.kt"
+DAO = "core/database/src/commonMain/kotlin/com/metoly/metochat/core/database/dao/OutboxDao.kt"
 
 
 def check(root: Path) -> list[str]:
@@ -19,14 +20,30 @@ def check(root: Path) -> list[str]:
     if not re.search(r"atomicWriteMutex\.withLock\s*\{.*?is Operation\.Save -> persist\(", worker, re.S):
         problems.append("queued saves are not under the shared writer mutex")
     atomic = code.split("override suspend fun <T> withPreparedAtomicCommit(", 1)[-1].split("override suspend fun writePreparedWithinTransaction(", 1)[0]
-    if not re.search(r"atomicWriteMutex\.withLock\s*\{.*?!preservesStoredMlsEnvelope\(userId, record\).*?return@withLock null.*?block\(", atomic, re.S):
-        problems.append("atomic write admission is missing the stored-envelope guard")
-    persist = code.split("private suspend fun persist(", 1)[-1].split("private suspend fun preservesStoredMlsEnvelope(", 1)[0]
-    if not re.search(r"check\(preservesStoredMlsEnvelope\(userId, record\)\).*?outbox\.upsert\(", persist, re.S):
-        problems.append("queued persist is missing the stored-envelope guard")
+    if not re.search(r"atomicWriteMutex\.withLock\s*\{.*?val expected = outbox\.get\(record\.message\.clientId\.value\).*?!preservesStoredMlsEnvelope\(userId, record, expected\).*?return@withLock null.*?expectedEntity = expected", atomic, re.S):
+        problems.append("atomic write admission must guard and carry the inspected row")
+    persist = code.split("private suspend fun persist(", 1)[-1].split("private suspend fun replaceObserved(", 1)[0]
+    if not re.search(r"val expected = outbox\.get\(record\.message\.clientId\.value\).*?check\(preservesStoredMlsEnvelope\(userId, record, expected\)\).*?check\(replaceObserved\(record\.toEntity\(userId\), expected\)\)", persist, re.S):
+        problems.append("queued persist must guard and compare the inspected row")
+    prepared = code.split("override suspend fun writePreparedWithinTransaction(", 1)[-1].split("fun remove(", 1)[0]
+    if not re.search(r"replaceObserved\(prepared\.entity, prepared\.expectedEntity\)", prepared):
+        problems.append("atomic transaction must compare its inspected row")
+    cas = code.split("private suspend fun replaceObserved(", 1)[-1].split("private suspend fun preservesStoredMlsEnvelope(", 1)[0]
+    if not re.search(r"expected == null\) return outbox\.insertIfAbsent\(replacement\) >= 0L", cas) or not re.search(r"outbox\.replaceIfUnchanged\(.*?\) == 1", cas, re.S):
+        problems.append("conditional insert/update must acknowledge exactly one winner")
+    for field in ("ConversationId", "CreatedAtMicros", "ContentJson", "FailureJson", "DeliveryJson"):
+        if not re.search(r"expected" + field + r"\s*=\s*expected\.", cas):
+            problems.append("missing old-row compare field " + field)
+    dao = (root / DAO).read_text()
+    if not re.search(r"@Insert\(onConflict = OnConflictStrategy\.IGNORE\)\s*public suspend fun insertIfAbsent", dao):
+        problems.append("insert-if-absent is missing")
+    query = dao.split("public suspend fun replaceIfUnchanged(", 1)[0].rsplit("@Query(", 1)[-1]
+    for predicate in ("client_id = :clientId", "conversation_id = :expectedConversationId", "created_at_micros = :expectedCreatedAtMicros", "content_json = :expectedContentJson", "failure_json IS :expectedFailureJson", "delivery_json = :expectedDeliveryJson"):
+        if predicate not in query:
+            problems.append("missing SQL compare predicate " + predicate)
     guard = code.split("private suspend fun preservesStoredMlsEnvelope(", 1)[-1].split("private suspend fun read(", 1)[0]
     for pattern, message in (
-        (r"outbox\.get\(record\.message\.clientId\.value\)\s*\?:\s*return true", "stored row lookup missing"),
+        (r"if \(existing == null\) return true", "absent-row admission missing"),
         (r"protector\.open\(userId, existing\.clientId, existing\.contentJson\)", "stored payload not opened"),
         (r"is OutboxOpen\.Refused -> return false", "unreadable row not refused"),
         (r"catch \(_: Exception\)\s*\{\s*return false", "undecodable row not refused"),

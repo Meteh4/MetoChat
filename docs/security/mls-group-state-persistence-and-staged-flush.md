@@ -84,7 +84,7 @@ while receive maintenance constructs a provider over the bare host (`receive.rs:
 ## 3. What does commit atomically: the app-side parts, one Room transaction
 
 The coordinator is `MlsAtomicCommitCoordinator`
-(`core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsAtomicCommit.kt:279`), and its
+(`core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsAtomicCommit.kt:281`), and its
 unit of work is an `MlsAtomicCommitPart` (`:12-19`):
 `GroupState`, `CanonicalMessage`, `DedupeMarker`, `Outbox`, `Journal`. The receive path
 (`commitInsideAdmission`, `:551-590`) opens **one** `transactions.write { }` (`:558`) and does four
@@ -507,8 +507,10 @@ transport, client ID, digest or post-state marker. An unreadable or undecodable 
 `saveDurably` reports false for this refusal, while an asynchronous save logs failure. Exact-envelope
 updates and ordinary rows without an MLS envelope remain allowed.
 
-This is a **point-in-time read followed by a separate upsert**, not a database compare-and-swap.
-Only operations following these guarded paths under the same writer instance's mutex are serialized.
+At AUDIT-493 this was a **point-in-time read followed by a separate upsert**, not a database
+compare-and-swap. AUDIT-494 below replaces the two guarded write paths with conditional SQL; the
+following limitations describe the earlier implementation unless otherwise stated.
+Only operations following these guarded paths under the same writer instance's mutex were serialized.
 A direct call to the transaction-writer method outside its admitted callback bypasses this guard.
 A second writer/process or
 other direct DAO operation can insert, replace or delete between the read and upsert; a deliberately
@@ -526,3 +528,34 @@ rows and ordinary non-MLS updates. They were not run in the full Gradle/Room sui
 methods with a fake DAO/protector/codec passed five scenarios, including the expected cross-writer
 race witness; three deliberately broken queue/atomic/unreadable guards failed. These fake tests do not
 prove actual Room, vault, Android, process-death or cross-process behavior.
+
+### AUDIT-494: conditional outbox writes against the observed row
+
+The prior same-writer check could lose to a different writer between read and upsert. The two guarded
+`OutboxWriter` paths now carry the exact observed row into a conditional mutation. An absent row uses
+Room `@Insert(IGNORE)`; an observed row uses a SQL `UPDATE` comparing client id, conversation,
+creation time, sealed content, nullable failure and delivery columns. Queued saves require a successful
+insert or exactly one updated row. The MLS atomic path carries that same snapshot into its existing
+outer transaction and returns a typed refusal if the conditional write loses; the coordinator is
+intended to abort that transaction rather than commit its earlier group-state write. Conflicts fail
+closed rather than automatically retrying, which can reduce availability even for benign concurrent
+updates.
+
+These are conditional mutations, not durable operation ownership. They protect only writers using the
+new methods and only while the observed database bytes differ. Delete/reinsert or mutation/reversion to
+identical bytes is ABA and is not detected. Old binaries or direct `upsert`/delete operations can bypass
+the protocol; an absent-row insert may still resurrect a deleted message. They do not bind owner
+generation atomically, prevent storage rollback or restore, authenticate a claimed operation, make the
+native flush atomic, or resolve lost callbacks and restart. Cancellation and database exceptions may
+still leave uncertain outcomes. No recovery/readd/reboot feature is enabled; P04-007/014/058/059/060/061
+remain open.
+
+Checked-in fake-DAO regression tests stage independent-writer races for absent and existing rows,
+and an atomic candidate whose inspected row changes. They have not been run as a full Gradle/Room test.
+An extracted Kotlin 2.4.21 fake-backed harness using the production queue, snapshot, comparison and
+conditional-write methods passed six scenarios; old unconditional insert and update controls failed.
+Nine SQLite witnesses execute the extracted UPDATE against a simplified schema, including a two-connection
+stale update, all predicates, null handling, a zero rowid insert, an ABA demonstration and a manually modeled rollback. The
+insert witness uses `INSERT OR IGNORE` as an analogue, not Room-generated SQL. Five predicate mutations
+were observed to permit writes that the real predicate blocks. None of these tests validates Room/KSP
+code generation, actual Room rollback, native integration, device storage, or process-death recovery.

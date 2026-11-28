@@ -132,7 +132,7 @@ PINS = {
     (RECOV, 377, 377): r"val epochMatches = expectedEpoch == null",
     (RECOV, 388, 394): r"preparedCandidate\.authenticatedData\.contentEquals\(expectedAad\)",
     (RECOV, 388, 388): r"val expectedAad = expectedAuthenticatedData\?\.copyOf\(\)",
-    (ATOMIC, 551, 551): r"private suspend fun commitInsideAdmission",
+    (ATOMIC, 553, 553): r"private suspend fun commitInsideAdmission",
     (ENVELOPE, 57, 71): r"public fun authenticatedData\(\)",
     (ENVELOPE, 66, 66): r"senderDeviceId\.encodeToByteArray\(\)",
     (ENVELOPE, 171, 171): r"MlsTransportEnvelopeFailure\.WrongConversation",

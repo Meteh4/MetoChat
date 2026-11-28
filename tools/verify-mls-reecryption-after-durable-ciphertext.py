@@ -60,9 +60,9 @@ PINS = (
     (KT_REPO, 951, 951, "epoch = sealed.epoch"),
     (KT_SENDER, 475, 475, "if (existing != null)"),
     (KT_SENDER, 860, 860, "private fun matchesExactTransport("),
-    (KT_ATOMIC, 352, 352, "existing != null && !existing.matches("),
-    (KT_ATOMIC, 373, 373, "mlsEnvelope = MlsOutboxEnvelope("),
-    (KT_ATOMIC, 698, 698, "existing != null && !existing.matches("),
+    (KT_ATOMIC, 354, 354, "existing != null && !existing.matches("),
+    (KT_ATOMIC, 375, 375, "mlsEnvelope = MlsOutboxEnvelope("),
+    (KT_ATOMIC, 700, 700, "existing != null && !existing.matches("),
 )
 
 COMPANIONS_OPEN = ("P04-023", "P04-025")

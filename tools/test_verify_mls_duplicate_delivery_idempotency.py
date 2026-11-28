@@ -159,8 +159,8 @@ class HonestMovesStayGreen(Case):
 
     def test_a_bare_cite_inherits_the_file_named_before_it(self):
         root = stage()
-        doc_edit(root, "the legacy direct path (`MlsAtomicCommit.kt:558-576`) additionally",
-                 "the legacy direct path (`:558-576`) additionally")
+        doc_edit(root, "the legacy direct path (`MlsAtomicCommit.kt:560-578`) additionally",
+                 "the legacy direct path (`:560-578`) additionally")
         self.green(root)
 
     def test_renumbering_the_page_alone_does_not_move_the_pins(self):
@@ -389,7 +389,7 @@ class Cites(Case):
 
     def test_a_cite_that_runs_backwards_is_a_finding(self):
         root = stage()
-        doc_edit(root, "`MlsAtomicCommit.kt:495-506`", "`MlsAtomicCommit.kt:506-495`")
+        doc_edit(root, "`MlsAtomicCommit.kt:497-508`", "`MlsAtomicCommit.kt:508-497`")
         self.has(root, "runs backwards")
 
     def test_a_cite_onto_blank_lines_is_a_finding(self):

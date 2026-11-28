@@ -33,10 +33,10 @@ no `mlsEnvelope = null` anywhere: **0** sites. A value that is never removed can
 because nothing later in the pipeline sees plaintext at all.
 
 **The write is the commit.** `MlsAtomicCommitCoordinator.commitOutgoing` inserts the sealed envelope in the same
-Room transaction as the native group state (`MlsAtomicCommit.kt:373`), and refuses to proceed if an existing
+Room transaction as the native group state (`MlsAtomicCommit.kt:375`), and refuses to proceed if an existing
 envelope disagrees with the request in any bound field — group id, epoch, message bytes, authenticated data,
-transport string, group state, client message id, digest (`MlsAtomicCommit.kt:352`, and the second guard for the
-recovery path at `MlsAtomicCommit.kt:698`). The refusal is typed: `ConstraintViolation`, not a silent overwrite.
+transport string, group state, client message id, digest (`MlsAtomicCommit.kt:354`, and the second guard for the
+recovery path at `MlsAtomicCommit.kt:700`). The refusal is typed: `ConstraintViolation`, not a silent overwrite.
 
 **A retry reconstructs nothing.** When a delivery is resumed with an envelope present, `commit` passes an empty
 plaintext to the coordinator (`OfflineFirstMessageRepository.kt:1927`) and the sender takes the `existing != null`

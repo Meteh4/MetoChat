@@ -312,7 +312,7 @@ class Case(unittest.TestCase):
 
     def test_a_cite_past_the_end_of_the_file_is_a_finding(self) -> None:
         root = stage()
-        doc_edit(root, "`MlsAtomicCommit.kt:551`", "`MlsAtomicCommit.kt:99999`")
+        doc_edit(root, "`MlsAtomicCommit.kt:553`", "`MlsAtomicCommit.kt:99999`")
         self.assertTrue(any("F5" in f and "out of bounds" in f for f in fnd(root)), fnd(root))
 
     def test_a_dropped_cite_drops_its_pin(self) -> None:

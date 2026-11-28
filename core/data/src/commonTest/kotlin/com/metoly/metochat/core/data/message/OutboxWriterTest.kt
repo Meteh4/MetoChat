@@ -4,6 +4,7 @@ package com.metoly.metochat.core.data.message
 
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.data.e2ee.MlsAtomicCommitWriteResult
+import com.metoly.metochat.core.data.e2ee.MlsAtomicCommitWriteRefusal
 import com.metoly.metochat.core.data.e2ee.OutboxOpen
 import com.metoly.metochat.core.data.e2ee.OutboxPayloadProtector
 import com.metoly.metochat.core.data.e2ee.ProtectedRecordStore
@@ -15,6 +16,7 @@ import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.LocalJson
 import com.metoly.metochat.core.data.local.LocalOwnerState
 import com.metoly.metochat.core.database.entity.OutboxEntity
+import com.metoly.metochat.core.database.dao.OutboxDao
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.MessageContent
@@ -28,6 +30,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.serialization.decodeFromString
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -224,6 +227,85 @@ class OutboxWriterTest {
         runCurrent()
         assertTrue(update.await())
         assertNotNull(outbox.rows.value[CLIENT_ID])
+    }
+
+    @Test
+    fun insertReturningZeroRowIdIsAccepted() = runTest {
+        val outbox = FakeOutboxDao()
+        val zeroRowIdDao = object : OutboxDao by outbox {
+            override suspend fun insertIfAbsent(message: OutboxEntity): Long {
+                val inserted = outbox.insertIfAbsent(message)
+                return if (inserted >= 0L) 0L else inserted
+            }
+        }
+        val writer = OutboxWriter(zeroRowIdDao, TestOwner(), protector(), backgroundScope)
+        runCurrent()
+        val save = async { writer.saveDurably(OWNER, mlsRecord()) }
+        runCurrent()
+        assertTrue(save.await())
+        assertNotNull(outbox.rows.value[CLIENT_ID])
+    }
+
+    @Test
+    fun independentWriterCannotReplaceAnEnvelopeInsertedOrUpdatedAfterItsRead() = runTest {
+        for (existingRow in listOf(false, true)) {
+            val outbox = FakeOutboxDao()
+            val protector = protector()
+            val owner = TestOwner()
+            val writing = OutboxWriter(outbox, owner, protector, backgroundScope)
+            runCurrent()
+            val stale = mlsRecord().let { it.copy(delivery = it.delivery.copy(mlsEnvelope = null)) }
+            if (existingRow) {
+                val initial = async { writing.saveDurably(OWNER, stale) }
+                runCurrent()
+                assertTrue(initial.await())
+            }
+            val paused = PausingOutboxDao(outbox)
+            val other = OutboxWriter(paused, owner, protector, backgroundScope)
+            runCurrent()
+            val staleSave = async { other.saveDurably(OWNER, stale) }
+            paused.observed.await()
+            val committed = writing.withPreparedAtomicCommit(mlsRecord()) {
+                writing.writePreparedWithinTransaction(it)
+            }
+            assertEquals(MlsAtomicCommitWriteResult.Applied, committed)
+            val newest = assertNotNull(outbox.rows.value[CLIENT_ID])
+            paused.resume.complete(Unit)
+            assertEquals(false, staleSave.await())
+            assertEquals(newest, outbox.rows.value[CLIENT_ID])
+        }
+    }
+
+    @Test
+    fun preparedAtomicWriteRefusesWhenAnotherWriterReplacedTheObservedRow() = runTest {
+        val outbox = FakeOutboxDao()
+        val writer = OutboxWriter(outbox, TestOwner(), protector(), backgroundScope)
+        runCurrent()
+        val original = row().copy(contentJson = "old")
+        outbox.rows.value = mapOf(CLIENT_ID to original)
+        // A plain legacy row with a valid non-MLS delivery can be inspected before sealing.
+        val legacyDelivery = mlsRecord().delivery.copy(mlsEnvelope = null)
+        outbox.rows.value = mapOf(CLIENT_ID to original.copy(deliveryJson = LocalJson.encodeToString(Delivery.serializer(), legacyDelivery)))
+        var winning: OutboxEntity? = null
+        val result = writer.withPreparedAtomicCommit(mlsRecord()) { prepared ->
+            winning = assertNotNull(outbox.rows.value[CLIENT_ID]).copy(contentJson = "other writer")
+            outbox.upsert(assertNotNull(winning))
+            writer.writePreparedWithinTransaction(prepared)
+        }
+        assertEquals(MlsAtomicCommitWriteResult.Refused(MlsAtomicCommitWriteRefusal.ConstraintViolation), result)
+        assertEquals(winning, outbox.rows.value[CLIENT_ID])
+    }
+
+    private class PausingOutboxDao(private val delegate: OutboxDao) : OutboxDao by delegate {
+        val observed = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+
+        override suspend fun get(clientId: String): OutboxEntity? {
+            val snapshot = delegate.get(clientId)
+            observed.complete(Unit)
+            resume.await()
+            return snapshot
+        }
     }
 
     private fun envelope(

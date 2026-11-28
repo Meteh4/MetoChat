@@ -310,12 +310,12 @@ class P04024VerifierMutationTests(unittest.TestCase):
 
     def test_32_f4_rejects_an_unknown_file(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.DOC, "`MlsAtomicCommit.kt:373`", "`NotAFile.kt:373`")
+        self.replace_once(root, gate.DOC, "`MlsAtomicCommit.kt:375`", "`NotAFile.kt:373`")
         self.assert_fails_with(root, "cites unknown file")
 
     def test_33_f4_rejects_a_cite_past_the_end(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.DOC, "`MlsAtomicCommit.kt:373`", "`MlsAtomicCommit.kt:37300`")
+        self.replace_once(root, gate.DOC, "`MlsAtomicCommit.kt:375`", "`MlsAtomicCommit.kt:37300`")
         self.assert_fails_with(root, "outside")
 
     def test_34_f4_rejects_an_orphan_bare_cite(self) -> None:
@@ -323,7 +323,7 @@ class P04024VerifierMutationTests(unittest.TestCase):
         self.replace_once(
             root,
             gate.DOC,
-            "Room transaction as the native group state (`MlsAtomicCommit.kt:373`)",
+            "Room transaction as the native group state (`MlsAtomicCommit.kt:375`)",
             "Room transaction as the native group state, see `:373`",
         )
         self.assert_fails_with(root, "orphan bare cite")

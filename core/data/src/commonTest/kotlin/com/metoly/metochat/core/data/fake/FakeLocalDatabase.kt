@@ -224,6 +224,34 @@ internal class FakeOutboxDao : OutboxDao {
         rows.update { current -> current + (message.clientId to message) }
     }
 
+    override suspend fun insertIfAbsent(message: OutboxEntity): Long {
+        if (failWrites) throw IllegalStateException("Outbox storage unavailable")
+        while (true) {
+            val current = rows.value
+            if (message.clientId in current) return -1L
+            if (rows.compareAndSet(current, current + (message.clientId to message))) return 1L
+        }
+    }
+
+    override suspend fun replaceIfUnchanged(
+        clientId: String, conversationId: String, createdAtMicros: Long, contentJson: String,
+        failureJson: String?, deliveryJson: String, expectedConversationId: String,
+        expectedCreatedAtMicros: Long, expectedContentJson: String, expectedFailureJson: String?,
+        expectedDeliveryJson: String,
+    ): Int {
+        if (failWrites) throw IllegalStateException("Outbox storage unavailable")
+        while (true) {
+            val current = rows.value
+            val old = current[clientId]
+            if (old == null || old.conversationId != expectedConversationId ||
+                old.createdAtMicros != expectedCreatedAtMicros || old.contentJson != expectedContentJson ||
+                old.failureJson != expectedFailureJson || old.deliveryJson != expectedDeliveryJson
+            ) return 0
+            val replacement = OutboxEntity(clientId, conversationId, createdAtMicros, contentJson, failureJson, deliveryJson)
+            if (rows.compareAndSet(current, current + (clientId to replacement))) return 1
+        }
+    }
+
     override suspend fun delete(clientId: String) {
         rows.update { current -> current - clientId }
     }

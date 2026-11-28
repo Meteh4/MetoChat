@@ -58,8 +58,8 @@ at the cited line does.
 | 8 | journal insert | `MlsReceiveRecoveryStartup.kt:428-440` | only `MlsJournalMutation.Applied` proceeds; `AlreadyExists` and `Conflict` both fall to the `else` arm and refuse — this is the in-flight window |
 | 9 | provider flush | `MlsReceiveRecoveryStartup.kt:441-449` | `nativeAdapter.commit` runs ahead of the gate: the marker cannot stop a second native flush, only a second application mutation |
 | 10 | provider-applied phase | `MlsReceiveRecoveryStartup.kt:450-463` | advances the journal to `provider_applied` with the post-state digest |
-| 11 | dedupe lookup | `MlsAtomicCommit.kt:457` (and `MlsAtomicCommit.kt:301` on the legacy direct path) | the `lookupDedupe` decision: `Missing` → write; `Existing` → `Replayed`; `Refused` → `DedupeMarker / <reason>` |
-| 12 | the write, or its omission | `MlsAtomicCommit.kt:495-506` vs `:459-462` | first delivery: event + marker + journal deletion in one `transactions.write`; replay: `deleteJournalOrAbort` only |
+| 11 | dedupe lookup | `MlsAtomicCommit.kt:459` (and `MlsAtomicCommit.kt:303` on the legacy direct path) | the `lookupDedupe` decision: `Missing` → write; `Existing` → `Replayed`; `Refused` → `DedupeMarker / <reason>` |
+| 12 | the write, or its omission | `MlsAtomicCommit.kt:497-508` vs `:461-464` | first delivery: event + marker + journal deletion in one `transactions.write`; replay: `deleteJournalOrAbort` only |
 | 13 | release gate | `MlsReceiveRecoveryStartup.kt:464-488` | plaintext is released on `Applied` only; `Replayed` and `Refused` both call `plaintext.fill(0)` and return without a release path |
 | 14 | route disposition | `MlsIncomingMessageProcessor.kt:225` | `is MlsIncomingReceiveResult.Replayed -> keepSealed(base, existing)` — no insert, no content rewrite |
 | 15 | leaf-side counting | `MlsIncomingMessageProcessor.kt:161-162` and `MlsIncomingMessageProcessor.kt:287-288` | `observation` stays unset on a replay, so `record(null)` returns at once: a replay is not counted twice |
@@ -70,7 +70,7 @@ insert to `AlreadyExists` when `samePayload` holds and `Conflict` when it does n
 (`RoomMlsCommitJournalStore.kt:24-39`); `prepareReceive` refuses anything that is not `Applied`
 (`MlsCommitJournal.kt:262`). Once the first delivery has finished its journal row is gone — the Applied arm deletes it
 — so the only thing left that can recognise the duplicate is the marker table, which is why the marker is written in
-the same transaction as the event (`MlsAtomicCommit.kt:498-503`).
+the same transaction as the event (`MlsAtomicCommit.kt:500-505`).
 
 `RoomMlsAtomicCommitStore.lookupDedupe` is the decision itself (`RoomMlsAtomicCommitStore.kt:106-139`), and it has
 four outcomes rather than two: no marker → `Missing`; marker with a *different* digest →
@@ -82,13 +82,13 @@ compares canonical ID, conversation, kind, epoch, binary group ID, ciphertext, a
 concurrent writers. The two writers, `writeDedupeMarker` and `writeCanonicalMessage`,
 treat Room's `-1` from an `OnConflictStrategy.IGNORE` insert as `AlreadyExists` (`RoomMlsAtomicCommitStore.kt:65` and
 `RoomMlsAtomicCommitStore.kt:92`), so the primary key is a live refusal path with a name, not a silent no-op. The
-store interface also carries a default `lookupDedupe` returning `Missing` (`MlsAtomicCommit.kt:260-261`) — **1**
+store interface also carries a default `lookupDedupe` returning `Missing` (`MlsAtomicCommit.kt:262-263`) — **1**
 default a hand-written store could inherit; `RoomMlsAtomicCommitStore` overrides it, and the deployed coordinator is
 built with that store (`DataModule.kt:411`).
 
 The two receive entry points differ by one write, and the page keeps them apart. The provider-backed path
-(`MlsAtomicCommit.kt:495-506`) commits **3** durable effects — event, marker, journal deletion — because "the native
-provider has already persisted the complete mutation"; the legacy direct path (`MlsAtomicCommit.kt:558-576`)
+(`MlsAtomicCommit.kt:497-508`) commits **3** durable effects — event, marker, journal deletion — because "the native
+provider has already persisted the complete mutation"; the legacy direct path (`MlsAtomicCommit.kt:560-578`)
 additionally writes the group state, for **4**. A replay branch in either path writes **0** application rows; in the
 provider-backed one its only durable effect is deleting the journal row it no longer needs.
 
@@ -193,7 +193,7 @@ mutation" will need a key; today the queue has an identity for the payload and n
   welcome-acknowledgement ledger is one of them: both are JSON in the metadata table
   (`MlsLeafProcessingStore.kt:198`, `MlsWelcomeAcknowledgementStore.kt:73-76`). Epoch identity for a replay is
   decided by comparing digests and tags, never by an epoch row.
-- **1** `lookupDedupe` default that answers `Missing` (`MlsAtomicCommit.kt:260-261`). A store that does not override
+- **1** `lookupDedupe` default that answers `Missing` (`MlsAtomicCommit.kt:262-263`). A store that does not override
   it cannot detect a replay at all, and nothing in the types objects.
 - **0** typed arms for `EM027` in the remote-rejection table (`MlsRemoteRejection.kt`). That table carries **12**
   `(function, code)` pairs naming one of the two ledger RPCs — **10** for `accept_mls_group_commit`, **2** for

@@ -3,6 +3,8 @@
 package com.metoly.metochat.core.database.dao
 
 import androidx.room3.Dao
+import androidx.room3.Insert
+import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
 import androidx.room3.Upsert
 import com.metoly.metochat.core.database.entity.OutboxEntity
@@ -24,6 +26,32 @@ public interface OutboxDao {
 
     @Upsert
     public suspend fun upsert(message: OutboxEntity)
+
+    /** Insert only while this client id is still absent; -1 means an existing row won. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    public suspend fun insertIfAbsent(message: OutboxEntity): Long
+
+    /** Replace only the exact row that the caller inspected; the returned count must be one. */
+    @Query(
+        "UPDATE outbox SET conversation_id = :conversationId, created_at_micros = :createdAtMicros, " +
+            "content_json = :contentJson, failure_json = :failureJson, delivery_json = :deliveryJson " +
+            "WHERE client_id = :clientId AND conversation_id = :expectedConversationId " +
+            "AND created_at_micros = :expectedCreatedAtMicros AND content_json = :expectedContentJson " +
+            "AND failure_json IS :expectedFailureJson AND delivery_json = :expectedDeliveryJson",
+    )
+    public suspend fun replaceIfUnchanged(
+        clientId: String,
+        conversationId: String,
+        createdAtMicros: Long,
+        contentJson: String,
+        failureJson: String?,
+        deliveryJson: String,
+        expectedConversationId: String,
+        expectedCreatedAtMicros: Long,
+        expectedContentJson: String,
+        expectedFailureJson: String?,
+        expectedDeliveryJson: String,
+    ): Int
 
     @Query("DELETE FROM outbox WHERE client_id = :clientId")
     public suspend fun delete(clientId: String)
