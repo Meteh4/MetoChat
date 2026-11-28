@@ -480,8 +480,9 @@ further deliveries through this sender instance, including unrelated groups, unt
 replacement is **not** a proven safe recovery procedure. The quarantine and native candidate are
 volatile; this change does not provide an outgoing journal, durable group ownership, cross-process or
 cross-instance exclusion, atomic native flush, proof of Room rollback, or crash reconciliation. Other
-repository paths and already queued or concurrent outbox writers can still write a stale view; the
-point-in-time admission cannot serialize them. A result lost at native prepare before the candidate
+repository paths and concurrent outbox writers can still write a stale view; the point-in-time
+admission cannot serialize them. AUDIT-493 below narrows the queued-save case for the same writer
+when a stored MLS envelope can be read, without resolving other writers or delete/reinsert races. A result lost at native prepare before the candidate
 reaches this path remains a separate gap. No in-flight RPC is retracted. Recovery/readd/reboot remain
 disabled; P04-007/014/058/059/060/061 remain open.
 
@@ -493,3 +494,35 @@ refusal, replay, acknowledged handoff and a waiting retry. Four broken arming/cl
 controls failed. The extracted harness stubs the atomic coordinator, native, lifecycle, transport and
 storage; it does not execute the repository, Room, Android or OpenMLS. The separate static mutation
 checks cover the repository branches, not their runtime concurrency.
+
+### AUDIT-493: preserve a stored MLS envelope against same-writer stale saves
+
+An ordinary queued outbox save may have captured its `Delivery` before a later local MLS transaction
+inserted an envelope. Sharing a mutex alone does not impose queue order on that transaction: if the
+stale save takes the mutex afterward, an unconditional upsert can erase the envelope. Both queued
+saves and atomic outbox preparation now check the current row while holding the same `OutboxWriter`
+mutex. If an existing decoded row contains an MLS envelope, they refuse a missing or different
+incoming envelope, a different conversation, or any mismatch in group, epoch, message, AAD,
+transport, client ID, digest or post-state marker. An unreadable or undecodable row is refused;
+`saveDurably` reports false for this refusal, while an asynchronous save logs failure. Exact-envelope
+updates and ordinary rows without an MLS envelope remain allowed.
+
+This is a **point-in-time read followed by a separate upsert**, not a database compare-and-swap.
+Only operations following these guarded paths under the same writer instance's mutex are serialized.
+A direct call to the transaction-writer method outside its admitted callback bypasses this guard.
+A second writer/process or
+other direct DAO operation can insert, replace or delete between the read and upsert; a deliberately
+interleaved fake-DAO witness demonstrates that race. Queue removals, direct conversation deletes,
+row deletion followed by a later save, old clients, owner-generation races, future formats and vault
+rollback are not fenced by this change. It preserves the compared envelope fields, not every field of
+the outbox payload, and does not prove a candidate was committed or reconcile an uncertain provider.
+Opening every existing row adds a vault read and may conservatively block normal updates while the
+vault or stored row is unreadable. The prior instance-local sender quarantine and all durable recovery
+limitations remain. Recovery/readd/reboot stay disabled; P04-007/014/058/059/060/061 remain open.
+
+Four checked-in common-test cases cover queued stale saves, eight envelope/route mismatches, unreadable
+rows and ordinary non-MLS updates. They were not run in the full Gradle/Room suite here. A Kotlin
+2.4.21 extracted-source harness using production writer queue, atomic admission, write and comparison
+methods with a fake DAO/protector/codec passed five scenarios, including the expected cross-writer
+race witness; three deliberately broken queue/atomic/unreadable guards failed. These fake tests do not
+prove actual Room, vault, Android, process-death or cross-process behavior.

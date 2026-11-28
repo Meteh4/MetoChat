@@ -28,6 +28,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.serialization.decodeFromString
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -123,6 +124,129 @@ class OutboxWriterTest {
         )
         assertTrue(envelope.matches(byteArrayOf(1, 2, 3), 4L, byteArrayOf(9, 8, 7), byteArrayOf(6)))
     }
+
+    @Test
+    fun queuedStaleSaveCannotReplaceMlsEnvelopeInsertedWhileWaitingForTheWriter() = runTest {
+        val outbox = FakeOutboxDao()
+        val writer = OutboxWriter(outbox, TestOwner(), protector(), backgroundScope)
+        runCurrent()
+        val candidate = mlsRecord()
+        val stale = candidate.copy(delivery = candidate.delivery.copy(mlsEnvelope = null))
+        assertEquals(
+            MlsAtomicCommitWriteResult.Applied,
+            writer.withPreparedAtomicCommit(candidate) { prepared ->
+                // The old snapshot is already queued when the local transaction inserts the candidate.
+                writer.save(OWNER, stale)
+                runCurrent()
+                writer.writePreparedWithinTransaction(prepared)
+            },
+        )
+        val inserted = assertNotNull(outbox.rows.value[CLIENT_ID])
+        runCurrent()
+        assertEquals(inserted, outbox.rows.value[CLIENT_ID])
+        val pending = async { writer.saveDurably(OWNER, stale) }
+        runCurrent()
+        assertEquals(false, pending.await())
+        assertEquals(inserted, outbox.rows.value[CLIENT_ID])
+    }
+
+    @Test
+    fun storedMlsEnvelopeRequiresExactIdentityInQueuedAndAtomicSaves() = runTest {
+        val outbox = FakeOutboxDao()
+        val protector = protector()
+        val writer = OutboxWriter(outbox, TestOwner(), protector, backgroundScope)
+        runCurrent()
+        val record = mlsRecord()
+        assertEquals(MlsAtomicCommitWriteResult.Applied, writer.withPreparedAtomicCommit(record) {
+            writer.writePreparedWithinTransaction(it)
+        })
+        val inserted = assertNotNull(outbox.rows.value[CLIENT_ID])
+        val variants = listOf(
+            envelope(group = byteArrayOf(2)),
+            envelope(epoch = 5L),
+            envelope(message = byteArrayOf(8)),
+            envelope(aad = byteArrayOf(4)),
+            envelope(transport = "other"),
+            envelope(client = "different"),
+            envelope(digest = byteArrayOf(10)),
+            envelope(state = byteArrayOf(11)),
+        )
+        for (different in variants) {
+            val changed = record.copy(delivery = record.delivery.copy(mlsEnvelope = different))
+            val saved = async { writer.saveDurably(OWNER, changed) }
+            runCurrent()
+            assertEquals(false, saved.await())
+            var called = false
+            val result = writer.withPreparedAtomicCommit(changed) { called = true; Unit }
+            assertEquals(null, result)
+            assertTrue(!called)
+            assertEquals(inserted, outbox.rows.value[CLIENT_ID])
+        }
+        val moved = record.copy(message = record.message.copy(conversationId = ConversationId("different")))
+        val movedSave = async { writer.saveDurably(OWNER, moved) }
+        runCurrent()
+        assertEquals(false, movedSave.await())
+        assertEquals(inserted, outbox.rows.value[CLIENT_ID])
+        val same = async { writer.saveDurably(OWNER, record) }
+        runCurrent()
+        assertEquals(true, same.await())
+        val opened = assertIs<OutboxOpen.Sealed>(protector.open(OWNER, CLIENT_ID, assertNotNull(outbox.rows.value[CLIENT_ID]).contentJson))
+        assertNotNull(LocalJson.decodeFromString<Delivery>(opened.payload.deliveryJson).mlsEnvelope)
+    }
+
+    @Test
+    fun unreadableExistingRowCannotBeOverwrittenByEitherWritePath() = runTest {
+        val outbox = FakeOutboxDao()
+        val unreadable = row().copy(contentJson = "sealed1:invalid")
+        outbox.rows.value = mapOf(CLIENT_ID to unreadable)
+        val writer = OutboxWriter(outbox, TestOwner(), protector(), backgroundScope)
+        runCurrent()
+        val stale = mlsRecord().let { it.copy(delivery = it.delivery.copy(mlsEnvelope = null)) }
+        val saved = async { writer.saveDurably(OWNER, stale) }
+        runCurrent()
+        assertEquals(false, saved.await())
+        var called = false
+        assertEquals(null, writer.withPreparedAtomicCommit(mlsRecord()) { called = true; Unit })
+        assertTrue(!called)
+        assertEquals(unreadable, outbox.rows.value[CLIENT_ID])
+    }
+
+    @Test
+    fun ordinaryNonMlsRowsCanStillBeUpdated() = runTest {
+        val outbox = FakeOutboxDao()
+        val writer = OutboxWriter(outbox, TestOwner(), protector(), backgroundScope)
+        runCurrent()
+        val record = mlsRecord().let { it.copy(delivery = it.delivery.copy(mlsEnvelope = null)) }
+        val first = async { writer.saveDurably(OWNER, record) }
+        runCurrent()
+        assertTrue(first.await())
+        val update = async { writer.saveDurably(OWNER, record.copy(delivery = record.delivery.copy(committing = true))) }
+        runCurrent()
+        assertTrue(update.await())
+        assertNotNull(outbox.rows.value[CLIENT_ID])
+    }
+
+    private fun envelope(
+        group: ByteArray = byteArrayOf(1),
+        epoch: Long = 4L,
+        message: ByteArray = byteArrayOf(9),
+        aad: ByteArray = byteArrayOf(6),
+        transport: String = "transport",
+        client: String = CLIENT_ID,
+        digest: ByteArray = byteArrayOf(7),
+        state: ByteArray = byteArrayOf(8),
+    ) = MlsOutboxEnvelope(group, epoch, message, aad, transport, client, digest, state)
+
+    private fun mlsRecord() = OutboxRecord(
+        message = OutgoingMessage(
+            clientId = ClientMessageId(CLIENT_ID),
+            conversationId = ConversationId("conversation-1"),
+            content = MessageContent.Text("secret"),
+            createdAt = Instant.fromEpochSeconds(1),
+            status = OutgoingMessageStatus.Sending,
+        ),
+        delivery = Delivery(draft = MessageDraft.Text("secret"), mlsEnvelope = envelope()),
+    )
 
     private fun row() = OutboxEntity(
         clientId = CLIENT_ID,

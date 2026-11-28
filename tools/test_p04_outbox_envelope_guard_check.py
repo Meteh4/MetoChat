@@ -1,0 +1,60 @@
+"""Mutation witnesses for the same-writer MLS outbox guard."""
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("guard", ROOT / "tools/p04-outbox-envelope-guard-check.py")
+guard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(guard)
+
+
+class OutboxGuardTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        path = self.root / guard.WRITER
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text((ROOT / guard.WRITER).read_text())
+
+    def mutate(self, old, new):
+        path = self.root / guard.WRITER
+        text = path.read_text()
+        self.assertEqual(1, text.count(old))
+        path.write_text(text.replace(old, new))
+        self.assertTrue(guard.check(self.root))
+
+    def test_live(self):
+        self.assertEqual([], guard.check(self.root))
+
+    def test_queue_guard(self):
+        self.mutate("check(preservesStoredMlsEnvelope(userId, record))", "check(true)")
+
+    def test_atomic_guard(self):
+        self.mutate("if (!preservesStoredMlsEnvelope(userId, record)) return@withLock null", "if (false) return@withLock null")
+
+    def test_unreadable(self):
+        self.mutate("is OutboxOpen.Refused -> return false", "is OutboxOpen.Refused -> return true")
+
+    def test_incoming_absent(self):
+        self.mutate("val incoming = record.delivery.mlsEnvelope ?: return false", "val incoming = record.delivery.mlsEnvelope ?: return true")
+
+    def test_route(self):
+        self.mutate("existing.conversationId != record.message.conversationId.value", "existing.conversationId == record.message.conversationId.value")
+
+    def test_matching_fields(self):
+        for name in ("expectedGroupId", "expectedEpoch", "expectedMessage", "expectedAuthenticatedData", "expectedTransport", "expectedSerializedGroupState", "expectedClientMessageId", "expectedMessageDigest"):
+            with self.subTest(field=name):
+                path = self.root / guard.WRITER
+                original = path.read_text()
+                needle = name + " ="
+                self.assertEqual(1, original.count(needle))
+                path.write_text(original.replace(needle, "missingField ="))
+                self.assertTrue(guard.check(self.root))
+                path.write_text(original)
+
+
+if __name__ == "__main__":
+    unittest.main()

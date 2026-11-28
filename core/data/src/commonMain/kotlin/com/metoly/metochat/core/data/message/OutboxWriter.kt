@@ -123,6 +123,9 @@ internal class OutboxWriter(
     ): T? = atomicWriteMutex.withLock {
         val userId = owner.userId.value ?: return@withLock null
         val generation = owner.generation.value
+        // The caller's record may be a stale in-memory view. Never replace an already stored
+        // MLS envelope with a missing or different one through this writer instance.
+        if (!preservesStoredMlsEnvelope(userId, record)) return@withLock null
         val entity = try {
             record.toEntity(userId)
         } catch (cancelled: CancellationException) {
@@ -175,7 +178,55 @@ internal class OutboxWriter(
      * barrier the direct-encryption path waits on before any RPC, so a message is never sent with an outbox row that does not exist.
      */
     private suspend fun persist(userId: String, record: OutboxRecord) {
+        // Ordinary queued saves can have been captured before an MLS transaction inserted its
+        // candidate. The queue and atomic path share atomicWriteMutex while this check and write run.
+        check(preservesStoredMlsEnvelope(userId, record)) { "Refusing to replace an existing MLS outbox envelope" }
         outbox.upsert(record.toEntity(userId))
+    }
+
+    /**
+     * Read-only, point-in-time guard shared by the queued and atomic write paths. An unreadable or
+     * undecodable stored row cannot prove that it has no MLS envelope. This is not a database CAS:
+     * another writer or process can still change the row between this read and the later upsert.
+     */
+    private suspend fun preservesStoredMlsEnvelope(userId: String, record: OutboxRecord): Boolean {
+        val existing = outbox.get(record.message.clientId.value) ?: return true
+        val deliveryJson = when (val opened = protector.open(userId, existing.clientId, existing.contentJson)) {
+            is OutboxOpen.Sealed -> opened.payload.deliveryJson
+            OutboxOpen.Legacy -> existing.deliveryJson
+            is OutboxOpen.Refused -> return false
+        }
+        val storedDelivery = try {
+            LocalJson.decodeFromString(Delivery.serializer(), deliveryJson)
+        } catch (_: Exception) {
+            return false
+        }
+        val stored = storedDelivery.mlsEnvelope ?: return true
+        if (existing.conversationId != record.message.conversationId.value) return false
+        val incoming = record.delivery.mlsEnvelope ?: return false
+        val group = incoming.copyGroupId()
+        val message = incoming.copySerializedMessage()
+        val aad = incoming.copyAuthenticatedData()
+        val state = incoming.copySerializedGroupState()
+        val digest = incoming.copySerializedMessageDigest()
+        return try {
+            stored.matches(
+                expectedGroupId = group,
+                expectedEpoch = incoming.epoch,
+                expectedMessage = message,
+                expectedAuthenticatedData = aad,
+                expectedTransport = incoming.transport,
+                expectedSerializedGroupState = state,
+                expectedClientMessageId = incoming.clientMessageId,
+                expectedMessageDigest = digest,
+            )
+        } finally {
+            group.fill(0)
+            message.fill(0)
+            aad.fill(0)
+            state.fill(0)
+            digest.fill(0)
+        }
     }
 
     private suspend fun read(entity: OutboxEntity): OutboxRecord? {
