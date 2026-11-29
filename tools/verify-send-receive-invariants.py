@@ -7,8 +7,8 @@ serialize new ciphertext*. Measured first, the tree already refuses that acciden
 its own reason written down: `submit()` accepts no authority but the capability `prepareAndCommit` issues
 after the native fence and throws `MessageError.ConfirmationUnknown` otherwise; a durable outbox row must
 match its rebuilt transport byte-for-byte before the fence is consulted; after a restart only
-`confirmCommitted` may authorize the retry; a staged candidate handed to the pending map must be retried
-rather than re-prepared; and `GroupUnresolved` / `CredentialChangeBlocked` are typed separately so a security
+`confirmCommitted` may authorize the retry; a staged candidate handed to the pending map must remain exact
+rather than be re-prepared (native source refuses replay after an attempted flush); and `GroupUnresolved` / `CredentialChangeBlocked` are typed separately so a security
 refusal cannot be read as an ordinary encryption error that resets the prepared plan. On the receiving side
 the position is read from `native.currentGroupEpoch` and a page that cannot advance the cursor is refused as
 `GroupCommitCatchUpStalled` rather than reported as caught up.
@@ -55,7 +55,7 @@ REQUIRED_CLAIMS = (
     "Security refusals keep their own type",
     "The position is read, never stored",
     "Only an empty page means caught up",
-    "One page, one transaction",
+    "Separate message-page and MLS event boundaries",
     "Recorded limits",
 )
 
@@ -93,13 +93,32 @@ REQUIRED_CAPABILITY_REVOCATIONS = 10
 
 
 def _function_body(text: str, header: str) -> str | None:
-    """The braces-balanced body after `header`, or None when the header is gone."""
+    """The braces-balanced body after `header`, or None when the header is gone.
+
+    A header that already ends in `{` (block anchors used by `_block`) opens the body
+    itself. Otherwise the first `{` *outside the parameter list* is the body: a default
+    value like `onRejectedCandidate: … = {}` would otherwise be mistaken for it and the
+    extracted "body" would be those two characters.
+    """
     at = text.find(header)
     if at < 0:
         return None
-    open_at = text.find("{", at)
-    if open_at < 0:
-        return None
+    if header.rstrip().endswith("{"):
+        open_at = at + header.rfind("{")
+    else:
+        depth_paren = header.count("(") - header.count(")")
+        open_at = -1
+        for index in range(at + len(header), len(text)):
+            char = text[index]
+            if char == "(":
+                depth_paren += 1
+            elif char == ")":
+                depth_paren -= 1
+            elif char == "{" and depth_paren <= 0:
+                open_at = index
+                break
+        if open_at < 0:
+            return None
     depth = 0
     for index in range(open_at, len(text)):
         char = text[index]
@@ -161,6 +180,33 @@ def check(root: Path) -> tuple[list[str], list[str]]:
                     f"C1 §2.3.2 no longer cites `{citation}`, so its line anchors cannot be checked against "
                     "the code that enforces the rule."
                 )
+        for boundary in (
+            "No all-or-nothing transaction for an entire MLS Commit page is established here",
+            "not that it equals\n  the real MLS current epoch",
+        ):
+            if boundary not in section:
+                errors.append(f"C1 §2.3.2 lost its receive-side limit `{boundary}`")
+        # Verify the one outcome-type citation refreshed in AUDIT-440, not all historical
+        # line anchors in this section. A filename alone previously let a stale range pass.
+        outcome_cites = re.findall(r"`MlsOutgoingMessageSender\.kt:(\d+)-(\d+)`", section)
+        if len(outcome_cites) != 1:
+            errors.append("C1 outcome-type citation must name exactly one sender line range")
+        else:
+            start, end = map(int, outcome_cites[0])
+            lines = sender.splitlines()
+            if start < 1 or end < start or end > len(lines) or end - start > 30:
+                errors.append("C1 outcome-type citation is invalid or too broad")
+            else:
+                cited = "\n".join(lines[start - 1:end])
+                if any(token not in cited for token in (
+                    "internal sealed interface MlsOutgoingCommitResult",
+                    "data class Committed(",
+                    "data class ProviderPending(",
+                    "data object Refused",
+                    "data object GroupUnresolved",
+                    "data object CredentialChangeBlocked",
+                )):
+                    errors.append("C1 outcome-type citation does not span the current sender declarations")
         if "P03-038" not in section:
             errors.append(
                 "C1 §2.3.2 dropped its limit clause naming P03-038. The restart witness (same bytes, same "
@@ -289,7 +335,7 @@ def main() -> int:
             print(f"FAIL: {error}", file=sys.stderr)
         return 1
     print(
-        "PASS: ADR 0048 §2.3.2 states the atomicity, epoch and retry invariants with their citations, the "
+        "PASS: ADR 0048 §2.3.2 states the selected boundaries, outcome citation and retry invariants; the "
         "submission step can only hand over already-fenced bytes, every fence and typed refusal it depends on "
         "is still consulted, and the receive side still refuses a page that cannot advance its derived cursor."
     )

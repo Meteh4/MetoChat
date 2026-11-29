@@ -194,16 +194,15 @@ class Case(unittest.TestCase):
 
     def test_a_credential_built_from_caller_bytes_is_a_finding(self) -> None:
         root = stage()
-        edit(root, f"{guard.SRC}/lifecycle.rs", "credential: BasicCredential::new(identity.binding.clone()).into(),",
-             "credential: BasicCredential::new(caller_supplied_binding.clone()).into(),")
+        edit_all(root, f"{guard.SRC}/lifecycle.rs", "credential: BasicCredential::new(identity.binding.clone()).into(),",
+                 "credential: BasicCredential::new(caller_supplied_binding.clone()).into(),")
         self.assertTrue(any("no longer built from `identity.binding`" in f for f in guard.findings(root)))
 
     def test_a_missing_signing_key_reference_check_is_a_finding(self) -> None:
         root = stage()
         # Both occurrences must go: provisioning reads the key by the same reference, and a lone surviving check
         # would leave C5 silent while the create path stopped refusing a foreign key.
-        edit_all(root, f"{guard.SRC}/lifecycle.rs", ".ok_or(MlsNativeOutgoingError::SigningKeyMissing)?",
-                 ".unwrap_or_else(SignatureKeyPair::zeroed)")
+        edit_all(root, f"{guard.SRC}/lifecycle.rs", "SigningKeyMissing", "SigningKeyAbsent")
         self.assertTrue(any("`SigningKeyMissing` is gone" in f for f in guard.findings(root)))
 
     def test_merging_on_the_epoch_alone_is_a_finding(self) -> None:

@@ -199,8 +199,8 @@ class P04015VerifierMutationTests(unittest.TestCase):
     def test_15_f2_rejects_an_extra_key(self) -> None:
         root = self.stage_tree()
         self.replace_once(
-            root, gate.DOC, "unit tests exercising the invitee join entry point = 0",
-            "unit tests exercising the invitee join entry point = 0;\nsomething new = 3",
+            root, gate.DOC, "unit tests exercising the invitee join entry point = 6",
+            "unit tests exercising the invitee join entry point = 6;\nsomething new = 3",
         )
         self.assert_fails_with(root, "MEASURED keys differ")
 
@@ -226,11 +226,11 @@ class P04015VerifierMutationTests(unittest.TestCase):
     def test_18_f2_rejects_a_flipped_count(self) -> None:
         root = self.stage_tree()
         self.replace_once(
-            root, gate.DOC, "client catch-up loops that page the log to find a Welcome = 2",
-            "client catch-up loops that page the log to find a Welcome = 3",
+            root, gate.DOC, "client catch-up loops that page the log to find a Welcome = 3",
+            "client catch-up loops that page the log to find a Welcome = 4",
         )
         self.assert_fails_with(
-            root, "`client catch-up loops that page the log to find a Welcome` says 3"
+            root, "`client catch-up loops that page the log to find a Welcome` says 4"
         )
 
     # --- F3: bidirectional tick ---
@@ -271,7 +271,7 @@ class P04015VerifierMutationTests(unittest.TestCase):
         root = self.stage_tree()
         self.replace_once(root, gate.DOC, "**Box:** P04-015 — left OPEN on purpose", "**Box:** P04-015 — closed")
         self.assert_fails_with(
-            root, "dropped 'left OPEN on purpose' while 2 ordering zero(es) stand"
+            root, "dropped 'left OPEN on purpose' while 1 ordering zero(es) stand"
         )
 
     def test_25_f3_rejects_a_closed_companion_box(self) -> None:
@@ -282,19 +282,19 @@ class P04015VerifierMutationTests(unittest.TestCase):
     def test_26_f3_rejects_a_missing_companion_box(self) -> None:
         root = self.stage_tree()
         lines = (root / gate.ROADMAP).read_text(encoding="utf-8").split("\n")
-        idx = next(i for i, line in enumerate(lines) if line.startswith("- [") and "**P04-063" in line)
+        idx = next(i for i, line in enumerate(lines) if line.startswith("- [") and "**P04-014" in line)
         del lines[idx]
         self.write_rel(root, gate.ROADMAP, "\n".join(lines))
-        self.assert_fails_with(root, "companion box P04-063 missing")
+        self.assert_fails_with(root, "companion box P04-014 missing")
 
     def test_27_f3_rejects_a_drifted_census(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.ROADMAP, "| P04 | 67 | 17 | 50 |", "| P04 | 67 | 14 | 54 |")
+        self.replace_once(root, gate.ROADMAP, "| P04 | 67 | 21 | 46 |", "| P04 | 67 | 14 | 54 |")
         self.assert_fails_with(root, "P04 census drifted")
 
     def test_28_f3_rejects_a_missing_census_row(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.ROADMAP, "| P04 | 67 | 17 | 50 |", "| P04 | many | few | none |")
+        self.replace_once(root, gate.ROADMAP, "| P04 | 67 | 21 | 46 |", "| P04 | many | few | none |")
         self.assert_fails_with(root, "census row is missing")
 
     def test_29_f3_accepts_a_tick_once_every_zero_closes(self) -> None:
@@ -315,7 +315,7 @@ class P04015VerifierMutationTests(unittest.TestCase):
             "}\n",
         )
         self.assertEqual(gate.measured(root)[gate.MEASURED_KEYS[5]], 1)
-        self.assertEqual(gate.measured(root)[gate.MEASURED_KEYS[9]], 1)
+        self.assertEqual(gate.measured(root)[gate.MEASURED_KEYS[9]], 7)
         findings = gate.findings(root)
         self.assertTrue(
             any("every P04-015 closing precondition now measures present" in f for f in findings),
@@ -345,7 +345,7 @@ class P04015VerifierMutationTests(unittest.TestCase):
 
     def test_33_f4_rejects_a_dropped_pin(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.DOC, "`lifecycle.rs:449-454`", "`lifecycle.rs:449-453`")
+        self.replace_once(root, gate.DOC, "`lifecycle.rs:963`", "`lifecycle.rs:962`")
         self.assert_fails_with(root, "no longer cites pinned witness")
 
     def test_34_f4_rejects_a_source_that_moved_under_its_pin(self) -> None:

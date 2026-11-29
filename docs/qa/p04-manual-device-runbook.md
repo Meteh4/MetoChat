@@ -2,6 +2,10 @@
 
 - **Roadmap tasks:** P04-040 … P04-052 (thirteen `[OWNER]` boxes; **P04-053 does not exist**)
 - **Status:** Procedure. **No scenario has been run.** Nothing in this file is evidence.
+- **Scheduling (2026-11-24):** deferred — the owner has no third device on hand and no disk space
+  for an emulator, so the run waits until the owner returns home and equips another Android device.
+  No implementation task waits on this runbook; the only dependent box is itself a manual multi-device
+  scenario.
 - **Evidence handling:** follow `docs/qa/manual-evidence-workflow.md` — artefacts live outside the
   Git tree (e.g. `~/MetoChatEvidence/`), and only identifiers and results are committed.
 - **Configuration this runbook assumes:** `MAX_PAST_EPOCHS = 5` (`native/mls-core/src/operational_policy.rs:16`),
@@ -262,7 +266,7 @@ to test yet", and those two must not be recorded as the same state.
 |---|---|---|
 | `P04-054` | **runnable** | Realtime hint/cache after a removal — the token and policy path exists |
 | `P04-056` | **runnable** | no legacy static-epoch fallback — the refusal paths exist |
-| `P04-061` | **runnable** | forced fork merge — `merge_pending_commit` is called at **3** sites |
+| `P04-061` | **runnable** | forced fork merge — `merge_pending_commit` is called at **4** sites |
 | `P04-066` | **runnable** | DS-ordered commit every client rejects — the supersede column exists |
 | `P04-062` | **NOT BUILT** | split-view detection — **0** detectors in the tree |
 | `P04-067` | **NOT BUILT** | external rejoin — **0** external-commit, reinit or join-by-external paths |
@@ -301,22 +305,23 @@ passed. Say so and re-run.
 
 **Prediction:** the message stays blocked/pending with a typed reason.
 
-**What a typed reason looks like here.** `MlsOutgoingCommitResult` has **5** outcomes and only one of
+**What a typed reason looks like here.** `MlsOutgoingCommitResult` has **6** outcomes and only one of
 them is success, so "blocked with a reason" is checkable rather than vague:
 
 | outcome | what it means | what you should see |
 |---|---|---|
 | `Committed` | the only success | message goes out |
-| `ProviderPending` | native accepted, transport not done | pending, will retry |
+| `ProviderPending` | provider flush or confirmation not established | pending; safe recovery may remain blocked |
+| `LocalCommitUnknown` | local commit may have persisted; no safe retry established | blocked; do not overwrite the outbox from memory |
 | `Refused` | **fieldless** — see P04-022 | blocked, but the reason is lost |
 | `GroupUnresolved` | no GroupId/checkpoint to prepare against | blocked with its own reason |
 | `CredentialChangeBlocked` | an unapproved credential change | blocked, review needed |
 
 A `Refused` here is a **partial** pass: the message did not leak, but the reason was thrown away one
-line after it was logged. Record which of the five you got.
+line after it was logged. Record which of the six you got.
 
 1. Force a commit failure — take the network down mid-commit, or revoke the sender's KeyPackage first.
-2. Observe the outbox entry: which of the five outcomes it is, and whether it retries.
+2. Observe the outbox entry: which of the six outcomes it is, and whether it retries.
 3. Confirm no ciphertext reached the server.
 4. Repeat with the group unresolvable (delete the local GroupId) and with an unapproved credential.
 
@@ -332,8 +337,9 @@ group cipher". Both are claims this scenario tests rather than trusts.
 
 **Prediction:** the fork is detected, reported, and recovered through the documented procedure.
 
-`merge_pending_commit` is called at **3** sites (`lifecycle.rs:392`, `send.rs:1148`,
-`transport_aad.rs:165`), so the mechanism that would resolve a conflict exists. What this scenario
+`merge_pending_commit` is called at **4** sites (`lifecycle.rs:849`, `send.rs:1738`,
+`send.rs:2932`, `transport_aad.rs:165` — the production merge is `commit_group_pending`, the
+others are test-backed call sites), so the mechanism that would resolve a conflict exists. What this scenario
 adds is whether it is reached when two devices actually race.
 
 1. Take two devices offline. 2. Have each commit a membership change from the same epoch.

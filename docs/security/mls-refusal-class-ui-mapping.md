@@ -13,12 +13,11 @@ halves are measurable, and they fail together at a single line.
 
 ## 1. The information exists and is thrown away one line later
 
-`MlsOutgoingMessageSender` already distinguishes its refusals. It logs **six** distinct
-`MlsFailureCode` values across its thirteen `MlsOutgoingCommitResult.Refused` returns —
-`ProviderUnavailable` (5 sites), `StaleEpoch` (2), `InvalidInput` (2), `CredentialUnavailable` (1),
-`ConfirmationUnknown` (1), `AlreadyExists` (1) — and every one of them returns the *same*
+`MlsOutgoingMessageSender` logs **six** distinct `MlsFailureCode` values across the sender:
+`ProviderUnavailable`, `StaleEpoch`, `InvalidInput`, `CredentialUnavailable`, `ConfirmationUnknown`
+and `AlreadyExists`. Its eleven `MlsOutgoingCommitResult.Refused` sites return the same fieldless
 `data object Refused` at
-`core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt:221`.
+`core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsOutgoingMessageSender.kt:320`.
 
 The type carries no field, so the reason is structurally unable to leave the function. This is the
 P04-021 finding arriving from the other side: there, a vocabulary existed with no caller; here, a
@@ -28,11 +27,11 @@ caller exists with a vocabulary of one word.
 
 The epoch race the acceptance is about is detected in three places, and each of them names it:
 
-- `MlsOutgoingMessageSender.kt:475-482` — `candidate.epoch != conversation.checkpoint.epoch`, logged
+- `MlsOutgoingMessageSender.kt:593` — `candidate.epoch != conversation.checkpoint.epoch`, logged
   as `code=${MlsFailureCode.StaleEpoch.value}` before returning `Refused`.
-- `MlsOutgoingMessageSender.kt:503-509` — the post-preparation revalidation ("committed leaf
+- `MlsOutgoingMessageSender.kt:623` — the post-preparation revalidation ("committed leaf
   checkpoint changed before atomic write"), logged as `StaleEpoch`, returning `Refused`.
-- `MlsOutgoingMessageSender.kt:463-473` — a candidate the native layer would not bind, logged as
+- `MlsOutgoingMessageSender.kt:584` — a candidate the native layer would not bind, logged as
   `InvalidInput` and also `Refused`.
 
 The two `StaleEpoch` sites are transient by construction: the next attempt re-resolves the
@@ -42,7 +41,7 @@ it knows, and then hands the caller a value that says nothing.
 
 ## 3. What the caller does with it
 
-`core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/message/OfflineFirstMessageRepository.kt:2004-2005`
+`core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/message/OfflineFirstMessageRepository.kt:2014-2015`
 is the whole mapping:
 
 ```kotlin
@@ -115,7 +114,7 @@ Until 1 and 2 land, every group send that loses an epoch race tells the user the
 encrypted. That is not a cosmetic defect: it is the difference between "try again" and "this will
 never work", and the tree currently cannot say which.
 
-MEASURED: MlsOutgoingCommitResult.Refused return sites=13; distinct MlsFailureCode values logged in the sender=6; MessageError members=27; MessageError.EncryptionFailed production producers=26; MessageError members naming a transient epoch race=0; stale-epoch diagnostic sites that return Refused=2; retryability booleans in MlsRemoteRejection entries=38; callers of the Refused arm in the message repository=1
+MEASURED: MlsOutgoingCommitResult.Refused return sites=11; distinct MlsFailureCode values logged in the sender=6; MessageError members=27; MessageError.EncryptionFailed production producers=26; MessageError members naming a transient epoch race=0; stale-epoch diagnostic sites that return Refused=2; retryability booleans in MlsRemoteRejection entries=38; callers of the Refused arm in the message repository=1
 
 **Layer status.**
 

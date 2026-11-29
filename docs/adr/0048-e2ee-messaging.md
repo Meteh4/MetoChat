@@ -273,14 +273,20 @@ Limits, recorded rather than implied:
 The flow above describes the sealed-envelope path. The MLS group path is the one that can advance a
 group's epoch, and it is documented here separately because its safety rests on refusals that a
 plausible-looking change can undo: retry a send by encrypting again, trust a durable row, read a page
-that made no progress as caught up. Each invariant below is a rule the code enforces, with the line
-that enforces it, so a future reader can check the claim instead of trusting it.
+that made no progress as caught up. The rules below describe intended boundaries, not proof of
+end-to-end durability. The outcome-type citation and the receive-side account were rechecked in
+AUDIT-440. Other sender line anchors are historical and were not revalidated in that pass; follow
+named symbols and inspect current code before relying on them.
 
 - **Serialization happens once, before the fence.** An outgoing MLS message is prepared into an opaque
   native candidate and lands as one of the typed outcomes of `MlsOutgoingCommitResult`
-  (`MlsOutgoingMessageSender.kt:204-212`). `Committed` means "it is now legal to submit the exact
-  transport"; `ProviderPending` means the outbox row is durable but the *provider flush* still needs its
-  retry (`:208`) — the retry it authorizes is the flush, never a new encryption.
+  (`MlsOutgoingMessageSender.kt:309-330`). `Committed` means "it is now legal to submit the exact
+  transport", subject to `submit` rechecking the capability and fence. AUDIT-457 also adds a local fork-verdict
+  preflight before transport RPCs; this read is not atomic with a later verdict or an in-flight RPC. `ProviderPending` keeps an existing
+  outbox envelope from network submission when provider flush or confirmation is incomplete or the
+  exact route/fence cannot be established. It is not proof that retrying a flush will succeed, and it
+  is not permission to serialize new ciphertext. `LocalCommitUnknown` means the local transaction
+  outcome is not established; that caller does not immediately overwrite the outbox from its stale memory view.
 - **An unknown RPC result is not permission to serialize new ciphertext.** `submit()` accepts no
   authority but the capability `prepareAndCommit` issues after native commit and status-2 confirmation,
   bound to the RPC kind, the quote and the exact envelope, rechecked against the owner-bound native fence
@@ -302,9 +308,11 @@ that enforces it, so a future reader can check the claim instead of trusting it.
   restart only `confirmCommitted(groupId, serializedGroupState)` may authorize the network retry
   (`:391-404`). The accident both prevent is specific and reachable: a server response for a *reused*
   client id being paired with different bytes.
-- **One client id owns one staged operation.** Once the candidate is handed to the pending map,
-  cancellation or a provider refusal must retry *that* operation — "not prepare a second MLS message"
-  (`:605-608`). Pairing the opaque message with a different RPC kind or quote under the same id returns
+- **One client id owns one staged operation.** Once handed to the pending map, uncertainty retains
+  the exact candidate rather than preparing a second MLS message. The native source refuses replay
+  or discard after an attempted flush fails; the existing post-fence confirmation remains separate
+  and is not a cross-process or crash-safe reconciliation protocol (`:715-718`; `native/mls-core/src/send.rs`).
+  Pairing the opaque message with a different RPC kind or quote under the same id returns
   `Refused` rather than reshaping the request for the server to apply (`:386-390`).
 - **Security refusals keep their own type.** `GroupUnresolved` and `CredentialChangeBlocked` are distinct
   outcomes so that a caller "must be able to keep the message blocked without re-encrypting it, and must
@@ -314,26 +322,29 @@ that enforces it, so a future reader can check the claim instead of trusting it.
 
 On the receiving side the same discipline is about the epoch rather than the candidate:
 
-- **The position is read, never stored.** Catch-up derives its start from `native.currentGroupEpoch`
-  (`MlsDeviceLifecycleCoordinator.kt:786-793`), where `Unavailable` is a refusal and only `Missing` is a
-  genuine zero. No sync position is persisted anywhere: P03-051 *refused* a durable cursor row, and
-  `tools/verify-cursor-derived-not-stored.py` enforces that refusal, which is why a crash costs a refetch
-  and cannot leave a cursor running ahead of the rows it describes.
-- **Only an empty page means caught up.** Epochs are contiguous because `accept_mls_group_commit` records
-  only `current + 1`, so one bounded page is enough to find what follows
-  (`MlsDeviceLifecycleCoordinator.kt:770-775`), and a short page means "cap reached", not "finished"
-  (P03-049, `:795-799`). A page that cannot move the cursor ends as `GroupCommitCatchUpStalled` and
-  `return false` (`:812-821`): a silent `true` there is how an unsyncable member looks healthy.
-- **One page, one transaction.** Each page is applied inside a single local transaction on both streams
-  (`KeysetPager`, and ADR 0067 §3's same-transaction rule), so the derived position and the rows it
-  describes move together or not at all.
+- **The position is read, never stored.** MLS Commit catch-up starts from `native.currentGroupEpoch`;
+  `Unavailable` refuses and `Missing` supplies a zero epoch filter. Its independent sequence cursor is
+  in-call state, reset to zero on a new run (`MlsDeviceLifecycleCoordinator.kt:1743-1780`). The P03-051
+  gate covers this cursor, not every other acknowledgement or local-storage record.
+- **Only an empty page means caught up.** A short nonempty Commit page is not a completion signal;
+  a non-increasing sequence, refusal or authenticated divergence stops the loop. An empty page returns
+  success only if there is no unresolved rejected candidate (`MlsDeviceLifecycleCoordinator.kt:1781-1854`).
+  The DS checks that the submitted epoch equals the *claimed* prior epoch plus one, not that it equals
+  the real MLS current epoch. `commit_seq` is DS-assigned within a group; claimed epochs are untrusted
+  and clients validate the transition. A bounded page can contain competing claims and more pages may
+  be needed (`20270118131700_mls_group_commit_sequence.sql`).
+- **Separate message-page and MLS event boundaries.** `KeysetPager` applies a message-list page in a
+  local transaction (`KeysetPager.kt:240-246,270-274`); it is not the MLS Commit catch-up loop. That
+  loop processes ordered Commit events individually, and earlier events can already be applied when a
+  later event fails. No all-or-nothing transaction for an entire MLS Commit page is established here;
+  native provider flush atomicity and crash recovery remain open under P04-007 and P04-014/P04-059.
 
 Recorded limits, so the section is not read as more witnessed than it is. `P03-038` (retry after a
 process restart returns *the same ciphertext bytes at the same epoch*) is open: the byte-for-byte
 comparison above is what the code requires, but no executed restart test has confirmed it end to end.
-The cursor guarantees are executed by `KeysetPagerTest` and
-`MlsDeviceLifecycleCoordinatorCatchUpTest`, and `tools/verify-send-receive-invariants.py` keeps this
-section and the refusals it describes from drifting apart.
+`KeysetPagerTest` and `MlsDeviceLifecycleCoordinatorCatchUpTest` exercise different paths with test
+fixtures; they do not establish page-wide native MLS crash atomicity. `tools/verify-send-receive-invariants.py`
+checks selected claims and code patterns, not every line reference or an end-to-end security proof.
 
 ### 2.4 Storage / RPC schema
 

@@ -58,8 +58,8 @@ PINS = (
     (SQL_LIFECYCLE, 42, 42, "mls_group_commit_events_hash_unique"),
     (SQL_LIFECYCLE, 7, 16, "create table if not exists public.mls_conversation_groups ("),
     (KT_COORD, 96, 96, "private var acceptedPending: AcceptedPending? = null"),
-    (KT_COORD, 339, 346, "receipt.groupId != groupIdText"),
-    (KT_COORD, 238, 238, "native.ensureGroup("),
+    (KT_COORD, 352, 359, "receipt.groupId != groupIdText"),
+    (KT_COORD, 251, 251, "native.ensureGroup("),
 )
 
 COMPANIONS_OPEN = ("P04-024", "P04-026")
@@ -148,7 +148,10 @@ def measured(root: Path) -> dict[str, int]:
             root, r"\bAlreadyCommitted\b|\balready_committed\b|\bALREADY_COMMITTED\b"
         ),
         "hash-equality dedupe sites": count_in_production(
-            root, r"commit_hash\s*=\s*lower\(p_commit_hash\)"
+            # Only the accept-path lookup that *returns* the existing row (`for update` after the
+            # hash predicate). The group-state-echo publish guards with the same predicate raises
+            # on mismatch instead, so it is a binding check, not a dedupe return site.
+            root, r"commit_hash\s*=\s*lower\(p_commit_hash\)\s*for\s+update"
         ),
         "commit-hash unique constraints": count_in_production(
             root, r"mls_group_commit_events_hash_unique"
@@ -293,8 +296,8 @@ def findings(root: Path, *, verbose: bool = False) -> list[str]:
     if census is None:
         if lines:
             out.append("F3: no P04 census row in the roadmap")
-    elif (int(census.group(1)), int(census.group(2)), int(census.group(3))) != (67, 17, 50):
-        out.append("F3: P04 census drifted from 67 total / 18 completed / 49 remaining")
+    elif (int(census.group(1)), int(census.group(2)), int(census.group(3))) != (67, 21, 46):
+        out.append("F3: P04 census drifted from 67 total / 21 completed / 46 remaining")
 
     # The closing condition must be an enumerated list inside its own section.
     closing = re.search(r"(?mis)^##\s*\d+\.[^\n]*clos[^\n]*\n(.*?)(?=^##\s|\Z)", doc)

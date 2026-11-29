@@ -14,7 +14,7 @@ is to keep that sentence honest in *both* directions:
       and the next reader inherits a stale absence. This is the only gate in `tools/` whose default state is "the box
       stays open" — which is exactly why it must be able to fail in the other direction too.
   E4  the four structural facts the page rests on are re-read from source each run: `send.rs` still calls
-      `group.set_aad(...)`; `validate.sh` still forbids `extensions-draft`; the 64-leaf projection cap still sits
+      `group.set_aad(...)`; `validate.sh` still forbids `extensions-draft`; the projection leaf cap still sits
       inside `encode_committed_leaf_set`; and the Kotlin still epoch-checks the parsed leaf set before trusting it.
   E5  overreach lint, negation-aware: the page may not say the DS persists the roster, may not call the per-message
       AAD group-state authentication, and may not describe a policy version as existing.
@@ -206,7 +206,17 @@ def measured(root: Path) -> dict[str, int]:
     for table in LIFECYCLE_TABLES:
         roster_cols += len([c for c in table_columns(root, table) if DIGEST_COLUMN.search(c)
                             or c == "leaf_count"])
-    caps = re.findall(r"const MAX_LEAVES: usize = (\d+);", read(root / SRC / "lifecycle.rs"))
+    life_caps = re.findall(r"const MAX_LEAVES: usize = ([^;]+);", read(root / SRC / "lifecycle.rs"))
+    caps: list[str] = []
+    for expr in life_caps:
+        expr = expr.strip()
+        if expr.isdigit():
+            caps.append(expr)
+        elif "max_group_leaves" in expr:
+            # Leaf-ceiling work: the projection cap is now the policy ceiling itself.
+            ceiling_m = re.search(r"const MAX_GROUP_LEAVES: usize = (\d+);", read(root / SRC / "operational_policy.rs"))
+            if ceiling_m:
+                caps.append(ceiling_m.group(1))
     ceiling = re.findall(r"const MAX_GROUP_LEAVES: usize = (\d+);", read(root / SRC / "operational_policy.rs"))
     senders = sorted({name for name, body in function_bodies(root) if "device_not_active" in body})
     return {
@@ -377,7 +387,8 @@ def check(root: Path) -> tuple[list[str], list[str]]:
     if "extensions-draft" not in read(root / VALIDATE):
         findings.append("E4: `validate.sh` no longer names `extensions-draft`, so §5's \"the mechanism is excluded, "
                         "not merely undone\" is no longer true — the feature guard moved")
-    if not re.search(r"const MAX_LEAVES: usize = \d+;", read(root / SRC / "lifecycle.rs")):
+    if not re.search(r"const MAX_LEAVES: usize = (?:\d+|crate::operational_policy::MlsOperationalConfig::max_group_leaves\(\));",
+                     read(root / SRC / "lifecycle.rs")):
         findings.append("E4: `encode_committed_leaf_set`'s leaf cap is gone from lifecycle.rs; §4's cap/ceiling "
                         "mismatch has to be re-read")
     if not re.search(r"it\.epoch == nativeLifecycle\.epoch", read(root / COORDINATOR)):
@@ -459,7 +470,7 @@ def main(argv: list[str]) -> int:
         return 1
     print(f"PASS: MLS membership-policy carriers — {DOC} keeps P04-004 open on measured grounds: no group context "
           f"extension carries policy, the conversation id rides in a per-message AAD, the roster digest is client-side "
-          f"and capped at 64 against a 150-leaf ceiling, and no policy version column exists in either layer")
+          f"and capped at 150 against a 150-leaf ceiling, and no policy version column exists in either layer")
     return 0
 
 

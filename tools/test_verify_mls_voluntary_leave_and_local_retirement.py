@@ -255,7 +255,7 @@ class P04017VerifierMutationTests(unittest.TestCase):
 
     def test_27_f3_rejects_a_drifted_census(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.ROADMAP, "| P04 | 67 | 18 | 49 |", "| P04 | 68 | 14 | 53 |")
+        self.replace_once(root, gate.ROADMAP, "| P04 | 67 | 21 | 46 |", "| P04 | 68 | 14 | 53 |")
         self.assert_fails_with(root, "P04 census drifted")
 
     def test_28_f3_accepts_a_tick_once_the_leave_lands_and_the_weaknesses_close(self) -> None:

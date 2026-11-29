@@ -30,10 +30,12 @@ import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
@@ -574,6 +576,99 @@ class MlsAtomicCommitTest {
     }
 
     @Test
+    fun outgoingUncertainLocalCommitQuarantinesSenderWithoutDiscardingCandidate() = runTest {
+        for (failure in listOf(IllegalStateException("lost response"), CancellationException("lost response"))) {
+            val log = mutableListOf<String>()
+            val transactions = RecordingTransactions(log).also { it.failureAfterWrite = failure }
+            val outbox = RecordingAtomicOutbox(log)
+            val exact = withExactEnvelope(clientId = "other-client")
+            val native = RecordingOutgoingAdapter(confirm = true).also {
+                it.candidate = exact.asCandidate("operation-uncertain")
+            }
+            val lifecycle = RecordingOutgoingLifecycle(CONVERSATION_ID.encodeToByteArray())
+            val remote = FakeMessageRemoteDataSource().also { it.mlsSenderId = "owner-a" }
+            val sender = MlsOutgoingMessageSender(
+                native = native,
+                atomicCommit = coordinator(transactions, RecordingAtomicStore(log), outbox),
+                remote = remote,
+                owner = FakeLocalDataOwner("owner-a"),
+                identity = TestOutgoingIdentity,
+                lifecycle = lifecycle,
+            )
+            val authorized = withExactEnvelope()
+            assertIs<MlsOutgoingCommitResult.Committed>(
+                sender.prepareAndCommit(outgoingRecord(authorized), byteArrayOf(3), "text"),
+            )
+            val record = outgoingRecord().let {
+                it.copy(message = it.message.copy(clientId = ClientMessageId("other-client")))
+            }
+            val firstPlaintext = byteArrayOf(4, 5)
+            if (failure is CancellationException) {
+                try {
+                    sender.prepareAndCommit(record, firstPlaintext, "text")
+                    error("cancellation must propagate")
+                } catch (_: CancellationException) {
+                    // The fake persisted the outbox before losing the result.
+                }
+            } else {
+                assertEquals(MlsOutgoingCommitResult.LocalCommitUnknown, sender.prepareAndCommit(record, firstPlaintext, "text"))
+            }
+            assertNotNull(outbox.record?.delivery?.mlsEnvelope)
+            assertEquals(listOf("state", "outbox"), log)
+            assertEquals(0, native.discardCalls)
+            assertTrue(sender.isLocalCommitUncertain())
+            assertTrue(firstPlaintext.all { it == 0.toByte() })
+            val calls = lifecycle.calls
+            val retryPlaintext = byteArrayOf(6)
+            assertEquals(MlsOutgoingCommitResult.LocalCommitUnknown, sender.prepareAndCommit(record, retryPlaintext, "text"))
+            assertTrue(retryPlaintext.all { it == 0.toByte() })
+            assertEquals(1, native.prepareCalls)
+            assertEquals(calls, lifecycle.calls)
+            val submitFailure = try {
+                sender.submit(CONVERSATION_ID, CLIENT_ID, authorized, "text", null)
+                null
+            } catch (failure: MessagePreparationException) {
+                failure
+            }
+            assertNotNull(submitFailure)
+            assertTrue(remote.sentMlsRequests.isEmpty())
+        }
+    }
+
+    @Test
+    fun outgoingExplicitLocalRefusalAlsoRetainsCandidateAndBlocksRetry() = runTest {
+        val log = mutableListOf<String>()
+        val native = RecordingOutgoingAdapter(confirm = true).also {
+            it.candidate = withExactEnvelope().asCandidate("operation-refused")
+        }
+        val store = RecordingAtomicStore(log).also { it.refusedPart = MlsAtomicCommitPart.GroupState }
+        val sender = MlsOutgoingMessageSender(
+            native = native,
+            atomicCommit = coordinator(RecordingTransactions(log), store, RecordingAtomicOutbox(log)),
+            remote = FakeMessageRemoteDataSource(),
+            owner = FakeLocalDataOwner("owner-a"),
+            identity = TestOutgoingIdentity,
+            lifecycle = RecordingOutgoingLifecycle(CONVERSATION_ID.encodeToByteArray()),
+        )
+        assertEquals(MlsOutgoingCommitResult.LocalCommitUnknown, sender.prepareAndCommit(outgoingRecord(), byteArrayOf(1), "text"))
+        assertEquals(MlsOutgoingCommitResult.LocalCommitUnknown, sender.prepareAndCommit(outgoingRecord(), byteArrayOf(2), "text"))
+        assertEquals(1, native.prepareCalls)
+        assertEquals(0, native.discardCalls)
+        assertTrue(sender.isLocalCommitUncertain())
+    }
+
+    private fun MlsOutboxEnvelope.asCandidate(operationId: String) = MlsNativeOutgoingCandidate(
+        operationId = operationId,
+        serializedMessage = copySerializedMessage(),
+        authenticatedData = copyAuthenticatedData(),
+        epoch = epoch,
+        serializedGroupState = copySerializedGroupState(),
+        preStateDigest = ByteArray(32) { 1 },
+        postStateDigest = ByteArray(32) { 8 },
+        contentDigest = copySerializedMessageDigest(),
+    )
+
+    @Test
     fun outgoingPreparationCopiesTheCandidateBeforeItsFfiBuffersAreCleared() = runTest {
         val exact = withExactEnvelope()
         val candidate = MlsNativeOutgoingCandidate(
@@ -604,6 +699,7 @@ class MlsAtomicCommitTest {
 
         val result = sender.prepareAndCommit(outgoingRecord(), plaintext, "text")
         val committed = assertIs<MlsOutgoingCommitResult.Committed>(result)
+        assertTrue(!sender.isLocalCommitUncertain())
 
         assertTrue(plaintext.all { it == 0.toByte() })
         assertTrue(candidate.serializedMessage.all { it == 0.toByte() })
@@ -820,6 +916,70 @@ class MlsAtomicCommitTest {
     }
 
     @Test
+    fun previouslyIssuedSubmitCapabilityIsConsumedWhenVerdictPreflightRefusesOrThrows() = runTest {
+        for (failure in listOf(false, true)) {
+            val remote = FakeMessageRemoteDataSource().also { it.mlsSenderId = "owner-a" }
+            val native = RecordingOutgoingAdapter(confirm = true)
+            val exact = withExactEnvelope()
+            val lifecycle = RecordingOutgoingLifecycle(CONVERSATION_ID.encodeToByteArray())
+            val sender = MlsOutgoingMessageSender(
+                native = native,
+                atomicCommit = coordinator(RecordingTransactions(mutableListOf()), RecordingAtomicStore(mutableListOf())),
+                remote = remote,
+                owner = FakeLocalDataOwner("owner-a"),
+                identity = TestOutgoingIdentity,
+                lifecycle = lifecycle,
+            )
+            val prepared = assertIs<MlsOutgoingCommitResult.Committed>(
+                sender.prepareAndCommit(outgoingRecord(exact), byteArrayOf(1), "text"),
+            )
+            if (failure) lifecycle.submitFailure = IllegalStateException("unreadable verdict") else lifecycle.submitAllowed = false
+            assertFailsWith<MessagePreparationException> {
+                sender.submit(CONVERSATION_ID, CLIENT_ID, prepared.envelope, "text", null, confirmBeforeSubmit = true)
+            }
+            assertEquals(1, lifecycle.submitChecks)
+            assertTrue(remote.confirmedMlsRequests.isEmpty())
+            assertTrue(remote.committedMlsConfirmations.isEmpty())
+            assertTrue(remote.sentMlsRequests.isEmpty())
+            lifecycle.submitFailure = null
+            lifecycle.submitAllowed = true
+            assertFailsWith<MessagePreparationException> {
+                sender.submit(CONVERSATION_ID, CLIENT_ID, prepared.envelope, "text", null)
+            }
+            assertEquals(1, lifecycle.submitChecks) // capability was consumed
+            assertTrue(remote.sentMlsRequests.isEmpty())
+            // The durable exact envelope can later go through the normal preparation/recovery route.
+            assertIs<MlsOutgoingCommitResult.Committed>(sender.prepareAndCommit(outgoingRecord(exact), byteArrayOf(2), "text"))
+        }
+    }
+
+    @Test
+    fun submitVerdictCancellationPropagatesAndConsumesCapability() = runTest {
+        val remote = FakeMessageRemoteDataSource().also { it.mlsSenderId = "owner-a" }
+        val exact = withExactEnvelope()
+        val lifecycle = RecordingOutgoingLifecycle(CONVERSATION_ID.encodeToByteArray())
+        val sender = MlsOutgoingMessageSender(
+            native = RecordingOutgoingAdapter(confirm = true),
+            atomicCommit = coordinator(RecordingTransactions(mutableListOf()), RecordingAtomicStore(mutableListOf())),
+            remote = remote,
+            owner = FakeLocalDataOwner("owner-a"),
+            identity = TestOutgoingIdentity,
+            lifecycle = lifecycle,
+        )
+        val prepared = assertIs<MlsOutgoingCommitResult.Committed>(
+            sender.prepareAndCommit(outgoingRecord(exact), byteArrayOf(1), "text"),
+        )
+        lifecycle.submitFailure = CancellationException("verdict cancelled")
+        assertFailsWith<CancellationException> { sender.submit(CONVERSATION_ID, CLIENT_ID, prepared.envelope, "text", null) }
+        lifecycle.submitFailure = null
+        assertFailsWith<MessagePreparationException> { sender.submit(CONVERSATION_ID, CLIENT_ID, prepared.envelope, "text", null) }
+        assertEquals(1, lifecycle.submitChecks)
+        assertTrue(remote.confirmedMlsRequests.isEmpty())
+        assertTrue(remote.committedMlsConfirmations.isEmpty())
+        assertTrue(remote.sentMlsRequests.isEmpty())
+    }
+
+    @Test
     fun anUnknownMlsResponseStopsRetryAndTheNextAttemptConfirmsBeforeReusingExactTransport() = runTest {
         val remote = FakeMessageRemoteDataSource().also { it.mlsSenderId = "owner-a" }
         val native = RecordingOutgoingAdapter(confirm = true)
@@ -992,13 +1152,16 @@ class MlsAtomicCommitTest {
         ),
     )
 
-    private fun withExactEnvelope(groupId: ByteArray = CONVERSATION_ID.encodeToByteArray()): MlsOutboxEnvelope {
+    private fun withExactEnvelope(
+        groupId: ByteArray = CONVERSATION_ID.encodeToByteArray(),
+        clientId: String = CLIENT_ID,
+    ): MlsOutboxEnvelope {
         val context = MlsTransportContext(
             accountId = UserId("owner-a"),
             conversationId = ConversationId(CONVERSATION_ID),
             groupId = groupId,
             senderDeviceId = "device-a",
-            clientMessageId = CLIENT_ID,
+            clientMessageId = clientId,
             epoch = 9L,
         )
         val transportEnvelope = MlsTransportEnvelope(context, MlsProtocolBytes(MLS_MESSAGE))
@@ -1009,7 +1172,7 @@ class MlsAtomicCommitTest {
             MLS_MESSAGE,
             transportEnvelope.authenticatedData(),
             transport,
-            CLIENT_ID,
+            clientId,
             MlsTransportEnvelope.serializedMessageDigest(MLS_MESSAGE),
             MLS_STATE,
         )
@@ -1071,17 +1234,21 @@ private class RecordingTransactions(
     private val log: MutableList<String>,
 ) : LocalTransactions {
     var writes: Int = 0
+    var failureAfterWrite: Throwable? = null
 
     override suspend fun <R> write(block: suspend () -> R): R {
         writes++
         val before = log.toList()
-        return try {
+        val result = try {
             block()
         } catch (failure: Throwable) {
             log.clear()
             log += before
             throw failure
         }
+        // Models a transaction which committed but whose acknowledgment was lost.
+        failureAfterWrite?.let { throw it }
+        return result
     }
 }
 
@@ -1210,6 +1377,15 @@ private class RecordingOutgoingLifecycle(
     private val credentialReview: Boolean = false,
 ) : MlsOutgoingLifecycle {
     var calls: Int = 0
+    var submitAllowed: Boolean = true
+    var submitFailure: Throwable? = null
+    var submitChecks: Int = 0
+
+    override suspend fun maySubmitPreparedMessage(conversationId: String, accountId: String, deviceId: String): Boolean {
+        submitChecks++
+        submitFailure?.let { throw it }
+        return submitAllowed
+    }
 
     override suspend fun ensureConversation(conversationId: String): MlsOutgoingConversation {
         calls++

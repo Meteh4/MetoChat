@@ -12,12 +12,12 @@ is not detected as a gap at all — there is no comparison, no code, and no stat
 
 | Figure | Value |
 | --- | --- |
-| `claimedPriorEpoch` comparisons in the coordinator | **6** |
-| of which `<` — a stale candidate, skipped by advancing the in-call cursor | **2** |
-| of which `==` — the internal consistency check `epoch == claimedPriorEpoch + 1` | **1** |
+| `claimedPriorEpoch` comparisons in the coordinator | **19** |
+| of which `<` — a stale candidate, skipped by advancing the in-call cursor | **3** |
+| of which `==` — the internal consistency check `epoch == claimedPriorEpoch + 1` | **4** |
 | of which `>` — **a gap ahead of the local epoch** | **0** |
 | `GroupCommitCatchUpStalled` raise sites | **3** |
-| gap-specific failure codes in `MlsFailureCode` | **0** (of **51** codes) |
+| gap-specific failure codes in `MlsFailureCode` | **0** (of **52** codes) |
 
 The server side matches. `get_mls_group_commit_events` filters `claimed_prior_epoch >=
 greatest(coalesce(p_after_epoch, 0), 0)`, so a page selected with `afterEpoch = localEpoch` returns every later
@@ -41,7 +41,7 @@ This is worth stating precisely, because the acceptance fails for a subtler reas
 
 ## 3. What the gap half does not do
 
-At `MlsDeviceLifecycleCoordinator.kt:917-963` the loop reads a page, skips candidates with
+At `MlsDeviceLifecycleCoordinator.kt:950-996` the loop reads a page, skips candidates with
 `claimedPriorEpoch < localEpoch`, and otherwise hands the event to `joinAcceptedEventInternal`. That function
 (`:537-...`) validates shape, computes the local epoch, and either joins or refuses — but it never asks whether
 `event.claimedPriorEpoch == localEpoch`.
@@ -64,7 +64,7 @@ The consequences, in the order they matter:
 
 The acceptance has two clauses and only the first is implemented. The second is not a missing guard on an
 existing path — the path exists, and what is missing is the *comparison*: `0` sites check for a positive epoch
-gap, and `0` of 51 failure codes can name one.
+gap, and `0` of 52 failure codes can name one.
 
 Closing it means adding the check the list above makes obvious: before offering an event to native code, compare
 `event.claimedPriorEpoch` with the local epoch and, when it is greater, refuse with a distinct code and surface a

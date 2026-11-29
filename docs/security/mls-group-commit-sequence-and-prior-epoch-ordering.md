@@ -37,17 +37,17 @@ It does not turn source inspection or PGlite into acceptance evidence for a nati
 - `docs/security/mls-staged-commit-credential-and-roster-verification.md` (P04-013, open).
 
 Companion open boxes include `P04-015` (`MetoChat_E2EE_Remediation_Roadmap.md:1450`). Their
-other references are `P04-063` (`MetoChat_E2EE_Remediation_Roadmap.md:1535`), `P04-064`
-(`MetoChat_E2EE_Remediation_Roadmap.md:1537`), `P04-065` (`MetoChat_E2EE_Remediation_Roadmap.md:1539`),
-and `P04-066` (`MetoChat_E2EE_Remediation_Roadmap.md:1541`).
+other references are `P04-063` (`MetoChat_E2EE_Remediation_Roadmap.md:1537`), `P04-064`
+(`MetoChat_E2EE_Remediation_Roadmap.md:1539`), `P04-065` (`MetoChat_E2EE_Remediation_Roadmap.md:1541`),
+and `P04-066` (`MetoChat_E2EE_Remediation_Roadmap.md:1543`).
 
 MEASURED: winning SQL functions locking mls_conversation_groups for update=4;
   winning SQL inserts into mls_group_commit_events=1;
   winning SQL updates or deletes on mls_group_commit_events=0;
   order by epoch asc clauses in get_mls_group_commit_events=0;
   client synchronizeAcceptedEvents catch-up entry points=2;
-  commit-sequence identifier hits in MLS table columns, SQL parameters, Kotlin/Rust source=9;
-  prior-epoch identifier hits in MLS table columns, SQL parameters, Kotlin/Rust source=41;
+  commit-sequence identifier hits in MLS table columns, SQL parameters, Kotlin/Rust source=37;
+  prior-epoch identifier hits in MLS table columns, SQL parameters, Kotlin/Rust source=44;
   DS MLS framing or signature checks in accept_mls_group_commit=0;
   winning SQL functions hard-gating on max(mls_group_commit_events.epoch)=0;
   commit supersede or invalid-commit skip paths across SQL and client=5
@@ -66,9 +66,9 @@ path is retained as history below, not described as the winning source definitio
 | 5 | append & sequence receipt | `20270118131700_mls_group_commit_sequence.sql:76-85, 251-267` | One append returns `commit_seq`, `claimed_prior_epoch`, optional `supersedes_seq`, hash, and `accepted_at`. | The event remains immutable; the returned sequence does not attest that a client merged it. |
 | 6 | message epoch non-gate | `20270118131700_mls_group_commit_sequence.sql:681-702` | `p_mls_epoch` is checked against its exact transport envelope, not against the Delivery Service's epoch truth. | Recipient OpenMLS state still decides whether the ciphertext is usable; this does not resolve every ledger/projection issue. |
 | 7 | sequence-ordered replay | `20270118131700_mls_group_commit_sequence.sql:280-367` | The page is bounded and ordered by `commit_seq asc`; `p_after_sequence` is independent of the claimed-epoch filter. | An empty page means no more rows match those filters, not that an unresolved rejected candidate was applied. |
-| 8 | committer receipt merge | `MlsDeviceLifecycleCoordinator.kt:374-380`, `lifecycle.rs:336-396` | The client checks `receipt.claimedPriorEpoch` and `receipt.commitSeq` before `native.commitGroup`. | The owner-reported module test run succeeded, but no per-class test count or sequence-specific runtime proof is claimed. |
-| 9 | recipient sequence catch-up | `MlsIncomingMessageProcessor.kt:99-103`, `MlsDeviceLifecycleCoordinator.kt:1416-1486`, `MlsDeviceDirectorySource.kt:512-540` | `afterSequence` advances through the DS page; a typed `Rejected` candidate leaves native epoch unchanged. | If no replacement verifies, catch-up fails and the message remains sealed; no permanent skip is written. |
-| 10 | native epoch bind | `lifecycle.rs:349-353, :521, :952-968, :1064-1066`, `receive.rs:510-512` | OpenMLS framing, group, sender, adjacency, and `confirmation_tag` checks precede state flush. | No Rust test in this change exercises a rejected candidate followed by a real valid replacement. |
+| 8 | committer receipt merge | `MlsDeviceLifecycleCoordinator.kt:422-422`, `lifecycle.rs:356` | The client checks `receipt.claimedPriorEpoch` and `receipt.commitSeq` before `native.commitGroup`. | The owner-reported module test run succeeded, but no per-class test count or sequence-specific runtime proof is claimed. |
+| 9 | recipient sequence catch-up | `MlsIncomingMessageProcessor.kt:99-103`, `MlsDeviceLifecycleCoordinator.kt:1818-1841`, `MlsDeviceDirectorySource.kt:600-613` | `afterSequence` advances through the DS page; a typed `Rejected` candidate leaves native epoch unchanged. | If no replacement verifies, catch-up fails and the message remains sealed; no permanent skip is written. |
+| 10 | native epoch bind | `lifecycle.rs:356, :839, :952-968, :1170-1171`, `receive.rs:548-550` | OpenMLS framing, group, sender, adjacency, and `confirmation_tag` checks precede state flush. | No Rust test in this change exercises a rejected candidate followed by a real valid replacement. |
 
 ## 2. What the current migration changes
 
@@ -77,7 +77,12 @@ Legacy rows receive a sequence in their old ascending-epoch order. Their prior c
 a compatibility backfill of rows written under the former hard epoch gate. New sequence assignment
 is serialized by the owning group row. The prior-epoch field is a sender
 claim. The database checks its nonnegative shape and target adjacency, but does not infer whether
-that claim is true. The new schema has 15 effective event columns and 15 effective constraints.
+that claim is true. The new schema has 15 effective event columns and 14 effective constraints — the
+account-deletion handoff's sender-FK drop (`20261114173908:24-25`) is counted at its catalog name.
+The earlier 15-constraint figure included that already-dropped FK because the static replay used a
+synthetic name for inline references. A 2026-11-24 select-only `pg_constraint` read on
+project `wflcfgmqwymgqnuuxwqc` returned 14 constraints, corroborating the source-derived count at that time;
+it did not test commit ordering or recovery.
 
 The old uniqueness rule on `(conversation_id, group_id, epoch)` is replaced by sequence uniqueness,
 so multiple candidates can refer to the same claimed prior epoch. A supersede reference must point
@@ -106,7 +111,7 @@ not the current message-ledger gate.
 | Current sequence migration overview and schema | `20270118131700_mls_group_commit_sequence.sql:1-6, :39-53` | Sequence, claim, supersede constraints, and the explicit non-validation boundary. |
 | Current acceptance RPC | `20270118131700_mls_group_commit_sequence.sql:64-85, :152-158, :196-218, :251-267` | Separate receipt fields, group lock, optional supersede validation, next sequence, and append. |
 | Current replay/message RPCs | `20270118131700_mls_group_commit_sequence.sql:280-367, :681-702` | Sequence ordering/cursor and the removal of the max-event-epoch message gate. |
-| Roadmap dependencies | `MetoChat_E2EE_Remediation_Roadmap.md:1448, :1535-1541` | P04-063/064 are closed; P04-065/066 still block P04-014. |
+| Roadmap dependencies | `MetoChat_E2EE_Remediation_Roadmap.md:1448, :1536-1542` | P04-063/064 are closed; P04-065/066 still block P04-014. |
 
 ## 3. Catch-up and recovery semantics
 
@@ -120,9 +125,9 @@ is deleted, relabeled valid, or permanently skipped.
 A device without local group state skips only an event whose Welcome was not addressed to it. An
 addressed but empty or redacted Welcome is a refusal, not a successful join. Directory rows validate
 both cursors and sender binding. Incoming failures keep messages sealed; outgoing preparation catches
-up first. Current coordinator pins are `MlsDeviceLifecycleCoordinator.kt:374-380, :773-784, :1416-1486`.
-Directory pins: `MlsDeviceDirectorySource.kt:88-142, :480-487, :512-540, :556-589`.
-Outgoing call sites: `MlsOutgoingMessageSender.kt:1010, :1048`.
+up first. Current coordinator pins are `MlsDeviceLifecycleCoordinator.kt:422-422, :858-868, :1818-1841`.
+Directory pins: `MlsDeviceDirectorySource.kt:88-142, :558-564, :600-613, :639-642`.
+Outgoing call sites: `MlsOutgoingMessageSender.kt:1116, :1154`.
 Legacy rejection mappings: `MlsRemoteRejection.kt:166, :173, :203`.
 
 The isolated PostgreSQL fixture passed locally with the new migration. It verifies first sequence 1,
@@ -130,7 +135,7 @@ a replacement at sequence 2 with a same-prior supersede reference, a future clai
 sequence 3, and the two page filters. The fixture deliberately supplies non-MLS bytes whose SHA-256
 matches and an opaque Welcome. It therefore tests storage ordering and RPC shape, not whether OpenMLS
 rejects the first event, accepts a later real Commit, or permits an application message afterward.
-Its exact source pins are `mls-group-lifecycle.test.mjs:73-75, :123-135, :137-149, :151-180`.
+Its exact source pins are `mls-group-lifecycle.test.mjs:76-78, :133-145, :147-159, :161-190`.
 
 ADR 0077's Decision 4 pins its invariant at `docs/adr/0077-mls-as-ds-split-and-commit-ordering.md:20`.
 The separation reads: *"The DS stores its `seq` and the committer's **claimed** `prior_epoch` as
@@ -151,7 +156,7 @@ profile JVM test tasks reported **BUILD SUCCESSFUL in 1m 56s** (78 actionable ta
 on this source/host-test evidence. No live invalid-Commit or controlled multi-device recovery was
 run; those limits remain assigned to P04-066. The owner policy is pinned at ADR 0077
 (`docs/adr/0077-mls-as-ds-split-and-commit-ordering.md:72-75`).
-The roadmap pin for P04-064 is `MetoChat_E2EE_Remediation_Roadmap.md:1537`.
+The roadmap pin for P04-064 is `MetoChat_E2EE_Remediation_Roadmap.md:1539`.
 
 ## 4. Remaining adjacent protocol discrepancies
 
@@ -202,8 +207,8 @@ changes are necessary but do not complete the acceptance criteria.
    amendment and its exposure analysis (P04-066).
 
 The P04-014 checkbox at `MetoChat_E2EE_Remediation_Roadmap.md:1448` remains open.
-P04-063 and P04-064 are closed at lines 1535 and 1537, independently of P04-014.
-P04-065 and P04-066 remain open at lines 1539 and 1541; both still block P04-014 closure.
+P04-063 and P04-064 are closed at lines 1536 and 1538, independently of P04-014.
+P04-065 and P04-066 remain open at lines 1540 and 1542; both still block P04-014 closure.
 P04-015 remains open at `MetoChat_E2EE_Remediation_Roadmap.md:1450`.
 
 ## 6. Last read-only corroboration against the deployed Supabase catalog
@@ -234,14 +239,24 @@ environment has no `JAVA_HOME` and no `java` executable. The dated owner JVM bas
 change. Its source record is at `docs/qa/e2ee-owner-handoff.md:16214`. The sandbox has no Rust
 toolchain; `cargo`: not run here. The earlier dated owner Cargo run reported `36 passed; 0 failed`
 (36 executed tests at that time). The owner has now reported `./native/mls-core/validate.sh` with pinned
-Rust 1.91.0 passed **38/38 Rust tests**, including the mismatched Commit/Welcome refusal-before-flush
+Rust 1.91.0 passed **55/55 Rust tests**, including the mismatched Commit/Welcome refusal-before-flush
 regression; formatting, default build, feature audits, and Kotlin binding generation also passed. The
-current Rust source census is **38** `#[test]` functions, matching that reported test count; this
-remains owner-provided execution evidence, not a run in this sandbox. The local PGlite
+current Rust source census is **66** `#[test]` functions; the full current crate has not been run here.
+The earlier owner run at **38/38** predates later source additions and is retained in the change log. The local PGlite
 lifecycle command (`node mls-group-lifecycle.test.mjs`) passed, but is not live database or
-OpenMLS evidence. `MlsDeviceLifecycleCoordinatorCatchUpTest`
-(**11** tests) and `MlsRemoteRejectionTest` (**5** tests) are source counts; no per-class run count is
-available. Owner-reported command: `:core:data:testAndroidHostTest :feature:profile:impl:jvmTest --no-daemon`
+OpenMLS evidence. At the earlier checkpoint the `MlsDeviceLifecycleCoordinatorCatchUpTest` had 11 source
+cases; the current `MlsDeviceLifecycleCoordinatorCatchUpTest` (**59** tests) includes preparation preflight,
+pending- and fresh-Commit echo, membership verdict-preflight and fake clock cases. A pending-echo cancellation
+case covers two membership entry points. The owner reported focused JVM commands BUILD SUCCESSFUL (AUDIT-442,
+AUDIT-446, AUDIT-448, AUDIT-450, AUDIT-452 and AUDIT-454); none of the outputs showed checkout SHA or test counts.
+The owner reported a five-class filtered JVM command BUILD SUCCESSFUL in 5m 9s after AUDIT-455 (AUDIT-456),
+without checkout SHA or test counts in the output. The owner reported the four-class filtered JVM command
+BUILD SUCCESSFUL in 5m 21s after AUDIT-457 (AUDIT-458); checkout SHA and test counts were not shown.
+The owner reported the combined core/profile filtered JVM command BUILD SUCCESSFUL in 6m 29s after AUDIT-459
+(AUDIT-460), without checkout SHA or test counts.
+The `MlsRemoteRejectionTest` (**5** tests) number is also a source count; no per-class run count is available.
+The owner reported command
+running `./gradlew :core:data:testAndroidHostTest :feature:profile:impl:jvmTest --no-daemon`
 **BUILD SUCCESSFUL in 50s** (139 actionable tasks: 30 executed, 4 from cache, 105 up-to-date; no
 test count printed). This module-level result does not prove which individual cases ran or demonstrate
 live sequence recovery. The recorded whole-suite baseline is `Ran 1994 tests`, OK

@@ -117,6 +117,15 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_re
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_recovery_partial
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_recovery_success
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_recovery_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_fork_recover_button
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_fork_recovery_body
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_fork_recovery_confirm
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_fork_recovery_failed
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_fork_recovery_stopped
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_fork_recovery_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_fork_recovery_unavailable
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_fork_recovered
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_fork_no_verdict
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_current
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_other
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_key_version
@@ -138,6 +147,7 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_devices_securi
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_notice_alarm
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_review_hint
 import com.metoly.metochat.core.domain.device.DeviceRevokeOutcome
+import com.metoly.metochat.core.domain.device.MlsForkRecoveryStatus
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_approve
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_revoke
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_revoke_body
@@ -203,6 +213,11 @@ internal fun DevicesDestination(
     val recoveryNone = stringResource(Res.string.profile_devices_mls_recovery_none)
     val recoveryEmpty = stringResource(Res.string.profile_devices_mls_recovery_empty)
     val recoveryFailed = stringResource(Res.string.profile_devices_mls_recovery_failed)
+    val forkRecovered = stringResource(Res.string.profile_devices_mls_fork_recovered)
+    val forkRecoveryFailed = stringResource(Res.string.profile_devices_mls_fork_recovery_failed)
+    val forkNoVerdict = stringResource(Res.string.profile_devices_mls_fork_no_verdict)
+    val forkRecoveryStopped = stringResource(Res.string.profile_devices_mls_fork_recovery_stopped)
+    val forkRecoveryUnavailable = stringResource(Res.string.profile_devices_mls_fork_recovery_unavailable)
     val revokeNotEligible = stringResource(Res.string.profile_devices_security_revoke_not_eligible_toast)
     val revokeUnavailable = stringResource(Res.string.profile_devices_security_revoke_unavailable_toast)
     val revokeUnauthenticated = stringResource(Res.string.profile_devices_security_revoke_unauthenticated_toast)
@@ -266,6 +281,24 @@ internal fun DevicesDestination(
                     summary.recovered > 0 -> MetoToastKind.Success
                     summary.refused == 0 -> MetoToastKind.Info
                     else -> MetoToastKind.Error
+                }
+                toastState.show(message, kind)
+            }
+            is DevicesEffect.MlsForkRecoveryFinished -> scope.launch {
+                val status = effect.summary.status
+                val message = when (status) {
+                    MlsForkRecoveryStatus.Recovered -> forkRecovered
+                    MlsForkRecoveryStatus.Failed -> forkRecoveryFailed
+                    MlsForkRecoveryStatus.NotSuspected -> forkNoVerdict
+                    MlsForkRecoveryStatus.Stopped -> forkRecoveryStopped
+                    MlsForkRecoveryStatus.Unavailable -> forkRecoveryUnavailable
+                }
+                // Only a locally committed recovery is shown as success. This toast does not
+                // assert that every send path is blocked or that peers have converged.
+                val kind = when (status) {
+                    MlsForkRecoveryStatus.Recovered -> MetoToastKind.Success
+                    MlsForkRecoveryStatus.NotSuspected, MlsForkRecoveryStatus.Stopped -> MetoToastKind.Info
+                    MlsForkRecoveryStatus.Failed, MlsForkRecoveryStatus.Unavailable -> MetoToastKind.Error
                 }
                 toastState.show(message, kind)
             }
@@ -515,6 +548,15 @@ private fun DeviceSecuritySection(state: DevicesUiState, onAction: (DevicesActio
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
+            )
+            // P04-059: the only entry point into ADR 0078 §2 recovery — one button per
+            // conversation, always behind the confirmation dialog, never automatic.
+            MetoSecondaryButton(
+                text = stringResource(Res.string.profile_devices_mls_fork_recover_button),
+                onClick = { onAction(DevicesAction.RecoverMlsForkClicked(incident.conversationId)) },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !state.isBusy,
+                loading = state.isRecoveringMlsFork,
             )
         }
         MetoSecondaryButton(
@@ -981,6 +1023,20 @@ private fun DevicesConfirmation(state: DevicesUiState, onAction: (DevicesAction)
             tint = MaterialTheme.colorScheme.primary,
             confirm = MetoDialogAction(
                 text = stringResource(Res.string.profile_devices_mls_recovery_confirm),
+                onClick = { onAction(DevicesAction.ConfirmationAccepted) },
+            ),
+            dismiss = MetoDialogAction(
+                text = stringResource(Res.string.profile_action_cancel),
+                onClick = { onAction(DevicesAction.ConfirmationDismissed) },
+            ),
+        )
+        is DeviceRevocationConfirmation.MlsForkRecovery -> MetoAlertDialog(
+            onDismissRequest = { onAction(DevicesAction.ConfirmationDismissed) },
+            title = stringResource(Res.string.profile_devices_mls_fork_recovery_title),
+            body = stringResource(Res.string.profile_devices_mls_fork_recovery_body),
+            tint = MaterialTheme.colorScheme.primary,
+            confirm = MetoDialogAction(
+                text = stringResource(Res.string.profile_devices_mls_fork_recovery_confirm),
                 onClick = { onAction(DevicesAction.ConfirmationAccepted) },
             ),
             dismiss = MetoDialogAction(

@@ -188,8 +188,9 @@ internal class AndroidMlsNativeReceiveAdapter(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
-                // Native commit retains the staged operation on host-write failure, so a retry can
-                // use the same candidate operation instead of preparing/decrypting twice.
+                // The outcome can be partial even on failure. The matching native source retains
+                // the operation and refuses replay/discard after a commit attempt; this requires a
+                // rebuilt platform library. Restart and cross-processor safety remain unresolved.
                 false
             }
         }

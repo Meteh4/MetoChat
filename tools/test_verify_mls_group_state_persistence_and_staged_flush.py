@@ -332,6 +332,42 @@ class Case(unittest.TestCase):
         self.assertGreater(got[guard.MEASURED_KEYS[7]], 0)
         self.assertTrue(any("F4" in f and "transaction-shaped" in f for f in fnd(root)), fnd(root))
 
+    def test_unproven_prestate_cannot_be_turned_into_rollback(self) -> None:
+        root = stage()
+        edit(root, guard.JOURNAL,
+             "MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderPreStateUnproven)",
+             "MlsRecoveryOutcome.RolledBack(key)")
+        self.assertTrue(any("F4" in f and "unproven PREPARED pre-state" in f for f in fnd(root)), fnd(root))
+
+    def test_unproven_prestate_cannot_delete_then_still_claim_to_block(self) -> None:
+        root = stage()
+        edit(root, guard.JOURNAL,
+             "MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderPreStateUnproven)",
+             "{ journal.delete(key); MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderPreStateUnproven) }")
+        self.assertTrue(any("F4" in f and "unproven PREPARED pre-state" in f for f in fnd(root)), fnd(root))
+
+    def test_unproven_poststate_cannot_be_declared_recovered(self) -> None:
+        root = stage()
+        edit(root, guard.JOURNAL,
+             "MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderPostStateUnproven)",
+             "MlsRecoveryOutcome.Recovered(key)")
+        self.assertTrue(any("F4" in f and "unproven post-state" in f for f in fnd(root)), fnd(root))
+
+    def test_unproven_poststate_cannot_repair_then_claim_to_block(self) -> None:
+        root = stage()
+        edit(root, guard.JOURNAL,
+             "MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderPostStateUnproven)",
+             "{ atomicCommit.commitProviderBackedReceive(request, key); "
+             "MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderPostStateUnproven) }")
+        self.assertTrue(any("F4" in f and "unproven post-state" in f for f in fnd(root)), fnd(root))
+
+    def test_unproven_poststate_cannot_delete_then_claim_to_block(self) -> None:
+        root = stage()
+        edit(root, guard.JOURNAL,
+             "MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderPostStateUnproven)",
+             "{ journal.delete(key); MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderPostStateUnproven) }")
+        self.assertTrue(any("F4" in f and "unproven post-state" in f for f in fnd(root)), fnd(root))
+
     # ---- F5: overreach on the page ------------------------------------------------------------------------------
 
     def test_calling_the_flush_atomic_is_a_finding(self) -> None:
@@ -352,18 +388,49 @@ class Case(unittest.TestCase):
                  "The bridge wraps the sequence in a transaction.")
         self.assertTrue(any("F5" in f and "bridge" in f for f in fnd(root)), fnd(root))
 
+    def test_receive_prepare_must_pass_its_reservation_flag(self) -> None:
+        root = stage()
+        edit(root, guard.RECEIVE, "self.with_prepare_reservation(", "self.other_prepare(")
+        self.assertTrue(any("receive prepare must pass the reservation flag" in x for x in fnd(root)), fnd(root))
+
+    def test_receive_pre_fence_callback_must_arm_first(self) -> None:
+        root = stage()
+        edit(root, guard.RECEIVE, "*write_started = true;", "*write_started = false;")
+        self.assertTrue(any("receive pre-fence write must arm before" in x for x in fnd(root)), fnd(root))
+
+    def test_receive_prepare_must_retain_reservation_after_uncertain_write(self) -> None:
+        root = stage()
+        edit(root, guard.RECEIVE, "result.is_err() && claimed_group && !pre_fence_write_started",
+             "result.is_err() && claimed_group")
+        self.assertTrue(any("uncertain pre-fence write must retain" in x for x in fnd(root)), fnd(root))
+
+    def test_outgoing_prepare_must_pass_its_reservation_flag(self) -> None:
+        root = stage()
+        edit(root, guard.SEND, "self.with_prepare_reservation(", "self.other_prepare(")
+        self.assertTrue(any("outgoing prepare must pass the reservation flag" in x for x in fnd(root)), fnd(root))
+
+    def test_outgoing_pre_fence_callback_must_arm_first(self) -> None:
+        root = stage()
+        edit(root, guard.SEND, "*write_started = true;", "*write_started = false;")
+        self.assertTrue(any("outgoing pre-fence write must arm before" in x for x in fnd(root)), fnd(root))
+
+    def test_outgoing_prepare_must_retain_reservation_after_uncertain_write(self) -> None:
+        root = stage()
+        edit(root, guard.SEND, "result.is_err() && claimed_group && !pre_fence_write_started",
+             "result.is_err() && claimed_group")
+        self.assertTrue(any("outgoing uncertain pre-fence write must retain" in x for x in fnd(root)), fnd(root))
+
     def test_claiming_a_rollback_for_a_torn_flush_is_a_finding(self) -> None:
         root = stage()
-        doc_edit(root, "A flush that died halfway is \"anything else\": the journal row stays,",
-                 "A flush that died halfway is automatically rolled back now. The journal row stays,")
+        doc_edit(root, "When a partial flush exposes the in-progress marker, the journal remains blocked;",
+                 "A partial flush is automatically rolled back now. The journal row remains blocked;")
         # The finding text truncates its quote at 110 chars, so assert the rule, not the substring.
         self.assertTrue(any("F5" in f for f in fnd(root)), fnd(root))
 
     def test_a_paraphrased_rollback_claim_is_a_finding(self) -> None:
         root = stage()
-        # The quoted contract ("a pre-state is safely rolled back…") sits inside a sentence that also carries
-        # "no retry reprocesses", so the negator exempts it on the real page — correctly. A rollback claim in
-        # its own short sentence has no such excuse.
+        # A rollback claim in its own short sentence must be rejected, regardless of the page's
+        # separate fail-closed descriptions of pre-state and partial-flush outcomes.
         doc_edit(root, "is the flush's transactional substitute.",
                  "is the flush's rollback mechanism: a failed flush is rolled back and retried.")
         self.assertTrue(any("F5" in f and "rolled back" in f for f in fnd(root)), fnd(root))

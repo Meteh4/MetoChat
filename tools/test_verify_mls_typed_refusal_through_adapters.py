@@ -176,7 +176,7 @@ class P04021VerifierMutationTests(unittest.TestCase):
 
     def test_15_f2_rejects_a_dropped_key(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.DOC, "; MlsLeafRefusalReason values=3", "")
+        self.replace_once(root, gate.DOC, "; MlsLeafRefusalReason values=4", "")
         self.assert_fails_with(root, "MEASURED keys differ")
 
     def test_16_f2_rejects_an_extra_key(self) -> None:
@@ -212,10 +212,10 @@ class P04021VerifierMutationTests(unittest.TestCase):
         self.replace_once(
             root,
             gate.DOC,
-            "production Kotlin occurrences of the six demand classes=5",
-            "production Kotlin occurrences of the six demand classes=6",
+            "production Kotlin occurrences of the six demand classes=17",
+            "production Kotlin occurrences of the six demand classes=16",
         )
-        self.assert_fails_with(root, "says 6 but the tree measures 5")
+        self.assert_fails_with(root, "says 16 but the tree measures 17")
 
     # ---- F3: the box is open, and must stay open until the demand is real ----
 
@@ -282,7 +282,7 @@ class P04021VerifierMutationTests(unittest.TestCase):
 
     def test_29_f3_rejects_a_drifted_census(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.ROADMAP, "| P04 | 67 | 17 | 50 |", "| P04 | 67 | 13 | 54 |")
+        self.replace_once(root, gate.ROADMAP, "| P04 | 67 | 21 | 46 |", "| P04 | 67 | 13 | 54 |")
         self.assert_fails_with(root, "P04 census drifted")
 
     def test_30_f3_fires_when_a_demanded_type_appears(self) -> None:
@@ -476,7 +476,7 @@ class P04021VerifierMutationTests(unittest.TestCase):
 
     def test_47_five_of_six_names_have_no_production_type(self) -> None:
         values = gate.measured(REPO_ROOT)
-        self.assertEqual(values[self.measured_key(1)], 1)
+        self.assertEqual(values[self.measured_key(1)], 2)
         self.assertGreaterEqual(values[self.measured_key(0)], 5)
 
     def test_48_the_boundary_really_is_non_nullable(self) -> None:

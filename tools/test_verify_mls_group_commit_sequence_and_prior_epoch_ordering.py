@@ -387,8 +387,8 @@ class P04014VerifierMutationTests(unittest.TestCase):
 
     def test_30_f3_checks_both_roadmap_census_rows(self) -> None:
         mutations = (
-            ("| P04 | 67 | 20 | 47 |", "| P04 | 67 | 14 | 53 |", "P04 census differs"),
-            ("| **Total** | **819** | 307 | 511 |", "| **Total** | **819** | 301 | 517 |", "Total census differs"),
+            ("| P04 | 67 | 21 | 46 |", "| P04 | 67 | 14 | 53 |", "P04 census differs"),
+            ("| **Total** | **819** | 308 | 510 |", "| **Total** | **819** | 301 | 517 |", "Total census differs"),
         )
         for old, new, finding in mutations:
             with self.subTest(finding=finding):
@@ -460,7 +460,7 @@ class P04014VerifierMutationTests(unittest.TestCase):
         root = self.stage_tree()
         life = (root / gate.RS_LIFE).read_text(encoding="utf-8")
         self.write_rel(root, gate.RS_LIFE, "// inserted line shifts every source pin\n" + life)
-        self.assert_fails_with(root, "pin native/mls-core/src/lifecycle.rs:521-521 no longer holds")
+        self.assert_fails_with(root, "pin native/mls-core/src/lifecycle.rs:839-839 no longer holds")
 
     def test_40_f4_rejects_a_citation_to_an_unresolved_file(self) -> None:
         root = self.stage_tree()
@@ -512,6 +512,26 @@ class P04014VerifierMutationTests(unittest.TestCase):
             "alter table public.mls_group_commit_events add column audit_marker text;\n",
         )
         self.assert_fails_with(root, "mls_group_commit_events expected 15 effective columns, found 16")
+
+        # Inline references have Postgres catalog names. Replay must see both the
+        # historical sender-FK drop and a later drop/re-add of the group-id FK.
+        root = self.stage_tree()
+        table = "mls_group_commit_events"
+        self.assertEqual(gate.table_state(root, table)[1], 14)
+        migration = "supabase/migrations/20991231235958_p04_014_test_fk.sql"
+        drop = "alter table public.mls_group_commit_events drop constraint mls_group_commit_events_group_id_fkey;\n"
+        add = ("alter table public.mls_group_commit_events add constraint "
+               "mls_group_commit_events_group_id_fkey foreign key (group_id) "
+               "references public.mls_conversation_groups (group_id);\n")
+        self.write_rel(root, migration, drop)
+        self.assertEqual(gate.table_state(root, table)[1], 13)
+        self.write_rel(root, migration, drop + add)
+        self.assertEqual(gate.table_state(root, table)[1], 14)
+        self.write_rel(root, migration, drop + add +
+                       "alter table public.mls_group_commit_events add constraint "
+                       "mls_group_commit_events_sender_user_id_fkey foreign key (sender_user_id) "
+                       "references public.profiles (id);\n")
+        self.assertEqual(gate.table_state(root, table)[1], 15)
 
     def test_44_f5_keeps_the_full_canonical_projection_join_width_visible(self) -> None:
         root = self.stage_tree()
@@ -633,8 +653,8 @@ class P04014VerifierMutationTests(unittest.TestCase):
 
     def test_59_f7_pegs_the_cargo_verdict_to_the_live_rust_test_count(self) -> None:
         root = self.stage_tree()
-        self.replace_section(root, gate.DOC, 7, "current Rust source census is **38** `#[test]` functions", "current Rust source census is **35** `#[test]` functions")
-        self.assert_fails_with(root, "invalid or missing owner-reported `cargo` verdict / live #[test] count (38)")
+        self.replace_section(root, gate.DOC, 7, "current Rust source census is **66** `#[test]` functions", "current Rust source census is **35** `#[test]` functions")
+        self.assert_fails_with(root, "invalid or missing owner-reported `cargo` verdict / live #[test] count (66)")
 
     def test_60_f7_recounts_the_mutation_methods_in_the_registered_suite(self) -> None:
         root = self.stage_tree()
@@ -661,8 +681,8 @@ class P04014VerifierMutationTests(unittest.TestCase):
 
     def test_62_f7_rechecks_baseline_verifier_entry_point_counts(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.BASELINE, "**95 separate verifier entry points**", "**86 separate verifier entry points**")
-        self.assert_fails_with(root, "baseline entry-point figures must be 95 total and 89 tools verifiers")
+        self.replace_once(root, gate.BASELINE, "**97 separate verifier entry points**", "**90 separate verifier entry points**")
+        self.assert_fails_with(root, "baseline entry-point figures must be 97 total and 91 tools verifiers")
 
     def test_63_f7_requires_current_unittest_counts_in_baseline_and_page(self) -> None:
         variants = (

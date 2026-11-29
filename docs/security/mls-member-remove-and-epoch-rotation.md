@@ -17,7 +17,7 @@ commit-log readers admitting any conversation participant = 1;
 past MLS epochs retained for delayed application messages = 5;
 client refusal codes that name a removed or non-member leaf = 0;
 client remove entry points that reach the MLS layer = 0;
-native group-deletion tombstones checked on every entry path = 3;
+native group-deletion tombstones checked on every entry path = 7;
 server functions that advance an MLS epoch without a client commit = 0
 
 ## 1. The acceptance names a cryptographic fact, not a check
@@ -132,7 +132,7 @@ What this page does not claim:
 - `supabase/migrations/20270118131700_mls_group_commit_sequence.sql:318-327`, `:329-334`
 - `supabase/migrations/20270118131400_mls_revocation_audit.sql:207-281`
 - `native/mls-core/src/operational_policy.rs:15-16`, `:62-68`
-- `native/mls-core/src/lifecycle.rs:424-431`
+- `native/mls-core/src/lifecycle.rs:926-934`
 - `core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/group/OfflineFirstGroupRepository.kt:401-405`
 - `MetoChat_E2EE_Remediation_Roadmap.md` — P04-016 and the MEASURED note beneath it
 - `docs/security/mls-cached-leaf-set-invalidation.md` — P04-019 (closed by measurement): the rotation this

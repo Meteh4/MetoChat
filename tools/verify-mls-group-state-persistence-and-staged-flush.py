@@ -109,7 +109,7 @@ CLAUSES = {
         "replay default", "called from nowhere"),
     "the flush is measured per key, individually committed": ("two host calls per dirty key", "committed on its own"),
     "the fence is quoted as a substitute for rollback, not a rollback": (
-        "in-progress fence", "anything else remains blocked", "not the same thing as atomic"),
+        "in-progress fence", "pre-state now leaves the journal blocked", "not the same thing as atomic"),
     "the single-transaction receive commit is enumerated part by part": (
         "GroupState", "CanonicalMessage", "DedupeMarker", "removes the journal entry"),
     "the nested-transaction refusal is stated and tested": (
@@ -146,8 +146,7 @@ OVERREACH = (
      "call is all each override does (§1)"),
     (re.compile(r"(?:the |a |one )?flush\b[^.]{0,40}?(?:is|gets|becomes) (?:safely |automatically )?rolled "
                 r"back|(?:torn|half|partial)\w*[^.]{0,40}?rolled back|recovery rolls back", re.I),
-     "promises a rollback a torn flush never gets; recovery rolls back the *pre-state*, and anything else "
-     "stays blocked (§5)"),
+     "promises a rollback a torn flush never gets; an unproven pre-state remains blocked (§5)"),
     (re.compile(r"(?:the )?journal\b[^.]{0,40}?(?:stores|writes|persists)\b[^.]{0,40}?(?:group |mls |second )"
                 r"?state", re.I),
      "hands the journal a second state snapshot; `MlsCommitJournal.kt` says it never creates one (§5)"),
@@ -416,6 +415,40 @@ def check(root: Path) -> tuple[list[str], list[str]]:
     if not re.search(r"fence_marker\(1, &staged\.storage\.post_digest\(\)\)", receive_prod):
         findings.append("F4: the in-progress fence write is gone from `commit_staged`, which is the only thing "
                         "between a torn flush and a silent half-apply (§5)")
+    # Same-processor barrier only; this does not establish durable or cross-process ownership.
+    receive_prepare = fn_body(receive_prod, "prepare_application_message")
+    receive_claim = fn_body(receive_prod, "with_prepare_reservation")
+    receive_inner = fn_body(receive_prod, "prepare_inner")
+    pre_fence_write = fn_body(receive_prod, "write_receive_pre_fence")
+    if not re.search(r"self\.with_prepare_reservation\(.*?\|pre_fence_write_started\|.*?"
+                     r"self\.prepare_inner\(.*?pre_fence_write_started", receive_prepare, re.S):
+        findings.append("F4: receive prepare must pass the reservation flag into native preparation")
+    if not re.search(r"write_receive_pre_fence\(.*?pre_fence_write_started", receive_inner, re.S) or not re.search(
+        r"\*write_started = true;\s*host\.write\(RECEIVE_FENCE_LABEL", pre_fence_write
+    ):
+        findings.append("F4: receive pre-fence write must arm before the host callback")
+    if not re.search(r"if result\.is_err\(\) && claimed_group && !pre_fence_write_started\s*\{.*?active\.remove\(group_id\)",
+                     receive_claim, re.S):
+        findings.append("F4: uncertain pre-fence write must retain same-processor reservation")
+
+    # Outgoing holds a processor-wide mutex through preparation. Panic poisoning is fail-closed.
+    send_prod = production(read(root / SEND))
+    send_prepare = fn_body(send_prod, "prepare_application_message")
+    send_claim = fn_body(send_prod, "with_prepare_reservation")
+    send_inner = fn_body(send_prod, "prepare_inner")
+    send_pre_fence = fn_body(send_prod, "write_outgoing_pre_fence")
+    if not re.search(r"self\.with_prepare_reservation\(.*?\|pre_fence_write_started\|.*?"
+                     r"self\.prepare_inner\(.*?pre_fence_write_started", send_prepare, re.S):
+        findings.append("F4: outgoing prepare must pass the reservation flag into native preparation")
+    if not re.search(r"write_outgoing_pre_fence\(.*?pre_fence_write_started", send_inner, re.S) or not re.search(
+        r"\*write_started = true;\s*host\.write\(crate::receive::RECEIVE_FENCE_LABEL", send_pre_fence
+    ):
+        findings.append("F4: outgoing pre-fence write must arm before the host callback")
+    if not re.search(r"outgoing_boundary\(\|\|.*?prepare\(&mut pre_fence_write_started\)", send_claim, re.S) or not re.search(
+        r"if result\.is_err\(\) && claimed_group && !pre_fence_write_started\s*\{.*?active\.retain\(", send_claim, re.S
+    ):
+        findings.append("F4: outgoing uncertain pre-fence write must retain same-processor reservation")
+
     if "never flush a group that contains an unaccepted Add" not in lifecycle_prod:
         findings.append("F4: the bootstrap comment binding `lifecycle.rs:315` to the flush at :318 is gone; §2 "
                         "quotes it as the reason the epoch-0 flush is conditional")
@@ -441,12 +474,27 @@ def check(root: Path) -> tuple[list[str], list[str]]:
         findings.append("F4: the nested-transaction test lost its message; §3 cites the assertion by it")
     journal_flat = flatten_src(read(root / JOURNAL))
     for needle, why in (
-        ("anything else remains blocked", "the journal's own wording of the divergent state (§5)"),
+        ("the journal is retained and recovery blocks", "the journal's pre-state caveat (§5)"),
         ("never creates or writes a second MLS state snapshot", "the payload doc that §5 quotes"),
-        ("No retry reprocesses the MLS ciphertext", "the property that makes block-not-retry safe (§5)"),
+        ("does not serialize separate processes", "the cross-process limitation (§5)"),
     ):
         if needle not in journal_flat:
             findings.append(f"F4: {why} is no longer in `MlsCommitJournal.kt`")
+    recovery = fn_body(read(root / JOURNAL), "recoverAvailable")
+    pre_condition = "digest.contentEquals(entry.copyPreStateDigest()) && entry.phase == MlsCommitJournalPhase.PREPARED"
+    pre_start = recovery.find(pre_condition)
+    next_digest = recovery.find("digest.contentEquals", pre_start + len(pre_condition)) if pre_start >= 0 else -1
+    pre_branch = recovery[pre_start:next_digest] if pre_start >= 0 and next_digest >= 0 else ""
+    if ("MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderPreStateUnproven)" not in pre_branch
+            or "journal.delete(" in pre_branch):
+        findings.append("F4: an unproven PREPARED pre-state must remain blocked without deleting the journal")
+    post_condition = "digest.contentEquals(entry.copyPostStateDigest())"
+    post_start = recovery.find(post_condition)
+    post_end = recovery.find("else ->", post_start + len(post_condition)) if post_start >= 0 else -1
+    post_branch = recovery[post_start:post_end] if post_start >= 0 and post_end >= 0 else ""
+    if ("MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderPostStateUnproven)" not in post_branch
+            or "journal.delete(" in post_branch or "commitProviderBackedReceive(" in post_branch):
+        findings.append("F4: an unproven post-state must remain blocked without app repair or journal deletion")
     if "transactions.write" not in read(root / PRIMITIVES):
         findings.append("F4: the four mutating primitives no longer open their own `transactions.write { }`, "
                         "which is the whole of §1 row 5's and §3's last paragraph")

@@ -88,6 +88,15 @@ internal sealed interface MlsNativeGroupCommitOutcome {
     data object Unavailable : MlsNativeGroupCommitOutcome
 }
 
+/** Result of one exact-receipt group flush attempt; uncertainty is never proof of non-mutation. */
+internal enum class MlsGroupCommitFlushResult {
+    Applied,
+    /** The adapter proves it never invoked native merge/flush and made no provider mutation. */
+    NotStarted,
+    /** A failed or ambiguous native call may already have merged or partially flushed state. */
+    Unknown,
+}
+
 internal interface MlsNativeOutgoingAdapter {
     /** True only on a target that has the approved native outbound processor installed. */
     val enabled: Boolean
@@ -126,6 +135,33 @@ internal interface MlsNativeOutgoingAdapter {
         memberKeyPackages: List<ByteArray>,
     ): MlsNativeGroupLifecycle? = null
 
+    /**
+     * Stages ADR 0078 §2 `readd` for one recorded fork suspicion: the named divergent leaves are
+     * removed and re-added from the supplied fresh KeyPackages inside the existing group, so the
+     * whole local history stays untouched. Staged only — nothing reaches the provider until the DS
+     * receipt matches byte-for-byte and [commitGroup] flushes it (P04-059).
+     */
+    suspend fun readdForkGroup(
+        accountId: String,
+        deviceId: String,
+        groupId: ByteArray,
+        memberKeyPackages: List<ByteArray>,
+    ): MlsNativeGroupLifecycle? = null
+
+    /**
+     * Stages ADR 0078 §2 `reboot`: a clean-slate provider group under [newGroupId] re-invites every
+     * other leaf from fresh KeyPackages while the old group's history stays read-only. Same staging
+     * contract as [readdForkGroup] — the DS receipt and [commitGroup] flush decide whether the new
+     * group ever becomes authoritative (P04-059).
+     */
+    suspend fun rebootForkGroup(
+        accountId: String,
+        deviceId: String,
+        oldGroupId: ByteArray,
+        newGroupId: ByteArray,
+        memberKeyPackages: List<ByteArray>,
+    ): MlsNativeGroupLifecycle? = null
+
     /** Stages a forced self-update; its provider state and cadence count stay pending until receipt. */
     suspend fun selfUpdateGroup(
         accountId: String,
@@ -140,12 +176,27 @@ internal interface MlsNativeOutgoingAdapter {
         groupId: ByteArray,
     ): Long? = null
 
-    /** Commits a pending membership mutation only after the exact DS receipt was persisted. */
+    /** Commits a pending membership mutation only after the caller checks the exact DS receipt. */
     suspend fun commitGroup(
         operationId: String,
         acceptedEpoch: Long,
         acceptedCommitHash: ByteArray,
     ): Boolean = false
+
+    /**
+     * Conservative bridge for legacy Boolean adapters. A false result carries no evidence that
+     * native merge or provider flush did not start. Only a separately proven pre-call refusal may
+     * return NotStarted; exceptions and cancellation must propagate.
+     */
+    suspend fun commitGroupChecked(
+        operationId: String,
+        acceptedEpoch: Long,
+        acceptedCommitHash: ByteArray,
+    ): MlsGroupCommitFlushResult = if (commitGroup(operationId, acceptedEpoch, acceptedCommitHash)) {
+        MlsGroupCommitFlushResult.Applied
+    } else {
+        MlsGroupCommitFlushResult.Unknown
+    }
 
     /** Discards an unaccepted membership mutation without flushing its staged provider writes. */
     suspend fun discardGroup(operationId: String): Boolean = false
@@ -262,7 +313,10 @@ internal sealed interface MlsOutgoingCommitResult {
     /** The local outbox/state row is durable, but the provider flush needs a retry before network. */
     data class ProviderPending(val envelope: MlsOutboxEnvelope) : MlsOutgoingCommitResult
 
-    /** Preparation, AAD binding, or the local atomic write was refused. */
+    /** The local write may have committed; do not overwrite the outbox from a stale memory view. */
+    data object LocalCommitUnknown : MlsOutgoingCommitResult
+
+    /** Preparation or AAD binding was refused before the local commit boundary. */
     data object Refused : MlsOutgoingCommitResult
 
     /**
@@ -314,6 +368,14 @@ internal class MlsOutgoingMessageSender(
 
     private val mutex = Mutex()
     private val pending = mutableMapOf<String, PendingProviderCommit>()
+    // A local outbox transaction can commit and then lose its response. Until durable ownership
+    // and reconciliation exist, neither another prepare nor submit may proceed on this instance.
+    // This is guarded by mutex and deliberately has no in-process reset.
+    private var uncertainOutgoingCommit = false
+
+    /** Point-in-time admission only; callers and independent writers are not serialized by it. */
+    suspend fun isLocalCommitUncertain(): Boolean = mutex.withLock { uncertainOutgoingCommit }
+
     /**
      * An in-memory capability issued only after the exact native status-2 fence was observed. It is
      * intentionally not durable: after process death [prepareAndCommit] must reconstruct the exact
@@ -335,6 +397,9 @@ internal class MlsOutgoingMessageSender(
     ): MlsOutgoingCommitResult {
         try {
             return mutex.withLock {
+        if (uncertainOutgoingCommit) {
+            return@withLock MlsOutgoingCommitResult.LocalCommitUnknown
+        }
         if (kind.isBlank()) {
             plaintext.fill(0)
             return@withLock MlsOutgoingCommitResult.Refused
@@ -630,18 +695,18 @@ internal class MlsOutgoingMessageSender(
             // provider fence as one cancellation-resistant handoff. Otherwise cancellation after
             // the Room transaction but before the pending map update could leave a durable envelope
             // paired with an in-memory native operation that no retry can name.
+            // Arm before entering the local boundary: an exception, cancellation, or refusal does
+            // not prove that the outbox transaction did not commit. Do not discard this candidate
+            // or allow another operation on this sender until Applied has been handed to pending.
+            uncertainOutgoingCommit = true
+            candidateNeedsDiscard = false
             val commitResult = try {
                 withContext(NonCancellable) {
                     try {
                         atomicCommit.commitOutgoing(request, record)
                     } catch (cancelled: CancellationException) {
-                        if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
                         throw cancelled
                     } catch (_: Throwable) {
-                        // A database/vault refusal is before the provider flush. Do not leave the
-                        // native group reservation or the staged candidate alive when the local
-                        // boundary throws.
-                        if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
                         MlsAtomicCommitResult.Refused(MlsAtomicCommitRefusal.InvalidInput)
                     }
                 }
@@ -662,9 +727,10 @@ internal class MlsOutgoingMessageSender(
                             replyToId = replyToId,
                         )
                         pending[clientMessageId] = waiting
-                        // The staged candidate is now owned by the pending map. If cancellation or
-                        // a provider refusal follows, retry must use this operation, not prepare a
-                        // second MLS message.
+                        uncertainOutgoingCommit = false
+                        // The pending map retains the exact candidate; never prepare a second MLS
+                        // message on uncertainty. Native source refuses replay after an attempted
+                        // flush; a matching post-fence may still be confirmed separately.
                         candidateNeedsDiscard = false
                         flushPending(clientMessageId, waiting)
                     }
@@ -674,8 +740,7 @@ internal class MlsOutgoingMessageSender(
                                 "operation=${candidate.operationId.mlsDiagId()} client=${clientMessageId.mlsDiagId()} " +
                                 "code=${commitResult.reason.mlsFailureCode().value}"
                         }
-                        if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
-                        MlsOutgoingCommitResult.Refused
+                        MlsOutgoingCommitResult.LocalCommitUnknown
                     }
                     is MlsAtomicCommitResult.Replayed -> {
                         log.w {
@@ -683,8 +748,7 @@ internal class MlsOutgoingMessageSender(
                                 "code=${MlsFailureCode.AlreadyExists.value} " +
                                 "operation=${candidate.operationId.mlsDiagId()} client=${clientMessageId.mlsDiagId()}"
                         }
-                        if (discardCandidate(candidate.operationId)) candidateNeedsDiscard = false
-                        MlsOutgoingCommitResult.Refused
+                        MlsOutgoingCommitResult.LocalCommitUnknown
                     }
                 }
             }
@@ -910,6 +974,9 @@ internal class MlsOutgoingMessageSender(
         replyToId: String?,
         confirmBeforeSubmit: Boolean = false,
     ): MessageDto = mutex.withLock {
+        if (uncertainOutgoingCommit) {
+            throw MessagePreparationException(MessageError.ConfirmationUnknown)
+        }
         val authorization = ready[clientMessageId]
             ?: throw MessagePreparationException(MessageError.ConfirmationUnknown)
         if (authorization.kind != kind || authorization.replyToId != replyToId ||
@@ -974,6 +1041,22 @@ internal class MlsOutgoingMessageSender(
                     "code=${MlsFailureCode.ConfirmationUnknown.value} " +
                     "conversation=${conversationId.mlsDiagId()} client=${clientMessageId.mlsDiagId()}"
             }
+            ready.remove(clientMessageId)
+            throw MessagePreparationException(MessageError.ConfirmationUnknown)
+        }
+        currentCoroutineContext().ensureActive()
+
+        // A previously issued capability is not proof that the fork verdict is still clear.
+        // This preflight is not atomic with a later verdict write or an already in-flight RPC.
+        val maySubmit = try {
+            lifecycle.maySubmitPreparedMessage(conversationId, accountId, localDeviceId)
+        } catch (cancelled: CancellationException) {
+            ready.remove(clientMessageId)
+            throw cancelled
+        } catch (_: Throwable) {
+            false
+        }
+        if (!maySubmit) {
             ready.remove(clientMessageId)
             throw MessagePreparationException(MessageError.ConfirmationUnknown)
         }

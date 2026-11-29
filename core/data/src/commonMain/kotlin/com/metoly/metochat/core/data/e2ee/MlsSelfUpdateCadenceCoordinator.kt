@@ -2,10 +2,11 @@
 
 package com.metoly.metochat.core.data.e2ee
 
-import com.metoly.metochat.core.crypto.MlsProposalIntent
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.domain.device.MlsCommitRecoverySummary
 import com.metoly.metochat.core.domain.device.MlsForkIncident
+import com.metoly.metochat.core.domain.device.MlsForkRecoveryStatus
+import com.metoly.metochat.core.domain.device.MlsForkRecoverySummary
 import com.metoly.metochat.core.data.user.DeviceIdentity
 import co.touchlab.kermit.Logger
 import kotlinx.coroutines.CancellationException
@@ -16,8 +17,9 @@ import kotlinx.coroutines.withContext
 
 /**
  * ADR 0078 §2 self-update cadence. The foreground hook calls [runDue] only after startup recovery is
- * ready. It checks every locally joined conversation and advances its durable schedule only after the
- * lifecycle returns success, which means the exact DS receipt was checked and native state was flushed.
+ * ready. It checks locally recorded candidates (not an authoritative roster) and advances its schedule only after the
+ * lifecycle reports an applied self-update, meaning the exact DS receipt was checked and native state was flushed.
+ * A divergent echo remains unresolved, and a previously staged update cannot clear a later immediate request.
  *
  * Newly joined groups are marked immediate by the lifecycle coordinator. This intentionally covers
  * last-resort joins conservatively even though the current directory RPC does not expose whether a
@@ -28,11 +30,15 @@ internal interface MlsSelfUpdateRequest {
     /** Marks a trusted security event for immediate self-update on the next safe foreground pass. */
     suspend fun requestImmediate(conversationId: String): Boolean
 
-    /** Marks every locally joined group and attempts each rotation immediately when recovery is ready. */
+    /** Marks recorded joined candidates; false also signals a full, potentially truncated ledger. */
     suspend fun requestImmediateForJoinedGroups(): Boolean
 
     /** Explicit user action; only locally rejected ordered candidates can cause a superseding Commit. */
     suspend fun recoverRejectedForJoinedGroups(): MlsCommitRecoverySummary = MlsCommitRecoverySummary(available = false, refused = 1)
+
+    /** User-confirmed ADR 0078 §2 fork recovery for one conversation; unavailable where unwired. */
+    suspend fun recoverMlsFork(conversationId: String): MlsForkRecoverySummary =
+        MlsForkRecoverySummary(status = MlsForkRecoveryStatus.Unavailable)
 
     /** Returns persisted local fork-suspicion observations; null means the protected read failed. */
     suspend fun loadForkIncidents(): List<MlsForkIncident>? = null
@@ -47,6 +53,8 @@ internal class MlsSelfUpdateCadenceCoordinator(
     private val lifecycle: MlsOutgoingLifecycle,
     private val ioDispatcher: CoroutineDispatcher,
     private val nowMillis: () -> Long,
+    /** ADR 0078 §2 fork recovery wired by Koin; null keeps the interface's unavailable default. */
+    private val forkRecovery: MlsForkRecoveryCoordinator? = null,
 ) : MlsSelfUpdateRequest {
     private val mutex = Mutex()
     private val log = Logger.withTag("MlsLifecycle")
@@ -67,22 +75,21 @@ internal class MlsSelfUpdateCadenceCoordinator(
                 ?.filter { it.joinedEpoch > 0L }
                 ?.map { it.conversationId }
                 .orEmpty()
-            val scheduled = schedules.schedules(deviceId).orEmpty().map { it.conversationId }
-            val conversationIds = (joined + scheduled).distinct()
+            // A failed protected read is not an empty schedule. Do not mistake every joined
+            // conversation for newly due and start updates without knowing its retry marker.
+            val scheduled = schedules.schedules(deviceId) ?: return@withLock
+            val scheduleByConversation = scheduled.associateBy { it.conversationId }
+            val conversationIds = (joined + scheduleByConversation.keys).distinct()
             val now = nowMillis().takeIf { it >= 0L } ?: return@withLock
 
             for (conversationId in conversationIds) {
-                val state = schedules.schedule(deviceId, conversationId)
+                val state = scheduleByConversation[conversationId]
                 val due = state == null || state.immediate || isDue(state.lastAcceptedAtMillis, now)
                 if (!due) continue
                 try {
-                    // This typed intent is the production Kotlin caller; the lifecycle maps it to
-                    // the native staged self-update operation and rejects unsupported intents.
-                    val accepted = lifecycle.propose(
-                        conversationId,
-                        MlsProposalIntent.SelfUpdate,
-                    )
-                    if (accepted && !schedules.recordAccepted(deviceId, conversationId, now)) {
+                    // The typed outcome separates an applied update from unresolved fork evidence.
+                    val outcome = lifecycle.proposeSelfUpdate(conversationId)
+                    if (outcome.selfUpdateApplied && !schedules.recordSelfUpdateOutcome(outcome, deviceId, conversationId, now)) {
                         log.w { "Self-update accepted but cadence timestamp could not be stored; it will retry" }
                     }
                 } catch (cancelled: CancellationException) {
@@ -124,7 +131,11 @@ internal class MlsSelfUpdateCadenceCoordinator(
                 .orEmpty()
             if (joined.isEmpty()) return@withLock false
             val queued = mutableListOf<String>()
-            var allQueued = true
+            // At capacity the bounded ledger may have already evicted joined groups. Attempt
+            // known groups but do not report that all joined groups were queued.
+            var allQueued = ledger.record?.let { record ->
+                !record.mayBeTruncated && record.conversations.none { it.joinedEpoch <= 0L }
+            } == true
             for (conversationId in joined) {
                 if (schedules.requestImmediate(deviceId, conversationId)) {
                     queued += conversationId
@@ -152,11 +163,18 @@ internal class MlsSelfUpdateCadenceCoordinator(
                     ?: return@withLock MlsCommitRecoverySummary(available = false, refused = 1)
                 val ledger = leafProcessing.status(deviceId) as? MlsLeafProcessingStatus.Available
                     ?: return@withLock MlsCommitRecoverySummary(available = false, refused = 1)
-                val conversations = ledger.record?.conversations
-                    ?.filter { it.joinedEpoch > 0L }
-                    ?.map { it.conversationId }
-                    ?.distinct()
-                    .orEmpty()
+                // Refuse the all-groups recovery scan when the bounded ledger may have evicted
+                // candidates, or when local join evidence is missing; do not present a known
+                // partial scan as a complete result. A smaller ledger still is not a roster proof.
+                if (ledger.record == null || ledger.record.mayBeTruncated ||
+                    ledger.record.conversations.any { it.joinedEpoch <= 0L }
+                ) {
+                    return@withLock MlsCommitRecoverySummary(available = false, refused = 1)
+                }
+                val conversations = ledger.record.conversations
+                    .filter { it.joinedEpoch > 0L }
+                    .map { it.conversationId }
+                    .distinct()
                 if (conversations.isEmpty()) return@withLock MlsCommitRecoverySummary()
                 val now = nowMillis().takeIf { it >= 0L }
                     ?: return@withLock MlsCommitRecoverySummary(
@@ -177,6 +195,22 @@ internal class MlsSelfUpdateCadenceCoordinator(
                                 log.w { "Recovered MLS group but cadence timestamp was not recorded" }
                             }
                         }
+                        MlsRejectedCommitRecoveryResult.RecoveredPending,
+                        MlsRejectedCommitRecoveryResult.PendingRecoveryUnresolved -> {
+                            if (result == MlsRejectedCommitRecoveryResult.RecoveredPending) recovered++ else refused++
+                            if (!schedules.recordPendingAccepted(deviceId, conversationId, now)) {
+                                log.w { "Pending recovery Commit was applied but cadence timestamp was not recorded" }
+                            }
+                        }
+                        is MlsRejectedCommitRecoveryResult.DivergentAfterApply -> {
+                            // The replacement may be applied without the group having converged.
+                            refused++
+                            if (result.recoveryCommitApplied) {
+                                val recorded = if (result.pending) schedules.recordPendingAccepted(deviceId, conversationId, now)
+                                else schedules.recordAccepted(deviceId, conversationId, now)
+                                if (!recorded) log.w { "Applied recovery Commit with fork suspicion but cadence timestamp was not recorded" }
+                            }
+                        }
                         MlsRejectedCommitRecoveryResult.NoRejectedCommit -> noRejectedCommit++
                         MlsRejectedCommitRecoveryResult.Refused -> refused++
                     }
@@ -189,6 +223,29 @@ internal class MlsSelfUpdateCadenceCoordinator(
                 )
             }
         }
+
+    /**
+     * The Devices screen's explicit ADR 0078 §2 recovery action. An unwired collaborator reports
+     * [MlsForkRecoveryStatus.Unavailable] rather than claiming a verdict; every other status is
+     * the fork coordinator's measured result for this conversation.
+     */
+    override suspend fun recoverMlsFork(conversationId: String): MlsForkRecoverySummary {
+        val coordinator = forkRecovery ?: return MlsForkRecoverySummary()
+        return when (val result = coordinator.recoverAfterUserConfirmation(conversationId)) {
+            MlsForkRecoveryResult.NotSuspected ->
+                MlsForkRecoverySummary(status = MlsForkRecoveryStatus.NotSuspected)
+            is MlsForkRecoveryResult.Recovered ->
+                MlsForkRecoverySummary(status = MlsForkRecoveryStatus.Recovered)
+            is MlsForkRecoveryResult.Failed -> MlsForkRecoverySummary(
+                status = MlsForkRecoveryStatus.Failed,
+                attemptsStarted = result.attemptsStarted,
+            )
+            MlsForkRecoveryResult.Stopped ->
+                MlsForkRecoverySummary(status = MlsForkRecoveryStatus.Stopped)
+            MlsForkRecoveryResult.Unavailable ->
+                MlsForkRecoverySummary(status = MlsForkRecoveryStatus.Unavailable)
+        }
+    }
 
     private fun deviceIdOrNull(): String? = try {
         identity.deviceInfo().deviceId.takeIf { it.isNotBlank() }
@@ -203,8 +260,9 @@ internal class MlsSelfUpdateCadenceCoordinator(
         startup.withReadyReceive {
             val now = nowMillis().takeIf { it >= 0L } ?: return@withReadyReceive
             try {
-                if (lifecycle.propose(conversationId, MlsProposalIntent.SelfUpdate)) {
-                    schedules.recordAccepted(deviceId, conversationId, now)
+                val outcome = lifecycle.proposeSelfUpdate(conversationId)
+                if (outcome.selfUpdateApplied) {
+                    schedules.recordSelfUpdateOutcome(outcome, deviceId, conversationId, now)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -224,4 +282,18 @@ internal class MlsSelfUpdateCadenceCoordinator(
     private companion object {
         const val CADENCE_MILLIS: Long = 7L * 24L * 60L * 60L * 1000L
     }
+}
+
+/** A previously staged self-update is not proof that a later security request has been satisfied. */
+internal suspend fun MlsSelfUpdateCadenceStore.recordSelfUpdateOutcome(
+    outcome: MlsSelfUpdateProposalResult,
+    deviceId: String,
+    conversationId: String,
+    acceptedAtMillis: Long,
+): Boolean = if (!outcome.selfUpdateApplied) {
+    false
+} else if (outcome is MlsSelfUpdateProposalResult.DivergentAfterApply && outcome.pending) {
+    recordPendingAccepted(deviceId, conversationId, acceptedAtMillis)
+} else {
+    recordAccepted(deviceId, conversationId, acceptedAtMillis)
 }

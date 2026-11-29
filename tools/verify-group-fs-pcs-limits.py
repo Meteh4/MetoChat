@@ -79,8 +79,8 @@ def tree_counts(root: Path) -> dict[str, int]:
     """How much of the update path actually exists, counted from the tree rather than from memory.
 
     `update call sites that could stage a self-update` is the number that decides whether the page's central
-    sentence is still true, so it is the number the gate re-derives every run: `.propose(` outside the
-    serialization wrapper, and any construction of `SelfUpdate`/`RemoveDevice`. The native counts answer the same
+    sentence is still true, so it is the number the gate re-derives every run: `.propose(` or `.proposeSelfUpdate(` in production outside the
+    serialization wrapper (excluding tests), and any construction of `SelfUpdate`/`RemoveDevice`. The native counts answer the same
     question one layer down.
     """
     wrapper = "SerializedMlsConversationAdapter.kt"
@@ -89,8 +89,8 @@ def tree_counts(root: Path) -> dict[str, int]:
     kt_files = sources(root, ".kt") + sources(root, ".swift")
     for path in kt_files:
         text = read(path)
-        if path.name != wrapper:
-            propose += len(re.findall(r"\.propose\(", text))
+        if path.name != wrapper and not re.search(r"/(?:commonTest|androidUnitTest|jvmTest|test)/", path.as_posix()):
+            propose += len(re.findall(r"\.(?:propose|proposeSelfUpdate)\(", text))
         intents += len(re.findall(r"MlsProposalIntent\.(SelfUpdate|RemoveDevice)\b|\bdata (?:object|class) (?:SelfUpdate|RemoveDevice)\b", text))
     native = "\n".join(read(p) for p in sorted((root / "native/mls-core/src").glob("*.rs")))
     return {

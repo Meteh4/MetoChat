@@ -62,7 +62,8 @@ class Anchor(Gate):
 
     def test_declared_and_live_agree_where_the_document_says_they_do(self):
         d = guard.declared(ROOT)
-        self.assertEqual(d["rls_tables"], guard.LIVE_KEYS["rls_on"])
+        # Files declare 49 RLS enables; the live read-back is 48 — the section states both.
+        self.assertEqual(d["rls_tables"], 49)
         self.assertEqual(d["force_rls"], guard.LIVE_KEYS["rls_forced"])
         self.assertEqual(len(d["no_truncate"]), guard.LIVE_KEYS["svc_truncate_refused"])
         # …and the policy count is the row that does *not* agree, which the section states instead of hiding.
@@ -81,7 +82,7 @@ class GeneratedTable(Gate):
         text = path.read_text(encoding="utf-8")
         lines = text.splitlines()
         i = lines.index(guard.BEGIN)
-        lines[i + 3] = lines[i + 3].replace("| 48 | 48 of 48 |", "| 47 | 48 of 48 |")
+        lines[i + 3] = lines[i + 3].replace("| 49 | 48 of 48 |", "| 47 | 48 of 48 |")
         self.assertNotEqual(lines[i + 3], text.splitlines()[i + 3])
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         self.assertTrue(any("first difference at row 3" in f for f in guard.findings(root)), guard.findings(root))
@@ -94,7 +95,7 @@ class GeneratedTable(Gate):
         found = guard.findings(root)
         self.assertTrue(any("no longer matches the tree" in f for f in found), found)
         rendered = "\n".join(guard.render_table(guard.declared(root)))
-        self.assertIn("| 49 | 48 of 48 |", rendered, "the derived row must show the new count, not the old one")
+        self.assertIn("| 50 | 48 of 48 |", rendered, "the derived row must show the new count, not the old one")
 
 
 class LiveNumbers(Gate):

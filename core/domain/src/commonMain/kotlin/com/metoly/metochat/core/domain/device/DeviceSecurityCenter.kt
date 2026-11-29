@@ -85,6 +85,14 @@ public interface DeviceSecurityCenter {
     public suspend fun recoverRejectedMlsCommitsForJoinedGroups(): MlsCommitRecoverySummary =
         MlsCommitRecoverySummary(available = false, refused = 1)
 
+    /**
+     * Explicit, separately confirmed ADR 0078 §2 fork recovery for one conversation (P04-059).
+     * Unavailable by default; the wired implementation reserves the durable attempt before any
+     * staging, so a crash or retry can never exceed the attempt bound.
+     */
+    public suspend fun recoverMlsFork(conversationId: String): MlsForkRecoverySummary =
+        MlsForkRecoverySummary()
+
     public suspend fun approve(deviceId: String, keyVersion: Int, signingKeyFingerprint: String): Boolean
 
     /**

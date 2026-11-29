@@ -36,7 +36,7 @@ DIAGNOSTICS = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2e
 SEQUENCE_SQL = "supabase/migrations/20270118131700_mls_group_commit_sequence.sql"
 
 # Baseline for the ordering half. Each of these is load-bearing and must not silently disappear.
-EXPECTED_STALE_COMPARISONS = 2
+EXPECTED_STALE_COMPARISONS = 3
 EXPECTED_STALLED_SITES = 3
 
 

@@ -8,9 +8,11 @@ import com.metoly.metochat.core.database.entity.MlsStorageRecordEntity
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
@@ -279,9 +281,134 @@ class MlsStoragePrimitivesTest {
         assertTrue(secondEntered.isCompleted)
     }
 
+    @Test
+    fun batchRefusalRollsBackEarlierMutations() = runTest {
+        val dao = FakeMlsStorageRecordDao()
+        val transactions = SnapshotTransactions(dao)
+        val primitive = primitive(dao, transactions)
+        val listKey = "list".encodeToByteArray()
+        val extraKey = "extra".encodeToByteArray()
+        primitive.write(LABEL, KEY, "original".encodeToByteArray())
+        primitive.append(LABEL, listKey, "target".encodeToByteArray())
+        val listRow = dao.rows.single { it.recordKey == canonicalMlsStorageComponent(listKey) }
+        listRow.ciphertext[listRow.ciphertext.lastIndex] = (listRow.ciphertext.last().toInt() xor 1).toByte()
+        val before = dao.snapshotForComparison()
+        val previousCheckpoints = transactions.checkpoints
+
+        val result = primitive.applyBatch(
+            listOf(
+                MlsStorageBatchMutation(MlsStorageBatchKind.Delete, LABEL, KEY, byteArrayOf()),
+                MlsStorageBatchMutation(MlsStorageBatchKind.Append, LABEL, extraKey, byteArrayOf(7)),
+                MlsStorageBatchMutation(MlsStorageBatchKind.DeleteItem, LABEL, listKey, "target".encodeToByteArray()),
+            ),
+        )
+
+        assertEquals(MlsStorageMutation.Refused(MlsStorageRefusal.NotAuthenticated), result)
+        assertEquals(before, dao.snapshotForComparison(), "all earlier batch mutations must roll back")
+        assertEquals(1, transactions.rollbacks)
+        assertEquals(previousCheckpoints, transactions.checkpoints, "refusal must not report a committed deletion")
+    }
+
+    @Test
+    fun successfulBatchPreservesMutationOrderAndCheckpointsReplacement() = runTest {
+        val dao = FakeMlsStorageRecordDao()
+        val transactions = SnapshotTransactions(dao)
+        val primitive = primitive(dao, transactions)
+        primitive.append(LABEL, KEY, "old".encodeToByteArray())
+        val beforeWrites = transactions.writes
+        val beforeCheckpoints = transactions.checkpoints
+        assertEquals(
+            MlsStorageMutation.Applied,
+            primitive.applyBatch(
+                listOf(
+                    MlsStorageBatchMutation(MlsStorageBatchKind.Write, LABEL, KEY, "new".encodeToByteArray()),
+                    MlsStorageBatchMutation(MlsStorageBatchKind.Append, LABEL, KEY, "second".encodeToByteArray()),
+                    MlsStorageBatchMutation(MlsStorageBatchKind.DeleteItem, LABEL, KEY, "new".encodeToByteArray()),
+                ),
+            ),
+        )
+        assertEquals(listOf("second"), assertIs<MlsStorageListRead.Values>(primitive.readList(LABEL, KEY)).bytes.map {
+            it.decodeToString()
+        })
+        assertEquals(beforeWrites + 1, transactions.writes)
+        assertEquals(beforeCheckpoints + 1, transactions.checkpoints)
+    }
+
+    @Test
+    fun batchCancellationRollsBackAndPropagates() = runTest {
+        val dao = FakeMlsStorageRecordDao()
+        val transactions = SnapshotTransactions(dao)
+        val primitive = primitive(dao, transactions)
+        primitive.write(LABEL, KEY, "original".encodeToByteArray())
+        val before = dao.snapshotForComparison()
+        dao.readListFailure = CancellationException("injected cancellation")
+
+        assertFailsWith<CancellationException> {
+            primitive.applyBatch(
+                listOf(
+                    MlsStorageBatchMutation(MlsStorageBatchKind.Delete, LABEL, KEY, byteArrayOf()),
+                    MlsStorageBatchMutation(MlsStorageBatchKind.DeleteItem, LABEL, KEY, byteArrayOf(1)),
+                ),
+            )
+        }
+        assertEquals(before, dao.snapshotForComparison())
+        assertEquals(1, transactions.rollbacks)
+    }
+
+    @Test
+    fun batchSealRefusalHappensBeforeTheTransaction() = runTest {
+        val dao = FakeMlsStorageRecordDao()
+        val transactions = SnapshotTransactions(dao)
+        val vault = provisionedVault()
+        val primitive = primitive(dao, transactions, vault = vault)
+        primitive.write(LABEL, KEY, "original".encodeToByteArray())
+        val before = dao.snapshotForComparison()
+        val previousWrites = transactions.writes
+        vault.locked = true
+        assertEquals(
+            MlsStorageMutation.Refused(MlsStorageRefusal.Vault(VaultState.Locked)),
+            primitive.applyBatch(
+                listOf(
+                    MlsStorageBatchMutation(MlsStorageBatchKind.Delete, LABEL, KEY, byteArrayOf()),
+                    MlsStorageBatchMutation(MlsStorageBatchKind.Write, LABEL, KEY, byteArrayOf(3)),
+                ),
+            ),
+        )
+        assertEquals(before, dao.snapshotForComparison())
+        assertEquals(previousWrites, transactions.writes)
+    }
+
+    @Test
+    fun batchDaoExceptionRollsBackAndPropagates() = runTest {
+        val dao = FakeMlsStorageRecordDao()
+        val transactions = SnapshotTransactions(dao)
+        val primitive = primitive(dao, transactions)
+        primitive.write(LABEL, KEY, "original".encodeToByteArray())
+        val before = dao.snapshotForComparison()
+        dao.failAfterWrite = true
+        assertFailsWith<IllegalStateException> {
+            primitive.applyBatch(listOf(MlsStorageBatchMutation(MlsStorageBatchKind.Write, LABEL, KEY, byteArrayOf(9))))
+        }
+        assertEquals(before, dao.snapshotForComparison())
+        assertEquals(1, transactions.rollbacks)
+    }
+
+    @Test
+    fun batchCheckpointFailureIsNotReportedAsRollback() = runTest {
+        val dao = FakeMlsStorageRecordDao()
+        val transactions = SnapshotTransactions(dao)
+        val primitive = primitive(dao, transactions)
+        transactions.failCheckpoint = true
+        assertFailsWith<IllegalStateException> {
+            primitive.applyBatch(listOf(MlsStorageBatchMutation(MlsStorageBatchKind.Write, LABEL, KEY, byteArrayOf(9))))
+        }
+        assertEquals(listOf(9.toByte()), assertIs<MlsStorageRead.Value>(primitive.read(LABEL, KEY)).bytes.toList())
+        assertEquals(0, transactions.rollbacks)
+    }
+
     private suspend fun primitive(
         dao: FakeMlsStorageRecordDao,
-        transactions: PrimitiveRecordingTransactions = PrimitiveRecordingTransactions(),
+        transactions: LocalTransactions = PrimitiveRecordingTransactions(),
         owner: String = OWNER,
         vault: InMemorySecretVault? = null,
     ): MlsStoragePrimitives {
@@ -320,16 +447,50 @@ private class PrimitiveRecordingTransactions : LocalTransactions {
     }
 }
 
+/** Fake transaction semantics only; real Room rollback and crash behavior require platform tests. */
+private class SnapshotTransactions(private val dao: FakeMlsStorageRecordDao) : LocalTransactions {
+    var writes = 0
+    var rollbacks = 0
+    var checkpoints = 0
+    var failCheckpoint = false
+
+    override suspend fun <R> write(block: suspend () -> R): R {
+        writes++
+        val snapshot = dao.rows.map { it.copy(ciphertext = it.ciphertext.copyOf()) }
+        return try {
+            block()
+        } catch (failure: Throwable) {
+            dao.rows.clear()
+            dao.rows.addAll(snapshot)
+            rollbacks++
+            throw failure
+        }
+    }
+
+    override suspend fun checkpointAfterProtectedDelete() {
+        checkpoints++
+        check(!failCheckpoint)
+    }
+}
+
 private class FakeMlsStorageRecordDao : MlsStorageRecordDao {
 
     val rows = mutableListOf<MlsStorageRecordEntity>()
+    var readListFailure: Throwable? = null
+    var failAfterWrite: Boolean = false
+
+    fun snapshotForComparison(): List<List<Any>> = rows.map {
+        listOf(it.ownerId, it.label, it.recordKey, it.itemIndex, it.schemaGeneration, it.ciphertext.toList())
+    }
 
     override suspend fun read(ownerId: String, label: String, recordKey: String): MlsStorageRecordEntity? =
         rows.firstOrNull { it.ownerId == ownerId && it.label == label && it.recordKey == recordKey && it.itemIndex == 0L }
 
-    override suspend fun readList(ownerId: String, label: String, recordKey: String): List<MlsStorageRecordEntity> =
-        rows.filter { it.ownerId == ownerId && it.label == label && it.recordKey == recordKey }
+    override suspend fun readList(ownerId: String, label: String, recordKey: String): List<MlsStorageRecordEntity> {
+        readListFailure?.let { throw it }
+        return rows.filter { it.ownerId == ownerId && it.label == label && it.recordKey == recordKey }
             .sortedBy { it.itemIndex }
+    }
 
     override suspend fun nextItemIndex(ownerId: String, label: String, recordKey: String): Long =
         (rows.filter { it.ownerId == ownerId && it.label == label && it.recordKey == recordKey }
@@ -341,6 +502,7 @@ private class FakeMlsStorageRecordDao : MlsStorageRecordDao {
                 it.recordKey == record.recordKey && it.itemIndex == record.itemIndex
         }
         rows += record
+        check(!failAfterWrite)
     }
 
     override suspend fun delete(ownerId: String, label: String, recordKey: String) {

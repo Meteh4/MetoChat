@@ -3,9 +3,15 @@
 package com.metoly.metochat.core.data.e2ee
 
 import com.metoly.metochat.core.data.fake.FakeMetadataDao
+import com.metoly.metochat.core.database.dao.MetadataDao
 import com.metoly.metochat.core.database.entity.MetadataEntity
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runTest
 
 /**
@@ -183,6 +189,73 @@ class MlsLeafProcessingStoreTest {
         // A row this account does not own makes the whole report untrustworthy, not partially usable.
         metadata.put(MetadataEntity(name = "mls_leaf_processing/device-x", value = "{\"ownerId\":\"owner-b\"}"))
         assertEquals(MlsLeafEpochReach.Unknown, store.reachFor(CONVERSATION_ID, epoch = 2))
+    }
+
+    @Test
+    fun fullBoundedLedgerReportsPossibleTruncationEvenBeforeOverflow() = runTest {
+        val store = RoomMlsLeafProcessingStore(FakeMetadataDao()) { "owner-a" }
+        repeat(64) { index ->
+            store.record(MlsLeafProcessingEvent.Joined(deviceId, "conversation-$index", index.toLong() + 1))
+        }
+        val full = store.status(deviceId) as MlsLeafProcessingStatus.Available
+        assertEquals(64, full.record?.conversations?.size)
+        assertEquals(true, full.record?.mayBeTruncated)
+        store.record(MlsLeafProcessingEvent.Joined(deviceId, "overflow", 100))
+        val overflow = store.status(deviceId) as MlsLeafProcessingStatus.Available
+        assertEquals(64, overflow.record?.conversations?.size)
+        assertEquals(true, overflow.record?.mayBeTruncated)
+    }
+
+    @Test
+    fun malformedLedgerRowsAreNeitherUsedNorOverwritten() = runTest {
+        val metadata = FakeMetadataDao()
+        val store = RoomMlsLeafProcessingStore(metadata) { "owner-a" }
+        val rows = listOf(
+            """[{"conversationId":"conversation-a","joinedEpoch":1},{"conversationId":"conversation-a","joinedEpoch":9}]""",
+            """[{"conversationId":"conversation-a","joinedEpoch":-1}]""",
+            """[{"conversationId":"conversation-a","processedMessages":-1}]""",
+            """[{"conversationId":"bad/name","joinedEpoch":1}]""",
+            (0..64).joinToString(prefix = "[", postfix = "]") { """{"conversationId":"conversation-$it"}""" },
+        )
+        for (entries in rows) {
+            val name = "mls_leaf_processing/$deviceId"
+            val raw = """{"ownerId":"owner-a","deviceId":"$deviceId","conversations":$entries}"""
+            metadata.put(MetadataEntity(name, raw))
+            assertEquals(MlsLeafProcessingStatus.Unavailable, store.status(deviceId))
+            assertEquals(MlsLeafEpochReach.Unknown, store.reachFor(CONVERSATION_ID, 1))
+            assertEquals(MlsLeafProcessingMutation.Conflict, store.record(joined(5)))
+            assertEquals(raw, metadata.get(name))
+        }
+    }
+
+    @Test
+    fun metadataCancellationPropagatesEvenAfterAWriteWasApplied() = runTest {
+        val underlying = FakeMetadataDao()
+        var cancelGet = true
+        var cancelWrite = false
+        var cancelObserve = false
+        val metadata = object : MetadataDao by underlying {
+            override suspend fun get(name: String): String? {
+                if (cancelGet) throw CancellationException("read cancelled")
+                return underlying.get(name)
+            }
+            override suspend fun put(entry: MetadataEntity) {
+                underlying.put(entry)
+                if (cancelWrite) throw CancellationException("write reply lost")
+            }
+            override fun observeByPrefix(prefix: String): Flow<List<MetadataEntity>> =
+                if (cancelObserve) flow { throw CancellationException("observation cancelled") }
+                else underlying.observeByPrefix(prefix)
+        }
+        val store = RoomMlsLeafProcessingStore(metadata) { "owner-a" }
+        assertFailsWith<CancellationException> { store.status(deviceId) }
+        assertFailsWith<CancellationException> { store.record(joined(5)) }
+        cancelGet = false
+        cancelWrite = true
+        assertFailsWith<CancellationException> { store.record(joined(5)) }
+        assertTrue(underlying.get("mls_leaf_processing/$deviceId") != null)
+        cancelObserve = true
+        assertFailsWith<CancellationException> { store.reachFor(CONVERSATION_ID, 1) }
     }
 
     @Test

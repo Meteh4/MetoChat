@@ -5,7 +5,7 @@ P04-022 asks to "Map refusal classes to distinct domain/UI outcomes", with the a
 temporary epoch race is not shown as an irreversible encryption defect".
 
 The measurement is unusually clean, and it goes the wrong way. `MlsOutgoingMessageSender` already
-computes **six** distinct `MlsFailureCode` values across its thirteen `Refused` returns, including
+computes **six** distinct `MlsFailureCode` values in the sender, alongside eleven `Refused` returns, including
 `StaleEpoch` at the very three sites the acceptance is about — and then returns one fieldless
 `data object Refused`. The repository maps that single value onto `MessageError.EncryptionFailed`,
 which is documented as the irreversible "content could not be encrypted" case.
@@ -71,11 +71,11 @@ MEASURED_KEYS = (
 )
 
 PINS: dict[tuple[str, int, int], str] = {
-    (KT_SENDER, 221, 221): r"data object Refused : MlsOutgoingCommitResult",
-    (KT_SENDER, 475, 482): r"candidate\.epoch != conversation\.checkpoint\.epoch",
-    (KT_SENDER, 503, 509): r"committed leaf checkpoint changed before atomic write",
-    (KT_SENDER, 463, 473): r"native candidate failed post-fence validation",
-    (KT_REPO, 2004, 2005): r"MlsOutgoingCommitResult\.Refused -> \{\s*\n\s*fail\(store, clientId, MessageError\.EncryptionFailed\)",
+    (KT_SENDER, 320, 320): r"data object Refused : MlsOutgoingCommitResult",
+    (KT_SENDER, 593, 593): r"candidate\.epoch != conversation\.checkpoint\.epoch",
+    (KT_SENDER, 623, 623): r"committed leaf checkpoint changed before atomic write",
+    (KT_SENDER, 584, 584): r"native candidate failed post-fence validation",
+    (KT_REPO, 2014, 2015): r"MlsOutgoingCommitResult\.Refused -> \{\s*\n\s*fail\(store, clientId, MessageError\.EncryptionFailed\)",
     (KT_ERROR, 116, 118): r"the content could not be encrypted, so nothing was sent",
     (KT_REJECTION, 265, 265): r"is Rejection -> !rejection\.retryable",
     (KT_REJECTION, 287, 296): r"internal data class MlsKeyPackageTopUp",

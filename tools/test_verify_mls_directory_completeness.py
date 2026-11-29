@@ -184,8 +184,13 @@ class MlsDirectoryCompletenessGuardTest(unittest.TestCase):
 
     def test_caller_that_drops_the_failure_branch_is_detected(self):
         old = """            is AppResult.Failure -> return@withLifecycleLock false"""
-        new = """            else -> Unit"""
-        self.root = stage({ROOT / guard.COORDINATOR: (old, new)})
+        new = """            is AppResult.Failure -> return@withLifecycleLock false"""
+        # Three identical arms exist; drop them all so no caller keeps a refusal.
+        self.root = stage({ROOT / guard.COORDINATOR: (
+            "is AppResult.Failure -> return@withLifecycleLock false",
+            "else -> Unit",
+            3,
+        )})
         with self.assertRaises(SystemExit):
             guard.check_callers(self.root)
 
@@ -199,7 +204,7 @@ class MlsDirectoryCompletenessGuardTest(unittest.TestCase):
     def test_a_file_that_stops_reading_the_directory_is_detected(self):
         # Both commit-path call sites, so no caller is left holding a guaranteed read.
         self.root = stage(
-            {ROOT / guard.COORDINATOR: (".loadConversationDevices(", ".loadSomethingElse(", 2)}
+            {ROOT / guard.COORDINATOR: (".loadConversationDevices(", ".loadSomethingElse(", 3)}
         )
         with self.assertRaises(SystemExit):
             guard.check_callers(self.root)

@@ -229,7 +229,7 @@ class PageTests(Base):
         self.assert_fails_with(f"{gate.DOC} is missing")
 
     def test_31_page_without_a_measured_value_fails(self) -> None:
-        self.tree.replace_once(gate.DOC, "| **11** |", "| **eleven** |")
+        self.tree.replace_once(gate.DOC, "| **12** |", "| **twelve** |")
         self.assert_fails_with("does not carry the measured value")
 
     def test_32_missing_migrations_directory_fails(self) -> None:

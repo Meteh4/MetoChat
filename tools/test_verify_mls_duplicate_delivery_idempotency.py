@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = (guard.DOC, guard.ROADMAP, guard.BASELINE, guard.HANDOFF, guard.ATOMIC, guard.STORE, guard.JOURNAL,
            guard.JSTORE, guard.RECOV, guard.COORD, guard.ACK, guard.LEAF, guard.SENDER, guard.REJECT, guard.PROC,
            guard.REPO, guard.DI, guard.ADAPTER, guard.SERADAPTER, guard.PROBE, guard.LIFECYCLE, guard.RECEIVE,
-           guard.STORAGE, guard.SEND, guard.MARKER_ENT, guard.EVENT_ENT, guard.JOURNAL_ENT,
+           guard.STORAGE, guard.SEND, guard.MARKER_ENT, guard.EVENT_ENT, guard.JOURNAL_ENT, guard.JOURNAL_DAO,
            "supabase/migrations/20261008200000_messaging.sql") + guard.SQL_FILES
 STAGED: list[Path] = []
 K = guard.MEASURED_KEYS
@@ -159,8 +159,8 @@ class HonestMovesStayGreen(Case):
 
     def test_a_bare_cite_inherits_the_file_named_before_it(self):
         root = stage()
-        doc_edit(root, "the legacy direct path (`MlsAtomicCommit.kt:558-576`) additionally",
-                 "the legacy direct path (`:558-576`) additionally")
+        doc_edit(root, "the legacy direct path (`MlsAtomicCommit.kt:560-578`) additionally",
+                 "the legacy direct path (`:560-578`) additionally")
         self.green(root)
 
     def test_renumbering_the_page_alone_does_not_move_the_pins(self):
@@ -185,6 +185,10 @@ class HonestMovesStayGreen(Case):
 
     def test_a_new_crate_test_moves_the_census_and_the_page_may_follow(self):
         root = stage()
+        # Align the page's census claim with the cargo figure so the relaxed F7 can fire.
+        raw0 = (root / guard.DOC).read_text(encoding="utf-8")
+        _write(root, guard.DOC, raw0.replace("current Rust source census is **66**",
+                                             "current Rust source census is **36**"))
         policy = root / guard.NATIVE_DIR / "operational_policy.rs"
         policy.write_text(policy.read_text(encoding="utf-8")
                           + "\n#[cfg(test)]\nmod census_case {\n    #[test]\n    fn added_by_this_case() {}\n}\n",
@@ -193,9 +197,8 @@ class HonestMovesStayGreen(Case):
         census = sum(len(re.findall(r"#\[test\]", p.read_text(encoding="utf-8")))
                      for p in sorted((root / guard.NATIVE_DIR).glob("*.rs")))
         raw = (root / guard.DOC).read_text(encoding="utf-8")
-        self.assertIn(f"{census} passed, 2026-11-17",
-                      raw.replace("36 passed, 2026-11-17", f"{census} passed, 2026-11-17"))
-        _write(root, guard.DOC, raw.replace("36 passed, 2026-11-17", f"{census} passed, 2026-11-17"))
+        _write(root, guard.DOC, raw.replace("current Rust source census is **36**",
+                                            f"current Rust source census is **{census}**"))
         self.green(root)
 
     def test_an_unpinned_comment_may_be_reworded(self):
@@ -381,18 +384,18 @@ class HopTable(Case):
 class Cites(Case):
     def test_a_cite_past_the_end_of_a_file_is_a_finding(self):
         root = stage()
-        doc_edit(root, "`lifecycle.rs:926`", "`lifecycle.rs:90026`")
+        doc_edit(root, "`lifecycle.rs:325`", "`lifecycle.rs:90026`")
         self.has(root, "is out of bounds")
 
     def test_a_cite_that_runs_backwards_is_a_finding(self):
         root = stage()
-        doc_edit(root, "`MlsAtomicCommit.kt:495-506`", "`MlsAtomicCommit.kt:506-495`")
+        doc_edit(root, "`MlsAtomicCommit.kt:497-508`", "`MlsAtomicCommit.kt:508-497`")
         self.has(root, "runs backwards")
 
     def test_a_cite_onto_blank_lines_is_a_finding(self):
         root = stage()
         a, b = blank_line(root, guard.ATOMIC)
-        doc_edit(root, "`MlsCommitJournal.kt:256`", f"`MlsAtomicCommit.kt:{a}-{b}`")
+        doc_edit(root, "`MlsCommitJournal.kt:262`", f"`MlsAtomicCommit.kt:{a}-{b}`")
         self.has(root, "lands on blank lines only")
 
     def test_a_pinned_range_that_stops_holding_its_needle_is_a_finding(self):
@@ -400,6 +403,22 @@ class Cites(Case):
         edit(root, guard.STORE, "            if (!marker.contentDigest.contentEquals(requestDigest)) {",
              "            if (marker.canonicalId.isEmpty()) {")
         self.has(root, "no longer holds what the page says it holds")
+
+    def test_canonical_event_mismatch_must_refuse_before_replay(self):
+        root = stage()
+        edit(root, guard.STORE, "if (!event.matchesCanonical(request.canonicalMessage)) {",
+             "if (false) {")
+        self.has(root, "canonical event mismatch must refuse before a replay")
+
+    def test_canonical_aad_comparison_cannot_be_removed(self):
+        root = stage()
+        edit(root, guard.STORE, "authenticatedData.contentEquals(expectedAad)", "true")
+        self.has(root, "replay must compare all canonical event fields")
+
+    def test_canonical_epoch_comparison_cannot_be_removed(self):
+        root = stage()
+        edit(root, guard.STORE, "epoch == expected.epoch", "true")
+        self.has(root, "replay must compare all canonical event fields")
 
     def test_an_unresolvable_file_name_in_a_cite_is_a_finding(self):
         root = stage()
@@ -462,6 +481,70 @@ class Overreach(Case):
         root = stage()
         say(root, "Proposals are not deduplicated here, and that is an absence rather than a guard.")
         self.green(root)
+
+
+class JournalDeleteAcknowledgement(Case):
+    def test_void_dao_delete_is_not_an_acknowledgement(self):
+        root = stage()
+        edit(root, guard.JOURNAL_DAO, "canonicalId: String,\n    ): Int\n}", "canonicalId: String,\n    )\n}")
+        self.has(root, "journal DAO delete must return an affected-row count")
+
+    def test_zero_rows_must_not_report_applied(self):
+        root = stage()
+        edit(root, guard.JSTORE, "0 -> MlsJournalMutation.Missing", "0 -> MlsJournalMutation.Applied")
+        self.has(root, "journal delete must apply only for exactly one affected row")
+
+    def test_impossible_multiple_rows_must_not_report_applied(self):
+        root = stage()
+        edit(root, guard.JSTORE, "else -> MlsJournalMutation.Conflict\n            }\n        } catch",
+             "else -> MlsJournalMutation.Applied\n            }\n        } catch")
+        self.has(root, "journal delete must apply only for exactly one affected row")
+
+    def test_failed_delete_must_abort_transaction(self):
+        root = stage()
+        edit(root, guard.ATOMIC, "else -> throw AtomicCommitAbort(\n                MlsAtomicCommitRefusal.Write(\n                    MlsAtomicCommitPart.Journal,",
+             "else -> return\n                MlsAtomicCommitRefusal.Write(\n                    MlsAtomicCommitPart.Journal,")
+        self.has(root, "missing or failed journal delete must abort the app transaction")
+
+
+class ReceiveQuarantine(Case):
+    def test_candidate_must_arm_before_validation(self):
+        root = stage()
+        edit(root, guard.RECOV, "attempt.beforeCandidateValidation()", "Unit")
+        self.has(root, "returned native candidate must arm local quarantine")
+
+    def test_false_discard_cannot_clear_quarantine(self):
+        root = stage()
+        edit(root, guard.RECOV,
+             "if (nativeAdapter.discard(preparedCandidate.operationId)) attempt.afterCandidateDiscard()",
+             "nativeAdapter.discard(preparedCandidate.operationId); attempt.afterCandidateDiscard()")
+        self.has(root, "only acknowledged pre-journal discard may disarm candidate quarantine")
+
+    def test_lost_journal_prepare_cannot_be_cleared_by_discard(self):
+        root = stage()
+        edit(root, guard.RECOV, "if (!journalAttemptStarted) unresolved = false", "unresolved = false")
+        self.has(root, "only acknowledged pre-journal discard may disarm candidate quarantine")
+
+    def test_removing_quarantine_fails(self):
+        root = stage()
+        edit(root, guard.RECOV, "unresolvedReceiveAttempt = true", "unresolvedReceiveAttempt = false")
+        self.has(root, "unresolved receive must quarantine")
+
+    def test_startup_cannot_ignore_quarantine(self):
+        root = stage()
+        edit(root, guard.RECOV, "if (unresolvedReceiveAttempt) {", "if (false) {")
+        self.has(root, "startup must not clear unresolved receive quarantine")
+
+    def test_prepare_must_arm_quarantine(self):
+        root = stage()
+        edit(root, guard.RECOV, "attempt.beforeJournalPrepare()", "Unit")
+        self.has(root, "quarantine must arm before journal prepare")
+
+    def test_replay_must_disarm_only_after_acknowledgement(self):
+        root = stage()
+        edit(root, guard.RECOV, "is MlsAtomicCommitResult.Replayed -> {\n                    attempt.afterJournalCommit()",
+             "is MlsAtomicCommitResult.Replayed -> {\n                    Unit")
+        self.has(root, "only acknowledged applied or replay outcomes disarm quarantine")
 
 
 class DeployedReadAndLayerVerdicts(Case):

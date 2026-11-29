@@ -12,6 +12,7 @@ import com.metoly.metochat.core.domain.device.DeviceSecurityNotice
 import com.metoly.metochat.core.domain.device.DeviceSecurityRow
 import com.metoly.metochat.core.domain.device.MlsForkIncident
 import com.metoly.metochat.core.domain.device.MlsCommitRecoverySummary
+import com.metoly.metochat.core.domain.device.MlsForkRecoverySummary
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.serialization.Serializable
@@ -108,12 +109,13 @@ internal data class DevicesUiState(
     val isSecurityLoading: Boolean = false,
     val isRequestingMlsSelfUpdate: Boolean = false,
     val isRecoveringMlsGroups: Boolean = false,
+    val isRecoveringMlsFork: Boolean = false,
 ) {
     val currentDevice: DeviceUi? get() = devices.firstOrNull { it.isCurrent }
 
     val otherDevices: List<DeviceUi> get() = devices.filterNot { it.isCurrent }
 
-    val isBusy: Boolean get() = revokingDeviceId != null || isRevokingOthers || securityActionDeviceId != null || isRequestingMlsSelfUpdate || isRecoveringMlsGroups
+    val isBusy: Boolean get() = revokingDeviceId != null || isRevokingOthers || securityActionDeviceId != null || isRequestingMlsSelfUpdate || isRecoveringMlsGroups || isRecoveringMlsFork
 }
 
 /** The destructive question the screen asks before ending a session. */
@@ -138,6 +140,10 @@ internal sealed interface DeviceRevocationConfirmation {
     /** Explicit confirmation before attempting any locally rejected ordered MLS Commit. */
     @Serializable
     data object MlsCommitRecovery : DeviceRevocationConfirmation
+
+    /** The user confirmed ADR 0078 §2 fork recovery for exactly [conversationId] (P04-059). */
+    @Serializable
+    data class MlsForkRecovery(val conversationId: String) : DeviceRevocationConfirmation
 }
 
 /** Why the list could not be loaded; each one is worded on the screen. */
@@ -181,6 +187,10 @@ internal sealed interface DevicesAction {
     /** Opens a confirmation before scanning joined groups for a locally rejected Commit to supersede. */
     @Serializable
     data object RecoverRejectedMlsCommitsClicked : DevicesAction
+
+    /** Opens the confirmation before running ADR 0078 §2 recovery for this conversation's group. */
+    @Serializable
+    data class RecoverMlsForkClicked(val conversationId: String) : DevicesAction
 
     @Serializable
     data class ApproveSecurityNotice(val notice: DeviceSecurityNotice) : DevicesAction
@@ -237,4 +247,8 @@ internal sealed interface DevicesEffect {
     /** The user-confirmed recovery scan's measured outcome; no server-side MLS validation is implied. */
     @Serializable
     data class MlsCommitRecoveryFinished(val summary: MlsCommitRecoverySummary) : DevicesEffect
+
+    /** The user-confirmed fork recovery's measured outcome (P04-059); no server-side MLS validation is implied. */
+    @Serializable
+    data class MlsForkRecoveryFinished(val summary: MlsForkRecoverySummary) : DevicesEffect
 }

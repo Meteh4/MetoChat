@@ -9,6 +9,7 @@ import com.metoly.metochat.core.domain.device.DeviceRevokeOutcome
 import com.metoly.metochat.core.domain.device.DeviceSecurityCenter
 import com.metoly.metochat.core.domain.device.DeviceSecuritySnapshot
 import com.metoly.metochat.core.domain.device.MlsCommitRecoverySummary
+import com.metoly.metochat.core.domain.device.MlsForkRecoverySummary
 import com.metoly.metochat.core.domain.device.DeviceSecurityNotice
 import com.metoly.metochat.core.domain.user.usecase.ObserveDeviceSessionsUseCase
 import com.metoly.metochat.core.domain.user.usecase.RefreshDeviceSessionsUseCase
@@ -91,6 +92,7 @@ internal class DevicesViewModel(
             isSecurityLoading = securitySnapshot == null || current.isSecurityLoading,
             isRequestingMlsSelfUpdate = current.isRequestingMlsSelfUpdate,
             isRecoveringMlsGroups = current.isRecoveringMlsGroups,
+            isRecoveringMlsFork = current.isRecoveringMlsFork,
         )
     }.stateIn(
         viewModelScope,
@@ -112,6 +114,7 @@ internal class DevicesViewModel(
             DevicesAction.LoadErrorDismissed -> local.update { it.copy(isLoadErrorDismissed = true) }
             DevicesAction.RequestImmediateMlsSelfUpdate -> requestImmediateMlsSelfUpdate()
             DevicesAction.RecoverRejectedMlsCommitsClicked -> askToRecoverMlsGroups()
+            is DevicesAction.RecoverMlsForkClicked -> askToRecoverMlsFork(action.conversationId)
             is DevicesAction.ApproveSecurityNotice -> approveSecurityNotice(action.notice)
             is DevicesAction.RevokeDeviceClicked -> askToRevokeKeys(action.row)
         }
@@ -180,6 +183,27 @@ internal class DevicesViewModel(
         local.update { it.copy(confirmation = DeviceRevocationConfirmation.MlsCommitRecovery) }
     }
 
+    private fun askToRecoverMlsFork(conversationId: String) {
+        if (local.value.isBusy) return
+        local.update { it.copy(confirmation = DeviceRevocationConfirmation.MlsForkRecovery(conversationId)) }
+    }
+
+    private fun recoverMlsFork(conversationId: String) {
+        if (local.value.isBusy) return
+        local.update { it.copy(confirmation = null, isRecoveringMlsFork = true) }
+        viewModelScope.launch {
+            val summary = try {
+                deviceSecurityCenter?.recoverMlsFork(conversationId) ?: MlsForkRecoverySummary()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                MlsForkRecoverySummary()
+            }
+            local.update { it.copy(isRecoveringMlsFork = false) }
+            _effects.send(DevicesEffect.MlsForkRecoveryFinished(summary))
+        }
+    }
+
     private fun recoverRejectedMlsCommits() {
         if (local.value.isBusy) return
         local.update { it.copy(confirmation = null, isRecoveringMlsGroups = true) }
@@ -227,6 +251,7 @@ internal class DevicesViewModel(
             is DeviceRevocationConfirmation.Others -> revokeOthers()
             is DeviceRevocationConfirmation.KeyPackage -> revokeKeys(confirmation.row)
             DeviceRevocationConfirmation.MlsCommitRecovery -> recoverRejectedMlsCommits()
+            is DeviceRevocationConfirmation.MlsForkRecovery -> recoverMlsFork(confirmation.conversationId)
         }
     }
 
@@ -312,8 +337,9 @@ private data class LocalState(
     val isSecurityLoading: Boolean = false,
     val isRequestingMlsSelfUpdate: Boolean = false,
     val isRecoveringMlsGroups: Boolean = false,
+    val isRecoveringMlsFork: Boolean = false,
 ) {
-    val isBusy: Boolean get() = revokingDeviceId != null || isRevokingOthers || isRequestingMlsSelfUpdate || isRecoveringMlsGroups
+    val isBusy: Boolean get() = revokingDeviceId != null || isRevokingOthers || isRequestingMlsSelfUpdate || isRecoveringMlsGroups || isRecoveringMlsFork
 }
 
 private fun DeviceSession.toUi(now: Instant, timeZone: TimeZone, today: LocalDate): DeviceUi = DeviceUi(

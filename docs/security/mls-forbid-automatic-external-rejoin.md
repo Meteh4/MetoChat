@@ -70,8 +70,8 @@ Devices JVM tests passed; that evidence is recorded under P04-064.
 This action does not consume `GroupInfo`, rejoin an externally removed member, or offer a
 GroupInfo-based recovery path. It therefore does not establish the P04-065 requirement to validate
 GroupInfo against local pins and authenticated commit history before using it. The `GroupInfo`
-carrier count in Kotlin remains **0**, and the P04-059 `readd`/`reboot` recovery entry points remain
-absent. The separate P04-064 button must not be counted as the missing external/fork-recovery path.
+carrier count in Kotlin remains **0**. P04-059 now has **2** orchestration `readd`/`reboot` call sites
+in `MlsForkRecoveryCoordinator`, but the production executor is unavailable and no native recovery runs. The separate P04-064 button must not be counted as the missing external/fork-recovery path.
 
 ## What actually happens today
 
@@ -97,9 +97,9 @@ rather than treating a different recovery mechanism as equivalent.
    and authenticated commit history. No `GroupInfo` representation or check exists today; the pins
    in `P04-034` cover leaf credentials, not a `GroupInfo`.
 
-Neither exists in the current tree: `P04-059` needs `readd`/`reboot` call sites
-(`tools/verify-p04-fork-detection-not-built.py` measures **0**) and corresponding native recovery
-operations. The owner-reported pinned Rust validation now passes on the current baseline; the blocker
+The GroupInfo half does not exist in the current tree. `P04-059` now has orchestration call sites
+(`tools/verify-p04-fork-detection-not-built.py` measures **2**) but still needs a wired native executor
+and GroupInfo validation against local pins. The owner-reported pinned Rust validation now passes on the current baseline; the blocker
 is missing implementation and its authenticated-history contract, not toolchain availability. P04-021's
 typed-refusal work is adjacent, but does not supply these GroupInfo/recovery operations.
 

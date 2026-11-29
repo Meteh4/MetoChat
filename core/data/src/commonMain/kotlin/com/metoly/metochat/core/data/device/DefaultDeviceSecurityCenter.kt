@@ -13,6 +13,7 @@ import com.metoly.metochat.core.domain.device.DeviceSecurityCenter
 import com.metoly.metochat.core.domain.device.DeviceSecurityNotice
 import com.metoly.metochat.core.domain.device.DeviceSecurityRow
 import com.metoly.metochat.core.domain.device.DeviceSecuritySnapshot
+import com.metoly.metochat.core.domain.device.MlsForkRecoverySummary
 
 /**
  * The one place a screen asks "what are my devices, and is anything waiting for me" (P02-019/022/023).
@@ -125,6 +126,9 @@ internal class DefaultDeviceSecurityCenter(
     override suspend fun recoverRejectedMlsCommitsForJoinedGroups() =
         selfUpdateRequest?.recoverRejectedForJoinedGroups()
             ?: com.metoly.metochat.core.domain.device.MlsCommitRecoverySummary(available = false, refused = 1)
+
+    override suspend fun recoverMlsFork(conversationId: String): MlsForkRecoverySummary =
+        selfUpdateRequest?.recoverMlsFork(conversationId) ?: MlsForkRecoverySummary()
 
     override suspend fun approve(deviceId: String, keyVersion: Int, signingKeyFingerprint: String): Boolean =
         run {

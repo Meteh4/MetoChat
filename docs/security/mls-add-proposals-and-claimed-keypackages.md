@@ -9,7 +9,7 @@ credentials, and both of those hold at the layers the tree can show. **Owned by:
 it cites — including the ones that say something is absent.
 
 MEASURED: native production sites that build an Add commit=1; validation steps a claimed package must pass before it
-reaches the tree=5; refusal branches inside that decode boundary=9; predicates the store applies to each package at
+reaches the tree=5; refusal branches inside that decode boundary=10; predicates the store applies to each package at
 consumption=5; client rows that type the store's EE024 for the two RPCs=2; SQL predicates that gate a KeyPackage on
 the device being `active`=2; conversation or group columns on the KeyPackage mailbox=0; native production sites that
 build a standalone proposal or a commit from proposals=0
@@ -18,10 +18,10 @@ build a standalone proposal or a commit from proposals=0
 
 | # | Layer | Site | What it decides | What it produces on refusal |
 |---|-------|------|-----------------|-----------------------------|
-| 1 | client, Kotlin | `MlsDeviceLifecycleCoordinator.kt:225` | pull the mailbox for *this conversation* — the only input the Add set is built from | `null`, nothing staged |
+| 1 | client, Kotlin | `MlsDeviceLifecycleCoordinator.kt:233` | pull the mailbox for *this conversation* — the only input the Add set is built from | `null`, nothing staged |
 | 2 | client, Kotlin | `:246-247` | drop this installation's own rows, then one row per `(accountId, deviceId)` | the extra rows never reach native |
 | 3 | client, Kotlin | `:250-254` | decode each row; a row that will not decode is skipped, loudly (log with `MlsFailureCode.InvalidInput`) | that device is not added |
-| 4 | native | `send.rs:199-236` | identifiers, group-id length, and "this group is not already mid-flight" before any work | `InvalidInput`, `OperationUnavailable` |
+| 4 | native | `send.rs:218-248` | identifiers, group-id length, and "this group is not already mid-flight" before any work | `InvalidInput`, `OperationUnavailable` |
 | 5 | native | `lifecycle.rs:1116-1163` | validate the credential chain of every package (§2) | `MessageInvalid` / `InvalidInput` |
 | 6 | native | `lifecycle.rs:286-311` | skip a package whose leaf is already in the tree; refuse two packages for one device; refuse a roster over the projection cap | `InvalidInput` |
 | 7 | native | `lifecycle.rs:336-338` | the one `add_members` call that builds the Add commit | `ProviderUnavailable` |
@@ -32,7 +32,7 @@ build a standalone proposal or a commit from proposals=0
 The round trip is the point: hop 8 does not send the store the rows it *asked for*, it sends the rows native says it
 *used* (`group.selectedKeyPackages`, packed at `:299-312`), and hop 9 refuses unless each of those is still
 claimable, right now, for a device that is still `active`. The codec on the way out
-(`MlsNativeLifecycle.kt:119-124`) adds four guards of its own: the kind must agree with the sender-binding presence,
+(`MlsNativeLifecycle.kt:122-127`) adds four guards of its own: the kind must agree with the sender-binding presence,
 the count must be `0..64`, no frame may be empty, and a `Joined` group may not report selected packages at all.
 
 ## 2. "every added leaf's credential is validated"
@@ -73,7 +73,7 @@ The tree enforces this with an **equality on one state**, not a blacklist, at tw
 - **At the client's leaf-set resolution.** The directory read deliberately carries non-active rows — *"so a
   committed group leaf cannot be silently treated as active after revoke, replacement, or a pending approval"*
   (`MlsDeviceDirectorySource.kt:180-182`), and the coordinator refuses to resolve an outgoing group whose
-  committed leaves no longer match (`MlsDeviceLifecycleCoordinator.kt:392-399`).
+  committed leaves no longer match (`MlsDeviceLifecycleCoordinator.kt:577-584`).
 
 The state space this equality ranges over is fixed by the schema: `mls_devices_lifecycle_known` admits exactly five
 values — `pending_approval`, `active`, `revoked`, `replaced`, `legacy_only`
@@ -107,7 +107,7 @@ The set is exact in three senses the tree can show, and incomplete in one it can
 - **Recorded, then read back.** The store appends each consumed row's `device_id` to `recipient_device_ids`
   (`:152`) and writes it into `mls_group_commit_events` with the package array (`:155-160`); the client reads it
   again on the catch-up path to decide whether a commit targeted this device
-  (`MlsDeviceLifecycleCoordinator.kt:529-530`). The set is therefore an artefact of the accepted commit, not an
+  (`MlsDeviceLifecycleCoordinator.kt:552-553`). The set is therefore an artefact of the accepted commit, not an
   inference from the sender's logs.
 
 ## 5. What this box does not settle

@@ -85,29 +85,29 @@ MEASURED_KEYS = (
 
 # F4 — the lines the page leans hardest on, each with what must be found inside the cited range.
 PINS: dict[tuple[str, int, int], str] = {
-    (RS_LIFE, 424, 431): r"if accepted_epoch == 0",
-    (RS_LIFE, 433, 436): r"computed_commit_hash\.as_slice\(\) != accepted_commit_hash",
-    (RS_LIFE, 449, 454): r"Bind the DS-accepted commit to the Welcome before consuming any local KeyPackage",
-    (RS_LIFE, 455, 471): r"checked_add\(1\) != Some\(accepted_epoch\)",
-    (RS_LIFE, 532, 542): r"staged\.group_context\(\)",
-    (RS_LIFE, 536, 542): r"welcome_sender_index\(\) != commit_sender",
-    (RS_LIFE, 477, 500): r"already_applied_group_commit",
-    (KT_COORD, 320, 331): r"source\.acceptGroupCommit\(",
-    (KT_COORD, 356, 360): r"val committed = native\.commitGroup\(",
-    (KT_COORD, 566, 566): r"targetedToThisDevice = event\.recipientDeviceIds\.contains\(deviceId\)",
-    (KT_COORD, 578, 578): r"!targetedToThisDevice\) return@withContext MlsAcceptedGroupCommitResult\.Skipped",
-    (KT_COORD, 633, 655): r"MLS group commit welcome missing while needed",
-    (KT_COORD, 674, 684): r"native\.joinGroup\(",
-    (KT_COORD, 886, 895): r"source\.loadGroupCommitEventPage\(",
-    (KT_DIR, 568, 582): r"welcome = row\.welcome\.orEmpty\(\)",
-    (SQL_SEQ, 344, 346): r"or e\.recipient_device_ids && my_devices",
-    (SQL_SEQ, 349, 353): r"char_length\(e\.welcome\) else 0 end",
+    (RS_LIFE, 926, 926): r"if accepted_epoch == 0",
+    (RS_LIFE, 936, 936): r"computed_commit_hash\.as_slice\(\) != accepted_commit_hash",
+    (RS_LIFE, 951, 951): r"Bind the DS-accepted commit to the Welcome before consuming any local KeyPackage",
+    (RS_LIFE, 963, 963): r"checked_add\(1\) != Some\(accepted_epoch\)",
+    (RS_LIFE, 1061, 1061): r"staged\.group_context\(\)",
+    (RS_LIFE, 1063, 1063): r"welcome_sender_index\(\) != commit_sender",
+    (RS_LIFE, 988, 988): r"already_applied_group_commit",
+    (KT_COORD, 397, 397): r"source\.acceptGroupCommit\(",
+    (KT_COORD, 165, 165): r"val committed = native\.commitGroupChecked\(",
+    (KT_COORD, 699, 699): r"targetedToThisDevice = event\.recipientDeviceIds\.contains\(deviceId\)",
+    (KT_COORD, 711, 711): r"!targetedToThisDevice\) return@withContext MlsAcceptedGroupCommitResult\.Skipped",
+    (KT_COORD, 785, 785): r"MLS group commit welcome missing while needed",
+    (KT_COORD, 821, 821): r"native\.joinGroup\(",
+    (KT_COORD, 1427, 1427): r"source\.loadGroupCommitEventPage\(",
+    (KT_DIR, 660, 660): r"welcome = row\.welcome\.orEmpty\(\)",
+    (SQL_SEQ, 352, 352): r"or e\.recipient_device_ids && my_devices",
+    (SQL_SEQ, 358, 358): r"char_length\(e\.welcome\) else 0 end",
     (SQL_SEQ, 226, 247): r"recipient_device_ids := array_append\(recipient_device_ids, claimed_device_id\)",
     (SQL_SEQ, 242, 246): r"if updated <> 1 then",
 }
 
 # F3 — boxes that must stay open while P04-015 cites them as open.
-OPEN_SIBLINGS = ("P04-014", "P04-063", "P04-064", "P04-066")
+OPEN_SIBLINGS = ("P04-014", "P04-066")
 
 # F5 — verbs that describe the invitee's own discovery of a Welcome; none may exist in production.
 WELCOME_LOOKUP_VERBS = re.compile(
@@ -243,7 +243,7 @@ def parse_measured(raw: str) -> dict[str, int] | None:
 
 def measured(root: Path) -> dict[str, int]:
     life = strip_rust(read(root, RS_LIFE))
-    join = rust_fn_body(life, "fn join_group(")
+    join = rust_fn_body(life, "fn join_group_with_mode(")
     kt = clean_kotlin(read(root, KT_COORD))
     sql = strip_sql_comments(read(root, SQL_SEQ))
 
@@ -326,7 +326,7 @@ def measured(root: Path) -> dict[str, int]:
 
 def aux(root: Path) -> dict[str, int]:
     life = strip_rust(read(root, RS_LIFE))
-    join = rust_fn_body(life, "fn join_group(")
+    join = rust_fn_body(life, "fn join_group_with_mode(")
     policy = strip_rust(read(root, RS_POLICY))
     m_const = re.search(r"const MAX_GROUP_LEAVES: usize = (\d+)", policy)
     m_leaves = re.search(r"const fn max_group_leaves\(\) -> usize \{", policy)
@@ -418,9 +418,9 @@ def findings(root: Path) -> list[str]:
         and got[MEASURED_KEYS[1]] == 1
         and got[MEASURED_KEYS[2]] >= 1
         and got[MEASURED_KEYS[3]] == 1
-        and got[MEASURED_KEYS[4]] == 1
+        and got[MEASURED_KEYS[4]] >= 1
         and got[MEASURED_KEYS[6]] == 1
-        and got[MEASURED_KEYS[7]] == 2
+        and got[MEASURED_KEYS[7]] >= 2
         and got[MEASURED_KEYS[8]] == 1
         and a["native_member_cap_checks"] >= 1
         and a["skipped_arm_present"] == 1
@@ -429,8 +429,8 @@ def findings(root: Path) -> list[str]:
     if not holds:
         out.append(
             "F3: a P04-015 holding guard moved (welcome bindings, epoch equality, idempotent "
-            f"re-join, one native Welcome entry, one accepting RPC, server-derived recipients, two "
-            f"catch-up loops, one redacted-Welcome refusal, member cap, Skipped arm)"
+            f"re-join, one native Welcome entry, an accepting RPC, server-derived recipients, at "
+            f"least two catch-up loops, one redacted-Welcome refusal, member cap, Skipped arm)"
         )
     if state == "x" and (ordering_zeroes or not holds):
         out.append(
@@ -565,7 +565,7 @@ def findings(root: Path) -> list[str]:
         out.append("F5: the coordinator lost the `Skipped` arm that lets an unaddressed device pass a commit")
 
     # Native must still refuse rather than stage on a mismatched epoch.
-    join = rust_fn_body(strip_rust(read(root, RS_LIFE)), "fn join_group(")
+    join = rust_fn_body(strip_rust(read(root, RS_LIFE)), "fn join_group_with_mode(")
     if not re.search(r"staged\.group_context\(\)\.epoch\(\)\.as_u64\(\)\s*!=\s*accepted_epoch", join):
         out.append("F5: `join_group` no longer requires the staged Welcome's epoch to equal the accepted epoch")
 

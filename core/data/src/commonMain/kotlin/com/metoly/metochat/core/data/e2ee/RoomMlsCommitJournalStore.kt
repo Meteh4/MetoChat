@@ -99,13 +99,17 @@ internal class RoomMlsCommitJournalStore(
     override suspend fun delete(key: MlsCommitJournalKey): MlsJournalMutation {
         val owner = currentOwner() ?: return MlsJournalMutation.Unavailable
         return try {
-            dao.delete(
+            val deleted = dao.delete(
                 ownerId = owner,
                 localDeviceId = key.localDeviceId,
                 groupId = key.copyGroupId(),
                 canonicalId = key.canonicalId,
             )
-            MlsJournalMutation.Applied
+            when (deleted) {
+                1 -> MlsJournalMutation.Applied
+                0 -> MlsJournalMutation.Missing
+                else -> MlsJournalMutation.Conflict
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

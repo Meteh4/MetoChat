@@ -105,7 +105,7 @@ class VerifyMlsGroupCommitLogAndWelcomeTablesTest(unittest.TestCase):
                 "validated CHECK constraints across the three group-lifecycle tables": 12,
                 "RLS policies or client table grants on the three group-lifecycle tables": 0,
                 "server-side proposal tables columns or functions": 0,
-                "winning public functions referencing the three group-lifecycle tables": 6,
+                "winning public functions referencing the three group-lifecycle tables": 8,
                 "legacy membership mutations across MLS migrations and group-lifecycle functions": 0,
                 "winning non-MLS public functions referencing conversation_participants": 48,
                 "winning non-MLS functions or Edge Functions referencing the three group-lifecycle tables": 0,
@@ -720,7 +720,7 @@ class VerifyMlsGroupCommitLogAndWelcomeTablesTest(unittest.TestCase):
 
     def test_63_f7_rust_test_count_and_baseline_unit_test_pegs_enforce_truth(self) -> None:
         cargo_root = self.make_tree()
-        self.replace_once(cargo_root, GATE.DOC, "holds **37**", "holds **99**")
+        self.replace_once(cargo_root, GATE.DOC, "holds **66**", "holds **99**")
         self.assert_fails_with(cargo_root, "F7:", "cargo")
 
         ut_root = self.make_tree()

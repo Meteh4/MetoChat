@@ -13,7 +13,7 @@ epoch_ceiling = 5
 | where the ceiling lives | as written | what it decides |
 |---|---|---|
 | `native/mls-core/src/operational_policy.rs:16` | `const MAX_PAST_EPOCHS: usize = 5;` | what OpenMLS keeps: `PastEpochDeletionPolicy::MaxEpochs(MAX_PAST_EPOCHS)`, asserted in that file's own test at line 183 |
-| `core/data/…/e2ee/MlsLeafProcessingStore.kt:72` | `internal const val MAX_RETAINED_PAST_EPOCHS: Long = 5L` | `reachFor()`: `currentEpoch - epoch > MAX_RETAINED_PAST_EPOCHS -> OutsideRetainedEpochs` |
+| `core/data/…/e2ee/MlsLeafProcessingStore.kt:82` | `internal const val MAX_RETAINED_PAST_EPOCHS: Long = 5L` | `reachFor()`: `currentEpoch - epoch > MAX_RETAINED_PAST_EPOCHS -> OutsideRetainedEpochs` |
 | `docs/adr/0078-mls-operational-policy.md` §2 | `MaxEpochs(5)`, cleanup "capped at `max_past_epochs(5)`" | the policy the two lines above are not allowed to contradict |
 
 A fourth place does **not** exist and must not appear quietly: there is no separate `*_CATCH_UP_EPOCHS` or

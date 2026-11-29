@@ -90,7 +90,7 @@ MEASURED_KEYS = (
 PINS: dict[tuple[str, int, int], str] = {
     (KT_PROCESSOR, 42, 44): r"suspend fun process\(row: MessageDto, existing: Message\?\): Message",
     (KT_PROCESSOR, 40, 40): r"never retried through the legacy application-ciphertext opener",
-    (KT_LEAF_STORE, 47, 48): r"internal enum class MlsLeafRefusalReason \{\s*\n\s*/\*\*",
+    (KT_LEAF_STORE, 51, 52): r"internal enum class MlsLeafRefusalReason \{\s*\n\s*/\*\*",
     (KT_ATOMIC, 37, 44): r"internal sealed interface MlsAtomicCommitRefusal\s*\{\s*\n\s*data object InvalidInput",
     (KT_ATOMIC, 59, 65): r"internal sealed interface MlsIncomingReceiveResult",
     (KT_ADAPTER, 212, 234): r"public sealed interface MlsAdapterError",

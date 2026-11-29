@@ -17,7 +17,7 @@ Figures pinned here (all verified against the tree):
   CLIENT_PREDECODE_GUARD  1  - client skips a marked row before decoding bytes
   READER_SEQ_PREDICATES   2  - the reader's own window predicates (epoch, seq)
   ACK_HASH_CHECKS         1  - the receipt binding, which is a different thing
-  SUPERSEDE_PRODUCTION   19  - production Kotlin references naming supersedes_seq/supersedesSeq
+  SUPERSEDE_PRODUCTION   22  - production Kotlin references naming supersedes_seq/supersedesSeq
   NATIVE_WELCOME_BINDING  1  - confirmation tag equality between the DS commit and staged Welcome
   STAGED_RECEIPT_CLEANUP  1  - stale unjoined Welcome receipt is deleted before normal catch-up
 
@@ -49,7 +49,7 @@ SUPERSEDED_MARKERS = 1
 CLIENT_PREDECODE_GUARD = 1
 READER_SEQ_PREDICATES = 2
 ACK_HASH_CHECKS = 1
-SUPERSEDE_PRODUCTION = 19
+SUPERSEDE_PRODUCTION = 22
 NATIVE_WELCOME_BINDING = 1
 STAGED_RECEIPT_CLEANUP = 1
 
@@ -75,10 +75,11 @@ roadmap = read(ROADMAP)
 
 # --- 1. the native join recomputes one hash and compares it ---------------
 
-# The join body, from its signature to the end of its staged-welcome checks.
-join = re.search(r"pub\(crate\) fn join_group\(.*?\n\}", lifecycle, re.S)
+# The join body: `join_group` is a thin wrapper; the staged-Welcome checks live in
+# `join_group_with_mode`, which the wrapper calls with `JoinMode::Ordinary`.
+join = re.search(r"pub\(crate\) fn join_group_with_mode\(.*?\n\}", lifecycle, re.S)
 if join is None:
-    failures.append("join_group is gone; re-derive COMMIT_HASH_SHA256 and HASH_PARAMS_SAME_CALL")
+    failures.append("join_group_with_mode is gone; re-derive COMMIT_HASH_SHA256 and HASH_PARAMS_SAME_CALL")
     join_body = ""
 else:
     join_body = join.group(0)

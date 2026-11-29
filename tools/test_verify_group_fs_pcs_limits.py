@@ -126,6 +126,16 @@ class Case(unittest.TestCase):
         found = guard.findings(root)
         self.assertTrue(any("G2:" in f and "update call sites" in f and "the tree gives 4" in f for f in found), found)
 
+    def test_typed_cadence_dispatch_is_counted_and_test_calls_are_not(self):
+        root = stage()
+        before = guard.tree_counts(root)["update call sites that could stage a self-update"]
+        source = root / KOTLIN_UPDATE_SOURCES[0]
+        source.write_text(source.read_text(encoding="utf-8") + "\n lifecycle.proposeSelfUpdate(id)\n", encoding="utf-8")
+        self.assertEqual(before + 1, guard.tree_counts(root)["update call sites that could stage a self-update"])
+        test = root / KOTLIN_UPDATE_SOURCES[3]
+        test.write_text(test.read_text(encoding="utf-8") + "\n lifecycle.proposeSelfUpdate(id)\n", encoding="utf-8")
+        self.assertEqual(before + 1, guard.tree_counts(root)["update call sites that could stage a self-update"])
+
     def test_the_serialization_wrapper_is_not_a_production_call_site(self):
         # The wrapper merely forwards an already-issued intent; adding another forwarding arm cannot inflate the
         # measured count of callers that select a self-update.

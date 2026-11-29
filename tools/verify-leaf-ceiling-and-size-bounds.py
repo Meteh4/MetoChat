@@ -167,8 +167,16 @@ def check(root: Path) -> tuple[list[str], list[str]]:
                         f"update the gate's expectation deliberately, with the ADR, not by editing this file first")
 
     # L2 — the client checks, and checks them where the merge actually lands.
+    # Only comparison sites count: `const MAX_LEAVES` in `encode_committed_leaf_set` also
+    # reads the config, but it is a projection bound, not a ceiling refusal arm.
     text = (root / LIFECYCLE_RS).read_text(encoding="utf-8", errors="ignore")
-    sites = [m.start() for m in re.finditer(r"max_group_leaves\(\)", text)]
+    sites = [
+        m.start()
+        for m in re.finditer(
+            r">\s*crate::operational_policy::MlsOperationalConfig::max_group_leaves\(\)",
+            text,
+        )
+    ]
     if len(sites) != 4:
         findings.append(f"L2: {LIFECYCLE_RS} calls `max_group_leaves()` {len(sites)} time(s), expected 4 — one before "
                         f"flushing an Add, one on Welcome, one per merge path (ADR 0078 §4's client rows)")

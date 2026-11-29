@@ -50,17 +50,17 @@ at the cited line does.
 | --- | --- | --- | --- |
 | 1 | local row supplied to the route | `OfflineFirstMessageRepository.kt:1304-1312` | `messages.get(row.id)` reads the already-released copy first, so a replay cannot overwrite it with the server's sealed copy |
 | 2 | single entry into native processing | `MlsIncomingMessageProcessor.kt:165-172` | `canonicalId = row.id` and `eventKind = row.kind` are the dedupe identity; the tree holds **1** production caller of `processNativeApplication` |
-| 3 | maintenance registration | `MlsReceiveRecoveryStartup.kt:301-308` | refuses `GroupState / Unavailable` if the group cannot be claimed |
-| 4 | recovery authorization | `MlsReceiveRecoveryStartup.kt:310-316` | refuses `Journal / Unavailable` with no `crashRecovery`; no native call is made |
-| 5 | native prepare (staged only) | `MlsReceiveRecoveryStartup.kt:321-333` | OpenMLS verifies and the result stays staged behind `nativeAdapter.prepare`; nothing durable yet |
-| 6 | epoch and AAD gates | `MlsReceiveRecoveryStartup.kt:335-360` | zero the plaintext, `discard` the staged operation, refuse `CanonicalMessage / ConstraintViolation` |
-| 7 | request assembly | `MlsReceiveRecoveryStartup.kt:363-381` | builds the canonical event record and the marker `(canonicalId, groupId, contentDigest)` |
-| 8 | journal insert | `MlsReceiveRecoveryStartup.kt:383-395` | only `MlsJournalMutation.Applied` proceeds; `AlreadyExists` and `Conflict` both fall to the `else` arm and refuse — this is the in-flight window |
-| 9 | provider flush | `MlsReceiveRecoveryStartup.kt:396-404` | `nativeAdapter.commit` runs ahead of the gate: the marker cannot stop a second native flush, only a second application mutation |
-| 10 | provider-applied phase | `MlsReceiveRecoveryStartup.kt:405-418` | advances the journal to `provider_applied` with the post-state digest |
-| 11 | dedupe lookup | `MlsAtomicCommit.kt:457` (and `MlsAtomicCommit.kt:301` on the legacy direct path) | the `lookupDedupe` decision: `Missing` → write; `Existing` → `Replayed`; `Refused` → `DedupeMarker / <reason>` |
-| 12 | the write, or its omission | `MlsAtomicCommit.kt:495-506` vs `:459-462` | first delivery: event + marker + journal deletion in one `transactions.write`; replay: `deleteJournalOrAbort` only |
-| 13 | release gate | `MlsReceiveRecoveryStartup.kt:419-441` | plaintext is released on `Applied` only; `Replayed` and `Refused` both call `plaintext.fill(0)` and return without a release path |
+| 3 | maintenance registration | `MlsReceiveRecoveryStartup.kt:340-347` | refuses `GroupState / Unavailable` if the group cannot be claimed |
+| 4 | recovery authorization | `MlsReceiveRecoveryStartup.kt:349-355` | refuses `Journal / Unavailable` with no `crashRecovery`; no native call is made |
+| 5 | native prepare (staged only) | `MlsReceiveRecoveryStartup.kt:360-372` | OpenMLS verifies and the candidate stays staged behind `nativeAdapter.prepare`; its pre-fence may already be durable |
+| 6 | epoch and AAD gates | `MlsReceiveRecoveryStartup.kt:377-402` | zero the plaintext, request `discard`, refuse `CanonicalMessage / ConstraintViolation`; an uncertain discard quarantines this admission instance |
+| 7 | request assembly | `MlsReceiveRecoveryStartup.kt:405-423` | builds the canonical event record and the marker `(canonicalId, groupId, contentDigest)` |
+| 8 | journal insert | `MlsReceiveRecoveryStartup.kt:428-440` | only `MlsJournalMutation.Applied` proceeds; `AlreadyExists` and `Conflict` both fall to the `else` arm and refuse — this is the in-flight window |
+| 9 | provider flush | `MlsReceiveRecoveryStartup.kt:441-449` | `nativeAdapter.commit` runs ahead of the gate: the marker cannot stop a second native flush, only a second application mutation |
+| 10 | provider-applied phase | `MlsReceiveRecoveryStartup.kt:450-463` | advances the journal to `provider_applied` with the post-state digest |
+| 11 | dedupe lookup | `MlsAtomicCommit.kt:459` (and `MlsAtomicCommit.kt:303` on the legacy direct path) | the `lookupDedupe` decision: `Missing` → write; `Existing` → `Replayed`; `Refused` → `DedupeMarker / <reason>` |
+| 12 | the write, or its omission | `MlsAtomicCommit.kt:497-508` vs `:461-464` | first delivery: event + marker + journal deletion in one `transactions.write`; replay: `deleteJournalOrAbort` only |
+| 13 | release gate | `MlsReceiveRecoveryStartup.kt:464-488` | plaintext is released on `Applied` only; `Replayed` and `Refused` both call `plaintext.fill(0)` and return without a release path |
 | 14 | route disposition | `MlsIncomingMessageProcessor.kt:225` | `is MlsIncomingReceiveResult.Replayed -> keepSealed(base, existing)` — no insert, no content rewrite |
 | 15 | leaf-side counting | `MlsIncomingMessageProcessor.kt:161-162` and `MlsIncomingMessageProcessor.kt:287-288` | `observation` stays unset on a replay, so `record(null)` returns at once: a replay is not counted twice |
 Hop 8 and hop 11 are two different mechanisms covering two different windows, and it matters that they are not the
@@ -68,23 +68,27 @@ same one. While the first delivery is in flight its journal row exists, keyed
 `(owner_id, local_device_id, group_id, canonical_id)`, and `RoomMlsCommitJournalStore.prepare` maps a conflicting
 insert to `AlreadyExists` when `samePayload` holds and `Conflict` when it does not
 (`RoomMlsCommitJournalStore.kt:24-39`); `prepareReceive` refuses anything that is not `Applied`
-(`MlsCommitJournal.kt:256`). Once the first delivery has finished its journal row is gone — the Applied arm deletes it
+(`MlsCommitJournal.kt:262`). Once the first delivery has finished its journal row is gone — the Applied arm deletes it
 — so the only thing left that can recognise the duplicate is the marker table, which is why the marker is written in
-the same transaction as the event (`MlsAtomicCommit.kt:498-503`).
+the same transaction as the event (`MlsAtomicCommit.kt:500-505`).
 
 `RoomMlsAtomicCommitStore.lookupDedupe` is the decision itself (`RoomMlsAtomicCommitStore.kt:106-139`), and it has
 four outcomes rather than two: no marker → `Missing`; marker with a *different* digest →
 `Refused(ConstraintViolation)`; marker with a matching digest but no event row → `Refused(Unavailable)` rather than a
-claimed replay; both present → `Existing(record)`. The two writers, `writeDedupeMarker` and `writeCanonicalMessage`,
+claimed replay; marker and event with a matching digest but mismatched canonical fields →
+`Refused(ConstraintViolation)`; both present and exactly matching → `Existing(record)`. The event check
+compares canonical ID, conversation, kind, epoch, binary group ID, ciphertext, and AAD
+(`RoomMlsAtomicCommitStore.kt:147-164`); it does not authenticate a tampered database or serialize
+concurrent writers. The two writers, `writeDedupeMarker` and `writeCanonicalMessage`,
 treat Room's `-1` from an `OnConflictStrategy.IGNORE` insert as `AlreadyExists` (`RoomMlsAtomicCommitStore.kt:65` and
 `RoomMlsAtomicCommitStore.kt:92`), so the primary key is a live refusal path with a name, not a silent no-op. The
-store interface also carries a default `lookupDedupe` returning `Missing` (`MlsAtomicCommit.kt:260-261`) — **1**
+store interface also carries a default `lookupDedupe` returning `Missing` (`MlsAtomicCommit.kt:262-263`) — **1**
 default a hand-written store could inherit; `RoomMlsAtomicCommitStore` overrides it, and the deployed coordinator is
-built with that store (`DataModule.kt:354-366`).
+built with that store (`DataModule.kt:411`).
 
 The two receive entry points differ by one write, and the page keeps them apart. The provider-backed path
-(`MlsAtomicCommit.kt:495-506`) commits **3** durable effects — event, marker, journal deletion — because "the native
-provider has already persisted the complete mutation"; the legacy direct path (`MlsAtomicCommit.kt:558-576`)
+(`MlsAtomicCommit.kt:497-508`) commits **3** durable effects — event, marker, journal deletion — because "the native
+provider has already persisted the complete mutation"; the legacy direct path (`MlsAtomicCommit.kt:560-578`)
 additionally writes the group state, for **4**. A replay branch in either path writes **0** application rows; in the
 provider-backed one its only durable effect is deleting the journal row it no longer needs.
 
@@ -94,15 +98,15 @@ provider-backed one its only durable effect is deleting the journal row it no lo
 answers anything about rows.
 
 - The client does not ask for a commit it already has. `synchronizeAcceptedEventsLocked` reads the local epoch from
-  the provider (`native.currentGroupEpoch`, `MlsDeviceLifecycleCoordinator.kt:862-877`) and pages the DS with
-  `loadGroupCommitEventPage(conversationId, afterEpoch, afterSequence)` (`MlsDeviceLifecycleCoordinator.kt:886-895`). The deployed page
+  the provider (`native.currentGroupEpoch`, `MlsDeviceLifecycleCoordinator.kt:602`) and pages the DS with
+  `loadGroupCommitEventPage(conversationId, afterEpoch, afterSequence)` (`MlsDeviceLifecycleCoordinator.kt:926-935`). The deployed page
   is `where e.epoch > greatest(coalesce(p_after_epoch, 0), 0) order by e.epoch asc`
   (`20261114143610_mls_group_lifecycle.sql:317-322`), so an already-merged epoch is not re-delivered by the query at
-  all, and the comment at `MlsDeviceLifecycleCoordinator.kt:879-884` records why a bounded page replaced a
+  all, and the comment at `MlsDeviceLifecycleCoordinator.kt:919-924` records why a bounded page replaced a
   full-history read (P03-049).
 - A page that comes back with nothing above the cursor is *refused*, not skipped, and so is a page whose committed
   sequence stopped advancing: both log `GroupCommitCatchUpStalled` and return `false`
-  (`MlsDeviceLifecycleCoordinator.kt:896-904` for the empty page, `:948-954` for a stalled cursor). The empty-page
+  (`MlsDeviceLifecycleCoordinator.kt:943-951` for the empty page, `:1955` for a stalled cursor). The empty-page
   branch is guarded by `hasUnresolvedRejectedCandidate`, so a rejection that no later candidate replaces also fails
   closed (`:896-903`) rather than looking like a completed replay. A duplicate cannot quietly become a successful
   no-op at this hop.
@@ -110,27 +114,27 @@ answers anything about rows.
   by the epoch: `pending.entries.firstOrNull { … it.sameReceipt(expectedAcknowledgement) }` returns
   `acknowledgeWelcome(matching)` under the comment "*Native state is already durable; retry only the exact DS
   acknowledgement*" — the 2026-11-17 form of the same rule, which no longer re-joins natively
-  (`MlsDeviceLifecycleCoordinator.kt:600-606`). After native is called, only a `Joined` result whose epoch and sender
+  (`MlsDeviceLifecycleCoordinator.kt:734`). After native is called, only a `Joined` result whose epoch and sender
   binding check out is promoted: `MlsWelcomeAcknowledgementMutation.Applied`/`AlreadyExists` record the leaf join and
   retry the DS receipt, while `Conflict`/`InvalidInput`/`Unavailable` refuse the event
-  (`MlsDeviceLifecycleCoordinator.kt:740-758`); that store is the metadata table, not an MLS one
+  (`MlsDeviceLifecycleCoordinator.kt:890`); that store is the metadata table, not an MLS one
   (`MlsWelcomeAcknowledgementStore.kt:78-85`).
-- Inside native, an event at the epoch the group already sits on never reaches verification: `lifecycle.rs:681-692`
+- Inside native, an event at the epoch the group already sits on never reaches verification: `lifecycle.rs:987`
   routes `group.epoch() == accepted_epoch` to `already_applied_group_commit` and `group.epoch() + 1 != accepted_epoch`
   to `WrongGroup`. That is the whole "skip an epoch" answer for commits — an event two epochs behind is refused, an
   event at the current epoch is replayed.
-- `already_applied_group_commit` (`lifecycle.rs:709`) then refuses to *claim* a replay it cannot authenticate. It
+- `already_applied_group_commit` (`lifecycle.rs:1269`) then refuses to *claim* a replay it cannot authenticate. It
   bounds the member count, serialises the accepted message's confirmation tag and the group's, and returns
   `WrongGroup` unless `accepted_tag == group_tag`; it re-reads the sender leaf by index, requires
   `CredentialType::Basic`, and requires `binding_matches_sender`. It holds no `StagedMlsStorageBackend`, so the branch
-  flushes **0** times: the replay is a read whose tail expression is `encoded` (`lifecycle.rs:777`), returning the
+  flushes **0** times: the replay is a read whose tail expression is `encoded` (`lifecycle.rs:101`), returning the
   receipt of the state that already exists.
 - The merge that is *not* a replay is fenced the other way. `apply_existing_group_commit` requires `epoch + 1` twice
-  before verification (`lifecycle.rs:809` and `lifecycle.rs:826`), re-checks group, epoch and sender index after it
-  (`lifecycle.rs:845-847`), compares `staged_commit.epoch()` and the group id (`lifecycle.rs:874-879`), merges
-  (`lifecycle.rs:881-882`), re-checks the member ceiling (`lifecycle.rs:888`), and refuses with `WrongGroup` if the
-  merged group's own `confirmation_tag` differs from the accepted message's (`lifecycle.rs:902`). Only then does
-  `staged_storage.flush()` run (`lifecycle.rs:926`), so a duplicate cannot merge twice even if it is delivered twice:
+  before verification (`lifecycle.rs:1000` and `lifecycle.rs:826`), re-checks group, epoch and sender index after it
+  (`lifecycle.rs:1407`), compares `staged_commit.epoch()` and the group id (`lifecycle.rs:1434`), merges
+  (`lifecycle.rs:881-882`), re-checks the member ceiling (`lifecycle.rs:1276`), and refuses with `WrongGroup` if the
+  merged group's own `confirmation_tag` differs from the accepted message's (`lifecycle.rs:1471`). Only then does
+  `staged_storage.flush()` run (`lifecycle.rs:325`), so a duplicate cannot merge twice even if it is delivered twice:
   the second copy is refused at the tag with nothing flushed to lose.
 - The deployed ledger is the backstop when two installations race. `accept_mls_group_commit` locks
   `... where conversation_id = p_conversation_id and e.group_id = p_group_id and e.epoch = p_epoch for update`,
@@ -141,9 +145,9 @@ answers anything about rows.
 
 The leaf keeps its own half of the record, and a duplicate cannot rewrite it either: `fold` adopts only the *first*
 `Joined` epoch for a conversation (`if (current.joinedEpoch == null) … else current`) and moves `lastProcessedEpoch`
-with `maxOf(current.lastProcessedEpoch ?: 0L, event.epoch)` (`MlsLeafProcessingStore.kt:319-331`), so a stale replay
+with `maxOf(current.lastProcessedEpoch ?: 0L, event.epoch)` (`MlsLeafProcessingStore.kt:344-354`), so a stale replay
 cannot rewind the newest authenticated epoch and a second join cannot move the bound `reachFor` reads. A fold that
-changes nothing returns `MlsLeafProcessingMutation.Redundant` without a write (`MlsLeafProcessingStore.kt:208`).
+changes nothing returns `MlsLeafProcessingMutation.Redundant` without a write (`MlsLeafProcessingStore.kt:218`).
 
 ## 4. Proposals: the class the title deduplicates and the tree never receives
 
@@ -151,7 +155,7 @@ The honest measurement of the middle class is a set of counts, none of them flat
 
 - `receive.rs` mentions proposals **0** times. Its `into_content()` match has **1** arm,
   `ProcessedMessageContent::ApplicationMessage`, and every other variant, `Proposal` included, returns
-  `MlsNativeReceiveError::UnsupportedContent` (`receive.rs:516-519`).
+  `MlsNativeReceiveError::UnsupportedContent` (`receive.rs:555-558`).
 - The shared data source set `core/data/src/commonMain` contains **0** files mentioning a proposal. The only
   data-layer mention anywhere of the queue is `AndroidMlsProviderStateReaderFactory.kt:42-43`, which maps the two
   storage labels to the names the recovery reader reports them under.
@@ -169,15 +173,15 @@ What the tree does have is the shape a future wiring would inherit. The provider
 `queue_proposal` writes the payload under the key `(group_id, proposal_ref)` — so re-queueing the same proposal
 overwrites the same value — and then `append`s the ref to the `ProposalQueueRefs` list for the group
 (`storage.rs:434-439`). The append has no membership test, `queued_proposals` maps over the list without
-de-duplicating (`storage.rs:527-549`), and the only cleanup is `clear_proposal_queue`, which deletes every ref
-(`storage.rs:912-926`). A ref queued twice therefore reads twice, and `MissingRequiredValue` (`storage.rs:543-546`) is
+de-duplicating (`storage.rs:550`), and the only cleanup is `clear_proposal_queue`, which deletes every ref
+(`storage.rs:912-926`). A ref queued twice therefore reads twice, and `MissingRequiredValue` (`storage.rs:244`) is
 what a half-cleared queue already returns. If proposals ever become an ingested class, "before a second state
 mutation" will need a key; today the queue has an identity for the payload and none for the list.
 
 ## 5. What is measured absent
 
 - **0** deduplication ahead of the provider flush on the application path. Hop 9
-  (`MlsReceiveRecoveryStartup.kt:396-404`) runs before hop 11's lookup; what closes the in-flight window is the
+  (`MlsReceiveRecoveryStartup.kt:441-449`) runs before hop 11's lookup; what closes the in-flight window is the
   journal key, and what closes the after-the-fact window is the marker. A duplicate application ciphertext is
   therefore refused at the application mutation, not at the native one.
 - **0** content-keyed replay keys. The client identity is `(owner_id, group_id, canonical_id)`; the ledger keys are
@@ -187,14 +191,14 @@ mutation" will need a key; today the queue has an identity for the payload and n
 - **0** per-epoch dedup table on the client. The MLS Room tables number **4** — `mls_commit_journal`,
   `mls_dedupe_markers`, `mls_incoming_events`, `mls_storage_records` — and neither the leaf ledger nor the
   welcome-acknowledgement ledger is one of them: both are JSON in the metadata table
-  (`MlsLeafProcessingStore.kt:188-191`, `MlsWelcomeAcknowledgementStore.kt:73-76`). Epoch identity for a replay is
+  (`MlsLeafProcessingStore.kt:198`, `MlsWelcomeAcknowledgementStore.kt:73-76`). Epoch identity for a replay is
   decided by comparing digests and tags, never by an epoch row.
-- **1** `lookupDedupe` default that answers `Missing` (`MlsAtomicCommit.kt:260-261`). A store that does not override
+- **1** `lookupDedupe` default that answers `Missing` (`MlsAtomicCommit.kt:262-263`). A store that does not override
   it cannot detect a replay at all, and nothing in the types objects.
 - **0** typed arms for `EM027` in the remote-rejection table (`MlsRemoteRejection.kt`). That table carries **12**
   `(function, code)` pairs naming one of the two ledger RPCs — **10** for `accept_mls_group_commit`, **2** for
   `commit_mls_message` — and `EM019` and `EM020` each have one. The message-ledger conflict is mapped instead in
-  `MlsOutgoingMessageSender.mapMlsRemoteFailure` at `MlsOutgoingMessageSender.kt:1096-1100`, where an `EM027` or any
+  `MlsOutgoingMessageSender.mapMlsRemoteFailure` at `MlsOutgoingMessageSender.kt:1232`, where an `EM027` or any
   `EM` code becomes `MessagePreparationException(MessageError.ConfirmationUnknown)` and stops retrying: same verdict,
   different owner, and this page does not pretend the table covers it.
 
@@ -248,7 +252,8 @@ and `pg_proc.prosrc`. Nothing below is quoted from a migration file; where the t
 `scripts/selftest` run that would carry `MlsAtomicCommitTest` and the other JVM suites has not been re-supplied, so
 the last recorded figure remains the AUDIT-398 quote (`TOTAL 584 tests, 0 failed, 0 errors, 0 skipped (76 classes)`,
 2026-11-17) in `docs/qa/e2ee-owner-handoff.md`. `cargo`: not re-run here; the crate's `#[test]` census is what this
-gate re-counts behind the last recorded `validate.sh` figure (36 passed, 2026-11-17). `unit-test`: ran on 2026-11-17 —
+gate re-counts behind the last recorded `validate.sh` figure (36 passed, 2026-11-17, dated and
+now lagging); the current Rust source census is **66** `#[test]` functions. `unit-test`: ran on 2026-11-17 —
 `python3 -m unittest discover -s tools -p 'test_*.py'` → `Ran 1061 tests`, OK, which counts this gate's own 61 cases
 inside the run that shows them passing. `device`: **not run, and blocked for the reason the owner recorded the same
 day** — the connected attempt stopped at `adb: no devices/emulators found` and Gradle's
@@ -268,3 +273,21 @@ the Room key's. No claim that any build or device layer passed as of this writin
 quote with its test half explicitly missing, `cargo` and `device` are dated or absent, and no gate here re-runs
 either. No claim that the schema facts in §6 are current beyond their date; they are a `select`-only read of
 2026-11-17 and no gate re-runs it.
+
+### Canonical replay identity (AUDIT-486)
+
+A matching marker digest alone did not compare the stored event's conversation, kind, epoch,
+ciphertext, or authenticated data with the candidate. `lookupDedupe` now refuses a mismatch rather
+than returning an unrelated event as `Existing`. Exact matches still replay, a missing marker remains
+missing, and a missing event remains unavailable. In the provider-backed coordinator, a refusal takes
+the existing refusal branch rather than its replay branch that deletes the journal. This comparison
+does not recompute/authenticate the stored digest, protect database integrity, eliminate cross-instance
+races, or prevent native work already performed before this lookup.
+
+Two checked-in test bodies ran against the actual Room store and DAO/entity declarations in a
+standalone Kotlin/JVM harness with fake DAO rows and fake Room annotations. Seven independently
+changed event fields and a changed stored AAD were tested; each old-source negative control returned
+`Existing` instead of refusal. Two malformed request variants bypassed the coordinator's normal
+input validation to exercise the store defensively. Real Room/KSP, native integration, concurrent
+writers and full Gradle/platform tests were not run. This does not close P04-014/058/059/060/061 or
+make the disabled recovery protocol safe.

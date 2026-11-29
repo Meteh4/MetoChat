@@ -65,6 +65,7 @@ DB = "core/database/src/commonMain/kotlin/com/metoly/metochat/core/database"
 MARKER_ENT = f"{DB}/entity/MlsDedupeMarkerEntity.kt"
 EVENT_ENT = f"{DB}/entity/MlsIncomingEventEntity.kt"
 JOURNAL_ENT = f"{DB}/entity/MlsCommitJournalEntity.kt"
+JOURNAL_DAO = f"{DB}/dao/MlsCommitJournalDao.kt"
 
 CC = "core/crypto/src/commonMain/kotlin/com/metoly/metochat/core/crypto"
 ADAPTER = f"{CC}/MlsConversationAdapter.kt"
@@ -129,55 +130,55 @@ PINS = {
     (PROC, 161, 162): r"var observation: MlsLeafProcessingEvent\? = null",
     (PROC, 225, 225): r"is MlsIncomingReceiveResult\.Replayed -> keepSealed",
     (PROC, 287, 288): r"if \(event == null\) return",
-    (RECOV, 301, 308): r"if \(!maintenance\.registerGroup\(groupId\)\)",
-    (RECOV, 310, 316): r"val recovery = crashRecovery",
-    (RECOV, 321, 333): r"nativeAdapter\.prepare\(",
-    (RECOV, 335, 360): r"preparedCandidate\.plaintext\.fill\(0\)",
-    (RECOV, 363, 381): r"digest = preparedCandidate\.contentDigest\.copyOf\(\)",
-    (RECOV, 383, 395): r"MlsJournalMutation\.Applied -> journalPrepared = true",
-    (RECOV, 396, 404): r"nativeAdapter\.commit\(preparedCandidate\.operationId\)",
-    (RECOV, 405, 418): r"recovery\.providerApplied\(key",
-    (RECOV, 419, 441): r"when \(val committed = recovery\.commitProviderAppliedReceive",
-    (ATOMIC, 260, 261): r"MlsIncomingDedupeLookup\.Missing",
-    (ATOMIC, 301, 301): r"when \(val lookup = store\.lookupDedupe\(request\)\) \{",
-    (ATOMIC, 457, 457): r"when \(val lookup = store\.lookupDedupe\(request\)\) \{",
-    (ATOMIC, 459, 462): r"deleteJournalOrAbort\(journalStore, journalKey\)",
-    (ATOMIC, 495, 506): r"The native provider has already persisted the complete mutation",
-    (ATOMIC, 498, 503): r"writeOrAbort\(MlsAtomicCommitPart\.DedupeMarker\)",
-    (ATOMIC, 558, 576): r"writeOrAbort\(MlsAtomicCommitPart\.GroupState\)",
+    (RECOV, 340, 347): r"if \(!maintenance\.registerGroup\(groupId\)\)",
+    (RECOV, 349, 355): r"val recovery = crashRecovery",
+    (RECOV, 360, 372): r"nativeAdapter\.prepare\(",
+    (RECOV, 377, 402): r"preparedCandidate\.plaintext\.fill\(0\)",
+    (RECOV, 405, 423): r"digest = preparedCandidate\.contentDigest\.copyOf\(\)",
+    (RECOV, 428, 440): r"MlsJournalMutation\.Applied -> journalPrepared = true",
+    (RECOV, 441, 449): r"nativeAdapter\.commit\(preparedCandidate\.operationId\)",
+    (RECOV, 450, 463): r"recovery\.providerApplied\(key",
+    (RECOV, 464, 488): r"when \(val committed = recovery\.commitProviderAppliedReceive",
+    (ATOMIC, 262, 263): r"MlsIncomingDedupeLookup\.Missing",
+    (ATOMIC, 303, 303): r"when \(val lookup = store\.lookupDedupe\(request\)\) \{",
+    (ATOMIC, 459, 459): r"when \(val lookup = store\.lookupDedupe\(request\)\) \{",
+    (ATOMIC, 461, 464): r"deleteJournalOrAbort\(journalStore, journalKey\)",
+    (ATOMIC, 497, 508): r"The native provider has already persisted the complete mutation",
+    (ATOMIC, 500, 505): r"writeOrAbort\(MlsAtomicCommitPart\.DedupeMarker\)",
+    (ATOMIC, 560, 578): r"writeOrAbort\(MlsAtomicCommitPart\.GroupState\)",
     (STORE, 65, 65): r"incomingEvents\.insert\(entity\) < 0L",
     (STORE, 92, 92): r"dedupeMarkers\.insert\(entity\) < 0L",
     (STORE, 106, 139): r"marker\.contentDigest\.contentEquals\(requestDigest\)",
-    (JOURNAL, 256, 256): r"MlsJournalMutation\.AlreadyExists -> MlsJournaledReceiveResult\.JournalAlreadyExists",
+    (JOURNAL, 262, 262): r"MlsJournalMutation\.AlreadyExists -> MlsJournaledReceiveResult\.JournalAlreadyExists",
     (JSTORE, 24, 39): r"existing != null && existing\.samePayload\(entry\)",
-    (COORD, 600, 606): r"Native state is already durable; retry only the exact DS",
-    (COORD, 740, 758): r"MlsWelcomeAcknowledgementMutation\.AlreadyExists -> \{",
-    (COORD, 862, 877): r"when \(val epoch = native\.currentGroupEpoch",
-    (COORD, 948, 954): r"group commit page cursor stalled",
+    (COORD, 734, 734): r"Native state is already durable; retry only the exact DS",
+    (COORD, 890, 890): r"MlsWelcomeAcknowledgementMutation\.AlreadyExists -> \{",
+    (COORD, 602, 602): r"when \(val epoch = native\.currentGroupEpoch",
+    (COORD, 1955, 1955): r"group commit page cursor stalled",
     (ACK, 73, 76): r"private val metadata: MetadataDao",
     (ACK, 78, 85): r"override suspend fun enqueue\(entry: MlsWelcomeAcknowledgement\)",
-    (LEAF, 188, 191): r"internal class RoomMlsLeafProcessingStore",
-    (LEAF, 208, 208): r"MlsLeafProcessingMutation\.Redundant",
-    (LEAF, 319, 331): r"maxOf\(current\.lastProcessedEpoch \?: 0L, event\.epoch\)",
-    (SENDER, 1096, 1100): r"RemoteErrorCodes\.MLS_MESSAGE_CONFLICT",
-    (LIFECYCLE, 681, 692): r"if group\.epoch\(\)\.as_u64\(\) == accepted_epoch",
-    (LIFECYCLE, 709, 709): r"fn already_applied_group_commit",
-    (LIFECYCLE, 777, 777): r"^encoded$|encoded",
-    (LIFECYCLE, 809, 809): r"if group\.epoch\(\)\.as_u64\(\)\.checked_add\(1\) != Some\(accepted_epoch\)",
-    (LIFECYCLE, 845, 847): r"matches!\(processed\.sender\(\), Sender::Member",
-    (LIFECYCLE, 874, 879): r"staged_commit\.epoch\(\)\.as_u64\(\) != accepted_epoch",
-    (LIFECYCLE, 888, 888): r"if group\.members\(\)\.count\(\) >",
-    (LIFECYCLE, 902, 902): r"if group_tag != accepted_tag",
-    (LIFECYCLE, 926, 926): r"\.flush\(\)",
-    (RECEIVE, 516, 519): r"return Err\(MlsNativeReceiveError::UnsupportedContent\)",
+    (LEAF, 198, 198): r"internal class RoomMlsLeafProcessingStore",
+    (LEAF, 218, 218): r"MlsLeafProcessingMutation\.Redundant",
+    (LEAF, 344, 354): r"maxOf\(current\.lastProcessedEpoch \?: 0L, event\.epoch\)",
+    (SENDER, 1232, 1232): r"RemoteErrorCodes\.MLS_MESSAGE_CONFLICT",
+    (LIFECYCLE, 987, 987): r"if group\.epoch\(\)\.as_u64\(\) == accepted_epoch",
+    (LIFECYCLE, 1269, 1269): r"fn already_applied_group_commit",
+    (LIFECYCLE, 101, 101): r"^encoded$|encoded",
+    (LIFECYCLE, 1000, 1000): r"if group\.epoch\(\)\.as_u64\(\)\.checked_add\(1\) != Some\(accepted_epoch\)",
+    (LIFECYCLE, 1407, 1407): r"matches!\(processed\.sender\(\), Sender::Member",
+    (LIFECYCLE, 1434, 1434): r"staged_commit\.epoch\(\)\.as_u64\(\) != accepted_epoch",
+    (LIFECYCLE, 1276, 1276): r"if group\.members\(\)\.count\(\) >",
+    (LIFECYCLE, 1471, 1471): r"if group_tag != accepted_tag",
+    (LIFECYCLE, 325, 325): r"\.flush\(\)",
+    (RECEIVE, 555, 558): r"return Err\(MlsNativeReceiveError::UnsupportedContent\)",
     (STORAGE, 434, 439): r"self\.append::<CURRENT_VERSION>\(PROPOSAL_QUEUE_REFS_LABEL",
-    (STORAGE, 527, 549): r"\.collect::<Result<Vec<_>, _>>\(\)",
-    (STORAGE, 543, 546): r"MissingRequiredValue",
+    (STORAGE, 550, 550): r"\.collect::<Result<Vec<_>, _>>\(\)",
+    (STORAGE, 244, 244): r"MissingRequiredValue",
     (STORAGE, 912, 926): r"fn clear_proposal_queue",
     (ADAPTER, 31, 31): r"suspend fun propose\(request: MlsProposeRequest\)",
     (SERADAPTER, 29, 31): r"delegate\.propose\(request\)",
     (PROBE, 42, 43): r"ProposalQueueRefs",
-    (DI, 354, 366): r"dedupeMarkers = get\(\)",
+    (DI, 411, 411): r"dedupeMarkers = get\(\)",
 }
 
 # F4/F5 — sentences the page quotes from comments, which survive only in raw file text.
@@ -193,7 +194,7 @@ QUOTES = (
      "§2's claim that the lookup precedes the write", True),
     (ATOMIC, "replay returns [MlsAtomicCommitResult.Replayed] without a state transaction",
      "§1's replay column", True),
-    (RECOV, "the mutex prevents two workers from inspecting or", "§2's in-flight window", True),
+    (RECOV, "this instance's mutex serializes its own workers", "§2's in-flight window", True),
     (PROC, "A replay is deliberately absent: its first release already counted", "§2 hop 15", True),
     (LEAF, "the local ledger keeps the first join", "§3's fold quote", True),
     (ADAPTER, "Stages one membership/self-update proposal; it does not commit or advance the epoch",
@@ -659,10 +660,82 @@ def check(root: Path) -> tuple[list[str], list[str]]:
     if len(re.findall(r"override suspend fun lookupDedupe", prod_code(root, STORE))) != 1:
         findings.append("F5: `RoomMlsAtomicCommitStore` no longer overrides `lookupDedupe` exactly once, so the "
                         "page's claim that the deployed store beats the default has to be re-read")
+    # Structural regression guard only; fake/Room runtime tests are still needed for semantics.
+    store_code = prod_code(root, STORE)
+    lookup = store_code.split("override suspend fun lookupDedupe", 1)[-1].split(
+        "private fun MlsIncomingEventEntity.matchesCanonical", 1)[0]
+    decision = re.search(
+        r"if\s*\(!event\.matchesCanonical\(request\.canonicalMessage\)\)\s*\{\s*"
+        r"return MlsIncomingDedupeLookup\.Refused\(MlsAtomicCommitWriteRefusal\.ConstraintViolation\)\s*\}",
+        lookup,
+    )
+    if not decision or lookup.find("MlsIncomingDedupeLookup.Existing(") < decision.end():
+        findings.append("F5: canonical event mismatch must refuse before a replay")
+    comparisons = (
+        r"canonicalId == expected\.canonicalId\s*&&\s*conversationId == expected\.conversationId\s*&&\s*"
+        r"eventKind == expected\.eventKind\s*&&\s*epoch == expected\.epoch\s*&&\s*"
+        r"groupId\.contentEquals\(expectedGroup\)\s*&&\s*ciphertext\.contentEquals\(expectedCiphertext\)\s*&&\s*"
+        r"authenticatedData\.contentEquals\(expectedAad\)"
+    )
+    helper = store_code.split("private fun MlsIncomingEventEntity.matchesCanonical", 1)[-1].split(
+        "private fun currentOwner", 1)[0]
+    if not re.search(comparisons, helper):
+        findings.append("F5: replay must compare all canonical event fields")
     if len(re.findall(r"MlsAtomicCommitResult\.Replayed\(lookup\.canonicalMessage\)",
                        prod_code(root, ATOMIC))) != 2:
         findings.append("F5: the two receive entry points no longer each return `Replayed(lookup.canonicalMessage)` "
                         "on an existing marker; §1's replay column counts them")
+
+    # An affected-row acknowledgment is necessary but does not authenticate journal ownership.
+    journal_dao = prod_code(root, JOURNAL_DAO)
+    journal_store = prod_code(root, JSTORE)
+    delete_dao = journal_dao.split("public suspend fun delete(", 1)[-1]
+    delete_store = journal_store.split("override suspend fun delete(", 1)[-1].split(
+        "private fun currentOwner", 1)[0]
+    if not re.search(r"canonicalId: String,\s*\): Int", delete_dao):
+        findings.append("F5: journal DAO delete must return an affected-row count")
+    if not re.search(r"val deleted = dao\.delete\(", delete_store) or not re.search(
+        r"when \(deleted\)\s*\{\s*1 -> MlsJournalMutation\.Applied\s*"
+        r"0 -> MlsJournalMutation\.Missing\s*else -> MlsJournalMutation\.Conflict", delete_store
+    ):
+        findings.append("F5: journal delete must apply only for exactly one affected row")
+    atomic_delete = prod_code(root, ATOMIC).split("private suspend fun deleteJournalOrAbort", 1)[-1].split(
+        "private class AtomicCommitAbort", 1)[0]
+    if not re.search(r"when \(journalStore\.delete\(key\)\)\s*\{\s*"
+                     r"MlsJournalMutation\.Applied -> Unit\s*else -> throw AtomicCommitAbort", atomic_delete):
+        findings.append("F5: missing or failed journal delete must abort the app transaction")
+
+    # Local quarantine is an availability-biased structural guard, not durable ownership.
+    receive_code = prod_code(root, RECOV)
+    journal_admission = receive_code.split("suspend fun <T> withReadyJournalReceive", 1)[-1].split(
+        "private fun MlsRecoveryRun.toStartupState", 1)[0]
+    startup_run = receive_code.split("suspend fun runAtStartup", 1)[-1].split(
+        "suspend fun markProviderUnavailable", 1)[0]
+    native_receive = receive_code.split("override suspend fun <T> processNativeApplication", 1)[-1].split(
+        "private suspend fun discardPreparedCandidate", 1)[0]
+    if not re.search(r"finally\s*\{\s*if \(attempt\.unresolved\)\s*\{\s*"
+                     r"unresolvedReceiveAttempt = true\s*_state\.value = MlsStartupRecoveryState\.Failed", journal_admission):
+        findings.append("F5: unresolved receive must quarantine under admission lock")
+    if not re.search(r"if \(unresolvedReceiveAttempt\).*?return@withLock MlsStartupRecoveryState\.Failed", startup_run, re.S):
+        findings.append("F5: startup must not clear unresolved receive quarantine")
+    candidate_token = receive_code.split("internal class MlsReceiveJournalAttempt", 1)[-1].split(
+        "internal interface MlsReceiveAdmission", 1)[0]
+    if not re.search(r"fun beforeCandidateValidation\(\)\s*\{\s*unresolved = true\s*\}", candidate_token) or not re.search(
+        r"candidate = preparedCandidate\s*attempt\.beforeCandidateValidation\(\)", native_receive
+    ):
+        findings.append("F5: returned native candidate must arm local quarantine before validation")
+    discard_gate = r"if \(nativeAdapter\.discard\(preparedCandidate\.operationId\)\) attempt\.afterCandidateDiscard\(\)"
+    cleanup_gate = r"if \(!journalPrepared && discardPreparedCandidate\(candidate\)\)\s*\{\s*attempt\.afterCandidateDiscard\(\)"
+    if len(re.findall(discard_gate, native_receive)) != 2 or len(re.findall(cleanup_gate, native_receive)) != 2 or not re.search(
+        r"fun afterCandidateDiscard\(\)\s*\{\s*if \(!journalAttemptStarted\) unresolved = false", candidate_token
+    ) or not re.search(r"fun beforeJournalPrepare\(\)\s*\{\s*journalAttemptStarted = true\s*unresolved = true", candidate_token) or native_receive.count("attempt.afterCandidateDiscard()") != 4:
+        findings.append("F5: only acknowledged pre-journal discard may disarm candidate quarantine")
+    if not re.search(r"attempt\.beforeJournalPrepare\(\)\s*when \(recovery\.prepareReceive", native_receive):
+        findings.append("F5: quarantine must arm before journal prepare")
+    if not re.search(r"MlsAtomicCommitResult\.Applied -> \{\s*attempt\.afterJournalCommit\(\)", native_receive) or not re.search(
+        r"is MlsAtomicCommitResult\.Replayed -> \{\s*attempt\.afterJournalCommit\(\)", native_receive
+    ) or native_receive.count("attempt.afterJournalCommit()") != 2:
+        findings.append("F5: only acknowledged applied or replay outcomes disarm quarantine")
 
     # F6 — overreach, negation-aware; split on sentences and across paragraphs.
     for sentence in re.split(r"(?<=[.!?])\s+|\n\n+", prose(raw)):
@@ -701,7 +774,12 @@ def check(root: Path) -> tuple[list[str], list[str]]:
     cargo = re.search(r"(\d+) passed, 2026|test result: ok\. (\d+) passed", raw)
     if cargo and "census" in flat:
         n = int(next(g for g in cargo.groups() if g))
-        if n != census:
+        # A dated `validate.sh` quote may lag the live crate census; only an explicit
+        # claim that the census *is* n has to match. (Same rule as P04-014's F7.)
+        census_claim = re.search(rf"census (?:is|of) \*\*{n}\*\*", flat) or re.search(
+            rf"source census of \*\*{n}\*\*", flat
+        )
+        if n != census and census_claim:
             findings.append(f"F7: the page pegs the `cargo` figure to the crate's `#[test]` census, but "
                             f"`{n} passed` and a census of {census} disagree; one of them moved")
     unit_page = UNIT_LINE.search(raw)

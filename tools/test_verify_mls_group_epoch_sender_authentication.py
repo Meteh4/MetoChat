@@ -206,7 +206,7 @@ class Case(unittest.TestCase):
         self.assertEqual(1, keys(root)[K[0]])
         self.assertTrue(any("F3" in x and "admission sites 1" in x for x in f), f)
         self.assertTrue(any("F4" in x and "hop 6" in x for x in f), f)
-        self.assertTrue(any("F5" in x and "receive.rs:511" in x for x in f), f)
+        self.assertTrue(any("F5" in x and "receive.rs:549" in x for x in f), f)
 
     # ---- F4: hop by hop, the code behind each row ---------------------------------------------------------------
 
@@ -228,7 +228,7 @@ class Case(unittest.TestCase):
         edit(root, guard.RECEIVE, "if group_is_deleted(host.as_ref(), &deletion_key)? {", "if false {")
         f = fnd(root)
         self.assertTrue(any("F4" in x and "hop 5" in x for x in f), f)
-        self.assertTrue(any("F5" in x and "receive.rs:441-492" in x for x in f), f)
+        self.assertTrue(any("F5" in x and "receive.rs:480-531" in x for x in f), f)
 
     def test_releasing_a_second_content_kind_is_a_finding(self) -> None:
         root = stage()
@@ -252,7 +252,7 @@ class Case(unittest.TestCase):
              "                    true")
         f = fnd(root)
         self.assertTrue(any("F4" in x and "hop 8" in x for x in f), f)
-        self.assertTrue(any("F5" in x and "MlsReceiveRecoveryStartup.kt:346-352" in x for x in f), f)
+        self.assertTrue(any("F5" in x and "MlsReceiveRecoveryStartup.kt:388-394" in x for x in f), f)
 
     def test_a_reworded_fence_comment_moves_the_quote_it_was_giving(self) -> None:
         root = stage()
@@ -281,8 +281,8 @@ class Case(unittest.TestCase):
         root = stage()
         _write(root, guard.RECEIVE, "\n" + (root / guard.RECEIVE).read_text(encoding="utf-8"))
         f = fnd(root)
-        self.assertTrue(any("F5" in x and "receive.rs:444-446" in x for x in f), f)
-        self.assertTrue(any("F5" in x and "receive.rs:511" in x for x in f), f)
+        self.assertTrue(any("F5" in x and "receive.rs:484" in x for x in f), f)
+        self.assertTrue(any("F5" in x and "receive.rs:549" in x for x in f), f)
 
     def test_renumbering_the_page_alone_does_not_move_the_pins(self) -> None:
         # A line at the top of `receive.rs`, with the page's cites renumbered to match: the gate still refuses,
@@ -298,7 +298,7 @@ class Case(unittest.TestCase):
 
         _write(root, guard.DOC, re.sub(r"`receive\.rs:(\d+)(?:-(\d+))?`", bump, raw))
         f = fnd(root)
-        self.assertTrue(any("F5" in x and "no longer carries `receive.rs:505-512`" in x for x in f), f)
+        self.assertTrue(any("F5" in x and "no longer carries `receive.rs:543-550`" in x for x in f), f)
 
         # …and with the gate's pins shifted by the same line, the page is exactly as true as it was.
         moved = {(rel, a + (1 if rel == guard.RECEIVE else 0), b + (1 if rel == guard.RECEIVE else 0)): needle
@@ -312,14 +312,14 @@ class Case(unittest.TestCase):
 
     def test_a_cite_past_the_end_of_the_file_is_a_finding(self) -> None:
         root = stage()
-        doc_edit(root, "`MlsAtomicCommit.kt:551`", "`MlsAtomicCommit.kt:99999`")
+        doc_edit(root, "`MlsAtomicCommit.kt:553`", "`MlsAtomicCommit.kt:99999`")
         self.assertTrue(any("F5" in f and "out of bounds" in f for f in fnd(root)), fnd(root))
 
     def test_a_dropped_cite_drops_its_pin(self) -> None:
         root = stage()
-        doc_edit(root, "(`receive.rs:512`, `map_err(|_| MlsNativeReceiveError::MessageInvalid)`)",
+        doc_edit(root, "(`receive.rs:550`, `map_err(|_| MlsNativeReceiveError::MessageInvalid)`)",
                  "(the `map_err` at the admission site)")
-        self.assertTrue(any("F5" in f and "no longer carries `receive.rs:512`" in f for f in fnd(root)), fnd(root))
+        self.assertTrue(any("F5" in f and "no longer carries `receive.rs:550`" in f for f in fnd(root)), fnd(root))
 
     def test_a_device_field_that_decides_something_ends_the_pages_zero(self) -> None:
         root = stage()
@@ -342,7 +342,7 @@ class Case(unittest.TestCase):
         edit(root, guard.LIFECYCLE, "    let sender = match message.sender() {", "    let sender = match 1usize {")
         f = fnd(root)
         self.assertTrue(any("F5" in x and "is called in production at" in x for x in f), f)
-        self.assertEqual(3, len([1 for rel in guard.NATIVE_FILES for _ in
+        self.assertEqual(4, len([1 for rel in guard.NATIVE_FILES for _ in
                                  guard.prod_line_hits(root, rel, r"\.sender\(\)")]))
 
     def test_calling_the_native_release_gate_from_lifecycle_is_a_finding(self) -> None:
@@ -432,16 +432,22 @@ class Case(unittest.TestCase):
 
     def test_the_cargo_figure_is_pegged_to_the_crate_test_census(self) -> None:
         root = stage()
-        doc_edit(root, "`test result: ok. 36 passed; 0 failed`", "`test result: ok. 40 passed; 0 failed`")
+        # A dated validate.sh quote may lag; an explicit census claim may not. F7 fires
+        # when the page claims the census equals the cargo figure and the tree disagrees.
+        doc_edit(root, "current Rust source census is **66**", "current Rust source census is **36**")
         self.assertTrue(any("F7" in f and "census" in f for f in fnd(root)), fnd(root))
 
     def test_a_new_crate_test_moves_the_peg_and_the_page_together(self) -> None:
         root = stage()
+        # Align the page's census claim with the cargo figure so the relaxed F7 can fire.
+        doc_edit(root, "current Rust source census is **66**", "current Rust source census is **36**")
         src = (root / guard.RECEIVE).read_text(encoding="utf-8")
         _write(root, guard.RECEIVE, src.replace("#[cfg(test)]\nmod tests {",
                                                 "#[cfg(test)]\nmod tests {\n    #[test]\n    fn one_more() {}", 1))
         self.assertTrue(any("F7" in f and "disagree" in f for f in fnd(root)), fnd(root))
-        doc_edit(root, "test result: ok. 36 passed", "test result: ok. 37 passed")
+        census = sum(len(re.findall(r"#\[test\]", (root / f"{guard.NATIVE_DIR}/{p}").read_text()))
+                     for p in __import__("os").listdir(root / guard.NATIVE_DIR) if p.endswith(".rs"))
+        doc_edit(root, "current Rust source census is **36**", f"current Rust source census is **{census}**")
         self.assertEqual([], fnd(root))
 
     def test_a_device_verdict_that_stops_confessing_is_a_finding(self) -> None:

@@ -57,7 +57,7 @@ PINS = (
     (KT_REJECTION, 197, 197, 'AcceptDeviceNotActive("accept_mls_group_commit", "EE025"'),
     (KT_REJECTION, 200, 200, 'AckDeviceNotActive("acknowledge_mls_group_commit", "EE025"'),
     (KT_REJECTION, 216, 216, 'Unclassified("", "", MlsFailureCode.RemoteRefused, true)'),
-    (KT_COORD, 418, 418, "private suspend fun resolveOutgoingConversationLocked("),
+    (KT_COORD, 525, 525, "private suspend fun resolveOutgoingConversationLocked("),
     (KT_LEAFSET, 71, 71, "Only active rows are expected in the set."),
 )
 
@@ -294,8 +294,8 @@ def findings(root: Path, *, verbose: bool = False) -> list[str]:
     if census is None:
         if lines:
             out.append("F3: no P04 census row in the roadmap")
-    elif (int(census.group(1)), int(census.group(2)), int(census.group(3))) != (67, 17, 50):
-        out.append("F3: P04 census drifted from 67 total / 18 completed / 49 remaining")
+    elif (int(census.group(1)), int(census.group(2)), int(census.group(3))) != (67, 21, 46):
+        out.append("F3: P04 census drifted from 67 total / 21 completed / 46 remaining")
 
     closing = re.search(r"(?mis)^##\s*\d+\.[^\n]*clos[^\n]*\n(.*?)(?=^##\s|\Z)", doc)
     if closing is None:

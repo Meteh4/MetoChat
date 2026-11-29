@@ -117,6 +117,12 @@ internal class RoomMlsAtomicCommitStore(
             }
             val event = incomingEvents.find(owner, groupId, request.dedupeMarker.canonicalId).firstOrNull()
                 ?: return MlsIncomingDedupeLookup.Refused(MlsAtomicCommitWriteRefusal.Unavailable)
+            // The digest alone is not the full canonical event identity: the same ciphertext can
+            // arrive with a changed conversation, kind, epoch, or authenticated-data projection.
+            // Refuse rather than replaying an unrelated event or deleting its recovery journal.
+            if (!event.matchesCanonical(request.canonicalMessage)) {
+                return MlsIncomingDedupeLookup.Refused(MlsAtomicCommitWriteRefusal.ConstraintViolation)
+            }
             MlsIncomingDedupeLookup.Existing(
                 MlsCanonicalMessageRecord(
                     conversationId = event.conversationId,
@@ -135,6 +141,25 @@ internal class RoomMlsAtomicCommitStore(
         } finally {
             groupId.fill(0)
             requestDigest.fill(0)
+        }
+    }
+
+    private fun MlsIncomingEventEntity.matchesCanonical(expected: MlsCanonicalMessageRecord): Boolean {
+        val expectedGroup = expected.copyGroupId()
+        val expectedCiphertext = expected.copyCiphertext()
+        val expectedAad = expected.copyAuthenticatedData()
+        return try {
+            canonicalId == expected.canonicalId &&
+                conversationId == expected.conversationId &&
+                eventKind == expected.eventKind &&
+                epoch == expected.epoch &&
+                groupId.contentEquals(expectedGroup) &&
+                ciphertext.contentEquals(expectedCiphertext) &&
+                authenticatedData.contentEquals(expectedAad)
+        } finally {
+            expectedGroup.fill(0)
+            expectedCiphertext.fill(0)
+            expectedAad.fill(0)
         }
     }
 

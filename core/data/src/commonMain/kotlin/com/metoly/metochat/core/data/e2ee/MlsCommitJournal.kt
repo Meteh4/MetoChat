@@ -88,7 +88,7 @@ internal interface MlsCommitJournalStore {
 
     suspend fun pending(): MlsJournalPending
 
-    /** Idempotent: deleting an already absent row is an applied no-op. */
+    /** Applied requires one matching row deleted; an absent row is Missing, not commit proof. */
     suspend fun delete(key: MlsCommitJournalKey): MlsJournalMutation
 }
 
@@ -121,6 +121,10 @@ internal sealed interface MlsRecoveryBlockReason {
     data object ProviderUnavailable : MlsRecoveryBlockReason
     data object ProviderStateMissing : MlsRecoveryBlockReason
     data object ProviderStateDiverged : MlsRecoveryBlockReason
+    /** The observed pre-state does not rule out another in-flight provider operation. */
+    data object ProviderPreStateUnproven : MlsRecoveryBlockReason
+    /** A post-state observation does not establish exclusive ownership of the journal or provider. */
+    data object ProviderPostStateUnproven : MlsRecoveryBlockReason
     data object ProviderRolledBackAfterApply : MlsRecoveryBlockReason
     data object InvalidJournalPhase : MlsRecoveryBlockReason
     data object JournalUnavailable : MlsRecoveryBlockReason
@@ -158,7 +162,8 @@ internal sealed interface MlsJournaledReceiveResult {
 }
 
 /**
- * Crash-safe boundary between a provider mutation and the app-database transaction.
+ * Receive-journal boundary between a provider mutation and the app-database transaction. This
+ * boundary alone does not serialize independent processes or make the provider flush atomic.
  *
  * Required call order for a new receive:
  *
@@ -168,10 +173,11 @@ internal sealed interface MlsJournaledReceiveResult {
  * 4. Commit the canonical application effects through [MlsAtomicCommitCoordinator]. The native
  * provider state is not rewritten from the fence checkpoint.
  *
- * A process death at any point leaves a prepared row. On the next startup [recover] compares the
- * provider's authenticated state with both recorded digests: a pre-state is safely rolled back,
- * an expected post-state is repaired into the app transaction, and anything else remains blocked.
- * No retry reprocesses the MLS ciphertext, so a sender ratchet cannot be consumed twice.
+ * A failure after journal preparation can leave a row for startup [recover], which compares the
+ * provider's authenticated state with both recorded digests. A pre-state observation alone cannot
+ * exclude another still-running provider operation, so the journal is retained and recovery blocks.
+ * An expected post-state also remains blocked: another writer can still be using the journal or
+ * change provider state after the observation. This does not serialize separate processes.
  */
 internal class MlsCrashRecoveryCoordinator(
     private val journal: MlsCommitJournalStore,
@@ -315,52 +321,19 @@ internal class MlsCrashRecoveryCoordinator(
         val key = entry.key
         val digest = state.copyStateDigest()
         return when {
-            digest.contentEquals(entry.copyPreStateDigest()) && entry.phase == MlsCommitJournalPhase.PREPARED -> {
-                when (journal.delete(key)) {
-                    MlsJournalMutation.Applied -> MlsRecoveryOutcome.RolledBack(key)
-                    else -> MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.JournalUnavailable)
-                }
-            }
+            digest.contentEquals(entry.copyPreStateDigest()) && entry.phase == MlsCommitJournalPhase.PREPARED ->
+                // A second instance may have prepared the journal and still be about to apply it.
+                // Deleting on this point-in-time read could erase that in-flight operation's fence.
+                MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderPreStateUnproven)
             digest.contentEquals(entry.copyPreStateDigest()) ->
                 MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderRolledBackAfterApply)
-            digest.contentEquals(entry.copyPostStateDigest()) -> {
-                val request = entry.toRequest(state.checkpoint)
-                when (atomicCommit.commitProviderBackedReceive(request, key)) {
-                    MlsAtomicCommitResult.Applied,
-                    is MlsAtomicCommitResult.Replayed,
-                    -> MlsRecoveryOutcome.Recovered(key)
-                    is MlsAtomicCommitResult.Refused ->
-                        MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.AtomicCommitRefused)
-                }
-            }
+            digest.contentEquals(entry.copyPostStateDigest()) ->
+                // A completed marker is a point-in-time observation, not exclusive ownership.
+                // The original writer may still need this journal, or a new writer may advance the
+                // provider before app repair. Do not write app rows or delete the journal here.
+                MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderPostStateUnproven)
             else -> MlsRecoveryOutcome.Blocked(key, MlsRecoveryBlockReason.ProviderStateDiverged)
         }
-    }
-
-    private fun MlsCommitJournalEntry.toRequest(state: MlsSerializedGroupState): MlsAtomicCommitRequest {
-        val groupId = key.copyGroupId()
-        // The provider reader returns the authenticated fence checkpoint. It is carried through the
-        // request for validation/diagnostics only; commitProviderBackedReceive never writes it as
-        // application group state.
-        return MlsAtomicCommitRequest(
-            localDeviceId = key.localDeviceId,
-            groupId = groupId,
-            serializedGroupState = state,
-            canonicalMessage = MlsCanonicalMessageRecord(
-                conversationId = conversationId,
-                canonicalId = key.canonicalId,
-                eventKind = eventKind,
-                epoch = epoch,
-                groupId = groupId,
-                ciphertext = copyCiphertext(),
-                authenticatedData = copyAuthenticatedData(),
-            ),
-            dedupeMarker = MlsDedupeMarker(
-                canonicalId = key.canonicalId,
-                groupId = groupId,
-                digest = copyContentDigest(),
-            ),
-        )
     }
 
     private companion object {

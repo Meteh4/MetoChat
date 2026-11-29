@@ -41,6 +41,7 @@ create table public.mls_devices(
   device_id text not null,
   key_version integer not null,
   lifecycle text not null,
+  signing_key_fingerprint text not null default 'fixture-fingerprint',
   primary key (user_id, device_id, key_version)
 );
 grant select on public.profiles, public.conversations, public.conversation_participants to authenticated;
@@ -62,6 +63,8 @@ await loadMigration("20261114143626_mls_group_welcome_acknowledgements.sql");
 await loadMigration("20261114144144_mls_group_lifecycle_runtime_hardening.sql");
 await loadMigration("20270118124900_mls_canonical_messages.sql");
 await loadMigration("20270118131700_mls_group_commit_sequence.sql");
+await loadMigration("20270118131800_mls_group_state_echoes.sql");
+await loadMigration("20270118131900_mls_group_state_echo_reads.sql");
 
 const alice = "11111111-1111-4111-8111-111111111111";
 const bob = "22222222-2222-4222-8222-222222222222";
@@ -99,6 +102,13 @@ async function resetRole() {
 async function fails(promise, message) {
   await assert.rejects(promise, (error) => {
     assert.match(error.message, new RegExp(message));
+    return true;
+  });
+}
+async function failsCode(promise, message, code) {
+  await assert.rejects(promise, (error) => {
+    assert.match(error.message, new RegExp(message));
+    assert.equal(error.code, code);
     return true;
   });
 }
@@ -187,8 +197,9 @@ const futureEpochOnly = await db.query(
 assert.deepEqual(futureEpochOnly.rows.map((row) => row.commit_seq), [3]);
 assert.equal(futureEpochOnly.rows[0].claimed_prior_epoch, 8);
 
-// The accepted receipt is a durable idempotency key: the exact request returns the same event,
-// while a same-epoch request with different public material is rejected as a conflict.
+// The ordinary accept RPC deduplicates an exact request by conversation, current group and commit
+// hash, and returns the original receipt while authorization and current binding still hold. This is
+// not a general operation key or proof that the native staged candidate survives process death.
 await resetRole();
 await as(alice);
 const repeated = await db.query(
@@ -203,6 +214,203 @@ await fails(
   ),
   "mls_commit_conflict",
 );
+
+// Replay happens only *after* membership, device lifecycle and current group checks. This fixture
+// changes those prerequisites as a privileged administrator solely to expose the existing order; it
+// does not deploy or validate a group-rotation procedure. Restore everything after each experiment.
+assert.deepEqual(repeated.rows[0], accepted.rows[0]);
+
+// A locally executed design experiment, not a Supabase migration or a wired API.
+const draftReceiptSql = await readFile(new URL("./p04-059-receipt-lookup-draft.sql", import.meta.url), "utf8");
+await resetRole();
+await db.exec(draftReceiptSql);
+await as(alice);
+
+// The prototype reads a committed receipt only for the exact sender and complete request.
+// A miss is deliberately not interpreted as rejection: a concurrent accept may still commit.
+const lookupSql = "select * from draft_exact_mls_commit_receipt($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)";
+const lookupArgs = [group, groupId, 1, commitText, commitHash, "welcome-envelope", aliceDevice, [packageText], 0, null];
+assert.deepEqual((await db.query(lookupSql, lookupArgs)).rows[0], accepted.rows[0]);
+assert.deepEqual((await db.query(lookupSql, [...lookupArgs.slice(0, 4), commitHash.toUpperCase(), ...lookupArgs.slice(5)])).rows[0], accepted.rows[0]);
+for (const [index, value] of [
+  [1, Buffer.from("wrong-group").toString("base64")],
+  [3, replacementText], [4, replacementHash], [5, "different-welcome"],
+  [7, []], [9, 1],
+]) {
+  const altered = [...lookupArgs];
+  altered[index] = value;
+  assert.equal((await db.query(lookupSql, altered)).rows.length, 0);
+}
+// Other active member cannot recover the sender's receipt by presenting its own device.
+await resetRole();
+await as(bob);
+const otherDevice = [...lookupArgs]; otherDevice[6] = bobDevice;
+assert.equal((await db.query(lookupSql, otherDevice)).rows.length, 0);
+await failsCode(db.query(lookupSql, lookupArgs), "device_not_active", "EE025");
+await resetRole();
+// An active device with the same text ID in Bob's namespace still cannot read Alice's receipt.
+await db.query("insert into mls_devices(user_id,device_id,key_version,lifecycle) values ($1,$2,1,'active')", [bob, aliceDevice]);
+await as(bob);
+assert.equal((await db.query(lookupSql, lookupArgs)).rows.length, 0);
+await resetRole();
+await db.query("delete from mls_devices where user_id=$1 and device_id=$2", [bob, aliceDevice]);
+await as(alice);
+const invalidEpoch = [...lookupArgs]; invalidEpoch[8] = 1;
+await failsCode(db.query(lookupSql, invalidEpoch), "invalid_mls_commit", "EM016");
+const otherEpoch = [...lookupArgs]; otherEpoch[2] = 2; otherEpoch[8] = 1;
+assert.equal((await db.query(lookupSql, otherEpoch)).rows.length, 0);
+const invalidPackages = [...lookupArgs]; invalidPackages[7] = [null];
+await failsCode(db.query(lookupSql, invalidPackages), "invalid_mls_commit", "EM016");
+const oversize = [...lookupArgs]; oversize[7] = Array(65).fill(packageText);
+await failsCode(db.query(lookupSql, oversize), "invalid_mls_commit", "EM016");
+await fails(db.query("select * from public.mls_group_commit_events"), "permission denied");
+
+// Rolled-back acceptance has no surviving receipt. This single-connection transaction does not
+// model a concurrent in-flight accept; an empty lookup is still never proof that none can commit.
+const provisionalBytes = Buffer.alloc(32, 10);
+const provisionalText = provisionalBytes.toString("base64");
+const provisionalHash = createHash("sha256").update(provisionalBytes).digest("hex");
+const provisionalArgs = [group, groupId, 10, provisionalText, provisionalHash, "", aliceDevice, [], 9, null];
+assert.equal((await db.query(lookupSql, provisionalArgs)).rows.length, 0);
+await db.exec("begin");
+const provisional = await db.query(
+  "select * from accept_mls_group_commit($1,$2,10,$3,$4,'',$5,'{}',9,null)",
+  [group, groupId, provisionalText, provisionalHash, aliceDevice],
+);
+assert.deepEqual((await db.query(lookupSql, provisionalArgs)).rows[0], provisional.rows[0]);
+await db.exec("rollback");
+assert.equal((await db.query(lookupSql, provisionalArgs)).rows.length, 0);
+
+// Account auth is not a cryptographic device credential. Alice's account can present Alice's
+// active device ID and exact request regardless of which installation initiated this SQL call.
+await resetRole();
+await db.query("select set_config('request.jwt.claim.sub','',false)");
+await db.exec("set role authenticated");
+await failsCode(db.query(lookupSql, lookupArgs), "not_authenticated", "EE401");
+await resetRole();
+await db.exec("set role anon");
+await fails(db.query(lookupSql, lookupArgs), "permission denied");
+await resetRole();
+await as(alice);
+await fails(
+  db.query(
+    "select * from accept_mls_group_commit($1,$2,1,$3,$4,$5,$6,$7)",
+    [group, groupId, commitText, commitHash, "welcome-envelope", aliceDevice, []],
+  ),
+  "mls_commit_conflict",
+);
+await resetRole();
+await db.query("update mls_devices set lifecycle='revoked' where user_id=$1 and device_id=$2", [alice, aliceDevice]);
+await as(alice);
+await failsCode(
+  db.query("select * from accept_mls_group_commit($1,$2,1,$3,$4,$5,$6,$7)",
+    [group, groupId, commitText, commitHash, "welcome-envelope", aliceDevice, [packageText]]),
+  "device_not_active", "EE025",
+);
+await failsCode(db.query(lookupSql, lookupArgs), "device_not_active", "EE025");
+await resetRole();
+await db.query("update mls_devices set lifecycle='active' where user_id=$1 and device_id=$2", [alice, aliceDevice]);
+await db.query("delete from conversation_participants where conversation_id=$1 and user_id=$2", [group, alice]);
+await as(alice);
+await failsCode(
+  db.query("select * from accept_mls_group_commit($1,$2,1,$3,$4,$5,$6,$7)",
+    [group, groupId, commitText, commitHash, "welcome-envelope", aliceDevice, [packageText]]),
+  "conversation_not_found", "EE007",
+);
+await failsCode(db.query(lookupSql, lookupArgs), "conversation_not_found", "EE007");
+await resetRole();
+await db.query("insert into conversation_participants(conversation_id,user_id) values ($1,$2)", [group, alice]);
+
+// Make one locally simulated echo row using the RPC; the DS treats its frame as opaque.
+await as(alice);
+await db.query("select publish_mls_group_state_echo($1,$2,$3,1,1,$4,$5)",
+  [group, groupId, aliceDevice, commitHash, Buffer.from("opaque-echo").toString("base64")]);
+await resetRole();
+
+// This schema does not allow an update while history references the old ID.
+// This is a local fixture, not a live deployment or an authorization for a rotation.
+const newGroupId = Buffer.from("another-opaque-group-id").toString("base64");
+await failsCode(
+  db.query("update mls_conversation_groups set group_id=$2 where conversation_id=$1", [group, newGroupId]),
+  "mls_group_commit_events_group_id_fkey", "23503",
+);
+
+// Even removing the history FK is insufficient when echoes exist: the echo table independently
+// references the old group ID. ALL constraint changes, binding updates and synthetic events below
+// are rolled back. This is a failure witness, not a proposed schema or rotation protocol.
+const oldLeafCount = (await db.query("select leaf_count from mls_conversation_groups where conversation_id=$1", [group])).rows[0].leaf_count;
+assert.equal(oldLeafCount, 2); // owner and one previously claimed KeyPackage
+await db.exec("begin");
+await db.exec("alter table mls_group_commit_events drop constraint mls_group_commit_events_group_id_fkey");
+await db.exec("savepoint before_echo_fk_check");
+await failsCode(
+  db.query("update mls_conversation_groups set group_id=$2 where conversation_id=$1", [group, newGroupId]),
+  "mls_group_state_echoes_group_id_fkey", "23503",
+);
+await db.exec("rollback to savepoint before_echo_fk_check");
+await db.exec("alter table mls_group_state_echoes drop constraint mls_group_state_echoes_group_id_fkey");
+await db.query("update mls_conversation_groups set group_id=$2 where conversation_id=$1", [group, newGroupId]);
+await as(alice);
+// The current reader also rejects historical-group echoes after a hypothetical binding change.
+await db.exec("savepoint before_old_echo_read");
+await failsCode(db.query("select * from get_mls_group_state_echoes($1,$2)", [group, groupId]),
+  "mls_group_state_echo_forbidden", "EE007");
+await db.exec("rollback to savepoint before_old_echo_read");
+assert.equal((await db.query("select * from get_mls_group_state_echoes($1,$2)", [group, newGroupId])).rows.length, 0);
+await db.exec("savepoint before_old_replay");
+await failsCode(
+  db.query("select * from accept_mls_group_commit($1,$2,1,$3,$4,$5,$6,$7)",
+    [group, groupId, commitText, commitHash, "welcome-envelope", aliceDevice, [packageText]]),
+  "wrong_mls_group", "EM017",
+);
+await db.exec("rollback to savepoint before_old_replay");
+// In this rollback-only hypothetical, the exact historical receipt can be read despite the
+// changed binding. This does NOT make rotation possible under the actual constraints.
+assert.deepEqual((await db.query(lookupSql, lookupArgs)).rows[0], accepted.rows[0]);
+// Model a failed follow-up accept separately from the hypothetical binding update. Rolling back
+// only the failed accept leaves the new binding with no event in this transaction; an independently
+// committed switch would make that gap persistent. This does not exercise concurrent clients.
+await db.exec("savepoint before_bad_new_accept");
+await failsCode(
+  db.query("select * from accept_mls_group_commit($1,$2,9,$3,$4,'',$5,'{}',0,null)",
+    [group, newGroupId, replacementText, replacementHash, aliceDevice]),
+  "invalid_mls_commit", "EM016",
+);
+await db.exec("rollback to savepoint before_bad_new_accept");
+await resetRole();
+const switchedBeforeCommit = (await db.query("select group_id,leaf_count from mls_conversation_groups where conversation_id=$1", [group])).rows[0];
+assert.equal(switchedBeforeCommit.group_id, newGroupId);
+assert.equal(switchedBeforeCommit.leaf_count, oldLeafCount);
+assert.equal((await db.query("select count(*)::int as n from mls_group_commit_events where group_id=$1", [newGroupId])).rows[0].n, 0);
+await as(alice);
+const newGeneration = await db.query(
+  "select * from accept_mls_group_commit($1,$2,1,$3,$4,'',$5,'{}',0,null)",
+  [group, newGroupId, replacementText, replacementHash, aliceDevice],
+);
+assert.equal(newGeneration.rows[0].commit_seq, 1);
+await resetRole();
+assert.equal((await db.query("select leaf_count from mls_conversation_groups where conversation_id=$1", [group])).rows[0].leaf_count, oldLeafCount);
+await as(alice);
+const oldSequenceCursor = await db.query("select * from get_mls_group_commit_events($1,0,32,3)", [group]);
+assert.equal(oldSequenceCursor.rows.some((row) => row.group_id === newGroupId), false);
+const oldEpochCursor = await db.query("select * from get_mls_group_commit_events($1,8,32,0)", [group]);
+assert.equal(oldEpochCursor.rows.some((row) => row.group_id === newGroupId), false);
+const fromBeginning = await db.query("select * from get_mls_group_commit_events($1,0,32,0)", [group]);
+assert.deepEqual(fromBeginning.rows.filter((row) => row.commit_seq === 1).map((row) => row.group_id).sort(), [groupId, newGroupId].sort());
+await db.exec("rollback");
+await resetRole();
+const constraints = await db.query(
+  "select conname from pg_constraint where conname = any($1::text[]) order by conname",
+  [["mls_group_commit_events_group_id_fkey", "mls_group_state_echoes_group_id_fkey"]],
+);
+assert.equal(constraints.rows.length, 2);
+assert.equal((await db.query("select count(*)::int as n from mls_group_state_echoes where conversation_id=$1", [group])).rows[0].n, 1);
+assert.equal((await db.query("select count(*)::int as n from mls_group_commit_events where conversation_id=$1", [group])).rows[0].n, 3);
+await as(alice);
+assert.equal((await db.query("select * from get_mls_group_state_echoes($1,$2)", [group, groupId])).rows.length, 1);
+const afterRollbackReplay = await db.query("select * from accept_mls_group_commit($1,$2,1,$3,$4,$5,$6,$7)",
+  [group, groupId, commitText, commitHash, "welcome-envelope", aliceDevice, [packageText]]);
+assert.deepEqual(afterRollbackReplay.rows[0], accepted.rows[0]);
 
 // A consumed package cannot be reopened by publishing the same bytes again.
 await resetRole();

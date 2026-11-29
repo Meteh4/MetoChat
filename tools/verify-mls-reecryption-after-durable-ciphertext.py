@@ -51,18 +51,18 @@ MEASURED_KEYS = (
 
 # (file, line, line count, expected snippet) — every pin must also be cited on the page.
 PINS = (
-    (KT_REPO, 1904, 1904, "prior.mlsEnvelope == null"),
-    (KT_REPO, 1942, 1942, "mlsEnvelope = committed.envelope"),
-    (KT_REPO, 1960, 1960, "confirmBeforeSubmit = prior.mlsEnvelope != null"),
-    (KT_REPO, 1970, 1970, "mlsEnvelope = committed.envelope"),
+    (KT_REPO, 1927, 1927, "prior.mlsEnvelope == null"),
+    (KT_REPO, 1965, 1965, "mlsEnvelope = committed.envelope"),
+    (KT_REPO, 1983, 1983, "confirmBeforeSubmit = prior.mlsEnvelope != null"),
+    (KT_REPO, 1993, 1993, "mlsEnvelope = committed.envelope"),
     (KT_REPO, 915, 915, "private suspend fun editGroupEncrypted("),
     (KT_REPO, 941, 941, "val sealed = session.seal(groupId"),
     (KT_REPO, 951, 951, "epoch = sealed.epoch"),
-    (KT_SENDER, 357, 357, "if (existing != null)"),
-    (KT_SENDER, 743, 743, "private fun matchesExactTransport("),
-    (KT_ATOMIC, 352, 352, "existing != null && !existing.matches("),
-    (KT_ATOMIC, 373, 373, "mlsEnvelope = MlsOutboxEnvelope("),
-    (KT_ATOMIC, 698, 698, "existing != null && !existing.matches("),
+    (KT_SENDER, 475, 475, "if (existing != null)"),
+    (KT_SENDER, 860, 860, "private fun matchesExactTransport("),
+    (KT_ATOMIC, 354, 354, "existing != null && !existing.matches("),
+    (KT_ATOMIC, 375, 375, "mlsEnvelope = MlsOutboxEnvelope("),
+    (KT_ATOMIC, 700, 700, "existing != null && !existing.matches("),
 )
 
 COMPANIONS_OPEN = ("P04-023", "P04-025")
@@ -259,8 +259,8 @@ def findings(root: Path, *, verbose: bool = False) -> list[str]:
         census = None  # already reported above; do not repeat
     if census is None:
         out.append("F3: no P04 census row in the roadmap")
-    elif (int(census.group(1)), int(census.group(2)), int(census.group(3))) != (67, 17, 50):
-        out.append("F3: P04 census drifted from 67 total / 18 completed / 49 remaining")
+    elif (int(census.group(1)), int(census.group(2)), int(census.group(3))) != (67, 21, 46):
+        out.append("F3: P04 census drifted from 67 total / 21 completed / 46 remaining")
 
     # The page must name a closing condition, and the condition must be an enumerated list *inside
     # that section* — a numbered step anywhere else on the page is not a closing condition.

@@ -291,11 +291,12 @@ internal class MlsStoragePrimitives(
      * leaves the group half-advanced. The recovery fence catches that, but catching it is not the same as not
      * having it.
      *
-     * This method takes the whole batch and commits it once. A refusal anywhere aborts the transaction, so the
-     * store either advances every record or none. The append-index allocation stays inside the same transaction
-     * for the same reason [append] documents: two writers must not pick the same index.
+     * When [transactions] rolls back on exceptions, a refusal during the batch aborts earlier mutations.
+     * Append-index allocation is inside the same transaction as the row write. This method is not wired to
+     * the native bridge; a Kotlin transaction alone does not make a native flush atomic.
      *
-     * Returns the first refusal, or [MlsStorageMutation.Applied] when the batch committed.
+     * Returns the first refusal, or [MlsStorageMutation.Applied] when the batch committed. An exception during
+     * the post-commit checkpoint is an uncertain outcome, not evidence that the writes rolled back.
      */
     internal suspend fun applyBatch(mutations: List<MlsStorageBatchMutation>): MlsStorageMutation {
         val owner = currentOwner() ?: return MlsStorageMutation.Refused(MlsStorageRefusal.OwnerUnavailable)
@@ -308,13 +309,14 @@ internal class MlsStoragePrimitives(
             )
         }
         val containsDeletion = canonical.any { mutation ->
-            mutation.kind == MlsStorageBatchKind.Delete || mutation.kind == MlsStorageBatchKind.DeleteItem
+            mutation.kind == MlsStorageBatchKind.Delete || mutation.kind == MlsStorageBatchKind.DeleteItem ||
+                mutation.kind == MlsStorageBatchKind.Write
         }
         // Sealing happens before the transaction: the vault is not the database, and sealing inside would hold
         // the write lock across a key-store call.
         val sealed = mutableListOf<Pair<CanonicalMlsStorageBatchMutation, ByteArray?>>()
         for (mutation in canonical) {
-            if (mutation.kind == MlsStorageBatchKind.Delete) {
+            if (mutation.kind == MlsStorageBatchKind.Delete || mutation.kind == MlsStorageBatchKind.DeleteItem) {
                 sealed += mutation to null
                 continue
             }
@@ -327,50 +329,54 @@ internal class MlsStoragePrimitives(
             }
             sealed += mutation to envelope
         }
-        return transactions.write {
-            var refusal: MlsStorageMutation.Refused? = null
-            for ((mutation, envelope) in sealed) {
-                when (mutation.kind) {
-                    MlsStorageBatchKind.Delete -> {
-                        dao.delete(owner, mutation.label, mutation.key)
-                    }
-                    MlsStorageBatchKind.Write -> {
-                        dao.delete(owner, mutation.label, mutation.key)
-                        dao.write(row(owner, mutation.label, mutation.key, itemIndex = 0, envelope!!))
-                    }
-                    MlsStorageBatchKind.Append -> {
-                        val index = dao.nextItemIndex(owner, mutation.label, mutation.key)
-                        dao.write(row(owner, mutation.label, mutation.key, index, envelope!!))
-                    }
-                    MlsStorageBatchKind.DeleteItem -> {
-                        val rows = dao.readList(owner, mutation.label, mutation.key)
-                        var matching: Long? = null
-                        for (row in rows) {
-                            when (val opened = openRow(owner, mutation.label, mutation.key, row)) {
-                                is Opened.Refused -> {
-                                    refusal = MlsStorageMutation.Refused(opened.reason)
-                                    break
-                                }
-                                is Opened.Value -> {
-                                    if (matching == null && opened.bytes.contentEquals(mutation.value)) {
-                                        matching = row.itemIndex
+        // Returning a refusal from the transaction would commit prior mutations. Throw a private
+        // sentinel instead, then translate it only after Room has rolled the transaction back.
+        val result = try {
+            transactions.write {
+                for ((mutation, envelope) in sealed) {
+                    when (mutation.kind) {
+                        MlsStorageBatchKind.Delete -> {
+                            dao.delete(owner, mutation.label, mutation.key)
+                        }
+                        MlsStorageBatchKind.Write -> {
+                            dao.delete(owner, mutation.label, mutation.key)
+                            dao.write(row(owner, mutation.label, mutation.key, itemIndex = 0, envelope!!))
+                        }
+                        MlsStorageBatchKind.Append -> {
+                            val index = dao.nextItemIndex(owner, mutation.label, mutation.key)
+                            dao.write(row(owner, mutation.label, mutation.key, index, envelope!!))
+                        }
+                        MlsStorageBatchKind.DeleteItem -> {
+                            val rows = dao.readList(owner, mutation.label, mutation.key)
+                            var matching: Long? = null
+                            for (row in rows) {
+                                when (val opened = openRow(owner, mutation.label, mutation.key, row)) {
+                                    is Opened.Refused -> throw MlsStorageBatchAbort(opened.reason)
+                                    is Opened.Value -> {
+                                        if (matching == null && opened.bytes.contentEquals(mutation.value)) {
+                                            matching = row.itemIndex
+                                        }
+                                        opened.bytes.fill(0)
                                     }
-                                    opened.bytes.fill(0)
                                 }
                             }
+                            matching?.let { dao.deleteListItem(owner, mutation.label, mutation.key, it) }
                         }
-                        if (refusal != null) break
-                        matching?.let { dao.deleteListItem(owner, mutation.label, mutation.key, it) }
                     }
                 }
+                MlsStorageMutation.Applied
             }
-            refusal ?: MlsStorageMutation.Applied
-        }.also { result ->
-            if (result is MlsStorageMutation.Applied && containsDeletion) {
-                transactions.checkpointAfterProtectedDelete()
-            }
+        } catch (aborted: MlsStorageBatchAbort) {
+            MlsStorageMutation.Refused(aborted.reason)
         }
+        // A checkpoint failure occurs after commit and is not evidence of rollback.
+        if (result is MlsStorageMutation.Applied && containsDeletion) {
+            transactions.checkpointAfterProtectedDelete()
+        }
+        return result
     }
+
+    private class MlsStorageBatchAbort(val reason: MlsStorageRefusal) : Exception()
 
     private fun currentOwner(): String? = ownerId()?.takeIf { it.isNotBlank() }
 

@@ -10,6 +10,8 @@ import com.metoly.metochat.core.domain.device.DeviceSecuritySnapshot
 import com.metoly.metochat.core.domain.device.DeviceSecurityRow
 import com.metoly.metochat.core.domain.device.MlsCommitRecoverySummary
 import com.metoly.metochat.core.domain.device.MlsForkIncident
+import com.metoly.metochat.core.domain.device.MlsForkRecoveryStatus
+import com.metoly.metochat.core.domain.device.MlsForkRecoverySummary
 import com.metoly.metochat.core.domain.user.repository.DeviceSessionRepository
 import com.metoly.metochat.core.domain.user.usecase.ObserveDeviceSessionsUseCase
 import com.metoly.metochat.core.domain.user.usecase.RefreshDeviceSessionsUseCase
@@ -118,7 +120,8 @@ class DevicesViewModelTest {
         viewModel.onAction(DevicesAction.Open)
         advanceUntilIdle()
 
-        assertEquals(listOf(incident), viewModel.state.value.mlsForkIncidents)
+        // Explicit T: kotlin.test's @OnlyInputTypes cannot unify List with ImmutableList?.
+        assertEquals<List<MlsForkIncident>?>(listOf(incident), viewModel.state.value.mlsForkIncidents)
     }
 
     @Test
@@ -156,6 +159,28 @@ class DevicesViewModelTest {
         assertEquals(1, center.recoveryRequests)
         assertEquals<List<DevicesEffect>>(listOf(DevicesEffect.MlsCommitRecoveryFinished(summary)), effects)
         assertFalse(viewModel.state.value.isRecoveringMlsGroups)
+    }
+
+    @Test
+    fun `fork recovery requires a separate confirmation and reports its verdict`() = runTest {
+        val summary = MlsForkRecoverySummary(status = MlsForkRecoveryStatus.Recovered, attemptsStarted = 1)
+        val center = FakeSecurityCenter(DeviceRevokeOutcome.Retired, forkSummary = summary)
+        val harness = Harness().apply { securityCenter = center }
+        val viewModel = harness.createViewModel()
+        val effects = mutableListOf<DevicesEffect>()
+        collectState(viewModel)
+        backgroundScope.launch { viewModel.effects.collect { effects += it } }
+
+        viewModel.onAction(DevicesAction.RecoverMlsForkClicked("conv-1"))
+        runCurrent()
+        assertEquals(DeviceRevocationConfirmation.MlsForkRecovery("conv-1"), viewModel.state.value.confirmation)
+        assertEquals(0, center.forkRecoveryRequests)
+
+        viewModel.onAction(DevicesAction.ConfirmationAccepted)
+        advanceUntilIdle()
+        assertEquals(listOf("conv-1"), center.forkRecoveryConversations)
+        assertEquals<List<DevicesEffect>>(listOf(DevicesEffect.MlsForkRecoveryFinished(summary)), effects)
+        assertFalse(viewModel.state.value.isRecoveringMlsFork)
     }
 
     @Test
@@ -474,12 +499,15 @@ class DevicesViewModelTest {
         private val currentIsRevocable: Boolean = true,
         private val recoverySummary: MlsCommitRecoverySummary = MlsCommitRecoverySummary(available = false, refused = 1),
         private val mlsForkIncidents: List<MlsForkIncident>? = null,
+        private val forkSummary: MlsForkRecoverySummary = MlsForkRecoverySummary(),
     ) : DeviceSecurityCenter {
         val loadCalls = mutableListOf<Unit>()
         val revokeCalls = mutableListOf<Pair<String, Int>>()
         var lastDeviceId: String = "other"
         var selfUpdateRequests: Int = 0
         var recoveryRequests: Int = 0
+        var forkRecoveryRequests: Int = 0
+        val forkRecoveryConversations = mutableListOf<String>()
 
         override suspend fun requestImmediateMlsSelfUpdateForJoinedGroups(): Boolean {
             selfUpdateRequests++
@@ -489,6 +517,12 @@ class DevicesViewModelTest {
         override suspend fun recoverRejectedMlsCommitsForJoinedGroups(): MlsCommitRecoverySummary {
             recoveryRequests++
             return recoverySummary
+        }
+
+        override suspend fun recoverMlsFork(conversationId: String): MlsForkRecoverySummary {
+            forkRecoveryRequests++
+            forkRecoveryConversations += conversationId
+            return forkSummary
         }
 
         override suspend fun load(): DeviceSecuritySnapshot {

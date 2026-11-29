@@ -24,10 +24,13 @@ SEQ = "supabase/migrations/20270118131700_mls_group_commit_sequence.sql"
 ACK = "supabase/migrations/20261114143626_mls_group_welcome_acknowledgements.sql"
 COORDINATOR = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsDeviceLifecycleCoordinator.kt"
 DIRECTORY = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/device/MlsDeviceDirectorySource.kt"
+# P04-059 added the fork receipt's `supersedesSeq` validation: the fixture must carry that
+# hit too, or the stub measures 21 against the pin of 22 for the wrong reason.
+FORK = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/e2ee/MlsForkRecovery.kt"
 PAGE = "docs/security/mls-welcome-bound-to-winning-commit.md"
 ROADMAP = "MetoChat_E2EE_Remediation_Roadmap.md"
 
-WATCHED = [LIFECYCLE, SEQ, ACK, COORDINATOR, DIRECTORY, PAGE, ROADMAP]
+WATCHED = [LIFECYCLE, SEQ, ACK, COORDINATOR, DIRECTORY, FORK, PAGE, ROADMAP]
 PRODUCTION_ROOTS = ("core", "feature", "shared", "androidApp", "desktopApp", "iosApp")
 
 

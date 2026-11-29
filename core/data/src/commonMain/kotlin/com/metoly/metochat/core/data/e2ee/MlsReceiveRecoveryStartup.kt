@@ -25,7 +25,7 @@ internal sealed interface MlsStartupRecoveryState {
     /** Recovery is the only operation allowed to inspect pending receive fences at this moment. */
     data object Running : MlsStartupRecoveryState
 
-    /** Every pending row is either repaired or safely discarded at its authenticated pre-state. */
+    /** Every pending row has a resolved recovery outcome; unproven pre-state rows stay blocked. */
     data class Ready(
         val repaired: Int,
         val rolledBack: Int,
@@ -72,14 +72,17 @@ internal object UnavailableMlsProviderStateReaderFactory : MlsProviderStateReade
  *
  * The app/native entry point supplies a provider reader only after the authenticated OpenMLS core is
  * initialized and the local owner is active. Calling this more than once is safe: the underlying
- * journal/dedupe boundary is idempotent, while the mutex prevents two workers from inspecting or
- * repairing the same pending receive concurrently.
+ * journal/dedupe boundary is idempotent, while this instance's mutex serializes its own workers.
+ * It does not lock other instances or processes, and blocked journals have no automatic release.
  */
 internal class MlsReceiveRecoveryStartup(
     private val recovery: MlsReceiveRecoveryPort,
 ) {
     private val mutex = Mutex()
     private val _state = MutableStateFlow<MlsStartupRecoveryState>(MlsStartupRecoveryState.NotStarted)
+    // A lost candidate/journal/provider outcome is not cleared by an empty read or owner reset.
+    // This process-local quarantine lasts for this admission instance's lifetime.
+    private var unresolvedReceiveAttempt = false
 
     val state: StateFlow<MlsStartupRecoveryState> = _state.asStateFlow()
 
@@ -87,6 +90,10 @@ internal class MlsReceiveRecoveryStartup(
     fun canAcceptReceives(): Boolean = state.value is MlsStartupRecoveryState.Ready
 
     suspend fun runAtStartup(provider: MlsProviderStateReader): MlsStartupRecoveryState = mutex.withLock {
+        if (unresolvedReceiveAttempt) {
+            _state.value = MlsStartupRecoveryState.Failed
+            return@withLock MlsStartupRecoveryState.Failed
+        }
         _state.value = MlsStartupRecoveryState.Running
         val run = try {
             // A zero-row journal is not proof that the native provider is usable. Probe the
@@ -134,6 +141,20 @@ internal class MlsReceiveRecoveryStartup(
         operation()
     }
 
+    /** Tracks a returned candidate and journal attempt under the same lock as receive admission. */
+    suspend fun <T> withReadyJournalReceive(operation: suspend (MlsReceiveJournalAttempt) -> T): T? = mutex.withLock {
+        if (_state.value !is MlsStartupRecoveryState.Ready) return@withLock null
+        val attempt = MlsReceiveJournalAttempt()
+        try {
+            operation(attempt)
+        } finally {
+            if (attempt.unresolved) {
+                unresolvedReceiveAttempt = true
+                _state.value = MlsStartupRecoveryState.Failed
+            }
+        }
+    }
+
     private fun MlsRecoveryRun.toStartupState(): MlsStartupRecoveryState = when (this) {
         MlsRecoveryRun.JournalUnavailable -> MlsStartupRecoveryState.JournalUnavailable
         is MlsRecoveryRun.Completed -> {
@@ -151,6 +172,24 @@ internal class MlsReceiveRecoveryStartup(
             }
         }
     }
+}
+
+/** A local candidate/journal token, not a durable fence or cross-instance ownership proof. */
+internal class MlsReceiveJournalAttempt {
+    var unresolved: Boolean = false
+        private set
+
+    private var journalAttemptStarted = false
+
+    fun beforeCandidateValidation() { unresolved = true }
+    fun afterCandidateDiscard() {
+        if (!journalAttemptStarted) unresolved = false
+    }
+    fun beforeJournalPrepare() {
+        journalAttemptStarted = true
+        unresolved = true
+    }
+    fun afterJournalCommit() { unresolved = false }
 }
 
 /**
@@ -298,9 +337,9 @@ internal class MlsIncomingReceivePath(
         expectedEpoch: Long?,
         expectedAuthenticatedData: ByteArray?,
         release: suspend (ByteArray) -> T,
-    ): MlsIncomingReceiveResult<T> = startup.withReadyReceive {
+    ): MlsIncomingReceiveResult<T> = startup.withReadyJournalReceive { attempt ->
         if (!maintenance.registerGroup(groupId)) {
-            return@withReadyReceive MlsIncomingReceiveResult.Refused(
+            return@withReadyJournalReceive MlsIncomingReceiveResult.Refused(
                 MlsAtomicCommitRefusal.Write(
                     MlsAtomicCommitPart.GroupState,
                     MlsAtomicCommitWriteRefusal.Unavailable,
@@ -308,7 +347,7 @@ internal class MlsIncomingReceivePath(
             )
         }
         val recovery = crashRecovery
-            ?: return@withReadyReceive MlsIncomingReceiveResult.Refused(
+            ?: return@withReadyJournalReceive MlsIncomingReceiveResult.Refused(
                 MlsAtomicCommitRefusal.Write(
                     MlsAtomicCommitPart.Journal,
                     MlsAtomicCommitWriteRefusal.Unavailable,
@@ -325,18 +364,21 @@ internal class MlsIncomingReceivePath(
             } finally {
                 nativeGroupId.fill(0)
                 nativeSerializedMessage.fill(0)
-            } ?: return@withReadyReceive MlsIncomingReceiveResult.Refused(
+            } ?: return@withReadyJournalReceive MlsIncomingReceiveResult.Refused(
                 MlsAtomicCommitRefusal.Write(
                     MlsAtomicCommitPart.GroupState,
                     MlsAtomicCommitWriteRefusal.Unavailable,
                 ),
             )
             candidate = preparedCandidate
+            // A returned native candidate owns a process-local reservation until commit/discard.
+            // Keep admission closed if validation or cleanup leaves that outcome uncertain.
+            attempt.beforeCandidateValidation()
             val epochMatches = expectedEpoch == null || preparedCandidate.epoch == expectedEpoch
             if (!epochMatches) {
                 preparedCandidate.plaintext.fill(0)
-                nativeAdapter.discard(preparedCandidate.operationId)
-                return@withReadyReceive MlsIncomingReceiveResult.Refused(
+                if (nativeAdapter.discard(preparedCandidate.operationId)) attempt.afterCandidateDiscard()
+                return@withReadyJournalReceive MlsIncomingReceiveResult.Refused(
                     MlsAtomicCommitRefusal.Write(
                         MlsAtomicCommitPart.CanonicalMessage,
                         MlsAtomicCommitWriteRefusal.ConstraintViolation,
@@ -352,8 +394,8 @@ internal class MlsIncomingReceivePath(
             }
             if (!authenticatedDataMatches) {
                 preparedCandidate.plaintext.fill(0)
-                nativeAdapter.discard(preparedCandidate.operationId)
-                return@withReadyReceive MlsIncomingReceiveResult.Refused(
+                if (nativeAdapter.discard(preparedCandidate.operationId)) attempt.afterCandidateDiscard()
+                return@withReadyJournalReceive MlsIncomingReceiveResult.Refused(
                     MlsAtomicCommitRefusal.Write(
                         MlsAtomicCommitPart.CanonicalMessage,
                         MlsAtomicCommitWriteRefusal.ConstraintViolation,
@@ -380,12 +422,15 @@ internal class MlsIncomingReceivePath(
                 ),
             )
             request = receiveRequest
+            // A failed or cancelled prepare may still have persisted the journal. Quarantine this
+            // admission instance unless the later app transaction is positively acknowledged.
+            attempt.beforeJournalPrepare()
             when (recovery.prepareReceive(receiveRequest, preparedCandidate.preStateDigest, preparedCandidate.postStateDigest)) {
                 MlsJournalMutation.Applied -> journalPrepared = true
                 else -> {
                     preparedCandidate.plaintext.fill(0)
                     nativeAdapter.discard(preparedCandidate.operationId)
-                    return@withReadyReceive MlsIncomingReceiveResult.Refused(
+                    return@withReadyJournalReceive MlsIncomingReceiveResult.Refused(
                         MlsAtomicCommitRefusal.Write(
                             MlsAtomicCommitPart.Journal,
                             MlsAtomicCommitWriteRefusal.Unavailable,
@@ -395,7 +440,7 @@ internal class MlsIncomingReceivePath(
             }
             if (!nativeAdapter.commit(preparedCandidate.operationId)) {
                 preparedCandidate.plaintext.fill(0)
-                return@withReadyReceive MlsIncomingReceiveResult.Refused(
+                return@withReadyJournalReceive MlsIncomingReceiveResult.Refused(
                     MlsAtomicCommitRefusal.Write(
                         MlsAtomicCommitPart.GroupState,
                         MlsAtomicCommitWriteRefusal.Unavailable,
@@ -409,7 +454,7 @@ internal class MlsIncomingReceivePath(
             )
             if (recovery.providerApplied(key, preparedCandidate.postStateDigest) != MlsJournalMutation.Applied) {
                 preparedCandidate.plaintext.fill(0)
-                return@withReadyReceive MlsIncomingReceiveResult.Refused(
+                return@withReadyJournalReceive MlsIncomingReceiveResult.Refused(
                     MlsAtomicCommitRefusal.Write(
                         MlsAtomicCommitPart.Journal,
                         MlsAtomicCommitWriteRefusal.Unavailable,
@@ -418,6 +463,7 @@ internal class MlsIncomingReceivePath(
             }
             when (val committed = recovery.commitProviderAppliedReceive(receiveRequest, key)) {
                 MlsAtomicCommitResult.Applied -> {
+                    attempt.afterJournalCommit()
                     // Catch-up/page refresh has now committed the provider and app rows. Run the
                     // bounded native maintenance pass before releasing plaintext; a refusal keeps
                     // OpenMLS's MaxEpochs ceiling in force and never falls back to row deletion.
@@ -434,6 +480,7 @@ internal class MlsIncomingReceivePath(
                     }
                 }
                 is MlsAtomicCommitResult.Replayed -> {
+                    attempt.afterJournalCommit()
                     preparedCandidate.plaintext.fill(0)
                     MlsIncomingReceiveResult.Replayed(committed.canonicalMessage)
                 }
@@ -443,11 +490,15 @@ internal class MlsIncomingReceivePath(
                 }
             }
         } catch (cancelled: CancellationException) {
-            if (!journalPrepared) discardPreparedCandidate(candidate)
+            if (!journalPrepared && discardPreparedCandidate(candidate)) {
+                attempt.afterCandidateDiscard()
+            }
             candidate?.plaintext?.fill(0)
             throw cancelled
         } catch (_: Exception) {
-            if (!journalPrepared) discardPreparedCandidate(candidate)
+            if (!journalPrepared && discardPreparedCandidate(candidate)) {
+                attempt.afterCandidateDiscard()
+            }
             candidate?.plaintext?.fill(0)
             MlsIncomingReceiveResult.Refused(
                 MlsAtomicCommitRefusal.Write(
@@ -461,15 +512,15 @@ internal class MlsIncomingReceivePath(
         }
     } ?: MlsIncomingReceiveResult.RecoveryNotReady
 
-    private suspend fun discardPreparedCandidate(candidate: MlsNativeReceiveCandidate?) {
-        candidate ?: return
-        try {
+    private suspend fun discardPreparedCandidate(candidate: MlsNativeReceiveCandidate?): Boolean {
+        candidate ?: return false
+        return try {
             nativeAdapter.discard(candidate.operationId)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            // If cleanup is unavailable, the pre-fence and the durable recovery gate remain the
-            // authority; never retry the ciphertext merely because in-memory cleanup failed.
+            // A lost or refused cleanup is not evidence that the reservation was released.
+            false
         }
     }
 

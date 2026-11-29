@@ -212,8 +212,12 @@ for file in ("iosApp/iosApp/Info.plist", "iosApp/NotificationServiceExtension/In
     check(plistlib.loads((root / file).read_bytes()).get("MetoNotificationKeychainGroup") == notification_group,
           f"{file} has the wrong Keychain group name")
 project = text("iosApp/iosApp.xcodeproj/project.pbxproj")
-check("NotificationServiceExtension.appex in Embed App Extensions" in project and
-      "C10500000000000000000001 /* NotificationServiceExtension */" in project,
+# Embed shape: this pbxproj embeds extensions via a PBXCopyFilesBuildPhase named CopyFiles
+# (dstSubfolderSpec 13 = PlugIns), not the older "Embed App Extensions" phase name. The NSE
+# build-file id is C101…; C105… is only the target dependency, which is not an embed.
+check("NotificationServiceExtension.appex in CopyFiles" in project and
+      "C10100000000000000000001 /* NotificationServiceExtension.appex in CopyFiles */" in project and
+      "A33333333333333333333333 /* CopyFiles */" in project,
       "the NSE is not embedded in the app target")
 check('NotificationShared */' in project and 'fileSystemSynchronizedGroups' in project,
       "the Keychain store must compile into the app and the NSE")

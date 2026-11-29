@@ -30,7 +30,7 @@ Re-derived from the migration tree on every gate run, never copied:
 
 | Figure | Value |
 | --- | --- |
-| migrations mentioning `mls_group_commit_events` | **11** |
+| migrations mentioning `mls_group_commit_events` | **12** |
 | surviving `UNIQUE` keys on the events table | **2** — `(conversation_id, group_id, commit_hash)` and `(conversation_id, group_id, commit_seq)` |
 | dropped `UNIQUE` keys | **1** — `(conversation_id, group_id, epoch)`, dropped at `20270118131700_mls_group_commit_sequence.sql:40` |
 | `INSERT` sites into the events table | **3**, none carrying an `ON CONFLICT` clause |

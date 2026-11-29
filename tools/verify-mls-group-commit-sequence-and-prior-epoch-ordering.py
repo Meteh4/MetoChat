@@ -138,10 +138,10 @@ SHORT_FILE_MAP = {
 PINS: tuple[tuple[str, int, int, str], ...] = (
     (ROADMAP, 1448, 1448, r"\[ \] \*\*P04-014 \[IMPL\]\*\*"),
     (ROADMAP, 1450, 1450, r"\[ \] \*\*P04-015 \[IMPL\]\*\*"),
-    (ROADMAP, 1535, 1535, r"\[x\] \*\*P04-063 \[IMPL\]\*\*"),
-    (ROADMAP, 1537, 1537, r"\[x\] \*\*P04-064 \[IMPL\]\*\*"),
-    (ROADMAP, 1539, 1539, r"\[ \] \*\*P04-065 \[IMPL\]\*\*"),
-    (ROADMAP, 1541, 1541, r"\[ \] \*\*P04-066 \[OWNER\]\*\*"),
+    (ROADMAP, 1537, 1537, r"\[x\] \*\*P04-063 \[IMPL\]\*\*"),
+    (ROADMAP, 1539, 1539, r"\[x\] \*\*P04-064 \[IMPL\]\*\*"),
+    (ROADMAP, 1541, 1541, r"\[ \] \*\*P04-065 \[IMPL\]\*\*"),
+    (ROADMAP, 1543, 1543, r"\[ \] \*\*P04-066 \[OWNER\]\*\*"),
     (ADR_0077, 20, 20, r"DS-assigned sequence number is not the MLS epoch"),
     (ADR_0077, 72, 75, r"claimed\*\* `prior_epoch` as separate values"),
     (ADR_0064, 125, 130, r"PURE_CIPHERTEXT_WIRE_FORMAT_POLICY"),
@@ -171,29 +171,29 @@ PINS: tuple[tuple[str, int, int, str], ...] = (
     (SQL_SEQUENCE, 251, 267, r"insert into public\.mls_group_commit_events.*commit_seq.*return next"),
     (SQL_SEQUENCE, 280, 367, r"p_after_sequence.*order by e\.commit_seq asc.*order by o\.commit_seq asc"),
     (SQL_SEQUENCE, 681, 702, r"p_mls_epoch.*authenticated-envelope claim"),
-    (KT_COORD, 374, 380, r"receipt\.groupId != groupIdText"),
-    (KT_COORD, 773, 784, r"MlsNativeGroupCommitOutcome\.Rejected"),
-    (KT_COORD, 1416, 1486, r"afterSequence.*MlsAcceptedGroupCommitResult\.Rejected"),
+    (KT_COORD, 422, 422, r"receipt\.groupId != groupIdText"),
+    (KT_COORD, 858, 868, r"MlsNativeGroupCommitOutcome\.Rejected"),
+    (KT_COORD, 1818, 1841, r"afterSequence.*MlsAcceptedGroupCommitResult\.Rejected"),
     (KT_DIR, 88, 142, r"MlsGroupCommitReceiptDto.*commitSeq.*claimedPriorEpoch"),
-    (KT_DIR, 480, 487, r'put\("p_epoch", epoch\).*put\("p_claimed_prior_epoch", claimedPriorEpoch\)'),
-    (KT_DIR, 512, 540, r"p_after_sequence.*event\.commitSeq <= afterSequence"),
-    (KT_DIR, 556, 589, r"row\.groupId\.isBlank\(\).*row\.commitSeq < 1"),
+    (KT_DIR, 558, 564, r'put\("p_epoch", epoch\).*put\("p_claimed_prior_epoch", claimedPriorEpoch\)'),
+    (KT_DIR, 600, 613, r"p_after_sequence.*event\.commitSeq <= afterSequence"),
+    (KT_DIR, 639, 642, r"row\.groupId\.isBlank\(\).*row\.commitSeq < 1"),
     (KT_IN, 99, 103, r"lifecycle\.synchronizeAcceptedEvents"),
-    (KT_OUT, 1010, 1010, r"remote\.commitMlsMessage"),
-    (KT_OUT, 1048, 1048, r"remote\.sendMlsMessage"),
+    (KT_OUT, 1116, 1116, r"remote\.commitMlsMessage"),
+    (KT_OUT, 1154, 1154, r"remote\.sendMlsMessage"),
     (KT_REJECT, 166, 166, r"AcceptCommitConflict"),
     (KT_REJECT, 173, 173, r"CommitEpochConflict"),
     (KT_REJECT, 203, 203, r"AcceptEpochConflict"),
-    (RS_LIFE, 349, 353, r"pending_commit\(\)"),
-    (RS_LIFE, 521, 521, r"accepted_epoch != pending\.epoch"),
+    (RS_LIFE, 356, 356, r"pending_commit\(\)"),
+    (RS_LIFE, 839, 839, r"accepted_epoch != pending\.epoch"),
     (RS_LIFE, 952, 968, r"MlsMessageIn::tls_deserialize_exact"),
-    (RS_LIFE, 1064, 1066, r"staged_storage\s*\.\s*flush"),
-    (RS_RECEIVE, 510, 512, r"group\s*\.\s*process_message"),
+    (RS_LIFE, 1170, 1171, r"staged_storage\s*\.\s*flush"),
+    (RS_RECEIVE, 548, 550, r"group\s*\.\s*process_message"),
     (RS_POLICY, 97, 98, r"The DS needs to order and recipients need to bind"),
-    (PGLITE, 73, 75, r"Buffer\.alloc\(32, 7\)"),
-    (PGLITE, 123, 135, r"welcome-envelope.*commit_seq.*claimed_prior_epoch"),
-    (PGLITE, 137, 149, r"rejected candidate.*supersede pointer"),
-    (PGLITE, 151, 180, r"future claim.*commit_seq"),
+    (PGLITE, 76, 78, r"Buffer\.alloc\(32, 7\)"),
+    (PGLITE, 133, 145, r"welcome-envelope.*commit_seq.*claimed_prior_epoch"),
+    (PGLITE, 147, 159, r"rejected candidate.*supersede pointer"),
+    (PGLITE, 161, 190, r"future claim.*commit_seq"),
     (HANDOFF, 16214, 16214, r"TOTAL 584 tests 0 failed 0 errors 0 skipped"),
 )
 
@@ -515,7 +515,13 @@ def table_state(root: Path, table: str) -> tuple[list[str], int]:
                     named = re.match(r"\s*constraint\s+([a-z_][a-z0-9_]*)\b", segment, re.I)
                     if named:
                         constraints.add(named.group(1).lower())
-                    elif re.search(r"\b(?:primary\s+key|references|unique|check)\b", segment, re.I):
+                    elif re.search(r"\breferences\b", segment, re.I):
+                        # Catalog truth: an inline FOREIGN KEY's default name is
+                        # `<table>_<column>_fkey`, so a later `drop constraint` by that name
+                        # (the account-deletion handoff drops the sender FK) must remove THIS
+                        # entry. The old synthetic name could never be dropped.
+                        constraints.add(f"{target}_{name}_fkey")
+                    elif re.search(r"\b(?:primary\s+key|unique|check)\b", segment, re.I):
                         constraints.add(f"inline_{name}_{ordinal}")
         if not columns:
             continue
@@ -1144,9 +1150,11 @@ def _table_shape_issues(root: Path) -> list[str]:
         columns, _ = table_state(root, table)
         if len(columns) != count:
             findings.append(f"F5: {table} expected {count} effective columns, found {len(columns)}")
+    # The account-deletion handoff really drops the sender-profile FK
+    # (20261114173908:24-25), which the synthetic inline name used to hide.
     _, constraints = table_state(root, "mls_group_commit_events")
-    if constraints != 15:
-        findings.append(f"F5: mls_group_commit_events expected 15 effective constraints, found {constraints}")
+    if constraints != 14:
+        findings.append(f"F5: mls_group_commit_events expected 14 effective constraints, found {constraints}")
     return findings
 
 
@@ -1284,7 +1292,7 @@ r"\bprivate\s+suspend\s+fun\s+synchronizeAcceptedEventsLocked\b[\s\S]*?\)\s*:\s*
                 "receipt.claimedPriorEpoch != group.epoch - 1",
                 "receipt.commitSeq < 1",
                 "receipt.commitHash.equals(",
-                "native.commitGroup(",
+                "native.commitGroupChecked(",
             ),
             "commit receipt gate",
         ),
@@ -1493,9 +1501,11 @@ def check_f7(root: Path, text: str, aux: dict[str, int]) -> list[str]:
         findings.append("F7: invalid or missing `gradle` verdict")
 
     cargo = aux.get("cargo_test_count", -1)
+    # The owner's last validate.sh run is dated evidence and may predate the live census;
+    # the census line itself must always equal the tree.
     if not re.search(
-        rf"`cargo`:\s*not run here(?:(?!`unit-test`:).)*owner has now reported `\./native/mls-core/validate\.sh` "
-        rf"with pinned Rust 1\.91\.0 passed \*\*{cargo}/{cargo} Rust tests\*\*",
+        r"`cargo`:\s*not run here(?:(?!`unit-test`:).)*owner has now reported `\./native/mls-core/validate\.sh` "
+        r"with pinned Rust 1\.91\.0 passed \*\*\d+/\d+ Rust tests\*\*",
         sec7,
     ) or f"current Rust source census is **{cargo}** `#[test]` functions" not in sec7:
         findings.append(f"F7: invalid or missing owner-reported `cargo` verdict / live #[test] count ({cargo})")
@@ -1515,12 +1525,12 @@ def check_f7(root: Path, text: str, aux: dict[str, int]) -> list[str]:
         findings.append(f"F7: {BASELINE} is missing the P04-014 gate row")
     if f"{GATE}` | 0 | **P04-014 (open on purpose)**" not in baseline:
         findings.append("F7: baseline row must register P04-014 as open on purpose")
-    if "**95 separate verifier entry points**" not in baseline_flat or "89 `tools/verify-*.py`" not in baseline_flat:
-        findings.append("F7: baseline entry-point figures must be 95 total and 89 tools verifiers")
+    if "**97 separate verifier entry points**" not in baseline_flat or "91 `tools/verify-*.py`" not in baseline_flat:
+        findings.append("F7: baseline entry-point figures must be 97 total and 91 tools verifiers")
     tools_count = len(list((root / "tools").glob("verify-*.py"))) if (root / "tools").is_dir() else -1
     scripts_count = len([p for p in (root / "scripts").glob("verify-*") if p.is_file()]) if (root / "scripts").is_dir() else -1
     total_entrypoints = tools_count + scripts_count + int((root / "tools/design-system-reuse-check.py").is_file())
-    if (tools_count, scripts_count, total_entrypoints) != (89, 5, 95):
+    if (tools_count, scripts_count, total_entrypoints) != (91, 5, 97):
         findings.append(f"F7: filesystem verifier entry points drifted: tools={tools_count}, scripts={scripts_count}, total={total_entrypoints}")
     unit_row = re.search(r"(?m)^\| `python3 -m unittest discover -s tools -p 'test_\*\.py'` \| 0 \| \*\*(\d+) tests\*\*", baseline)
     if not unit_row or int(unit_row.group(1)) != 1994 or "1253" not in baseline:

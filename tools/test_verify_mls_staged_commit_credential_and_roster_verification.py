@@ -431,11 +431,15 @@ class P04013VerifierMutationTests(unittest.TestCase):
             gate.KT_COORD,
             "            val credentialReviewDeviceIds = try {\n"
             "                observeDirectoryKeyHistory(directory)\n"
+            "            } catch (cancelled: CancellationException) {\n"
+            "                throw cancelled\n"
             "            } catch (_: Throwable) {\n"
             "                return@withLifecycleLock false\n"
             "            }",
             "            val credentialReviewDeviceIds = try {\n"
             "                emptySet<String>()\n"
+            "            } catch (cancelled: CancellationException) {\n"
+            "                throw cancelled\n"
             "            } catch (_: Throwable) {\n"
             "                return@withLifecycleLock false\n"
             "            }",
@@ -455,7 +459,7 @@ class P04013VerifierMutationTests(unittest.TestCase):
         )
         self.assert_fails_with(
             root,
-            "MEASURED 'unit tests invoking recipient commit or Welcome entry points' says 0 but tree measures 1",
+            "MEASURED 'unit tests invoking recipient commit or Welcome entry points' says 9 but tree measures 10",
         )
 
     def test_34_f2_adding_kotlin_test_calling_join_group_flips_zero_count_10(self) -> None:
@@ -467,7 +471,7 @@ class P04013VerifierMutationTests(unittest.TestCase):
         )
         self.assert_fails_with(
             root,
-            "MEASURED 'unit tests invoking recipient commit or Welcome entry points' says 0 but tree measures 1",
+            "MEASURED 'unit tests invoking recipient commit or Welcome entry points' says 9 but tree measures 10",
         )
 
     # --- F3: Bidirectional roadmap checkbox, open siblings, and census ---
@@ -546,7 +550,7 @@ class P04013VerifierMutationTests(unittest.TestCase):
 
     def test_41_f3_p04_census_drift_fails(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.ROADMAP, "| P04 | 67 | 17 | 50 |", "| P04 | 67 | 13 | 54 |")
+        self.replace_once(root, gate.ROADMAP, "| P04 | 67 | 21 | 46 |", "| P04 | 67 | 13 | 54 |")
         self.assert_fails_with(root, "F3: roadmap §1.3 P04 census drifted")
 
     def test_42_f3_total_census_drift_fails(self) -> None:
@@ -554,7 +558,7 @@ class P04013VerifierMutationTests(unittest.TestCase):
         self.replace_once(
             root,
             gate.ROADMAP,
-            "| **Total** | **819** | 304 | 514 |",
+            "| **Total** | **819** | 308 | 510 |",
             "| **Total** | **819** | 300 | 518 |",
         )
         self.assert_fails_with(root, "F3: roadmap §1.3 Total census drifted")
@@ -566,7 +570,7 @@ class P04013VerifierMutationTests(unittest.TestCase):
         self.replace_once(
             root,
             gate.DOC,
-            "| 6 | in-memory merge | `lifecycle.rs:881-887` | `group.merge_staged_commit(&staged_provider, *staged_commit)` applies the new epoch and roster into the in-memory `group` handle and buffers provider writes inside `StagedMlsStorageBackend` | `ProviderUnavailable`; foreign storage is still untouched until hop 8 |\n",
+            "| 6 | in-memory merge | `lifecycle.rs:1451` | `group.merge_staged_commit(&staged_provider, *staged_commit)` applies the new epoch and roster into the in-memory `group` handle and buffers provider writes inside `StagedMlsStorageBackend` | `ProviderUnavailable`; foreign storage is still untouched until hop 8 |\n",
             "",
         )
         self.assert_fails_with(root, "F4: expected 10 hop rows in §1, found 9")
@@ -580,7 +584,7 @@ class P04013VerifierMutationTests(unittest.TestCase):
 
     def test_45_f4_bare_cite_without_same_line_filename_fails(self) -> None:
         root = self.stage_tree()
-        self.replace_once(root, gate.DOC, "at `lifecycle.rs:292`", "at `:292`")
+        self.replace_once(root, gate.DOC, "at `lifecycle.rs:1269`", "at `:292`")
         self.assert_fails_with(root, "lacks unambiguous line-local file")
 
     def test_46_f4_out_of_bounds_line_citation_fails(self) -> None:
