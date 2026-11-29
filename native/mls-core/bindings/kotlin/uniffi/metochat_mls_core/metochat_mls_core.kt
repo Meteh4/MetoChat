@@ -1082,7 +1082,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_metochat_mls_core_checksum_method_mlsnativereceiveprocessor_delete_past_epoch_secrets() and 0xFFFF) != 1439) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_metochat_mls_core_checksum_method_mlsnativereceiveprocessor_discard_application_message() and 0xFFFF) != 10353) {
+    if ((lib.uniffi_metochat_mls_core_checksum_method_mlsnativereceiveprocessor_discard_application_message() and 0xFFFF) != 37266) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_metochat_mls_core_checksum_method_mlsnativereceiveprocessor_prepare_application_message() and 0xFFFF) != 6482) {
@@ -2781,9 +2781,8 @@ public interface MlsNativeReceiveProcessorInterface {
     fun `deletePastEpochSecrets`(`localDeviceId`: kotlin.String, `groupId`: kotlin.ByteArray)
     
     /**
-     * Discards a prepared operation when journal preparation is refused. The protected MLS state
-     * was never flushed, so restoring the pre fence is safe and idempotent. A failed restoration
-     * keeps the staged operation available for a later retry.
+     * Discards an unstarted operation only if its pre-fence is still observed and the group is
+     * not tombstoned. This is a point-in-time check, not an exclusive lock against other writers.
      */
     fun `discardApplicationMessage`(`operationId`: kotlin.String)
     
@@ -2987,9 +2986,8 @@ open class MlsNativeReceiveProcessor: Disposable, AutoCloseable, MlsNativeReceiv
 
     
     /**
-     * Discards a prepared operation when journal preparation is refused. The protected MLS state
-     * was never flushed, so restoring the pre fence is safe and idempotent. A failed restoration
-     * keeps the staged operation available for a later retry.
+     * Discards an unstarted operation only if its pre-fence is still observed and the group is
+     * not tombstoned. This is a point-in-time check, not an exclusive lock against other writers.
      */
     @Throws(MlsNativeReceiveException::class)override fun `discardApplicationMessage`(`operationId`: kotlin.String)
         = 
