@@ -617,3 +617,30 @@ replacing the conditional delete with an unconditional one after validation fail
 negative witnesses. SQLite tests execute the extracted DELETE against a simplified schema, including
 two connections, all predicates, nulls, predicate mutations and a positive ABA witness. These are
 not generated Room/KSP, real vault/repository/native, process-death or cross-process client tests.
+
+### AUDIT-497: queued outbox ownership recheck after lock admission
+
+The queue checked account and generation before waiting for `atomicWriteMutex`. A same-writer MLS
+admission could hold the mutex while an already-checked save or removal waited; changing account or
+advancing generation during that wait did not stop the old operation when the mutex became available.
+The worker now checks both values again inside the mutex before dispatching any queued save,
+confirmed save or removal. A rejected confirmed save completes `false`, not `true` merely because the
+check returned normally; a successful current-owner save still returns `true`, and an exception still
+returns `false` through the existing error path.
+
+This narrows only the lock-wait window. It does not atomically bind the owner/generation to the
+subsequent DAO operation: the owner can change again while the worker is reading, opening or sealing a
+row, or executing SQL. The two owner flows are not an atomic snapshot; separate writers, direct DAO
+operations, process death, rollback and missing durable ownership remain unaddressed. Unacknowledged
+removal and the discard/cleanup limitations from AUDIT-496 also remain. Recovery/readd/reboot remain
+disabled and P04-007/014/058/059/060/061 remain open.
+
+Checked-in fake tests stage queued saves and removals behind the mutex, change either account or
+generation before release, and assert refusal; a separate test intentionally demonstrates that a
+change after the locked check is still not fenced. These common tests were not run as a full project
+suite. An extracted Kotlin 2.4.21/JVM harness uses the production queue/admission and stub mutations,
+with synchronization probes inserted only for scheduling: six owner/generation waiting scenarios,
+current-owner success and exception handling passed. Removing the second check and mistakenly
+acknowledging `Result.isSuccess` each failed a negative control. A separate fake witness confirms a
+mutation can still occur after the recheck. This is not Room/KSP, real vault, repository, native,
+process-death or cross-process integration evidence.

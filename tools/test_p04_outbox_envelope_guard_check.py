@@ -30,6 +30,15 @@ class OutboxGuardTest(unittest.TestCase):
     def test_live(self):
         self.assertEqual([], guard.check(self.root))
 
+    def test_owner_recheck_after_mutex(self):
+        self.mutate('''// Ownership may have changed while this operation waited for the mutex.
+                        if (owner.userId.value != operation.userId || owner.generation.value != operation.generation) {
+                            return@withLock false
+                        }''', '')
+
+    def test_recheck_refusal_does_not_confirm_success(self):
+        self.mutate('operation.confirmed.complete(result.getOrDefault(false))', 'operation.confirmed.complete(result.isSuccess)')
+
     def test_queue_guard(self):
         self.mutate("check(preservesStoredMlsEnvelope(userId, record.message.conversationId.value, record.delivery, expected))", "check(true)")
 

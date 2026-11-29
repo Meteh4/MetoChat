@@ -32,6 +32,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.serialization.decodeFromString
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -84,6 +85,80 @@ class OutboxWriterTest {
             outbox.rows.value.keys,
             "a queued operation from a store that was erased wrote into the new one",
         )
+    }
+
+    @Test
+    fun ownershipChangesWhileMutexIsHeldRejectQueuedConfirmedSaves() = runTest {
+        for (generationChange in listOf(true, false)) {
+            val outbox = FakeOutboxDao()
+            val original = readableLegacyRow()
+            outbox.rows.value = mapOf(CLIENT_ID to original)
+            val ownerId = MutableStateFlow<String?>(OWNER)
+            val owner = TestOwner(ownerId)
+            val writer = OutboxWriter(outbox, owner, protector(), backgroundScope)
+            runCurrent()
+            var pending: Deferred<Boolean>? = null
+            writer.withPreparedAtomicCommit(mlsRecord()) {
+                pending = async { writer.saveDurably(OWNER, mlsRecord()) }
+                runCurrent() // The worker passed its first check and is waiting for this mutex.
+                if (generationChange) owner.advanceGeneration() else ownerId.value = "other-user"
+            }
+            runCurrent()
+            assertEquals(false, assertNotNull(pending).await())
+            assertEquals(original, outbox.rows.value[CLIENT_ID])
+        }
+    }
+
+    @Test
+    fun generationChangeWhileMutexIsHeldRejectsQueuedSave() = runTest {
+        val outbox = FakeOutboxDao()
+        val original = readableLegacyRow()
+        outbox.rows.value = mapOf(CLIENT_ID to original)
+        val owner = TestOwner()
+        val writer = OutboxWriter(outbox, owner, protector(), backgroundScope)
+        runCurrent()
+        writer.withPreparedAtomicCommit(mlsRecord()) {
+            writer.save(OWNER, mlsRecord())
+            runCurrent() // The worker passed its first check and is waiting for this mutex.
+            owner.advanceGeneration()
+        }
+        runCurrent()
+        assertEquals(original, outbox.rows.value[CLIENT_ID])
+    }
+
+    @Test
+    fun ownershipChangesWhileMutexIsHeldRejectQueuedRemovals() = runTest {
+        for (generationChange in listOf(true, false)) {
+            val outbox = FakeOutboxDao()
+            val original = readableLegacyRow()
+            outbox.rows.value = mapOf(CLIENT_ID to original)
+            val ownerId = MutableStateFlow<String?>(OWNER)
+            val owner = TestOwner(ownerId)
+            val writer = OutboxWriter(outbox, owner, protector(), backgroundScope)
+            runCurrent()
+            writer.withPreparedAtomicCommit(mlsRecord()) {
+                writer.remove(OWNER, ConversationId("conversation-1"), ClientMessageId(CLIENT_ID), nonMlsDelivery())
+                runCurrent() // The worker passed its first check and is waiting for this mutex.
+                if (generationChange) owner.advanceGeneration() else ownerId.value = "other-user"
+            }
+            runCurrent()
+            assertEquals(original, outbox.rows.value[CLIENT_ID])
+        }
+    }
+
+    @Test
+    fun generationChangeAfterTheLockedCheckIsStillNotFenced() = runTest {
+        val outbox = FakeOutboxDao()
+        val paused = PausingOutboxDao(outbox)
+        val owner = TestOwner()
+        val writer = OutboxWriter(paused, owner, protector(), backgroundScope)
+        runCurrent()
+        val pending = async { writer.saveDurably(OWNER, mlsRecord()) }
+        paused.observed.await() // persist has passed the locked ownership check and read the row.
+        owner.advanceGeneration() // Models the generation signal only, not a real database erase.
+        paused.resume.complete(Unit)
+        assertTrue(pending.await(), "the current check is not an atomic generation fence")
+        assertNotNull(outbox.rows.value[CLIENT_ID])
     }
 
     @Test

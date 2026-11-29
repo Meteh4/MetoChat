@@ -93,14 +93,19 @@ internal class OutboxWriter(
                 }
                 val result = suspendRunCatching {
                     atomicWriteMutex.withLock {
+                        // Ownership may have changed while this operation waited for the mutex.
+                        if (owner.userId.value != operation.userId || owner.generation.value != operation.generation) {
+                            return@withLock false
+                        }
                         when (operation) {
                             is Operation.Save -> persist(operation.userId, operation.record)
                             is Operation.SaveConfirmed -> persist(operation.userId, operation.record)
                             is Operation.Remove -> removeObserved(operation)
                         }
+                        true
                     }
                 }.onFailure { log.e(it) { "Writing the outbox failed" } }
-                if (operation is Operation.SaveConfirmed) operation.confirmed.complete(result.isSuccess)
+                if (operation is Operation.SaveConfirmed) operation.confirmed.complete(result.getOrDefault(false))
             }
         }
     }

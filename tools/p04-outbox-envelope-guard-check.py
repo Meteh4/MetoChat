@@ -20,6 +20,10 @@ def check(root: Path) -> list[str]:
     worker = code.split("scope.launch", 1)[-1].split("fun save(", 1)[0]
     if not re.search(r"atomicWriteMutex\.withLock\s*\{.*?is Operation\.Save -> persist\(", worker, re.S):
         problems.append("queued saves are not under the shared writer mutex")
+    if not re.search(r"atomicWriteMutex\.withLock\s*\{\s*if \(owner\.userId\.value != operation\.userId \|\| owner\.generation\.value != operation\.generation\)\s*\{\s*return@withLock false\s*\}\s*when \(operation\)", worker):
+        problems.append("queued ownership must be checked again after acquiring the writer mutex")
+    if not re.search(r"is Operation\.Remove -> removeObserved\(operation\).*?\}\s*true\s*\}", worker, re.S) or "operation.confirmed.complete(result.getOrDefault(false))" not in worker:
+        problems.append("confirmed queued save must acknowledge only successful admitted work")
     atomic = code.split("override suspend fun <T> withPreparedAtomicCommit(", 1)[-1].split("override suspend fun writePreparedWithinTransaction(", 1)[0]
     if not re.search(r"atomicWriteMutex\.withLock\s*\{.*?val expected = outbox\.get\(record\.message\.clientId\.value\).*?!preservesStoredMlsEnvelope\(userId, record\.message\.conversationId\.value, record\.delivery, expected\).*?return@withLock null.*?expectedEntity = expected", atomic, re.S):
         problems.append("atomic write admission must guard and carry the inspected row")
