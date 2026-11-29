@@ -16,6 +16,18 @@ def update_sql():
     return "".join(re.findall(r'"([^"\n]*)"', annotation))
 
 
+def delete_sql():
+    text = DAO.read_text()
+    before = text.split("public suspend fun deleteIfUnchanged(", 1)[0]
+    annotation = before.rsplit("@Query(", 1)[1]
+    return "".join(re.findall(r'"([^"\n]*)"', annotation))
+
+
+def delete_params():
+    return dict(clientId="client", conversationId="conversation", createdAtMicros=1,
+                contentJson="old", failureJson=None, deliveryJson="old delivery")
+
+
 def connection():
     db = sqlite3.connect(":memory:")
     db.execute("CREATE TABLE outbox (client_id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, created_at_micros INTEGER NOT NULL, content_json TEXT NOT NULL, failure_json TEXT, delivery_json TEXT NOT NULL)")
@@ -78,6 +90,53 @@ class OutboxCasSqliteTest(unittest.TestCase):
                 self.assertEqual("newer", first.execute("SELECT content_json FROM outbox").fetchone()[0])
             finally:
                 first.close(); second.close()
+
+    def test_exact_delete_and_null_safe_failure(self):
+        db = connection(); insert_old(db)
+        self.assertEqual(1, db.execute(delete_sql(), delete_params()).rowcount)
+        self.assertEqual(0, db.execute(delete_sql(), delete_params()).rowcount)
+        self.assertEqual(0, db.execute("SELECT COUNT(*) FROM outbox").fetchone()[0])
+
+    def test_delete_requires_every_observed_column(self):
+        for key, value in (("clientId", "other"), ("conversationId", "other"),
+                           ("createdAtMicros", 3), ("contentJson", "other"),
+                           ("failureJson", "error"), ("deliveryJson", "other")):
+            with self.subTest(key=key):
+                db = connection(); insert_old(db); p = delete_params(); p[key] = value
+                self.assertEqual(0, db.execute(delete_sql(), p).rowcount)
+                self.assertEqual("old", db.execute("SELECT content_json FROM outbox").fetchone()[0])
+
+    def test_two_connections_reject_stale_delete(self):
+        with tempfile.TemporaryDirectory() as temp:
+            first = sqlite3.connect(str(Path(temp) / "outbox.db"))
+            first.execute("CREATE TABLE outbox (client_id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, created_at_micros INTEGER NOT NULL, content_json TEXT NOT NULL, failure_json TEXT, delivery_json TEXT NOT NULL)")
+            insert_old(first); second = sqlite3.connect(str(Path(temp) / "outbox.db"))
+            try:
+                self.assertEqual("old", first.execute("SELECT content_json FROM outbox").fetchone()[0])
+                second.execute("UPDATE outbox SET content_json='newer' WHERE client_id='client'"); second.commit()
+                self.assertEqual(0, first.execute(delete_sql(), delete_params()).rowcount)
+                self.assertEqual("newer", first.execute("SELECT content_json FROM outbox").fetchone()[0])
+            finally:
+                first.close(); second.close()
+
+    def test_delete_does_not_detect_aba(self):
+        db = connection(); insert_old(db)
+        db.execute("UPDATE outbox SET content_json='other' WHERE client_id='client'")
+        db.execute("UPDATE outbox SET content_json='old' WHERE client_id='client'")
+        self.assertEqual(1, db.execute(delete_sql(), delete_params()).rowcount)
+
+    def test_delete_predicate_mutations_allow_wrong_snapshot(self):
+        for predicate, key, value in (
+            (" AND conversation_id = :conversationId", "conversationId", "wrong"),
+            ("AND created_at_micros = :createdAtMicros ", "createdAtMicros", 99),
+            ("AND content_json = :contentJson ", "contentJson", "wrong"),
+            ("AND failure_json IS :failureJson ", "failureJson", "wrong"),
+            ("AND delivery_json = :deliveryJson", "deliveryJson", "wrong"),
+        ):
+            with self.subTest(key=key):
+                sql = delete_sql(); self.assertEqual(1, sql.count(predicate))
+                db = connection(); insert_old(db); p = delete_params(); p[key] = value
+                self.assertEqual(1, db.execute(sql.replace(predicate, ""), p).rowcount)
 
     def test_absent_insert_analogue_does_not_overwrite_winner(self):
         db = connection(); insert_old(db)

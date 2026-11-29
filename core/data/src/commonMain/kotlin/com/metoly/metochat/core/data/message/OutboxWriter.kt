@@ -69,7 +69,13 @@ internal class OutboxWriter(
             val confirmed: CompletableDeferred<Boolean>,
         ) : Operation
 
-        class Remove(override val userId: String, override val generation: Long, val clientId: String) : Operation
+        class Remove(
+            override val userId: String,
+            override val generation: Long,
+            val clientId: String,
+            val conversationId: String,
+            val delivery: Delivery,
+        ) : Operation
     }
 
     private val log = Logger.withTag("OutboxWriter")
@@ -90,7 +96,7 @@ internal class OutboxWriter(
                         when (operation) {
                             is Operation.Save -> persist(operation.userId, operation.record)
                             is Operation.SaveConfirmed -> persist(operation.userId, operation.record)
-                            is Operation.Remove -> outbox.delete(operation.clientId)
+                            is Operation.Remove -> removeObserved(operation)
                         }
                     }
                 }.onFailure { log.e(it) { "Writing the outbox failed" } }
@@ -126,7 +132,7 @@ internal class OutboxWriter(
         // Carry the exact inspected row into the outer transaction. A different writer may change
         // it while this instance seals the candidate, so the insert/update must compare it again.
         val expected = outbox.get(record.message.clientId.value)
-        if (!preservesStoredMlsEnvelope(userId, record, expected)) return@withLock null
+        if (!preservesStoredMlsEnvelope(userId, record.message.conversationId.value, record.delivery, expected)) return@withLock null
         val entity = try {
             record.toEntity(userId)
         } catch (cancelled: CancellationException) {
@@ -166,8 +172,8 @@ internal class OutboxWriter(
         }
     }
 
-    fun remove(userId: String, clientId: ClientMessageId) {
-        operations.trySend(Operation.Remove(userId, owner.generation.value, clientId.value))
+    fun remove(userId: String, conversationId: ConversationId, clientId: ClientMessageId, delivery: Delivery) {
+        operations.trySend(Operation.Remove(userId, owner.generation.value, clientId.value, conversationId.value, delivery))
     }
 
     /** Raw presence is conservative: an unreadable row may still contain a durable ciphertext. */
@@ -186,8 +192,25 @@ internal class OutboxWriter(
      */
     private suspend fun persist(userId: String, record: OutboxRecord) {
         val expected = outbox.get(record.message.clientId.value)
-        check(preservesStoredMlsEnvelope(userId, record, expected)) { "Refusing to replace an existing MLS outbox envelope" }
+        check(preservesStoredMlsEnvelope(userId, record.message.conversationId.value, record.delivery, expected)) { "Refusing to replace an existing MLS outbox envelope" }
         check(replaceObserved(record.toEntity(userId), expected)) { "The outbox row changed before the save" }
+    }
+
+    /** Refuse a different observed MLS envelope and compare the observed row again at deletion. */
+    private suspend fun removeObserved(operation: Operation.Remove) {
+        val expected = outbox.get(operation.clientId) ?: return
+        check(expected.conversationId == operation.conversationId) { "Refusing to remove a different outbox conversation" }
+        check(preservesStoredMlsEnvelope(operation.userId, operation.conversationId, operation.delivery, expected, removing = true)) {
+            "Refusing to remove an unreadable or different MLS outbox envelope"
+        }
+        check(outbox.deleteIfUnchanged(
+            clientId = expected.clientId,
+            conversationId = expected.conversationId,
+            createdAtMicros = expected.createdAtMicros,
+            contentJson = expected.contentJson,
+            failureJson = expected.failureJson,
+            deliveryJson = expected.deliveryJson,
+        ) == 1) { "The outbox row changed before removal" }
     }
 
     /** The row read for validation must still match at the atomic SQL mutation point. */
@@ -214,7 +237,13 @@ internal class OutboxWriter(
      * the observed row, but cannot detect ABA, deletion/reinsertion of an identical row, old clients
      * or writes that bypass the conditional DAO methods.
      */
-    private suspend fun preservesStoredMlsEnvelope(userId: String, record: OutboxRecord, existing: OutboxEntity?): Boolean {
+    private suspend fun preservesStoredMlsEnvelope(
+        userId: String,
+        conversationId: String,
+        delivery: Delivery,
+        existing: OutboxEntity?,
+        removing: Boolean = false,
+    ): Boolean {
         if (existing == null) return true
         val deliveryJson = when (val opened = protector.open(userId, existing.clientId, existing.contentJson)) {
             is OutboxOpen.Sealed -> opened.payload.deliveryJson
@@ -226,9 +255,9 @@ internal class OutboxWriter(
         } catch (_: Exception) {
             return false
         }
-        val stored = storedDelivery.mlsEnvelope ?: return true
-        if (existing.conversationId != record.message.conversationId.value) return false
-        val incoming = record.delivery.mlsEnvelope ?: return false
+        val stored = storedDelivery.mlsEnvelope ?: return !removing || delivery.mlsEnvelope == null
+        if (existing.conversationId != conversationId) return false
+        val incoming = delivery.mlsEnvelope ?: return false
         val group = incoming.copyGroupId()
         val message = incoming.copySerializedMessage()
         val aad = incoming.copyAuthenticatedData()

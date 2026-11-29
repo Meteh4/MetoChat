@@ -815,7 +815,7 @@ internal class OfflineFirstMessageRepository(
         val delivery = discarded ?: return
         store.jobs.value[clientId]?.cancel()
         store.outgoing.update { current -> current.filterNot { it.clientId == clientId } }
-        outbox.remove(store.userId, clientId)
+        outbox.remove(store.userId, store.conversationId, clientId, delivery)
         applicationScope.launch { cleanUp(store.userId, clientId, delivery) }
     }
 
@@ -2200,7 +2200,7 @@ internal class OfflineFirstMessageRepository(
             store.pager.insert(listOf(sealRow(mergedLocal.toEntity())))
             store.outgoing.update { current -> current.filterNot { it.clientId == clientId } }
             store.deliveries.update { it - clientId }
-            outbox.remove(store.userId, clientId)
+            outbox.remove(store.userId, store.conversationId, clientId, confirmation)
             scheduleMessageUnfurlIfNeeded(
                 message = storedDomain,
                 // The stored row is intentionally opaque for sealed sends. The plaintext plan is

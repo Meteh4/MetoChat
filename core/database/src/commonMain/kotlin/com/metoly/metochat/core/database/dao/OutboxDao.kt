@@ -53,6 +53,21 @@ public interface OutboxDao {
         expectedDeliveryJson: String,
     ): Int
 
+    /** Delete only the exact row inspected by the caller; returns the affected-row count. */
+    @Query(
+        "DELETE FROM outbox WHERE client_id = :clientId AND conversation_id = :conversationId " +
+            "AND created_at_micros = :createdAtMicros AND content_json = :contentJson " +
+            "AND failure_json IS :failureJson AND delivery_json = :deliveryJson",
+    )
+    public suspend fun deleteIfUnchanged(
+        clientId: String,
+        conversationId: String,
+        createdAtMicros: Long,
+        contentJson: String,
+        failureJson: String?,
+        deliveryJson: String,
+    ): Int
+
     @Query("DELETE FROM outbox WHERE client_id = :clientId")
     public suspend fun delete(clientId: String)
 

@@ -586,3 +586,34 @@ full project. An extracted Kotlin 2.4.21/JVM harness with the production `contai
 delete or decode-based presence caused the corresponding assertions to fail, including a separate
 stale-snapshot delete witness. The harness is not Room, real vault, repository, native, device, or
 process-death integration. Structural mutation checks are also not semantic or concurrency proof.
+
+### AUDIT-496: guarded queued outbox removal
+
+The queued `remove` previously carried only a client id and deleted whichever row existed when the
+worker ran. Discard and confirmed-send paths now also capture their conversation and `Delivery`.
+When a row is present, removal opens the observed payload, refuses unreadable or undecodable data,
+requires the captured conversation to match, and compares any stored MLS envelope with the captured
+one across the same eight fields used by guarded writes. An MLS-bearing removal also refuses a
+non-MLS observed row. The SQL `DELETE` compares the client id and every observed column, including
+null-safe failure comparison, and requires one affected row. An absent row is a no-op. This narrows
+two windows: a stale non-MLS/different-MLS removal cannot erase an observed MLS envelope, and a row
+that changes after validation but before the delete is not erased while its compared bytes differ.
+
+This does **not** establish ownership of a message or a durable tombstone. Two non-MLS deliveries
+are not compared in full; an identical MLS envelope or identical-byte ABA can still be removed by a
+stale operation. A later queued/direct save can resurrect a deleted row; a different process, older
+client, direct DAO delete, and conversation deletion bypass the guard. The owner generation is not
+bound atomically to this SQL. Removal remains fire-and-forget: on a guard or SQL conflict the UI may
+already have hidden the outgoing message and started scratch-file cleanup, while the retained row can
+reappear or be retried on a future resume. There is no completion acknowledgment, user-visible
+repair, guaranteed ordering, recovery protocol or process-death proof. Recovery/readd/reboot remain
+disabled; P04-007/014/058/059/060/061 remain open.
+
+Checked-in fake-backed common tests exercise matching and stale MLS removal, wrong conversation,
+unreadable/opposite-kind rows and an observed-row race; the complete Gradle/Room suite was not run.
+An extracted Kotlin 2.4.21/JVM harness with the production queue, remove and envelope-check methods
+and fake DAO/codec/protector passed seven scenarios. Reverting to unconditional queued deletion and
+replacing the conditional delete with an unconditional one after validation failed their respective
+negative witnesses. SQLite tests execute the extracted DELETE against a simplified schema, including
+two connections, all predicates, nulls, predicate mutations and a positive ABA witness. These are
+not generated Room/KSP, real vault/repository/native, process-death or cross-process client tests.

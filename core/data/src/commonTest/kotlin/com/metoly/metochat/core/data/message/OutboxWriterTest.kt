@@ -55,12 +55,12 @@ class OutboxWriterTest {
     @Test
     fun workQueuedUnderTheCurrentGenerationRuns() = runTest {
         val outbox = FakeOutboxDao()
-        outbox.rows.value = mapOf(CLIENT_ID to row())
+        outbox.rows.value = mapOf(CLIENT_ID to readableLegacyRow())
         val owner = TestOwner()
         // An eager drain: the writer's loop is running before the work is queued, so "it ran" is not a question about the scheduler.
         val writer = OutboxWriter(outbox, owner, protector(), CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
 
-        writer.remove(OWNER, ClientMessageId(CLIENT_ID))
+        writer.remove(OWNER, ConversationId("conversation-1"), ClientMessageId(CLIENT_ID), nonMlsDelivery())
         advanceUntilIdle()
 
         assertTrue(outbox.rows.value.isEmpty(), "work queued by the current owner did not run: ${outbox.rows.value.keys}")
@@ -69,13 +69,13 @@ class OutboxWriterTest {
     @Test
     fun workQueuedBeforeAnEraseIsRejectedEvenForTheSameAccount() = runTest {
         val outbox = FakeOutboxDao()
-        outbox.rows.value = mapOf(CLIENT_ID to row())
+        outbox.rows.value = mapOf(CLIENT_ID to readableLegacyRow())
         val owner = TestOwner()
         val writer = OutboxWriter(outbox, owner, protector(), backgroundScope)
         runCurrent()
 
         // Queued while the store belongs to generation 0, then the store is erased and rebuilt for the same account. Its id is unchanged; its data is not.
-        writer.remove(OWNER, ClientMessageId(CLIENT_ID))
+        writer.remove(OWNER, ConversationId("conversation-1"), ClientMessageId(CLIENT_ID), nonMlsDelivery())
         owner.advanceGeneration()
         advanceUntilIdle()
 
@@ -298,6 +298,90 @@ class OutboxWriterTest {
     }
 
     @Test
+    fun removalQueuedBeforeAtomicInsertCannotEraseItsMlsEnvelope() = runTest {
+        val outbox = FakeOutboxDao()
+        val writer = OutboxWriter(outbox, TestOwner(), protector(), backgroundScope)
+        runCurrent()
+        assertEquals(MlsAtomicCommitWriteResult.Applied, writer.withPreparedAtomicCommit(mlsRecord()) { prepared ->
+            writer.remove(OWNER, ConversationId("conversation-1"), ClientMessageId(CLIENT_ID), nonMlsDelivery())
+            runCurrent()
+            writer.writePreparedWithinTransaction(prepared)
+        })
+        val inserted = assertNotNull(outbox.rows.value[CLIENT_ID])
+        runCurrent()
+        assertEquals(inserted, outbox.rows.value[CLIENT_ID])
+    }
+
+    @Test
+    fun staleRemovalCannotEraseANewerMlsEnvelope() = runTest {
+        val outbox = FakeOutboxDao()
+        val writer = OutboxWriter(outbox, TestOwner(), protector(), backgroundScope)
+        runCurrent()
+        val candidate = mlsRecord()
+        assertEquals(MlsAtomicCommitWriteResult.Applied, writer.withPreparedAtomicCommit(candidate) {
+            writer.writePreparedWithinTransaction(it)
+        })
+        val row = assertNotNull(outbox.rows.value[CLIENT_ID])
+        for (delivery in listOf(nonMlsDelivery(), candidate.delivery.copy(mlsEnvelope = envelope(epoch = 9L)))) {
+            writer.remove(OWNER, ConversationId("conversation-1"), ClientMessageId(CLIENT_ID), delivery)
+            runCurrent()
+            assertEquals(row, outbox.rows.value[CLIENT_ID])
+        }
+        writer.remove(OWNER, ConversationId("wrong"), ClientMessageId(CLIENT_ID), candidate.delivery)
+        runCurrent()
+        assertEquals(row, outbox.rows.value[CLIENT_ID])
+        writer.remove(OWNER, ConversationId("conversation-1"), ClientMessageId(CLIENT_ID), candidate.delivery)
+        runCurrent()
+        assertTrue(outbox.rows.value.isEmpty())
+    }
+
+    @Test
+    fun removalRetainsUnreadableOrOppositeKindRows() = runTest {
+        val outbox = FakeOutboxDao()
+        val writer = OutboxWriter(outbox, TestOwner(), protector(), backgroundScope)
+        runCurrent()
+        for ((stored, expected) in listOf(
+            row().copy(contentJson = "sealed1:invalid") to nonMlsDelivery(),
+            readableLegacyRow() to mlsRecord().delivery,
+        )) {
+            outbox.rows.value = mapOf(CLIENT_ID to stored)
+            writer.remove(OWNER, ConversationId("conversation-1"), ClientMessageId(CLIENT_ID), expected)
+            runCurrent()
+            assertEquals(stored, outbox.rows.value[CLIENT_ID])
+        }
+    }
+
+    @Test
+    fun removalDoesNotDeleteRowChangedAfterValidation() = runTest {
+        val outbox = FakeOutboxDao()
+        val old = readableLegacyRow()
+        outbox.rows.value = mapOf(CLIENT_ID to old)
+        val paused = PausingDeleteOutboxDao(outbox)
+        val writer = OutboxWriter(paused, TestOwner(), protector(), backgroundScope)
+        runCurrent()
+        writer.remove(OWNER, ConversationId("conversation-1"), ClientMessageId(CLIENT_ID), nonMlsDelivery())
+        paused.observed.await()
+        val newer = old.copy(contentJson = "newer-sealed-row")
+        outbox.upsert(newer)
+        paused.resume.complete(Unit)
+        runCurrent()
+        assertEquals(newer, outbox.rows.value[CLIENT_ID])
+    }
+
+    private class PausingDeleteOutboxDao(private val delegate: OutboxDao) : OutboxDao by delegate {
+        val observed = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        override suspend fun deleteIfUnchanged(
+            clientId: String, conversationId: String, createdAtMicros: Long, contentJson: String,
+            failureJson: String?, deliveryJson: String,
+        ): Int {
+            observed.complete(Unit)
+            resume.await()
+            return delegate.deleteIfUnchanged(clientId, conversationId, createdAtMicros, contentJson, failureJson, deliveryJson)
+        }
+    }
+
+    @Test
     fun readableSealedOutboxRowsStillResume() = runTest {
         val outbox = FakeOutboxDao()
         val writer = OutboxWriter(outbox, TestOwner(), protector(), backgroundScope)
@@ -398,6 +482,12 @@ class OutboxWriterTest {
             status = OutgoingMessageStatus.Sending,
         ),
         delivery = Delivery(draft = MessageDraft.Text("secret"), mlsEnvelope = envelope()),
+    )
+
+    private fun nonMlsDelivery() = mlsRecord().delivery.copy(mlsEnvelope = null)
+
+    private fun readableLegacyRow() = row().copy(
+        deliveryJson = LocalJson.encodeToString(Delivery.serializer(), nonMlsDelivery()),
     )
 
     private fun row() = OutboxEntity(

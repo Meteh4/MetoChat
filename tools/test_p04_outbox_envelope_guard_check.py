@@ -31,19 +31,19 @@ class OutboxGuardTest(unittest.TestCase):
         self.assertEqual([], guard.check(self.root))
 
     def test_queue_guard(self):
-        self.mutate("check(preservesStoredMlsEnvelope(userId, record, expected))", "check(true)")
+        self.mutate("check(preservesStoredMlsEnvelope(userId, record.message.conversationId.value, record.delivery, expected))", "check(true)")
 
     def test_atomic_guard(self):
-        self.mutate("if (!preservesStoredMlsEnvelope(userId, record, expected)) return@withLock null", "if (false) return@withLock null")
+        self.mutate("if (!preservesStoredMlsEnvelope(userId, record.message.conversationId.value, record.delivery, expected)) return@withLock null", "if (false) return@withLock null")
 
     def test_unreadable(self):
         self.mutate("is OutboxOpen.Refused -> return false", "is OutboxOpen.Refused -> return true")
 
     def test_incoming_absent(self):
-        self.mutate("val incoming = record.delivery.mlsEnvelope ?: return false", "val incoming = record.delivery.mlsEnvelope ?: return true")
+        self.mutate("val incoming = delivery.mlsEnvelope ?: return false", "val incoming = delivery.mlsEnvelope ?: return true")
 
     def test_route(self):
-        self.mutate("existing.conversationId != record.message.conversationId.value", "existing.conversationId == record.message.conversationId.value")
+        self.mutate("existing.conversationId != conversationId", "existing.conversationId == conversationId")
 
     def test_prepared_snapshot(self):
         self.mutate("replaceObserved(prepared.entity, prepared.expectedEntity)", "replaceObserved(prepared.entity, null)")
@@ -69,6 +69,39 @@ class OutboxGuardTest(unittest.TestCase):
         self.assertEqual(1, original.count(old))
         path.write_text(original.replace(old, 'outbox.readAll().any { it.message.clientId == message.clientId }'))
         self.assertTrue(guard.check(self.root))
+
+    def test_remove_guard(self):
+        self.mutate('preservesStoredMlsEnvelope(operation.userId, operation.conversationId, operation.delivery, expected, removing = true)', 'true')
+
+    def test_remove_conditional_delete(self):
+        self.mutate('outbox.deleteIfUnchanged(', 'outbox.delete(')
+
+    def test_mls_removal_does_not_delete_non_mls_row(self):
+        self.mutate('return !removing || delivery.mlsEnvelope == null', 'return true')
+
+    def test_delete_predicates(self):
+        path = self.root / guard.DAO
+        for predicate in ("client_id = :clientId", "conversation_id = :conversationId", "created_at_micros = :createdAtMicros", "content_json = :contentJson", "failure_json IS :failureJson", "delivery_json = :deliveryJson"):
+            with self.subTest(predicate=predicate):
+                old = path.read_text()
+                marker = "public suspend fun deleteIfUnchanged("
+                before, after = old.split(marker, 1)
+                begin = before.rfind("@Query(")
+                annotation = before[begin:]
+                self.assertEqual(1, annotation.count(predicate))
+                path.write_text(before[:begin] + annotation.replace(predicate, "1 = 1") + marker + after)
+                self.assertTrue(guard.check(self.root))
+                path.write_text(old)
+
+    def test_captured_delivery_is_required_for_both_removal_sources(self):
+        path = self.root / guard.REPOSITORY
+        original = path.read_text()
+        for name in ("delivery", "confirmation"):
+            old = f'outbox.remove(store.userId, store.conversationId, clientId, {name})'
+            self.assertEqual(1, original.count(old))
+            path.write_text(original.replace(old, 'outbox.remove(store.userId, clientId)'))
+            self.assertTrue(guard.check(self.root))
+            path.write_text(original)
 
     def test_query_predicates(self):
         path = self.root / guard.DAO

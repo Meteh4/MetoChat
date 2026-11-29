@@ -252,6 +252,19 @@ internal class FakeOutboxDao : OutboxDao {
         }
     }
 
+    override suspend fun deleteIfUnchanged(
+        clientId: String, conversationId: String, createdAtMicros: Long, contentJson: String,
+        failureJson: String?, deliveryJson: String,
+    ): Int {
+        if (failWrites) throw IllegalStateException("Outbox storage unavailable")
+        val expected = OutboxEntity(clientId, conversationId, createdAtMicros, contentJson, failureJson, deliveryJson)
+        while (true) {
+            val current = rows.value
+            if (current[clientId] != expected) return 0
+            if (rows.compareAndSet(current, current - clientId)) return 1
+        }
+    }
+
     override suspend fun delete(clientId: String) {
         rows.update { current -> current - clientId }
     }

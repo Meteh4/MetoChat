@@ -21,10 +21,10 @@ def check(root: Path) -> list[str]:
     if not re.search(r"atomicWriteMutex\.withLock\s*\{.*?is Operation\.Save -> persist\(", worker, re.S):
         problems.append("queued saves are not under the shared writer mutex")
     atomic = code.split("override suspend fun <T> withPreparedAtomicCommit(", 1)[-1].split("override suspend fun writePreparedWithinTransaction(", 1)[0]
-    if not re.search(r"atomicWriteMutex\.withLock\s*\{.*?val expected = outbox\.get\(record\.message\.clientId\.value\).*?!preservesStoredMlsEnvelope\(userId, record, expected\).*?return@withLock null.*?expectedEntity = expected", atomic, re.S):
+    if not re.search(r"atomicWriteMutex\.withLock\s*\{.*?val expected = outbox\.get\(record\.message\.clientId\.value\).*?!preservesStoredMlsEnvelope\(userId, record\.message\.conversationId\.value, record\.delivery, expected\).*?return@withLock null.*?expectedEntity = expected", atomic, re.S):
         problems.append("atomic write admission must guard and carry the inspected row")
     persist = code.split("private suspend fun persist(", 1)[-1].split("private suspend fun replaceObserved(", 1)[0]
-    if not re.search(r"val expected = outbox\.get\(record\.message\.clientId\.value\).*?check\(preservesStoredMlsEnvelope\(userId, record, expected\)\).*?check\(replaceObserved\(record\.toEntity\(userId\), expected\)\)", persist, re.S):
+    if not re.search(r"val expected = outbox\.get\(record\.message\.clientId\.value\).*?check\(preservesStoredMlsEnvelope\(userId, record\.message\.conversationId\.value, record\.delivery, expected\)\).*?check\(replaceObserved\(record\.toEntity\(userId\), expected\)\)", persist, re.S):
         problems.append("queued persist must guard and compare the inspected row")
     prepared = code.split("override suspend fun writePreparedWithinTransaction(", 1)[-1].split("fun remove(", 1)[0]
     if not re.search(r"replaceObserved\(prepared\.entity, prepared\.expectedEntity\)", prepared):
@@ -38,6 +38,24 @@ def check(root: Path) -> list[str]:
     dao = (root / DAO).read_text()
     if not re.search(r"@Insert\(onConflict = OnConflictStrategy\.IGNORE\)\s*public suspend fun insertIfAbsent", dao):
         problems.append("insert-if-absent is missing")
+    if not re.search(r"atomicWriteMutex\.withLock\s*\{.*?is Operation\.Remove -> removeObserved\(operation\)", worker, re.S):
+        problems.append("queued removes must use observed-row removal under the writer mutex")
+    removal = code.split("private suspend fun removeObserved(", 1)[-1].split("private suspend fun replaceObserved(", 1)[0]
+    if not re.search(r"outbox\.get\(operation\.clientId\) \?: return", removal):
+        problems.append("remove must inspect the current row")
+    if not re.search(r"expected\.conversationId == operation\.conversationId", removal):
+        problems.append("remove must match its conversation")
+    if not re.search(r"preservesStoredMlsEnvelope\(operation\.userId, operation\.conversationId, operation\.delivery, expected, removing = true\)", removal):
+        problems.append("remove must check the captured delivery against the row")
+    if not re.search(r"outbox\.deleteIfUnchanged\(.*?\) == 1", removal, re.S):
+        problems.append("remove must conditionally delete exactly the inspected row")
+    for name in ("clientId", "conversationId", "createdAtMicros", "contentJson", "failureJson", "deliveryJson"):
+        if not re.search(r"\b" + name + r"\s*=\s*expected\." + name, removal):
+            problems.append("remove does not carry observed field " + name)
+    delete_query = dao.split("public suspend fun deleteIfUnchanged(", 1)[0].rsplit("@Query(", 1)[-1]
+    for predicate in ("client_id = :clientId", "conversation_id = :conversationId", "created_at_micros = :createdAtMicros", "content_json = :contentJson", "failure_json IS :failureJson", "delivery_json = :deliveryJson"):
+        if predicate not in delete_query:
+            problems.append("missing delete compare predicate " + predicate)
     query = dao.split("public suspend fun replaceIfUnchanged(", 1)[0].rsplit("@Query(", 1)[-1]
     for predicate in ("client_id = :clientId", "conversation_id = :expectedConversationId", "created_at_micros = :expectedCreatedAtMicros", "content_json = :expectedContentJson", "failure_json IS :expectedFailureJson", "delivery_json = :expectedDeliveryJson"):
         if predicate not in query:
@@ -48,11 +66,13 @@ def check(root: Path) -> list[str]:
         (r"protector\.open\(userId, existing\.clientId, existing\.contentJson\)", "stored payload not opened"),
         (r"is OutboxOpen\.Refused -> return false", "unreadable row not refused"),
         (r"catch \(_: Exception\)\s*\{\s*return false", "undecodable row not refused"),
-        (r"existing\.conversationId != record\.message\.conversationId\.value\) return false", "conversation mismatch not refused"),
-        (r"record\.delivery\.mlsEnvelope \?: return false", "missing incoming envelope not refused"),
+        (r"existing\.conversationId != conversationId\) return false", "conversation mismatch not refused"),
+        (r"delivery\.mlsEnvelope \?: return false", "missing incoming envelope not refused"),
     ):
         if not re.search(pattern, guard):
             problems.append(message)
+    if "storedDelivery.mlsEnvelope ?: return !removing || delivery.mlsEnvelope == null" not in guard:
+        problems.append("MLS removal must not delete an observed non-MLS row")
     for name in ("expectedGroupId", "expectedEpoch", "expectedMessage", "expectedAuthenticatedData", "expectedTransport", "expectedSerializedGroupState", "expectedClientMessageId", "expectedMessageDigest"):
         if not re.search(r"\b" + name + r"\s*=", guard):
             problems.append("missing exact envelope field " + name)
@@ -67,6 +87,8 @@ def check(root: Path) -> list[str]:
     if not re.search(r"suspend fun contains\(clientId: ClientMessageId\): Boolean = outbox\.get\(clientId\.value\) != null", code):
         problems.append("outbox presence must use raw client-id lookup")
     repository = (root / REPOSITORY).read_text()
+    if "outbox.remove(store.userId, store.conversationId, clientId, delivery)" not in repository or "outbox.remove(store.userId, store.conversationId, clientId, confirmation)" not in repository:
+        problems.append("discard and confirmation must pass their captured deliveries to removal")
     edit_gate = repository.split("private suspend fun isAwaitingDurableDelivery(", 1)[-1].split("private suspend fun resumeOutbox(", 1)[0]
     if not re.search(r"outbox\.contains\(message\.clientId\)", edit_gate) or "readAll(" in edit_gate:
         problems.append("edit gate must count unreadable outbox rows as present")
