@@ -10,6 +10,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 WRITER = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/message/OutboxWriter.kt"
 DAO = "core/database/src/commonMain/kotlin/com/metoly/metochat/core/database/dao/OutboxDao.kt"
+REPOSITORY = "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/message/OfflineFirstMessageRepository.kt"
 
 
 def check(root: Path) -> list[str]:
@@ -57,6 +58,18 @@ def check(root: Path) -> list[str]:
             problems.append("missing exact envelope field " + name)
     if "stored.matches(" not in guard:
         problems.append("missing stored envelope comparison")
+    read_all = code.split("suspend fun readAll():", 1)[-1].split("private suspend fun persist(", 1)[0]
+    reader = code.split("private suspend fun read(", 1)[-1].split("private suspend fun OutboxStoredPayload.toRecord(", 1)[0]
+    if not re.search(r"OutboxOpen\.Legacy -> entity\.toRecord\(\) \?: run\s*\{.*?null\s*\}", reader, re.S):
+        problems.append("unreadable legacy rows must be skipped")
+    if re.search(r"\boutbox\s*\.\s*(?:delete|deleteConversation|upsert|replaceIfUnchanged)\s*\(", reader + read_all):
+        problems.append("read paths must not mutate outbox rows")
+    if not re.search(r"suspend fun contains\(clientId: ClientMessageId\): Boolean = outbox\.get\(clientId\.value\) != null", code):
+        problems.append("outbox presence must use raw client-id lookup")
+    repository = (root / REPOSITORY).read_text()
+    edit_gate = repository.split("private suspend fun isAwaitingDurableDelivery(", 1)[-1].split("private suspend fun resumeOutbox(", 1)[0]
+    if not re.search(r"outbox\.contains\(message\.clientId\)", edit_gate) or "readAll(" in edit_gate:
+        problems.append("edit gate must count unreadable outbox rows as present")
     return problems
 
 

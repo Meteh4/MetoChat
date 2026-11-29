@@ -1479,7 +1479,7 @@ internal class OfflineFirstMessageRepository(
      * queued, so the recipient could receive both. ADR 0084 option A refuses the edit instead.
      */
     private suspend fun isAwaitingDurableDelivery(message: Message): Boolean =
-        outbox.readAll().any { it.message.clientId == message.clientId }
+        outbox.contains(message.clientId)
 
     /** Shows and resumes the messages a previous app run left unconfirmed, oldest first. */
     private suspend fun resumeOutbox(userId: String) {

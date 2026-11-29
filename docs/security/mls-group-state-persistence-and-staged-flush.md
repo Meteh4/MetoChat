@@ -559,3 +559,30 @@ stale update, all predicates, null handling, a zero rowid insert, an ABA demonst
 insert witness uses `INSERT OR IGNORE` as an analogue, not Room-generated SQL. Five predicate mutations
 were observed to permit writes that the real predicate blocks. None of these tests validates Room/KSP
 code generation, actual Room rollback, native integration, device storage, or process-death recovery.
+
+### AUDIT-495: retain unreadable outbox snapshots and count raw presence
+
+`readAll` used to delete an undecodable legacy row by client id. Its `all()` snapshot can become
+stale while it is opened: an independent writer could replace that row with a newer sealed envelope,
+and the old snapshot's unconditional delete would remove the newer row. The reader now leaves
+undecodable legacy rows in place, as it already did for unreadable sealed rows. It still skips them
+in its returned list. Retention may leave corrupt or old plaintext-format rows on disk indefinitely;
+there is no automated repair, user-visible diagnosis or retention bound here.
+
+The encrypted-message edit gate formerly searched only decoded `readAll` results, so a present but
+unreadable outbox row did not block editing. It now looks up the raw client id: a present row blocks
+editing regardless of whether its payload opens, and a database lookup failure propagates through the
+existing action error path rather than granting permission. This is a point-in-time presence check,
+not a lock spanning the edit or a proof of receipt; a concurrent insert/delete can still race it.
+Queued `remove`, conversation deletion and direct/older writers still bypass this safeguard.
+`readAll` may still return stale decoded snapshots or skip rows and resume other work, so this does
+not establish ordered recovery, durable operation ownership or protection across restart. Recovery,
+readd and reboot remain disabled, and the related P04 requirements remain open.
+
+Checked-in common tests cover unreadable legacy and sealed rows, a stale legacy snapshot replaced
+by another writer, and the encrypted edit gate for unreadable rows. They have not been run in the
+full project. An extracted Kotlin 2.4.21/JVM harness with the production `contains`, `readAll`, and
+`read` methods and stub DAO/codec/protector exercised seven scenarios; restoring either the old
+delete or decode-based presence caused the corresponding assertions to fail, including a separate
+stale-snapshot delete witness. The harness is not Room, real vault, repository, native, device, or
+process-death integration. Structural mutation checks are also not semantic or concurrency proof.

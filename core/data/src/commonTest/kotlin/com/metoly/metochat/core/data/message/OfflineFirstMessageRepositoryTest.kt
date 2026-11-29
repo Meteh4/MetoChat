@@ -1818,6 +1818,31 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
+    fun editingIsRefusedWhenTheDurableOutboxRowCannotBeDecoded() = runTest {
+        verifyDirectChat()
+        val repository = repository()
+        observe(repository)
+        val sendGate = CompletableDeferred<Unit>()
+        remote.sendGate = sendGate
+        repository.sendMessage(conversationId, MessageDraft.Text("Original"))
+        runCurrent()
+        val durable = assertNotNull(outboxDao.rows.value["client-1"])
+        sendGate.complete(Unit)
+        runCurrent()
+        val stored = latest.messages.single()
+        remote.sendGate = null
+        for (corrupt in listOf(
+            durable.copy(contentJson = "sealed1:invalid"),
+            durable.copy(contentJson = "not-json", deliveryJson = "not-json"),
+        )) {
+            outboxDao.upsert(corrupt)
+            assertEquals(AppResult.Failure(MessageError.ActionNotAllowed), repository.editMessage(stored.id, "Changed"))
+            assertEquals(corrupt, outboxDao.rows.value["client-1"])
+            assertEquals(listOf("Original"), latest.texts())
+        }
+    }
+
+    @Test
     fun editingWorksOnceTheDurableOutboxRowIsGone() = runTest {
         verifyDirectChat()
         val repository = repository()

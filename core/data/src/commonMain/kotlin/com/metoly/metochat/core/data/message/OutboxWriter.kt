@@ -170,7 +170,10 @@ internal class OutboxWriter(
         operations.trySend(Operation.Remove(userId, owner.generation.value, clientId.value))
     }
 
-    /** Every stored message, oldest first. Reading one is a vault call, so this is a loop and not a `mapNotNull`. */
+    /** Raw presence is conservative: an unreadable row may still contain a durable ciphertext. */
+    suspend fun contains(clientId: ClientMessageId): Boolean = outbox.get(clientId.value) != null
+
+    /** Every readable stored message, oldest first. Unreadable rows remain stored but are omitted. */
     suspend fun readAll(): List<OutboxRecord> {
         val records = mutableListOf<OutboxRecord>()
         for (entity in outbox.all()) read(entity)?.let(records::add)
@@ -260,8 +263,8 @@ internal class OutboxWriter(
                     null
                 }
             OutboxOpen.Legacy -> entity.toRecord() ?: run {
-                log.w { "Dropping an outbox entry this version cannot read" }
-                outbox.delete(entity.clientId)
+                // The snapshot may be stale, and failure to decode is not permission to delete.
+                log.w { "Keeping a legacy outbox entry this version cannot read" }
                 null
             }
             is OutboxOpen.Refused -> {

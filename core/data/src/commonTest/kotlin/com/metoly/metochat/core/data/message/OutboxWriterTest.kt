@@ -25,6 +25,7 @@ import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -294,6 +295,75 @@ class OutboxWriterTest {
         }
         assertEquals(MlsAtomicCommitWriteResult.Refused(MlsAtomicCommitWriteRefusal.ConstraintViolation), result)
         assertEquals(winning, outbox.rows.value[CLIENT_ID])
+    }
+
+    @Test
+    fun readableSealedOutboxRowsStillResume() = runTest {
+        val outbox = FakeOutboxDao()
+        val writer = OutboxWriter(outbox, TestOwner(), protector(), backgroundScope)
+        runCurrent()
+        val saved = async { writer.saveDurably(OWNER, mlsRecord()) }
+        runCurrent()
+        assertTrue(saved.await())
+        val restored = writer.readAll().single()
+        assertEquals(ClientMessageId(CLIENT_ID), restored.message.clientId)
+        assertNotNull(restored.delivery.mlsEnvelope)
+    }
+
+    @Test
+    fun presenceLookupFailureIsNotTreatedAsAbsence() = runTest {
+        val outbox = FakeOutboxDao()
+        val failing = object : OutboxDao by outbox {
+            override suspend fun get(clientId: String): OutboxEntity? = error("storage unavailable")
+        }
+        val writer = OutboxWriter(failing, TestOwner(), protector(), backgroundScope)
+        assertFailsWith<IllegalStateException> { writer.contains(ClientMessageId(CLIENT_ID)) }
+    }
+
+    @Test
+    fun unreadableRowsRemainStoredAndCountAsPresent() = runTest {
+        val outbox = FakeOutboxDao()
+        val writer = OutboxWriter(outbox, TestOwner(), protector(), backgroundScope)
+        runCurrent()
+        for (content in listOf("not-json", "sealed1:invalid")) {
+            val unreadable = row().copy(contentJson = content, deliveryJson = "not-json")
+            outbox.rows.value = mapOf(CLIENT_ID to unreadable)
+            assertTrue(writer.readAll().isEmpty())
+            assertEquals(unreadable, outbox.rows.value[CLIENT_ID])
+            assertTrue(writer.contains(ClientMessageId(CLIENT_ID)))
+        }
+        outbox.rows.value = emptyMap()
+        assertEquals(false, writer.contains(ClientMessageId(CLIENT_ID)))
+    }
+
+    @Test
+    fun unreadableLegacySnapshotCannotDeleteANewerEnvelope() = runTest {
+        val outbox = FakeOutboxDao()
+        val old = row().copy(contentJson = "not-json", deliveryJson = "not-json")
+        outbox.rows.value = mapOf(CLIENT_ID to old)
+        val paused = PausingAllOutboxDao(outbox)
+        val reader = OutboxWriter(paused, TestOwner(), protector(), backgroundScope)
+        runCurrent()
+        val reading = async { reader.readAll() }
+        paused.observed.await()
+        // A direct or older writer can replace the row despite the new guarded write paths.
+        val newer = old.copy(contentJson = "sealed1:newer", deliveryJson = "")
+        outbox.upsert(newer)
+        paused.resume.complete(Unit)
+        assertTrue(reading.await().isEmpty())
+        assertEquals(newer, outbox.rows.value[CLIENT_ID])
+        assertTrue(reader.contains(ClientMessageId(CLIENT_ID)))
+    }
+
+    private class PausingAllOutboxDao(private val delegate: OutboxDao) : OutboxDao by delegate {
+        val observed = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        override suspend fun all(): List<OutboxEntity> {
+            val snapshot = delegate.all()
+            observed.complete(Unit)
+            resume.await()
+            return snapshot
+        }
     }
 
     private class PausingOutboxDao(private val delegate: OutboxDao) : OutboxDao by delegate {

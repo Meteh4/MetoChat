@@ -15,7 +15,7 @@ class OutboxGuardTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        for source in (guard.WRITER, guard.DAO):
+        for source in (guard.WRITER, guard.DAO, guard.REPOSITORY):
             path = self.root / source
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text((ROOT / source).read_text())
@@ -53,6 +53,22 @@ class OutboxGuardTest(unittest.TestCase):
 
     def test_update_count(self):
         self.mutate(") == 1\n    }", ") > 0\n    }")
+
+    def test_legacy_delete_regression(self):
+        self.mutate('log.w { "Keeping a legacy outbox entry this version cannot read" }',
+                    'outbox.delete(entity.clientId)')
+
+    def test_presence_must_not_decode(self):
+        self.mutate('outbox.get(clientId.value) != null',
+                    'readAll().any { it.message.clientId == clientId }')
+
+    def test_edit_gate_must_use_presence(self):
+        path = self.root / guard.REPOSITORY
+        original = path.read_text()
+        old = 'outbox.contains(message.clientId)'
+        self.assertEqual(1, original.count(old))
+        path.write_text(original.replace(old, 'outbox.readAll().any { it.message.clientId == message.clientId }'))
+        self.assertTrue(guard.check(self.root))
 
     def test_query_predicates(self):
         path = self.root / guard.DAO
