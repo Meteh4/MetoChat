@@ -20,21 +20,17 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Turns the generic OS notification of a sealed message into its text, on this device
- * (ADR 0050, Android).
+ * Turns the generic OS notification of a pushed message into its text, on this device (ADR 0050,
+ * Android).
  *
- * The server still sends the same data-only push; it never learns the plaintext and never receives
- * it back. What changes is the last metre: before the notification is posted, the ciphertext that
- * Room already holds (or that one normal pager refresh brings in) is opened with
- * [com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase] — the same peer-key pin,
- * the same versioned [com.metoly.metochat.core.model.message.SealedContent] envelope and the same
- * conversation/client-id binding the chat timeline uses.
+ * The server still sends the same data-only push. Before the notification is posted, the message
+ * Room already holds — or that one normal pager refresh brings in — supplies the same preview text
+ * and, for a photo, the same stored image source the chat timeline uses.
  *
  * Every uncertainty resolves to `null`, i.e. to the server's generic wording: unsigned-in, offline,
- * previews switched off or not yet known, a plaintext row, a row of another conversation, a missing
- * or unopenable ciphertext, or an unsupported kind. Opened text never enters Room, a file, a
- * shortcut, an Intent extra or a log; a validated small image source may be rendered into the
- * Android notification cache only after the same authenticated opening (ADR 0050 §13).
+ * previews switched off or not yet known, a row of another conversation, a missing row, a deleted
+ * message, or unsupported content. The preview is only shown in the notification; it is never
+ * logged.
  */
 internal class OfflineFirstRichPushPreview(
     private val access: PushMessageAccess,
@@ -51,45 +47,44 @@ internal class OfflineFirstRichPushPreview(
     override suspend fun openRich(conversationId: ConversationId, messageId: MessageId): RichPushContent? = try {
         resolve(conversationId, messageId)
     } catch (cancellation: CancellationException) {
-        // The caller's timeout or process death is not a decryption failure: let it through.
+        // The caller's timeout or process death is not a resolution failure: let it through.
         throw cancellation
     } catch (error: Exception) {
-        // An unexpected Room or crypto error keeps the generic wording and no picture.
+        // An unexpected Room error keeps the generic wording and no picture.
         log.w { "Resolving a pushed preview failed (${error::class.simpleName}); the generic wording stays." }
         null
     }
 
     private suspend fun resolve(conversationId: ConversationId, messageId: MessageId): RichPushContent? {
-        // The identity key and the per-account database are unavailable until the session is restored.
+        // Per-account data is unavailable until the session is restored.
         if (owner.userId.value == null) return null
 
-        // Read the row first: a plaintext push already carries its real preview, so it must not pay
-        // for a preference request or a sync. A cold-start row that is not here yet is the only
-        // case that still needs them.
+        // A push names its conversation. A row of another chat — however it got here — must not
+        // become the text of this notification.
         val cached = access.stored(messageId)
-        if (cached != null && !isPushedSealedRow(cached, conversationId)) return null
+        if (cached != null && cached.conversationId != conversationId) return null
         // The server already honours this switch when it builds the push; the device re-checks it,
-        // because a locally decrypted preview would otherwise override the user's choice.
+        // because a locally built preview would otherwise override the user's choice.
         if (!previewsAllowed()) return null
 
         val stored = cached ?: synced(conversationId, messageId) ?: return null
-        if (!isPushedSealedRow(stored, conversationId)) return null
+        if (stored.conversationId != conversationId) return null
 
-        val opened = access.open(messageId) ?: return null
-        if (opened is MessageContent.Encrypted || opened == MessageContent.Deleted) return null
+        val opened = stored.content
+        if (opened == MessageContent.Deleted) return null
         val text = opened.previewText().asNotificationPreview()
         val picture = opened.notificationPicture()
-        // A caption cannot turn an unkeyed, missing-size or oversized photo into a rich push.
+        // A caption cannot turn a missing-size or oversized photo into a rich push.
         if ((opened is MessageContent.Image || opened is MessageContent.MultiImage) && picture == null) return null
         if (text == null && picture == null) {
-            log.i { "A pushed sealed message has no preview to show; its kind wording stays." }
+            log.i { "A pushed message has no preview to show; its kind wording stays." }
             return null
         }
-        log.i { "A pushed sealed message was opened on this device." }
+        log.i { "A pushed message was read on this device." }
         return RichPushContent(text = text, picture = picture)
     }
 
-    /** Only authenticated, sealed image sources under the in-memory download limit qualify. */
+    /** Only stored image sources under the in-memory download limit qualify. */
     private fun MessageContent.notificationPicture(): MediaSource.Remote? {
         val image: ImageAttachment = when (this) {
             is MessageContent.Image -> image
@@ -98,24 +93,16 @@ internal class OfflineFirstRichPushPreview(
         }
         val source = image.source as? MediaSource.Remote ?: return null
         val size = source.sizeBytes ?: image.sizeBytes ?: return null
-        return source.takeIf { it.key != null && it.path.isNotBlank() && size in 1L..MAX_IMAGE_BYTES }
+        return source.takeIf { it.path.isNotBlank() && size in 1L..MAX_IMAGE_BYTES }
             ?.copy(sizeBytes = size)
     }
-
-    /**
-     * A push names its conversation. A row of another chat — however it got here — must not become
-     * the text of this notification, even before the envelope binding is checked. Only sealed rows
-     * are generic on the server; decrypting a plaintext one would add work without adding anything.
-     */
-    private fun isPushedSealedRow(stored: Message, conversationId: ConversationId): Boolean =
-        stored.conversationId == conversationId && stored.content is MessageContent.Encrypted
 
     /** Never syncs a push without a connection; the pager would only replay stored rows. */
     private suspend fun synced(conversationId: ConversationId, messageId: MessageId): Message? =
         if (network.isOnline.value) access.sync(conversationId, messageId) else null
 
     /**
-     * Only a **fresh server answer** may allow a locally decrypted preview. In a process a push
+     * Only a **fresh server answer** may allow a locally built preview. In a process a push
      * started, `observePreferences()` would otherwise emit the in-memory defaults, and in a
      * long-running one it could hold a value changed on another device hours ago. A failed or
      * timed-out read is treated as off: showing less is always safe.

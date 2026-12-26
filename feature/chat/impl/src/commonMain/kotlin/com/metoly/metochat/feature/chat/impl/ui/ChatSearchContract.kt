@@ -61,12 +61,7 @@ internal data class ChatSearchResultUi(
  *
  * @property query the term the results belong to; it follows the box after the typing pause
  *   (R-PERF-10).
- * @property results the matches returned for [query], newest first (server for plaintext chats,
- *   the opened timeline for encrypted chats).
- * @property isLocal the search runs on this device because the chat is end-to-end encrypted; the
- *   query is not sent to the server (ADR 0054).
- * @property localHistoryLimited a local search only covers the messages already loaded in the
- *   chat; older history must be loaded there before it can be searched.
+ * @property results the matches returned for [query], newest first, from the server.
  * @property isSearching a page of results is on its way.
  * @property isLoaded a page arrived (or its request failed): until then the results are not known
  *   and the bar shows a spinner instead of "no results".
@@ -77,8 +72,6 @@ internal data class ChatSearchResultUi(
 @Immutable
 @Serializable
 internal data class ChatSearchUi(
-    val isLocal: Boolean = false,
-    val localHistoryLimited: Boolean = false,
     val query: String = "",
     val results: ImmutableList<ChatSearchResultUi> = persistentListOf(),
     val isSearching: Boolean = false,

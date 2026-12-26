@@ -298,7 +298,7 @@ internal class FakeConversationRemote(
 
     override suspend fun fetchConversation(conversationId: String): ConversationPreviewDto? = null
 
-    /** The id [createDirectConversation] answers with; the E2EE designation test uses it. */
+    /** The id [createDirectConversation] answers with. */
     var createdConversationId: String = "created-chat"
 
     /** The peer of every [createDirectConversation] call, in order. */

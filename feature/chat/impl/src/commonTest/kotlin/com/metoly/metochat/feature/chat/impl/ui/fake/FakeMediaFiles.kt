@@ -4,8 +4,6 @@ package com.metoly.metochat.feature.chat.impl.ui.fake
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.domain.media.repository.MediaFileRepository
-import com.metoly.metochat.core.model.media.AttachmentManifest
-import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaFileKind
 import com.metoly.metochat.core.model.media.StoredMediaFile
@@ -48,8 +46,6 @@ class FakeMediaFileRepository : MediaFileRepository {
         kind: MediaFileKind,
         mimeType: String?,
         sizeBytes: Long?,
-        key: FileKey?,
-        manifest: AttachmentManifest?,
         onProgress: (Float?) -> Unit,
     ): AppResult<String, MediaError> {
         localCopies[path]?.let { return AppResult.Success(it) }

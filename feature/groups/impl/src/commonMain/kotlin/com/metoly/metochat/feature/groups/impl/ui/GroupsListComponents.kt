@@ -62,7 +62,6 @@ import com.metoly.metochat.feature.groups.impl.resources.groups_search_retry
 import com.metoly.metochat.feature.groups.impl.resources.groups_preview_audio
 import com.metoly.metochat.feature.groups.impl.resources.groups_preview_deleted
 import com.metoly.metochat.feature.groups.impl.resources.groups_preview_document
-import com.metoly.metochat.feature.groups.impl.resources.groups_preview_encrypted
 import com.metoly.metochat.feature.groups.impl.resources.groups_preview_group_activity
 import com.metoly.metochat.feature.groups.impl.resources.groups_preview_location
 import com.metoly.metochat.feature.groups.impl.resources.groups_preview_photo
@@ -280,13 +279,13 @@ private fun GroupRow(
     }
 }
 
-/** Never expose system-event JSON, sticker IDs or ciphertext as a message preview. */
+/** Never expose system-event JSON or sticker IDs as a message preview. */
 @Composable
 private fun groupMessageLabel(message: LastMessagePreview): String {
     val text = message.text.replace(LINE_BREAKS, " ").trim()
-    if (text.isNotEmpty() && message.kind !in setOf(MessageKind.Audio, MessageKind.Deleted, MessageKind.System, MessageKind.Sticker, MessageKind.Poll, MessageKind.Encrypted)) return text
+    if (text.isNotEmpty() && message.kind !in setOf(MessageKind.Audio, MessageKind.Deleted, MessageKind.System, MessageKind.Sticker, MessageKind.Poll)) return text
     return when (message.kind) {
-        MessageKind.Text -> if (text.isBlank()) stringResource(Res.string.groups_preview_encrypted) else text
+        MessageKind.Text -> if (text.isBlank()) stringResource(Res.string.groups_preview_unsupported) else text
         MessageKind.Image, MessageKind.MultiImage -> stringResource(Res.string.groups_preview_photo)
         MessageKind.Video -> stringResource(Res.string.groups_preview_video)
         MessageKind.Audio -> stringResource(Res.string.groups_preview_voice)
@@ -298,6 +297,5 @@ private fun groupMessageLabel(message: LastMessagePreview): String {
         MessageKind.System -> stringResource(Res.string.groups_preview_group_activity)
         MessageKind.Unsupported -> stringResource(Res.string.groups_preview_unsupported)
         MessageKind.Deleted -> stringResource(Res.string.groups_preview_deleted)
-        MessageKind.Encrypted -> stringResource(Res.string.groups_preview_encrypted)
     }
 }

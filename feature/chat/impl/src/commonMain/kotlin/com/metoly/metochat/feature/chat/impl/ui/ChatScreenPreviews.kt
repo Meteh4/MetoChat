@@ -34,7 +34,6 @@ private fun ChatPreview(
     peerPresenceStatus: PresenceStatusLabel? = null,
     peerOnlineMemberCount: Int = 0,
     stickerLibrary: ChatStickerLibraryState = ChatStickerLibraryState(),
-    securityState: ChatSecurityStateUi = ChatSecurityStateUi(),
     availabilityState: ChatAvailabilityUi = ChatAvailabilityUi(isLoading = state.items.isEmpty()),
     composerMode: ComposerModeUi = ComposerModeUi.Compose,
     canRecordVoice: Boolean = false,
@@ -50,7 +49,6 @@ private fun ChatPreview(
             stickerAssets = remember { MutableStateFlow<ImmutableList<StickerAssetUi>>(persistentListOf()) },
             votingPollIds = remember { MutableStateFlow<ImmutableList<String>>(persistentListOf()) },
             pagingState = remember { MutableStateFlow(ChatPagingUi()) },
-            securityState = remember(securityState) { MutableStateFlow(securityState) },
             availabilityState = remember(availabilityState) { MutableStateFlow(availabilityState) },
             openingDocumentKey = remember { MutableStateFlow<String?>(null) },
             messageDeletion = remember { MutableStateFlow<MessageDeletionUi?>(null) },
@@ -125,17 +123,7 @@ private fun ChatConversationLightPreview() {
 
 @Preview
 @Composable
-private fun ChatEncryptedConversationPreview() {
-    ChatPreview(
-        ChatUiState(
-            peer = PreviewPeer,
-            items = persistentListOf(previewMessage(1, "See you soon!", isMine = false)),
-        ),
-        darkTheme = false,
-        securityState = ChatSecurityStateUi(isEncrypted = true),
-    )
-}
-
+private fun ChatLastSeenYesterdayDarkPreview() {
 @Preview
 @Composable
 private fun ChatLastSeenYesterdayDarkPreview() {
@@ -234,11 +222,3 @@ private fun ChatSearchPreview() {
     }
 }
 
-@Preview
-@Composable
-private fun ChatEncryptedDeviceSearchPreview() {
-    MetoChatTheme {
-        ChatSearchScreen(ChatSearchUi(isLocal = true, localHistoryLimited = true,
-            query = "there", results = PreviewSearchResults, isLoaded = true), {}, {}, {})
-    }
-}

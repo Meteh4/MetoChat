@@ -8,11 +8,10 @@
 -->
 <plist version="1.0">
 <dict>
-	<!-- Keep the app's existing default group first; share only a widget-only AES key. -->
+	<!-- Keep the app's existing default group first; share the notification snapshot group with the extension. -->
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)</string>
-		<string>$(AppIdentifierPrefix)com.metoly.metochat.widgets</string>
 		<string>$(AppIdentifierPrefix)com.metoly.metochat.notifications</string>
 	</array>
 	<key>com.apple.security.application-groups</key>

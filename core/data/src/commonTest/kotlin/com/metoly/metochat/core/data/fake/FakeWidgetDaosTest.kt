@@ -25,7 +25,7 @@ class FakeWidgetDaosTest {
     }
 
     @Test
-    fun recentIncomingExcludesOwnAndSealedRowsBeforeBalancingAcrossChats() = runTest {
+    fun recentIncomingExcludesOwnRowsBeforeBalancingAcrossChats() = runTest {
         val dao = FakeMessageDao()
         dao.upsert(
             listOf(
@@ -35,7 +35,6 @@ class FakeWidgetDaosTest {
                 row("b-1", "b", "peer", 60),
                 row("b-2", "b", "peer", 50),
                 row("own", "b", "me", 110),
-                row("sealed", "b", "peer", 100, isEncrypted = true),
             ),
         )
 
@@ -53,7 +52,7 @@ class FakeWidgetDaosTest {
         )
     }
 
-    private fun row(id: String, conversationId: String, senderId: String, sentAtMicros: Long, isEncrypted: Boolean = false) =
+    private fun row(id: String, conversationId: String, senderId: String, sentAtMicros: Long) =
         MessageEntity(
             id = id,
             conversationId = conversationId,
@@ -61,6 +60,5 @@ class FakeWidgetDaosTest {
             clientId = "client-$id",
             sentAtMicros = sentAtMicros,
             contentJson = "{}",
-            isEncrypted = isEncrypted,
         )
 }

@@ -15,17 +15,16 @@ class MediaSourceTest {
     }
 
     @Test
-    fun theStableCacheKeyIgnoresTheEncryptionKeyAndDeclaredSize() {
-        // The object path alone identifies the file in Storage (ADR 0048 §2.6); a sealed message's
-        // key and the declared plaintext size are not part of the file's identity for caching.
+    fun theStableCacheKeyIgnoresTheDeclaredSize() {
+        // The object path alone identifies the file in Storage; the declared size is not part of
+        // the file's identity for caching.
         val bare = MediaSource.Remote(path = "conversations/1/photo.jpg")
-        val sealed = MediaSource.Remote(
+        val sized = MediaSource.Remote(
             path = "conversations/1/photo.jpg",
-            key = FileKey(key = "a".repeat(43), noncePrefix = "b".repeat(11), chunkSizeBytes = 65_536),
             sizeBytes = 1_234L,
         )
 
-        assertEquals(bare.stableCacheKey, sealed.stableCacheKey)
+        assertEquals(bare.stableCacheKey, sized.stableCacheKey)
     }
 
     @Test

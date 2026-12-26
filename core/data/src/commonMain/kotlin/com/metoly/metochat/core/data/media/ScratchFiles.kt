@@ -43,7 +43,7 @@ internal enum class ScratchDisposition {
  */
 internal object ScratchFiles {
 
-    /** How long an unclaimed work directory may stay. A week is the same order as the decrypted-copy sweep (P06-017), and long enough for a retry the day after. */
+    /** How long an unclaimed work directory may stay. A week is the same order as the media-cache retention (P06-017), and long enough for a retry the day after. */
     const val DEFAULT_RETENTION_MILLIS: Long = 7L * 24 * 60 * 60 * 1000
 
     /** Bounds a directory name: the fingerprint carries the identity, so the readable part can be short. */

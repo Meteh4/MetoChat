@@ -29,8 +29,6 @@
 	<string>$(METO_NATIVE_APPLE_SIGN_IN)</string>
 	<key>MetoAppleCapabilities</key>
 	<string>$(METO_APPLE_CAPABILITIES)</string>
-	<key>MetoWidgetKeychainGroup</key>
-	<string>$(AppIdentifierPrefix)com.metoly.metochat.widgets</string>
 	<key>MetoNotificationKeychainGroup</key>
 	<string>$(AppIdentifierPrefix)com.metoly.metochat.notifications</string>
 	<key>NSCameraUsageDescription</key>

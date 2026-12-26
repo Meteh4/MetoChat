@@ -61,7 +61,6 @@ class MessageBubbleBoundsTest {
         ),
         MessageBodyUi.Unsupported,
         MessageBodyUi.Deleted,
-        MessageBodyUi.Encrypted,
     )
 
     @Test
@@ -78,10 +77,9 @@ class MessageBubbleBoundsTest {
     @Test
     fun everyOtherMessageLayoutCanPop() {
         val poppable = bodies().filter { it.canPop() }
-        assertEquals(12, poppable.size)
-        assertEquals(14, bodies().size)
+        assertEquals(11, poppable.size)
+        assertEquals(13, bodies().size)
         assertTrue(MessageBodyUi.Text("hello").canPop())
-        assertTrue(MessageBodyUi.Encrypted.canPop())
         assertTrue(MessageBodyUi.Unsupported.canPop())
         assertTrue(MessageBodyUi.System(
             GroupMembershipEvent(

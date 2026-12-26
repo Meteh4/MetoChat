@@ -669,17 +669,6 @@ class ChatItemsMapperTest {
         assertEquals(MessageBodyUi.Unsupported, MessageContent.Unsupported.toBodyUi(sentAt, TimeZone.UTC))
     }
 
-    /**
-     * A sealed message this device has not opened is *not* "a message kind this version cannot
-     * show" (ADR 0048 §2.3): it has its own body, so the bubble can say "encrypted message"
-     * instead of claiming the app is out of date.
-     */
-    @Test
-    fun aSealedRowHasItsOwnBodyAndIsNeverTheUnsupportedOne() {
-        val sealed = MessageContent.Encrypted(ciphertext = "ciphertext", nonce = "nonce", senderKeyId = "key")
-
-        assertEquals(MessageBodyUi.Encrypted, sealed.toBodyUi(sentAt, TimeZone.UTC))
-    }
 
     @Test
     fun documentDetailsShowTypeAndSize() {

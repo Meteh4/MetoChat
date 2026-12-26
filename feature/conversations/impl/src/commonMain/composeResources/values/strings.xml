@@ -37,7 +37,6 @@
     <string name="conversations_preview_document">Document</string>
     <string name="conversations_preview_location">Location</string>
     <string name="conversations_preview_unsupported">Unsupported message</string>
-    <string name="conversations_preview_encrypted">Encrypted message</string>
     <string name="conversations_preview_deleted">Message deleted</string>
     <string name="conversations_row_actions">Chat actions</string>
     <string name="conversations_pin">Pin chat</string>

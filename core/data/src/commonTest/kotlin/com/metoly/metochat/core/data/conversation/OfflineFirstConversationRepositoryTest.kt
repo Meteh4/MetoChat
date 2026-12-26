@@ -6,9 +6,6 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.data.fake.FakeComposerDraftDao
 import com.metoly.metochat.core.data.fake.FakeConversationDao
 import com.metoly.metochat.core.data.fake.FakeConversationRemote
-import com.metoly.metochat.core.crypto.CryptoPlatform
-import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
-import com.metoly.metochat.core.data.fake.FakeDeviceKeyRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeMetadataDao
 import com.metoly.metochat.core.data.fake.FakeMessageDao
@@ -30,7 +27,6 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -52,29 +48,13 @@ class OfflineFirstConversationRepositoryTest {
     private val pendingReads = FakePendingReadDao()
     private val metadata = FakeMetadataDao()
 
-    private fun e2eeManager() = E2eeKeyManager(
-        crypto = CryptoPlatform(),
-        deviceKeys = FakeDeviceKeyRemoteDataSource(),
-        conversationOf = conversations::get,
-        metadata = metadata,
-        owner = FakeLocalDataOwner(USER_ID),
-        // The repository's own background loops live as long as the app, not as long as a test.
-        applicationScope = CoroutineScope(Dispatchers.Unconfined),
-    )
-
     /** A clock that stands still, so the optimistic instants are predictable. */
     private val clock = object : Clock {
         override fun now(): Instant = Instant.parse("2026-10-28T10:00:00Z")
     }
 
-    private fun TestScope.repository(e2ee: E2eeKeyManager = e2eeManager()): OfflineFirstConversationRepository = OfflineFirstConversationRepository(
+    private fun TestScope.repository(): OfflineFirstConversationRepository = OfflineFirstConversationRepository(
         remote = remote,
-        e2ee = e2ee,
-        sealedPreviews = SealedPreviewOpener(
-            crypto = CryptoPlatform(),
-            e2ee = e2eeManager(),
-            owner = FakeLocalDataOwner(USER_ID),
-        ),
         groupRemote = NoGroupRemote(),
         conversations = conversations,
         messages = FakeMessageDao(),
@@ -90,40 +70,17 @@ class OfflineFirstConversationRepositoryTest {
         applicationScope = backgroundScope,
     )
 
-    /**
-     * The migration rule of ADR 0048: a chat is E2EE from the moment it exists, so the very first
-     * message cannot go out in the clear. The designation is written before
-     * [OfflineFirstConversationRepository.createDirectConversation] returns — a send that starts
-     * right after the returned id exists already sees it.
-     */
     @Test
-    fun aNewChatIsMarkedEndToEndEncryptedBeforeItCanBeUsed() = runTest {
+    fun aNewChatIsCreatedForThePeer() = runTest {
         val repository = repository()
 
         val result = repository.createDirectConversation(UserId(PEER))
 
         val created = assertIs<AppResult.Success<ConversationId>>(result).data
         assertEquals(listOf(PEER), remote.createDirectCalls)
-        assertEquals(
-            PEER,
-            metadata.rows.value[E2eeKeyManager.DESIGNATED_PREFIX + created.value],
-        )
+        assertEquals(remote.createdConversationId, created.value)
     }
 
-    @Test
-    fun aFailedE2eeDesignationDoesNotOpenAPlaintextChat() = runTest {
-        val manager = e2eeManager()
-        val repository = repository(manager)
-        metadata.failDesignations = true
-
-        val result = repository.createDirectConversation(UserId(PEER))
-
-        assertEquals(AppResult.Failure(ConversationError.Unknown), result)
-        assertEquals(listOf(PEER), remote.createDirectCalls)
-        assertNull(metadata.rows.value[E2eeKeyManager.DESIGNATED_PREFIX + remote.createdConversationId])
-        assertTrue(manager.isEndToEnd(ConversationId(remote.createdConversationId)),
-            "the current process must not see an unrecorded new chat as plaintext")
-    }
 
     @Test
     fun deletingAChatForgetsItsComposerDraft() = runTest {

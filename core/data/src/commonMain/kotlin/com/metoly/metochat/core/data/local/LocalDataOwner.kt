@@ -4,8 +4,6 @@ package com.metoly.metochat.core.data.local
 
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.suspendRunCatching
-import com.metoly.metochat.core.data.e2ee.VaultEraser
-import com.metoly.metochat.core.data.e2ee.VaultEraseOutcome
 import com.metoly.metochat.core.data.media.LocalFileStore
 import com.metoly.metochat.core.database.LocalDataEraser
 import com.metoly.metochat.core.database.dao.MetadataDao
@@ -54,7 +52,7 @@ internal interface LocalDataOwner {
      * Advances every time the device's local data is erased (P01-027), so queued work can tell "the same account" from "the same account after its data was
      * thrown away and rebuilt".
      *
-     * A user-id comparison cannot make that distinction: A → sign out → A again publishes the same id while the vault, the database and the file tree are new,
+     * A user-id comparison cannot make that distinction: A → sign out → A again publishes the same id while the database and the file tree are new,
      * so work captured before the erase would be accepted against a store it never wrote to. The default answers a constant `0` for fakes.
      */
     val generation: StateFlow<Long>
@@ -110,7 +108,6 @@ internal class SessionLocalDataOwner(
     private val sessionRepository: SessionRepository,
     private val metadata: MetadataDao,
     private val eraser: LocalDataEraser,
-    private val vault: VaultEraser,
     private val files: LocalFileStore,
     applicationScope: CoroutineScope,
     private val ownerWork: OwnerWorkRegistry = OwnerWorkRegistry(),
@@ -198,28 +195,21 @@ internal class SessionLocalDataOwner(
      * Erases everything and records [newOwner] (none after a sign-out). **Answers whether the device is now safe to hand over** (P01-029).
      *
      * A failure is not logged and forgotten: the state becomes [LocalOwnerState.EraseFailed] and the caller does not publish an owner. The account files are wiped
-     * either way — a failed database erase must not also leave the plaintext media of the departing account behind.
+     * either way — a failed database erase must not also leave the departing account's media behind.
      */
     private suspend fun erase(newOwner: String?): Boolean {
         ownerState.value = LocalOwnerState.Erasing(to = newOwner)
-        // P01-030 / ADR 0082: the departing account's protected secrets go first, because the manifest that makes the erase exhaustive lives in the table the next
-        // step clears. A name that does not read back as absent blocks the handover exactly like a failed table or file erase.
-        // P01-028: work this owner started stops before anything of theirs is touched, and the wait is bounded — an erase that gives up waiting is a failed erase,
-        // because a job that is still running may still write.
+        // P01-028: work this owner started stops before anything of theirs is touched, and the
+        // wait is bounded — an erase that gives up waiting is a failed erase, because a job that
+        // is still running may still write.
         if (!ownerWork.cancelAndAwait()) {
             log.e { "Owner-scoped work did not stop; the erase is blocked" }
             failErase(newOwner)
             return false
         }
-        val departing = storedOwner()
-        val vaultOutcome = vault.erase(departing)
-        if (vaultOutcome !is VaultEraseOutcome.Complete) {
-            log.e { "Erasing the vault did not complete: $vaultOutcome" }
-            failErase(newOwner)
-            return false
-        }
-        // P01-027: the generation advances the moment this erase starts destroying the store, so anything queued against it is stale whether or not the rest of the
-        // erase goes on to succeed — a half-erased store is not one an older operation may write to. It deliberately stays put when only the vault erased nothing.
+        // P01-027: the generation advances the moment this erase starts destroying the store, so
+        // anything queued against it is stale whether or not the rest of the erase goes on to
+        // succeed — a half-erased store is not one an older operation may write to.
         ownerGeneration.value += 1
         val databaseGone = suspendRunCatching { eraser.eraseAll() }
             .onFailure { log.e(it) { "Erasing the local data failed" } }

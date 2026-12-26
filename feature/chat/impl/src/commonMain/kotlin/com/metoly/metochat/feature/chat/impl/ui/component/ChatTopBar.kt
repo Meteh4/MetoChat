@@ -47,14 +47,11 @@ import com.metoly.metochat.core.ui.time.asString
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_open
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_chat
-import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_encrypted
-import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_encrypted_label
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_many
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_many_online
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_one
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_untitled
 import com.metoly.metochat.feature.chat.impl.resources.chat_menu_mute
-import com.metoly.metochat.feature.chat.impl.resources.chat_menu_security
 import com.metoly.metochat.feature.chat.impl.resources.chat_menu_starred
 import com.metoly.metochat.feature.chat.impl.resources.chat_menu_unmute
 import com.metoly.metochat.feature.chat.impl.resources.chat_more_options
@@ -148,10 +145,6 @@ internal fun ChatTopBar(
     onDeleteChat: () -> Unit,
     modifier: Modifier = Modifier,
     peerPresenceStatus: PresenceStatusLabel? = null,
-    /** This chat uses end-to-end encryption, regardless of optional identity comparison. */
-    isEncrypted: Boolean = false,
-    /** Opens security details; `null` while the chat is not encrypted. */
-    onOpenSecurity: (() -> Unit)? = null,
 ) {
     Row(
         modifier = modifier
@@ -176,7 +169,6 @@ internal fun ChatTopBar(
                 peerPresenceStatus = peerPresenceStatus,
                 isPeerTyping = isPeerTyping,
                 isMuted = isMuted,
-                isEncrypted = isEncrypted,
                 onClick = onOpenPeer,
             )
         }
@@ -189,7 +181,6 @@ internal fun ChatTopBar(
                 onOpenMuteDialog = onOpenMuteDialog,
                 onUnmute = onUnmute,
                 onDeleteChat = onDeleteChat,
-                onOpenSecurity = onOpenSecurity,
             )
         }
     }
@@ -327,7 +318,6 @@ private fun PeerPill(
     peerPresenceStatus: PresenceStatusLabel?,
     isPeerTyping: Boolean,
     isMuted: Boolean,
-    isEncrypted: Boolean,
     onClick: (() -> Unit)?,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -409,23 +399,7 @@ private fun PeerPill(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        if (isEncrypted) {
-                            // Encryption is the everyday state; a local comparison record is
-                            // available in Security, not a warning or badge in the chat header.
-                            Icon(
-                                painter = painterResource(MetoIcons.Lock),
-                                contentDescription = stringResource(Res.string.chat_e2ee_encrypted),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(MutedIconSize),
-                            )
-                            Text(
-                                text = stringResource(Res.string.chat_e2ee_encrypted_label),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                        if (isMuted) {
                         if (isMuted) {
                             Icon(
                                 painter = painterResource(MetoIcons.NotificationsOff),
@@ -485,7 +459,6 @@ private fun ChatOptionsMenu(
     onOpenMuteDialog: () -> Unit,
     onUnmute: () -> Unit,
     onDeleteChat: () -> Unit,
-    onOpenSecurity: (() -> Unit)?,
 ) {
     var isMenuOpen by remember { mutableStateOf(false) }
     Box {
@@ -498,9 +471,6 @@ private fun ChatOptionsMenu(
         MetoDropdownMenu(expanded = isMenuOpen, onDismissRequest = { isMenuOpen = false }) {
             item(Res.string.chat_search_menu, icon = MetoIcons.Search, onClick = onOpenSearch)
             item(Res.string.chat_menu_starred, icon = MetoIcons.Star, onClick = onOpenStarred)
-            if (onOpenSecurity != null) {
-                item(Res.string.chat_menu_security, icon = MetoIcons.Lock, onClick = onOpenSecurity)
-            }
             if (isMuted) {
                 item(Res.string.chat_menu_unmute, icon = MetoIcons.Notifications, onClick = onUnmute)
             } else {

@@ -7,14 +7,11 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
-import com.metoly.metochat.core.data.conversation.SealedPreviewOpener
 import com.metoly.metochat.core.data.conversation.timeKey
 import com.metoly.metochat.core.data.conversation.toConversationCursor
 import com.metoly.metochat.core.data.conversation.toCursorDto
 import com.metoly.metochat.core.data.conversation.toDomain
 import com.metoly.metochat.core.data.conversation.toEntity
-import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
-import com.metoly.metochat.core.data.e2ee.MlsGroupStateDeletionCoordinator
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.PerUser
 import com.metoly.metochat.core.data.media.ImageCompressor
@@ -58,7 +55,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
@@ -69,8 +65,6 @@ import kotlinx.io.buffered
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class OfflineFirstGroupRepository(
     private val remote: GroupRemoteDataSource,
-    private val e2ee: E2eeKeyManager,
-    private val sealedPreviews: SealedPreviewOpener,
     private val media: MediaRemoteDataSource,
     private val files: LocalFileStore,
     private val imageCompressor: ImageCompressor,
@@ -85,7 +79,6 @@ internal class OfflineFirstGroupRepository(
     private val owner: LocalDataOwner,
     private val network: NetworkMonitor,
     private val applicationScope: CoroutineScope,
-    private val groupStateDeletion: MlsGroupStateDeletionCoordinator? = null,
 ) : GroupRepository {
 
     private val log = Logger.withTag("GroupRepository")
@@ -140,17 +133,13 @@ internal class OfflineFirstGroupRepository(
                 for (id in ids) retireGroup(id)
             },
         ) { after, limit ->
-            // Filtering a tombstoned row must not turn a full server page into a short page: keep
-            // advancing the remote cursor until this local page is full or the server is exhausted.
-            // The pager's cursor remains the last returned live row; a skipped row is harmlessly
-            // encountered again on the next request and is filtered at this same boundary.
             var cursor = after
             val accepted = ArrayList<ConversationEntity>(limit)
             while (accepted.size < limit) {
                 val rows = remote.fetchMyGroups(cursor?.toConversationCursor(), limit)
                 if (rows.isEmpty()) break
                 for (row in rows) {
-                    cacheableGroup(row.conversationId, row.toDomain().toEntity())?.let { accepted += it }
+                    accepted += row.toDomain().toEntity()
                     if (accepted.size == limit) break
                 }
                 if (rows.size < limit || accepted.size == limit) break
@@ -171,34 +160,15 @@ internal class OfflineFirstGroupRepository(
                         isOnline = network.isOnline,
                         isFatal = ::isFatal,
                     )
-                    // A restored identity or newly pinned key can open a row that was sealed
-                    // before the first list emission, without requiring another server message.
-                    .combine(e2ee.observePinnedKeyChanges()) { event, _ -> event }
                     .map { event ->
                         when (event) {
-                            is PagerEvent.Loaded -> {
-                                // A revocation can retire a cached row before the next remote
-                                // refresh. Filter the negative registry before opening any
-                                // ciphertext so a stale local/Realtime snapshot cannot become
-                                // usable group state again.
-                                val visible = ArrayList<ConversationEntity>(event.list.items.size)
-                                for (entity in event.list.items) {
-                                    // Register cached live rows through the same atomic tombstone
-                                    // gate as remote rows. This both rebuilds the opaque registry
-                                    // after a restart and prevents a stale cache from becoming an
-                                    // admission to the native receive path.
-                                    if (groupStateDeletion?.registerConversation(entity.id) != false) visible += entity
-                                }
-                                AppResult.Success(
-                                    PagedList(
-                                        // Keep the stored row sealed. Only the emitted list gets a
-                                        // locally authenticated, in-memory preview (ADR 0057).
-                                        items = visible.map { entity -> sealedPreviews.open(entity.toDomain()) },
-                                        hasMore = event.list.hasMore,
-                                        isLoaded = event.list.isLoaded,
-                                    ),
-                                )
-                            }
+                            is PagerEvent.Loaded -> AppResult.Success(
+                                PagedList(
+                                    items = event.list.items.map { entity -> entity.toDomain() },
+                                    hasMore = event.list.hasMore,
+                                    isLoaded = event.list.isLoaded,
+                                ),
+                            )
                             is PagerEvent.RefreshFailed -> AppResult.Failure(event.error.toGroupError())
                         }
                     }
@@ -232,9 +202,7 @@ internal class OfflineFirstGroupRepository(
                     break
                 }
                 for (row in rows) {
-                    if (groupStateDeletion?.registerConversation(row.conversationId) != false) {
-                        accepted += row
-                    }
+                    accepted += row
                     if (accepted.size == PAGE_SIZE + 1) break
                 }
                 if (rows.size < PAGE_SIZE + 1 || accepted.size == PAGE_SIZE + 1) {
@@ -248,7 +216,7 @@ internal class OfflineFirstGroupRepository(
                     )
                 }
             }
-            val page = accepted.take(PAGE_SIZE).map { row -> sealedPreviews.open(row.toDomain()) }
+            val page = accepted.take(PAGE_SIZE).map { row -> row.toDomain() }
             SearchPage(
                 items = page,
                 nextCursor = page.lastOrNull()?.let { ConversationCursor(it.lastActivityAt, it.id) },
@@ -441,39 +409,17 @@ internal class OfflineFirstGroupRepository(
 
     private suspend fun refreshCachedGroup(conversationId: String) {
         suspendRunCatching {
-            if (groupStateDeletion?.isConversationDeleted(conversationId) == true) {
-                clearGroupCache(conversationId)
-                return@suspendRunCatching
-            }
             val fresh = remote.fetchGroup(conversationId)
             if (fresh == null) {
                 retireGroup(conversationId)
             } else {
-                val entity = cacheableGroup(fresh.conversationId, fresh.toDomain().toEntity())
-                if (entity == null) clearGroupCache(conversationId) else conversations.upsert(listOf(entity))
+                conversations.upsert(listOf(fresh.toDomain().toEntity()))
             }
         }.onFailure { log.w(it) { "Refreshing a group after a change failed" } }
     }
 
-    private suspend fun cacheableGroup(conversationId: String, entity: ConversationEntity): ConversationEntity? {
-        // Registration and tombstone lookup are one coordinator admission. Do not split them into
-        // an isDeleted check followed by a write: a leave/revocation could otherwise race between
-        // those calls and let a stale page be upserted.
-        if (groupStateDeletion?.registerConversation(conversationId) == false) return null
-        return entity
-    }
-
+    /** Clears the local copy of a group this device is no longer part of (or that no longer exists). */
     private suspend fun retireGroup(conversationId: String) {
-        // Two silences used to live on this one line, and both turned a failed retirement into a clean-looking
-        // leave. `groupStateDeletion` is nullable and every other call site guards it (`!= false` at :190, :235,
-        // :462; `== true` at :444); here an absent coordinator simply skipped the retirement. And the Boolean the
-        // coordinator returns was discarded, so a tombstone that was written but never reached the native provider
-        // - an intentional fail-closed state it reports as `false` - left the group looking retired while its keys
-        // were still on disk. A failed retirement must not be quieter than a successful one.
-        val retired = groupStateDeletion?.deleteConversationGroup(conversationId)
-        if (retired == false) {
-            log.w { "Retiring the group state failed; the conversation is not marked retired" }
-        }
         suspendRunCatching { clearGroupCache(conversationId) }
             .onFailure { log.w(it) { "Clearing a removed group cache failed" } }
     }

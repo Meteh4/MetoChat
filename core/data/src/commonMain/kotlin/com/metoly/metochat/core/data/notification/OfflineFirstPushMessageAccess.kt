@@ -2,29 +2,23 @@
 
 package com.metoly.metochat.core.data.notification
 
-import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
-import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.Message
-import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageId
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Reads a pushed message the way the chat does — Room first, then the ordinary pager, then the
- * ordinary decryption use case (ADR 0050). No new SQL, no new RPC and no new crypto: all three
- * already exist, and reusing them is what makes a notification exactly as trustworthy as a bubble.
+ * Reads a pushed message the way the chat does — Room first, then the ordinary pager (ADR 0050).
+ * No new SQL and no new RPC: reusing the ordinary paths is what makes a notification exactly as
+ * trustworthy as a bubble.
  */
 internal class OfflineFirstPushMessageAccess(
     private val messages: MessageRepository,
-    private val decrypt: DecryptMessageUseCase,
 ) : PushMessageAccess {
-
-    private val log = Logger.withTag("PushMessageAccess")
 
     override suspend fun stored(messageId: MessageId): Message? = messages.storedMessage(messageId)
 
@@ -40,15 +34,6 @@ internal class OfflineFirstPushMessageAccess(
             }
         } ?: return null
         return messages.storedMessage(messageId)
-    }
-
-    override suspend fun open(messageId: MessageId): MessageContent? = when (val result = decrypt(messageId)) {
-        is AppResult.Success -> result.data
-        is AppResult.Failure -> {
-            // Only the typed error is logged: never the ciphertext and never the plaintext.
-            log.i { "A pushed sealed message could not be opened (${result.error}); the generic wording stays." }
-            null
-        }
     }
 
     private companion object {

@@ -40,24 +40,10 @@ import kotlinx.coroutines.Dispatchers
 import org.koin.core.module.Module
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
-import com.metoly.metochat.core.data.e2ee.MlsNativeOutgoingAdapter
-import com.metoly.metochat.core.data.e2ee.MlsNativeReceiveAdapter
-import com.metoly.metochat.core.data.e2ee.MlsProviderStateReaderFactory
-import com.metoly.metochat.core.data.e2ee.UnavailableMlsNativeOutgoingAdapter
-import com.metoly.metochat.core.data.e2ee.UnavailableMlsNativeReceiveAdapter
-import com.metoly.metochat.core.data.e2ee.UnavailableMlsProviderStateReaderFactory
-import com.metoly.metochat.core.data.e2ee.UnprovisionedWrappingKeyProvider
-import com.metoly.metochat.core.data.e2ee.WrappingKeyProvider
 
 // Desktop has no native Google/Apple SDK: OAuth runs in the system browser with a loopback
 // redirect + PKCE (RFC 8252). Embedded web views are deliberately not used (Google blocks them).
 internal actual val platformDataModule: Module = module {
-    // The desktop target has no vault to wrap with: the same honest `Unavailable` the iOS module reports.
-    single<WrappingKeyProvider> { UnprovisionedWrappingKeyProvider }
-    // Desktop has no generated native provider bridge; recovery remains explicitly fenced.
-    single<MlsProviderStateReaderFactory> { UnavailableMlsProviderStateReaderFactory }
-    single<MlsNativeReceiveAdapter> { UnavailableMlsNativeReceiveAdapter }
-    single<MlsNativeOutgoingAdapter> { UnavailableMlsNativeOutgoingAdapter }
     single<NativeIdTokenSource> { UnsupportedNativeIdTokenSource }
 
     single<CoroutineDispatcher>(named(IO_DISPATCHER)) { Dispatchers.IO }

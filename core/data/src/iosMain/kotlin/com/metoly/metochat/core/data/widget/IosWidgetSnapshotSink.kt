@@ -12,9 +12,9 @@ import kotlinx.coroutines.withContext
 import platform.Foundation.*
 
 /**
- * iOS side of the widget snapshot (ADR 0049 §2). The signed-in JSON is AES-GCM protected
- * with a device-only widget Keychain key before it and the Base64 avatar files are written into the App Group container (`group.com.metoly.metochat.Metochat`) that the app and the WidgetKit
- * extension share — the same container the Share Extension already uses.
+ * iOS side of the widget snapshot (ADR 0049 §2). The JSON and the Base64 avatar files are written
+ * into the App Group container (`group.com.metoly.metochat.Metochat`) that the app and the
+ * WidgetKit extension share — the same container the Share Extension already uses.
  *
  * All writes use `NSString.writeToFile(..., atomically = true)`, so a widget never reads a
  * half-written snapshot and no Kotlin/Native binary-file (`NSData`) interop is needed. Existing
@@ -24,20 +24,15 @@ import platform.Foundation.*
  * binding in `IosKoinInitializer` once the publisher finishes writing.
  */
 @OptIn(ExperimentalForeignApi::class)
-internal class IosWidgetSnapshotSink(
-    private val protector: IosWidgetSnapshotProtector,
-) : WidgetSnapshotSink {
+internal class IosWidgetSnapshotSink : WidgetSnapshotSink {
 
     private val fileManager = NSFileManager.defaultManager
 
     override suspend fun publish(snapshotJson: String, avatars: Map<String, String>) =
         withContext(Dispatchers.IO) {
             val root = containerRoot() ?: error("Widget App Group container is unavailable")
-            // Fail closed: an App Group file must never contain opened E2EE or chat metadata in
-            // clear, even if Keychain is locked or the sharing entitlement is missing.
-            val protected = protector.protect(snapshotJson) ?: error("Could not protect the widget snapshot")
             writeAvatars(root, avatars)
-            writeText("$root/${WidgetContract.SNAPSHOT_FILE}", protected)
+            writeText("$root/${WidgetContract.SNAPSHOT_FILE}", snapshotJson)
         }
 
     override suspend fun publishSignedOut(signedOutJson: String) = withContext(Dispatchers.IO) {
@@ -46,7 +41,6 @@ internal class IosWidgetSnapshotSink(
         // is the real signed-out empty state the widget must show (K2).
         writeAvatars(root, emptyMap())
         writeText("$root/${WidgetContract.SNAPSHOT_FILE}", signedOutJson)
-        check(protector.forget()) { "Could not revoke the widget snapshot key" }
     }
 
     /** Only missing files are written; files no longer referenced are removed (R-OFF-6). */

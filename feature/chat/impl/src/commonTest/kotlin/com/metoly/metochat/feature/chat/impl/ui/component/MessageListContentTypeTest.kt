@@ -63,7 +63,6 @@ class MessageListContentTypeTest {
             ),
             MessageBodyUi.Unsupported,
             MessageBodyUi.Deleted,
-            MessageBodyUi.Encrypted,
         )
         val reply = ReplyUi(
             messageId = "reply",
@@ -93,8 +92,8 @@ class MessageListContentTypeTest {
             }
         }
 
-        // Fourteen layouts (including text with preview and sealed content), two sides, two reply states.
-        assertEquals(56, contentTypes.size)
+        // Thirteen layouts (including text with preview), two sides, two reply states.
+        assertEquals(52, contentTypes.size)
         assertFalse(0 in contentTypes || 1 in contentTypes || 2 in contentTypes)
         assertFalse(
             GroupEventItemUi(

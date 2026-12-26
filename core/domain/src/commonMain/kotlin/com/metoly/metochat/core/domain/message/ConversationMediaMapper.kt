@@ -67,8 +67,6 @@ private fun MutableList<ConversationMediaItem>.addMediaOf(
         )
         is MessageContent.Text, is MessageContent.Document, is MessageContent.Location, is MessageContent.Sticker,
         is MessageContent.Poll, is MessageContent.System, MessageContent.Unsupported, MessageContent.Deleted,
-        // Sealed content carries no media file this device can show (ADR 0048).
-        is MessageContent.Encrypted,
         -> Unit
     }
 }

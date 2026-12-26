@@ -20,18 +20,6 @@ export interface MessageRow {
   location_label: string | null;
   created_at: string;
   deleted_at: string | null;
-  /**
-   * An E2EE row (ADR 0048): the content is ciphertext, and so are the files it points at. Nothing
-   * of it is readable here — not the body, and not the images below.
-   */
-  is_encrypted?: boolean | null;
-  /** Opaque fields copied to a size-bounded iOS push, never interpreted by the server. */
-  client_id?: string | null;
-  ciphertext?: string | null;
-  nonce?: string | null;
-  sender_key_id?: string | null;
-  signature?: string | null;
-  group_epoch?: number | null;
 }
 
 export interface ConversationRow {
@@ -117,9 +105,7 @@ export function messagePreview(message: MessageRow, previewEnabled: boolean): st
   // Membership events are answered by their own notification (`group_member_added`).
   if (message.kind === "system") return null;
 
-  // An encrypted row can only be opened on a verified device. Even if a damaged or privileged
-  // row also carries plaintext columns, never move them into an APNs/FCM preview.
-  const text = message.is_encrypted || message.kind === "sticker"
+  const text = message.kind === "sticker"
     ? ""
     : message.body?.trim() || message.location_label?.trim() || "";
   if (previewEnabled && text.length > 0) return truncate(text);
@@ -159,11 +145,6 @@ export function notificationAttachment(
   previewEnabled: boolean,
 ): NotificationAttachment | null {
   if (!previewEnabled || !attachment || attachment.message_id !== message.id) return null;
-  // A sealed message's "photo" is AES-GCM ciphertext: the panel would draw garbage, and fetching
-  // it into the notification cache would copy a file this device cannot read anyway. An E2EE
-  // message therefore never names one — its files are opened only from inside the app, with the
-  // key that travels in the sealed content (ADR 0048 §2.6).
-  if (message.is_encrypted) return null;
   switch (message.kind) {
     case "image":
     case "multi_image":
@@ -184,7 +165,7 @@ export function bundledStickerId(
   attachment: AttachmentRow | null,
   previewEnabled: boolean,
 ): string | null {
-  if (!previewEnabled || message.is_encrypted || message.kind !== "sticker" || attachment) return null;
+  if (!previewEnabled || message.kind !== "sticker" || attachment) return null;
   const id = message.body?.trim() ?? "";
   return /^[a-z0-9_-]{1,64}$/.test(id) ? id : null;
 }

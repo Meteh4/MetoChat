@@ -15,20 +15,6 @@ export interface PushNotification {
   /** App icon badge after this notification (unread messages of the recipient). */
   badge: number;
   /**
-   * Optional ciphertext already held by Supabase, for the iOS service extension. Only send for
-   * preview-enabled recipients and only when it fits APNs's four-KiB limit. Never put message
-   * plaintext, media keys or a login token in this object.
-   */
-  sealedMessage?: {
-    recipient_id: string;
-    client_id: string;
-    ciphertext: string;
-    nonce: string;
-    sender_key_id: string;
-    signature: string | null;
-    group_epoch: number | null;
-  };
-  /**
    * A push nobody sees: no alert, no sound, normal priority. The app acts on `data` alone — today it
    * dismisses the notifications of a conversation the user read on another device (ADR 0023) — so
    * `title` and `body` are ignored.

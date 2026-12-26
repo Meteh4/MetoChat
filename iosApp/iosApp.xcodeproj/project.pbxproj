@@ -57,7 +57,6 @@
 		A22222222222222222222222 /* ShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		B10200000000000000000001 /* WidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = WidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		C10200000000000000000001 /* NotificationServiceExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NotificationServiceExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		D10000000000000000000002 /* MetoChatMlsCore.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = Frameworks/MetoChatMlsCore.xcframework; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -149,7 +148,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				5E1A2B3C4D5E6F7081920A1B /* GoogleSignIn in Frameworks */,
-				D10000000000000000000001 /* MetoChatMlsCore.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -190,7 +188,6 @@
 				C10600000000000000000001 /* NotificationServiceExtension */,
 				C10700000000000000000001 /* NotificationShared */,
 				086C44FD435EC95B001B83B8 /* iosApp */,
-				D10000000000000000000002 /* MetoChatMlsCore.xcframework */,
 				83CE17B1A343A2EB1F60D138 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -519,18 +516,7 @@
 				);
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
-					"$(SRCROOT)/Frameworks",
 				);
-				"SWIFT_INCLUDE_PATHS[sdk=iphonesimulator*]" = (
-					"$(inherited)",
-					"$(SRCROOT)/Frameworks/MetoChatMlsCore.xcframework/ios-arm64_x86_64-simulator/Headers",
-				);
-				"SWIFT_INCLUDE_PATHS[sdk=iphoneos*]" = (
-					"$(inherited)",
-					"$(SRCROOT)/Frameworks/MetoChatMlsCore.xcframework/ios-arm64/Headers",
-				);
-				"OTHER_SWIFT_FLAGS[sdk=iphonesimulator*]" = "$(inherited) -Xcc -I -Xcc $(SRCROOT)/Frameworks/MetoChatMlsCore.xcframework/ios-arm64_x86_64-simulator/Headers -Xcc -fmodule-map-file=$(SRCROOT)/Frameworks/MetoChatMlsCore.xcframework/ios-arm64_x86_64-simulator/Headers/module.modulemap";
-				"OTHER_SWIFT_FLAGS[sdk=iphoneos*]" = "$(inherited) -Xcc -I -Xcc $(SRCROOT)/Frameworks/MetoChatMlsCore.xcframework/ios-arm64/Headers -Xcc -fmodule-map-file=$(SRCROOT)/Frameworks/MetoChatMlsCore.xcframework/ios-arm64/Headers/module.modulemap";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -648,18 +634,7 @@
 				);
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
-					"$(SRCROOT)/Frameworks",
 				);
-				"SWIFT_INCLUDE_PATHS[sdk=iphonesimulator*]" = (
-					"$(inherited)",
-					"$(SRCROOT)/Frameworks/MetoChatMlsCore.xcframework/ios-arm64_x86_64-simulator/Headers",
-				);
-				"SWIFT_INCLUDE_PATHS[sdk=iphoneos*]" = (
-					"$(inherited)",
-					"$(SRCROOT)/Frameworks/MetoChatMlsCore.xcframework/ios-arm64/Headers",
-				);
-				"OTHER_SWIFT_FLAGS[sdk=iphonesimulator*]" = "$(inherited) -Xcc -I -Xcc $(SRCROOT)/Frameworks/MetoChatMlsCore.xcframework/ios-arm64_x86_64-simulator/Headers -Xcc -fmodule-map-file=$(SRCROOT)/Frameworks/MetoChatMlsCore.xcframework/ios-arm64_x86_64-simulator/Headers/module.modulemap";
-				"OTHER_SWIFT_FLAGS[sdk=iphoneos*]" = "$(inherited) -Xcc -I -Xcc $(SRCROOT)/Frameworks/MetoChatMlsCore.xcframework/ios-arm64/Headers -Xcc -fmodule-map-file=$(SRCROOT)/Frameworks/MetoChatMlsCore.xcframework/ios-arm64/Headers/module.modulemap";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";

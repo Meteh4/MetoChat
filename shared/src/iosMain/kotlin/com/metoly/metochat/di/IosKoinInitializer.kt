@@ -7,7 +7,6 @@ import com.metoly.metochat.core.data.location.DeviceLocationProvider
 import com.metoly.metochat.core.data.media.excludeAppDataFromBackup
 import com.metoly.metochat.core.data.notification.IosNotificationSnapshotBridge as DataNotificationSnapshotBridge
 import com.metoly.metochat.push.IosNotificationSnapshotBridge
-import com.metoly.metochat.core.data.widget.IosWidgetSnapshotProtector
 import com.metoly.metochat.core.domain.notification.PushMessaging
 import com.metoly.metochat.core.domain.qrcode.QrCodeScanner
 import com.metoly.metochat.core.domain.widget.WidgetReloader
@@ -37,8 +36,8 @@ fun initKoin(
     widget: IosWidgetBridge,
     notificationSnapshot: IosNotificationSnapshotBridge,
 ) {
-    // Before the database is opened: what the device backup may copy is decided per path, and the
-    // key that opens every E2EE message lives in one of them (ADR 0048 §2.5).
+    // Before the database is opened: what the device backup may copy is decided per path, and
+    // the account cache and downloaded media live in one of those directories.
     excludeAppDataFromBackup()
     initKoin {
         modules(
@@ -56,12 +55,6 @@ fun initKoin(
                 single<QrCodeScanner> { IosQrCodeScanner(qrScanner) }
                 // WidgetKit timeline reloads are requested after every snapshot write (ADR 0049 §2).
                 single<WidgetReloader> { IosWidgetReloader(widget) }
-                single<IosWidgetSnapshotProtector> {
-                    object : IosWidgetSnapshotProtector {
-                        override fun protect(json: String): String? = widget.protectSnapshot(json)
-                        override fun forget(): Boolean = widget.forgetSnapshotKey()
-                    }
-                }
             },
         )
     }

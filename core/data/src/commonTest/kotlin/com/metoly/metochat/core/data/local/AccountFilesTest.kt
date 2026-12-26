@@ -17,14 +17,14 @@ import kotlinx.coroutines.test.runTest
 class AccountFilesTest {
 
     @Test
-    fun wipingRemovesEveryDirectoryOfTheAccountIncludingTheDecryptedCache() = runTest {
+    fun wipingRemovesEveryDirectoryOfTheAccountIncludingImageCaches() = runTest {
         val files = FakeLocalFileStore()
         files.write(files.outboxRoot(), "message.txt", BYTES)
         files.write(files.stickerLibraryDirectory(), "pack.png", BYTES)
         files.write(files.mediaDirectory(), "voice.m4a", BYTES)
         files.write(files.exportsDirectory(), "export.zip", BYTES)
-        // What an image loader leaves behind after drawing a sealed photo: the plaintext, in a cache no record names.
-        files.write(files.downloadsDirectory(), "sealed-photo.png", BYTES)
+        // What an image loader leaves behind after drawing a photo: rendered pixels in a cache no record names.
+        files.write(files.downloadsDirectory(), "rendered-photo.png", BYTES)
         assertTrue(files.files.size == 5, "the fixture has to put a file in every directory; it put ${files.files.keys}")
 
         wipeAccountFiles(files)
@@ -38,7 +38,7 @@ class AccountFilesTest {
         // directory is attempted on its own for exactly this reason.
         val backing = FakeLocalFileStore()
         backing.write(backing.outboxRoot(), "message.txt", BYTES)
-        backing.write(backing.downloadsDirectory(), "sealed-photo.png", BYTES)
+        backing.write(backing.downloadsDirectory(), "rendered-photo.png", BYTES)
         val stubborn = object : LocalFileStore by backing {
             override suspend fun delete(path: String) {
                 if (path.startsWith(backing.outboxRoot())) throw IllegalStateException("in use")

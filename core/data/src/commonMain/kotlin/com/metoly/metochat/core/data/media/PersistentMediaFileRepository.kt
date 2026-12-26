@@ -5,15 +5,10 @@ package com.metoly.metochat.core.data.media
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.suspendRunCatching
-import com.metoly.metochat.core.crypto.CryptoPlatform
-import com.metoly.metochat.core.model.media.AttachmentManifest
-import com.metoly.metochat.core.model.media.AttachmentManifestException
-import com.metoly.metochat.core.model.media.AttachmentManifestProblem
 import com.metoly.metochat.core.data.local.toEpochMicros
 import com.metoly.metochat.core.database.dao.MediaFileDao
 import com.metoly.metochat.core.database.entity.MediaFileEntity
 import com.metoly.metochat.core.domain.media.repository.MediaFileRepository
-import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaFileKind
 import com.metoly.metochat.core.model.media.StoredMediaFile
@@ -47,7 +42,6 @@ internal class PersistentMediaFileRepository(
     private val files: LocalFileStore,
     private val records: MediaFileDao,
     private val clock: Clock,
-    private val crypto: CryptoPlatform,
     private val ioDispatcher: CoroutineDispatcher,
 ) : MediaFileRepository {
 
@@ -73,15 +67,13 @@ internal class PersistentMediaFileRepository(
         kind: MediaFileKind,
         mimeType: String?,
         sizeBytes: Long?,
-        key: FileKey?,
-        manifest: AttachmentManifest?,
         onProgress: (Float?) -> Unit,
     ): AppResult<String, MediaError> = withContext(ioDispatcher) {
         localFileFor(path)?.let { return@withContext AppResult.Success(it) }
         // One download per file: a second caller waits for it and then finds the finished copy.
         lockFor(path).withLock {
             localFileFor(path)?.let { return@withLock AppResult.Success(it) }
-            download(path, fileName, kind, mimeType, sizeBytes, key, manifest, onProgress)
+            download(path, fileName, kind, mimeType, sizeBytes, onProgress)
         }
     }
 
@@ -102,11 +94,8 @@ internal class PersistentMediaFileRepository(
                 .onFailure { log.w(it) { "Deleting the media directory failed" } }
             suspendRunCatching { files.delete(files.exportsDirectory()) }
                 .onFailure { log.w(it) { "Deleting the exports directory failed" } }
-            // P06-017: the cache holds **decrypted** copies of protected objects — what an image loader needed to draw a sealed
-            // photo or a sealed video's poster frame (`SupabaseMediaRepository.downloadToCache`). No record of the media store
-            // names them, so until this line "free the space" left the plaintext of every protected photo this device had
-            // rendered sitting in the cache directory. They are cache, not a copy the app promises: removing them costs a
-            // re-fetch and nothing else.
+            // The download cache holds copies the image loader fetched for rendering; no record names
+            // them, and removing them costs a re-fetch and nothing else.
             suspendRunCatching { files.delete(files.downloadsDirectory()) }
                 .onFailure { log.w(it) { "Deleting the download cache failed" } }
             suspendRunCatching { records.deleteAll() }
@@ -123,10 +112,6 @@ internal class PersistentMediaFileRepository(
 
     /**
      * Streams the file into a partial copy, then publishes it as the copy of [path].
-     *
-     * A sealed object ([key], ADR 0048 §2.6) arrives as ciphertext and is opened while it is
-     * written, so the ciphertext copy is thrown away and only the plain file is kept — that is the
-     * whole point: what this device stores is readable, what the server stores is not.
      */
     private suspend fun download(
         path: String,
@@ -134,8 +119,6 @@ internal class PersistentMediaFileRepository(
         kind: MediaFileKind,
         mimeType: String?,
         sizeBytes: Long?,
-        key: FileKey?,
-        manifest: AttachmentManifest?,
         onProgress: (Float?) -> Unit,
     ): AppResult<String, MediaError> {
         val target = files.child(directoryFor(path), SafeMediaFileNames.of(fileName))
@@ -146,38 +129,9 @@ internal class PersistentMediaFileRepository(
             return AppResult.Success(target)
         }
         val partial = "$target$PARTIAL_SUFFIX"
-        val sealedCopy = "$partial$SEALED_SUFFIX"
         return try {
             onProgress(if (sizeBytes == null || sizeBytes <= 0) null else 0f)
-            if (key == null) {
-                remote.download(path, CountingSink(files.create(partial), sizeBytes, onProgress))
-            } else {
-                // Steps 1–7 of the manifest come first (P06-012), before the object is fetched at all: an absurd chunk count,
-                // another object's path, or a tag from another key is refused with no network request and no decryption.
-                val verified = manifest?.let { crypto.verifyAttachmentManifest(key, it, expectedObjectPath = path) }
-                val plainSize = verified?.plainSizeBytes ?: sizeBytes
-                // Progress follows the ciphertext (what actually crosses the network), which is the
-                // plaintext size plus one tag per chunk; the plain copy that is kept is the file.
-                val sealedSize = verified?.cipherSizeBytes ?: sizeBytes?.let { plain -> crypto.sealedFileSize(plain, key) }
-                remote.download(path, CountingSink(files.create(sealedCopy), sealedSize, onProgress))
-                if (verified != null) {
-                    // Step 8 before step 9: the bytes on disk are the ones the sender committed to, checked without decrypting
-                    // any of them. A substituted object is refused here rather than after it has been partly opened.
-                    if (ciphertextSha256(crypto, files, sealedCopy) != verified.cipherSha256) {
-                        throw AttachmentManifestException(
-                            AttachmentManifestProblem.ContentMismatch,
-                            "the downloaded ciphertext is not the object the manifest describes",
-                        )
-                    }
-                }
-                files.open(sealedCopy).use { source ->
-                    files.create(partial).use { sink ->
-                        // The size inside the sealed message is what proves the tail arrived: a
-                        // stream cut on a chunk boundary opens cleanly but short (ADR 0048 §2.6).
-                        EncryptedFiles.open(crypto, key, source, sink, expectedPlaintextBytes = plainSize)
-                    }
-                }
-            }
+            remote.download(path, CountingSink(files.create(partial), sizeBytes, onProgress))
             files.move(partial, target)
             record(path, target, fileName, kind, mimeType)
             onProgress(1f)
@@ -189,8 +143,6 @@ internal class PersistentMediaFileRepository(
             log.w(error) { "Downloading $path failed" }
             withContext(NonCancellable) { files.delete(partial) }
             AppResult.Failure(error.toMediaError())
-        } finally {
-            if (key != null) withContext(NonCancellable) { files.delete(sealedCopy) }
         }
     }
 
@@ -249,10 +201,7 @@ internal class PersistentMediaFileRepository(
     }
 
     private companion object {
-        /** Read size for the ciphertext digest: large enough to keep syscalls cheap, small enough not to hold a file. */
-
         const val PARTIAL_SUFFIX = ".part"
-        const val SEALED_SUFFIX = ".sealed"
     }
 }
 

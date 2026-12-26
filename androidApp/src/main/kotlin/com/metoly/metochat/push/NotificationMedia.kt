@@ -72,11 +72,11 @@ internal class NotificationMedia(private val context: Context) {
      * the app's resources, or the photo / poster / uploaded sticker from the private bucket.
      */
     suspend fun picture(payload: PushPayload): Uri? {
-        payload.sealedPicture?.let { source ->
+        payload.localPicture?.let { source ->
             val messageId = payload.messageId ?: return null
-            // The key exists only inside authenticated sealed content, not in the provider data.
+            // The source comes from the stored message on this device, not from the provider data.
             // Cache a downsized copy for the OS panel; clear it on sign-out with other pictures.
-            val name = "sealed_media_${messageId}_${source.key.hashCode()}"
+            val name = "media_${messageId}_${source.path.hashCode()}"
             NotificationImages.cached(context, name)?.let { return NotificationImages.uriFor(context, it) }
             val bitmap = bucketImage(source, PICTURE_PX) ?: return null
             return NotificationImages.uriFor(context, NotificationImages.write(context, name, bitmap))

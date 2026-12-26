@@ -25,7 +25,7 @@ interface ProviderToken {
 
 let cachedToken: ProviderToken | null = null;
 
-/** Build the APNs wire without ever adding plaintext or a media key. */
+/** Build the APNs wire: the alert plus the data fields the app (and its service extension) reads. */
 export function apnsPayload(notification: PushNotification): Record<string, unknown> {
   if (notification.silent) {
     return { aps: { "content-available": 1, badge: notification.badge }, ...notification.data };
@@ -41,10 +41,7 @@ export function apnsPayload(notification: PushNotification): Record<string, unkn
     },
     ...notification.data,
   };
-  if (!isMessage || !notification.sealedMessage) return base;
-  // APNs rejects a payload over 4096 bytes. Long messages still get the original generic alert.
-  const rich = { ...base, sealed_message: notification.sealedMessage };
-  return new TextEncoder().encode(JSON.stringify(rich)).byteLength <= 4096 ? rich : base;
+  return base;
 }
 
 export async function sendToDevice(

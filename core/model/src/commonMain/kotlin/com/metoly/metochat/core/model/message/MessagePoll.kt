@@ -15,7 +15,7 @@ public data class MessagePoll(
     val question: String,
     val multiple: Boolean,
     val options: List<MessagePollOption>,
-    /** False when encrypted ballots could not be loaded or authenticated. */
+    /** False when the poll's votes could not be loaded. */
     val votesAvailable: Boolean = true,
 )
 

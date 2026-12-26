@@ -61,7 +61,6 @@
     <string name="widget_kind_location">Location</string>
     <string name="widget_kind_poll">Poll</string>
     <string name="widget_kind_sticker">Sticker</string>
-    <string name="widget_kind_encrypted">New message</string>
     <string name="widget_kind_no_messages">No messages yet</string>
 
     <!-- Per-instance widget configuration (ADR 0049 §7). -->

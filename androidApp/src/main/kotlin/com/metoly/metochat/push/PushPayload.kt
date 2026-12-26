@@ -15,10 +15,10 @@ import com.metoly.metochat.core.model.media.MediaSource
  */
 internal class PushPayload(
     private val data: Map<String, String>,
-    /** Set only after opening authenticated ciphertext on this device; never supplied by FCM. */
+    /** Set only after this device read the stored message; never supplied by FCM. */
     val locallyOpened: Boolean = false,
-    /** A sealed file source and key from authenticated content, never from FCM metadata. */
-    val sealedPicture: MediaSource.Remote? = null,
+    /** A stored file source from the message content, never from FCM metadata. */
+    val localPicture: MediaSource.Remote? = null,
 ) {
 
     val type: String? get() = text(KEY_TYPE)
@@ -60,17 +60,16 @@ internal class PushPayload(
         get() = text(KEY_PREVIEW) ?: body.removePrefix("$senderName: ").ifEmpty { body }
 
     /**
-     * A copy whose preview is [text], opened from the ciphertext on this device (ADR 0050). The
-     * copy lives only in memory for the two posts of this notification: neither the FCM map nor the
-     * database, the shortcut or the notification extras are written with plaintext.
+     * A copy whose preview is [text], read from the stored message on this device (ADR 0050). The
+     * copy lives only in memory for the two posts of this notification.
      */
     fun withPreview(text: String): PushPayload = withLocalContent(RichPushContent(text = text))
 
-    /** No decrypted bytes or file key are written into the provider's data map. */
+    /** The locally read preview and picture, carried only by this in-memory copy. */
     fun withLocalContent(content: RichPushContent): PushPayload = PushPayload(
         data = content.text?.let { data + (KEY_PREVIEW to it) } ?: data,
         locallyOpened = !content.text.isNullOrBlank(),
-        sealedPicture = content.picture,
+        localPicture = content.picture,
     )
 
     /**

@@ -17,8 +17,6 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(projects.core.domain)
-            // E2EE boundary (ADR 0048); bound once in NetworkModule.
-            implementation(projects.core.crypto)
             implementation(libs.ktor.client.core)
             api(libs.supabase.auth)
             api(libs.supabase.postgrest)

@@ -9,10 +9,8 @@ import com.metoly.metochat.core.model.message.isDeleted
 /**
  * The readable text a message search matches and shows (R-PAGE-8, ADR 0054).
  *
- * Server search matches the message body/caption and unfurled link metadata. An encrypted chat
- * cannot ask the server to match ciphertext, so its device search uses this same text after the
- * timeline has been opened locally. A row that is still sealed, deleted, unsupported or has no
- * readable text never matches.
+ * Server search matches the message body/caption and unfurled link metadata. A deleted,
+ * unsupported or textless row never matches.
  */
 public object MessageSearchText {
 
@@ -25,7 +23,7 @@ public object MessageSearchText {
     /** Whether [message] has readable text containing the normalized [query], case-insensitively. */
     public fun matches(message: Message, query: String): Boolean {
         val term = normalizeQuery(query)
-        if (term.isEmpty() || message.isDeleted || message.content is MessageContent.Encrypted) return false
+        if (term.isEmpty() || message.isDeleted) return false
         return searchableTexts(message).any { it.contains(term, ignoreCase = true) }
     }
 

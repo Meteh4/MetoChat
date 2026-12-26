@@ -72,7 +72,7 @@ class MetoFirebaseMessagingService : FirebaseMessagingService() {
 
         // This runs on FCM's own background thread, which waits for the work to finish (the
         // pictures are fetched with short timeouts); a coroutine that outlives it could be killed.
-        // A sealed message is opened here, before the first post, so the quick post and the silent
+        // The stored message is read here, before the first post, so the quick post and the silent
         // rich re-post carry the same line (ADR 0050). A miss costs at most a few seconds.
         val shown = runBlocking {
             val enriched = PushPreviewEnricher.enrich(payload)

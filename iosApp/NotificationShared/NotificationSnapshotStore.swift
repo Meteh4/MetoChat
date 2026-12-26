@@ -2,14 +2,13 @@ import Foundation
 import Security
 
 /// Private Keychain access group shared by the app and its notification service extension ONLY.
-/// WidgetKit/ShareExtension never join it. The E2EE identity never enters an App Group file.
+/// WidgetKit/ShareExtension never join it, and the session snapshot never enters an App Group file.
 enum NotificationSnapshotStore {
     struct Snapshot: Decodable {
         let userId: String
         let accessToken: String
         let projectUrl: String
         let publishableKey: String
-        let secrets: [String: String]
     }
 
     private static let service = "com.metoly.metochat.notification.snapshot"

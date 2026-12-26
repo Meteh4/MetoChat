@@ -4,21 +4,11 @@ package com.metoly.metochat.core.data.message
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.getOrNull
-import com.metoly.metochat.core.crypto.CryptoPlatform
-import com.metoly.metochat.core.crypto.DeviceFingerprint
-import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
-import com.metoly.metochat.core.data.fake.FakeDeviceKeyRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeMessageDao
 import com.metoly.metochat.core.data.fake.FakeMetadataDao
 import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.PEER
-import com.metoly.metochat.core.data.e2ee.MessageMetadataProtector
-import com.metoly.metochat.core.data.e2ee.OutboxPayloadProtector
-import com.metoly.metochat.core.data.e2ee.ProtectedRecordStore
-import com.metoly.metochat.core.data.e2ee.RecordTestVault
-import com.metoly.metochat.core.data.e2ee.VaultForTest
-import com.metoly.metochat.core.data.e2ee.WrappingKeyVault
 import com.metoly.metochat.core.data.fake.FakeOutboxDao
 import com.metoly.metochat.core.data.fake.FakePagingStateDao
 import com.metoly.metochat.core.data.fake.ImmediateTransactions
@@ -62,30 +52,13 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
     private val pagingStates = FakePagingStateDao()
     private val metadata = FakeMetadataDao()
     private val owner = FakeLocalDataOwner(ME)
-    private val recordVault = RecordTestVault.store()
-    private val recordStore = ProtectedRecordStore(WrappingKeyVault(VaultForTest(recordVault), recordVault), CryptoPlatform())
-    private val outboxProtector = OutboxPayloadProtector(recordStore)
-    private val metadataProtector = MessageMetadataProtector(recordStore)
-    private val cryptoPlatform = CryptoPlatform()
-    private val deviceKeys = FakeDeviceKeyRemoteDataSource()
     private val network = FakeNetworkMonitor()
     private val timelines = mutableListOf<MessageTimeline>()
-
-    private fun e2eeManager(scope: CoroutineScope) = E2eeKeyManager(
-        crypto = cryptoPlatform,
-        deviceKeys = deviceKeys,
-        conversationOf = { null },
-        metadata = metadata,
-        owner = owner,
-        applicationScope = scope,
-    )
 
     private fun TestScope.createRepository(): OfflineFirstMessageRepository =
         OfflineFirstMessageRepository(
             remote = remote,
             media = media,
-            crypto = cryptoPlatform,
-            e2ee = e2eeManager(backgroundScope),
             preparer = MessagePreparer(
                 files = files,
                 imageCompressor = PassThroughImageCompressor,
@@ -99,8 +72,7 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
             pagingStates = pagingStates,
             metadata = metadata,
             transactions = ImmediateTransactions,
-            outbox = OutboxWriter(outboxDao, owner, outboxProtector, backgroundScope),
-            metadataProtector = metadataProtector,
+            outbox = OutboxWriter(outboxDao, owner, backgroundScope),
             owner = owner,
             network = network,
             applicationScope = backgroundScope,
@@ -108,26 +80,7 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
                 override fun now(): Instant = Instant.fromEpochSeconds(0)
             },
             newClientId = { "client-link-1" },
-            // The timeline re-opens a sealed row inside `withContext(cryptoDispatcher)` (see
-            // OfflineFirstMessageRepository.observeMessages: the mapLatest that runs
-            // openEncryptedPolls whenever a frame holds an Encrypted row). Left at its default
-            // Dispatchers.Default, that hop leaves the test scheduler, so runCurrent() cannot await
-            // it and the confirmed row never reaches the timeline the assertions read. The message
-            // repository tests pass the test dispatcher for exactly this reason (their line 227).
-            cryptoDispatcher = StandardTestDispatcher(testScheduler),
         )
-
-    /** Link-preview sends use the same pinned direct-chat boundary as the message repository tests. */
-    private suspend fun verifyDirectChat() {
-        val peerKey = CryptoPlatform().ensureIdentity().publicKey
-        deviceKeys.peerKeys.value = mapOf(PEER to peerKey)
-        metadata.put(MetadataEntity(E2eeKeyManager.PEER_ACCOUNT_PREFIX + CONVERSATION, PEER))
-        metadata.put(MetadataEntity(E2eeKeyManager.PEER_KEY_PREFIX + CONVERSATION, peerKey))
-        metadata.put(MetadataEntity(E2eeKeyManager.IDENTITY_OWNER_KEY, ME))
-        cryptoPlatform.ensureIdentity()
-        val safetyNumber = requireNotNull(cryptoPlatform.safetyNumberOf(peerKey))
-        cryptoPlatform.setDeviceTrusted(DeviceFingerprint(UserId(PEER), "", safetyNumber), trusted = true)
-    }
 
     @Test
     fun `unfurlLink caches server result in memory and clears cache on sign-out`() = runTest {
@@ -153,7 +106,6 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
 
     @Test
     fun `sending with dismissed preview suppresses background unfurl while optimistic preview populates immediately`() = runTest {
-        verifyDirectChat()
         val repository = createRepository()
         backgroundScope.launch {
             repository.observeMessages(conversationId).collect { result ->
@@ -206,7 +158,6 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
 
     @Test
     fun `suppressLinkPreview forwards flag to send_message and skips background unfurl trigger`() = runTest {
-        verifyDirectChat()
         val repository = createRepository()
         backgroundScope.launch {
             repository.observeMessages(conversationId).collect { result ->
@@ -225,9 +176,9 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
         advanceTimeBy(3_000)
         runCurrent()
 
-        // Sealed sends do not expose the composer flag to the server; the repository applies it
-        // locally by skipping the background unfurl trigger.
-        assertEquals(1, remote.sentDirectRequests.size)
+        // The composer flag reaches the server with the send, and the background unfurl is skipped.
+        assertEquals(1, remote.sentRequests.size)
+        assertEquals(true, remote.sentRequests.single().suppressLinkPreview)
         assertTrue(remote.unfurledMessageIds.isEmpty())
     }
 }

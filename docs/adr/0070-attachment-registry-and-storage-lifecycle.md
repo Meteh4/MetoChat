@@ -1,5 +1,7 @@
 # ADR 0070 — Attachment registry and Storage lifecycle
 
+> **Superseded — E2EE/MLS removed.** End-to-end encryption was removed from the app in favour of plaintext messaging (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). This ADR is retained as the historical record of the removed design; it no longer describes current behaviour.
+
 - **Status:** Proposed (draft; not approved or implemented)
 - **Date:** 2026-11-09
 - **Task:** P06-001; implementation and acceptance remain P06-002…P06-064

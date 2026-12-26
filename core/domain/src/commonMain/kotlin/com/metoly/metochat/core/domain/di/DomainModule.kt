@@ -2,8 +2,6 @@
 
 package com.metoly.metochat.core.domain.di
 
-import com.metoly.metochat.core.domain.device.GetMlsDeviceComparisonsUseCase
-import com.metoly.metochat.core.domain.device.MarkMlsDeviceComparedUseCase
 import com.metoly.metochat.core.domain.auth.usecase.CancelPasswordRecoveryUseCase
 import com.metoly.metochat.core.domain.auth.usecase.ObserveAuthStateUseCase
 import com.metoly.metochat.core.domain.auth.usecase.ObserveExternalAuthErrorsUseCase
@@ -76,19 +74,10 @@ import com.metoly.metochat.core.domain.notification.usecase.SetActiveConversatio
 import com.metoly.metochat.core.domain.notification.usecase.SetConversationMutedUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SyncPushRegistrationUseCase
 import com.metoly.metochat.core.domain.notification.usecase.UpdateNotificationPreferencesUseCase
-import com.metoly.metochat.core.domain.message.usecase.BackupKeysUseCase
-import com.metoly.metochat.core.domain.message.usecase.DeleteKeyBackupUseCase
-import com.metoly.metochat.core.domain.message.usecase.DeviceLinkUseCase
-import com.metoly.metochat.core.domain.message.usecase.KeyBackupStatusUseCase
 import com.metoly.metochat.core.domain.message.usecase.ClearComposerDraftUseCase
-import com.metoly.metochat.core.domain.message.usecase.ConversationSecurityUseCase
-import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
-import com.metoly.metochat.core.domain.message.usecase.DeviceTrustUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
-import com.metoly.metochat.core.domain.message.usecase.RestoreKeysUseCase
-import com.metoly.metochat.core.domain.message.usecase.VerifySafetyNumberUseCase
 import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.ForwardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
@@ -102,7 +91,6 @@ import com.metoly.metochat.core.domain.message.usecase.ObserveRetentionRunsUseCa
 import com.metoly.metochat.core.domain.message.usecase.RunRetentionJobUseCase
 import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SaveComposerDraftUseCase
-import com.metoly.metochat.core.domain.message.usecase.IsSealedConversationUseCase
 import com.metoly.metochat.core.domain.message.usecase.SearchMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
@@ -238,7 +226,6 @@ public val domainModule: Module = module {
     factoryOf(::VoteOnPollUseCase)
     factoryOf(::LoadStarredMessagesUseCase)
     factoryOf(::SearchMessagesUseCase)
-    factoryOf(::IsSealedConversationUseCase)
     factoryOf(::ForwardMessageUseCase)
     factoryOf(::DeleteConversationUseCase)
     factoryOf(::SetConversationPinnedUseCase)
@@ -248,19 +235,6 @@ public val domainModule: Module = module {
     factoryOf(::ReadComposerDraftUseCase)
     factoryOf(::SaveComposerDraftUseCase)
     factoryOf(::ClearComposerDraftUseCase)
-    // Spelled out: `factoryOf` resolves every constructor parameter, which would try to look up
-    // the CoroutineDispatcher that has a default in common code.
-    factory { DecryptMessageUseCase(crypto = get(), repository = get()) }
-    factoryOf(::DeviceTrustUseCase)
-    factoryOf(::ConversationSecurityUseCase)
-    factoryOf(::BackupKeysUseCase)
-    factoryOf(::RestoreKeysUseCase)
-    factoryOf(::KeyBackupStatusUseCase)
-    factoryOf(::DeleteKeyBackupUseCase)
-    factoryOf(::DeviceLinkUseCase)
-    factoryOf(::VerifySafetyNumberUseCase)
-    factoryOf(::GetMlsDeviceComparisonsUseCase)
-    factoryOf(::MarkMlsDeviceComparedUseCase)
 
     factoryOf(::DownloadMediaUseCase)
     factoryOf(::GetPlayableUrlUseCase)

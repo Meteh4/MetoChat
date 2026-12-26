@@ -203,8 +203,6 @@ internal fun ChatComposer(
         hasUnsendableVideo = hasUnsendableVideo,
     )
     val send = {
-        // An unverified E2EE chat opens the safety-number dialog instead of accepting the send.
-        // Keep the text until the person verifies and explicitly presses Send again.
         if (actions.onSend(state.text.toString())) state.clearText()
     }
 

@@ -23,8 +23,7 @@ public interface MessageDao {
      * The newest incoming messages for the home-screen widget (ADR 0049 §4), **balanced
      * across conversations**: at most [perChat] from any one chat, [limit] in total, newest first.
      * Without the per-chat cap a single busy group would fill the whole widget and "previous
-     * message" could never reach another chat. Own messages are left out; sealed rows remain
-     * ciphertext in Room and are opened by the app only when an encrypted widget snapshot is possible.
+     * message" could never reach another chat. Own messages are left out.
      *
      * The rank is a correlated count of newer messages of the same conversation instead of a
      * window function, so it also works on the older SQLite versions some Android devices ship.

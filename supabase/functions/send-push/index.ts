@@ -118,14 +118,11 @@ async function handleMessage(
 
   const messages = await rest.select<MessageRow>("messages", {
     id: `eq.${messageId}`,
-    select: "id,conversation_id,sender_id,client_id,kind,body,location_label,created_at,deleted_at,is_encrypted,ciphertext,nonce,sender_key_id,signature,group_epoch",
+    select: "id,conversation_id,sender_id,kind,body,location_label,created_at,deleted_at",
     limit: "1",
   });
   const message = messages[0];
   if (!message || message.conversation_id !== conversationId) return { ignored: "message_gone" };
-  // Only QR-era E2EE messages may trigger a chat alert. Legacy plaintext writes and queued
-  // pre-cutover events must not reach a provider, even if an old client asks for a preview.
-  if (message.is_encrypted !== true) return { ignored: "unencrypted_message" };
   if (Date.now() - Date.parse(message.created_at) > MAX_MESSAGE_AGE_MS) return { ignored: "message_too_old" };
 
   const conversations = await rest.select<ConversationRow>("conversations", {
@@ -227,17 +224,6 @@ async function handleMessage(
         sticker_id: content.bundledStickerId ?? "",
       }),
       collapseKey: `conversation:${content.conversationId}`,
-      sealedMessage: previewEnabled && message.client_id && message.ciphertext && message.nonce && message.sender_key_id
-        ? {
-          recipient_id: participant.user_id,
-          client_id: message.client_id,
-          ciphertext: message.ciphertext,
-          nonce: message.nonce,
-          sender_key_id: message.sender_key_id,
-          signature: message.signature ?? null,
-          group_epoch: message.group_epoch ?? null,
-        }
-        : undefined,
     });
   }));
 
@@ -249,9 +235,6 @@ async function handleMessage(
  * skip the query; a failure only costs the picture, never the notification.
  */
 async function loadFirstAttachment(rest: RestClient, message: MessageRow): Promise<AttachmentRow | null> {
-  // A sealed message has no picture to show (ADR 0048 §2.6): its files are ciphertext, so the row
-  // is not even read — one query less, and no path that an app could try to fetch unkeyed.
-  if (message.is_encrypted) return null;
   if (!["image", "multi_image", "video", "sticker"].includes(message.kind)) return null;
   try {
     const attachments = await rest.select<AttachmentRow>("message_attachments", {

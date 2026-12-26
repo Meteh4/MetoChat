@@ -3,7 +3,6 @@
 package com.metoly.metochat.core.data.media
 
 import com.metoly.metochat.core.common.AppResult
-import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.data.message.FakeLocalFileStore
 import com.metoly.metochat.core.data.message.FakeMediaRemoteDataSource
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
@@ -32,7 +31,6 @@ class SupabaseMediaPlaybackUrlTest {
         clock = object : Clock {
             override fun now(): Instant = Instant.fromEpochSeconds(100)
         },
-        crypto = CryptoPlatform(),
         ioDispatcher = StandardTestDispatcher(testScheduler),
     )
 

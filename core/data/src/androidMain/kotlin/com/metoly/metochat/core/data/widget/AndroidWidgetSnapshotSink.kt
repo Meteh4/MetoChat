@@ -10,9 +10,8 @@ import java.io.File
 
 /**
  * Android side of the widget snapshot (ADR 0049 §2). The Glance receivers run in this app's own
- * process, so `filesDir` is readable by them. Every signed-in JSON is additionally protected
- * with a device-only Android Keystore AES-GCM key, and the directory is excluded from Auto Backup
- * and device-to-device transfer by `backup_rules.xml` / `data_extraction_rules.xml` (ADR 0048 §2.5).
+ * process, so `filesDir` is readable by them. The directory is excluded from Auto Backup and
+ * device-to-device transfer by `backup_rules.xml` / `data_extraction_rules.xml`.
  *
  * Every file is written through a temporary file and a single rename, so a widget can never read a
  * half-written snapshot or avatar while the app publishes in the background.
@@ -27,17 +26,14 @@ internal class AndroidWidgetSnapshotSink(
 
     override suspend fun publish(snapshotJson: String, avatars: Map<String, String>) =
         withContext(Dispatchers.IO) {
-            // The file may contain opened E2EE: Keystore encryption is mandatory, not best-effort.
-            val protected = AndroidWidgetSnapshotProtection.protect(snapshotJson)
             writeAvatars(avatars)
-            writeAtomically(snapshotFile, protected)
+            writeAtomically(snapshotFile, snapshotJson)
         }
 
     override suspend fun publishSignedOut(signedOutJson: String) = withContext(Dispatchers.IO) {
         // Keep the snapshot file: an absent file means "never published", not "signed out" (K2).
         writeAvatars(emptyMap())
         writeAtomically(snapshotFile, signedOutJson)
-        AndroidWidgetSnapshotProtection.forget()
     }
 
     /**

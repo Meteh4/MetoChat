@@ -13,7 +13,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 /**
  * Work whose lifetime is the owner's, and which therefore must stop before the owner's data is erased (P01-028).
  *
- * The erase runs inside the collector that observes the session, so a repository halfway through a page load, a decrypt or a media sweep is still running while the
+ * The erase runs inside the collector that observes the session, so a repository halfway through a page load or a media download is still running while the
  * tables are cleared. Cancelling it is not enough on its own: **cancellation is cooperative**, so the erase has to wait for the work to actually finish, and has to
  * notice when it does not.
  */
@@ -109,7 +109,7 @@ internal class OwnerWorkRegistry(
     }
 
     internal companion object {
-        /** Long enough for a decrypt to unwind, short enough that a stuck one is reported rather than hidden behind a spinner. */
+        /** Long enough for in-flight work to unwind, short enough that a stuck one is reported rather than hidden behind a spinner. */
         val DEFAULT_LIMIT: Duration = 2.seconds
     }
 }

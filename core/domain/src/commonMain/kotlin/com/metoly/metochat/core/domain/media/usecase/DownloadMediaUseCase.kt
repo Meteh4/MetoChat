@@ -36,12 +36,7 @@ public class DownloadMediaUseCase(private val mediaFiles: MediaFileRepository) {
             fileName = fileName,
             kind = kind,
             mimeType = mimeType,
-            // A sealed object is larger than the file it holds: the size that counts is the one the
-            // message declares, never the stored object's (ADR 0048 §2.6).
-            sizeBytes = if (source.isSealed) source.sizeBytes else sizeBytes,
-            key = source.key,
-            // P06-012: what the sender committed to, verified by the store before it reads a byte.
-            manifest = source.manifest,
+            sizeBytes = sizeBytes ?: source.sizeBytes,
             onProgress = onProgress,
         )
     }

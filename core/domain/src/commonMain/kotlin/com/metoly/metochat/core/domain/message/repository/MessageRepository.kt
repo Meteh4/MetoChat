@@ -5,18 +5,15 @@ package com.metoly.metochat.core.domain.message.repository
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.model.conversation.ConversationId
-import com.metoly.metochat.core.model.message.GroupEpochAccess
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.Message
-import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.ReplyPreview
-import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.paging.SearchPage
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
@@ -88,63 +85,6 @@ public interface MessageRepository {
      * database only (R-OFF-1): an action is offered on a message the user is looking at, which is a
      * message this device has stored.
      */
-    /**
-     * The peer device keys (Base64) [conversationId] is pinned to, or an empty list for a legacy
-     * plaintext conversation (ADR 0048). Decryption uses them to refuse a message sealed by a key
-     * the conversation was not pinned to.
-     */
-    public suspend fun e2eePeerKeys(conversationId: ConversationId): List<String> = emptyList()
-
-    /** The locally pinned public key, without contacting the directory; scopes opened caches. */
-    public suspend fun pinnedPeerKeyForOpening(conversationId: ConversationId): String? = null
-
-    /** A rejected or otherwise untrustworthy saved pin is not a missing first-contact key. */
-    public suspend fun isPeerKeyUntrusted(conversationId: ConversationId): Boolean = false
-
-    /**
-     * Locally known participants of a direct conversation, not the sender claimed by a message
-     * row. `null` fails closed when ownership/peer identity is not available. Decryption checks the
-     * authenticated header key against this role before attributing plaintext to a user.
-     */
-    public suspend fun directMessageParticipants(conversationId: ConversationId): DirectMessageParticipants? = null
-
-    /**
-     * Opens the group ciphertext of [message] (ADR 0057): the sender's epoch key must be pinned,
-     * its independent signature must verify and its epoch must be one this device holds.
-     *
-     * Returns `null` when any of that fails — a group message this device cannot authenticate is
-     * never shown, and a group message is never opened with the direct-chat key path. The default
-     * returns `null`, so an implementation without group support refuses instead of guessing.
-     */
-    public suspend fun openGroupContent(message: Message): MessageContent? = null
-
-    /** The authenticated group content and its optional sealed reply snapshot, when available. */
-    public suspend fun openGroupMessage(message: Message): SealedContent.Opened.Content? =
-        openGroupContent(message)?.let { SealedContent.Opened.Content(it) }
-
-    /**
-     * Whether this device's MLS leaf could open one group epoch of [conversationId] at all (P03-047).
-     *
-     * A read of **local** group state, never of the server: the Delivery Service knows which ciphertext
-     * it stored, not which leaf received it. The default is [GroupEpochAccess.Unknown], so an
-     * implementation without a leaf ledger classifies nothing instead of assuming the oldest epoch is
-     * readable. A [GroupEpochAccess.BeforeThisDevice] answer never deletes, rewrites, or re-encrypts a
-     * message — it only says the open attempt is not this device's to make, and the row stays sealed.
-     */
-    public suspend fun groupEpochAccess(conversationId: ConversationId, epoch: Long): GroupEpochAccess =
-        GroupEpochAccess.Unknown
-
-    /**
-     * Whether anything sent to [conversationId] has to travel sealed (ADR 0048, ADR 0057).
-     *
-     * The send path decides this for itself; the answer is needed by the actions that would
-     * otherwise let the server make the row — forwarding copies a stored row server-side, which in
-     * a sealed conversation would store a plaintext copy. The default answers `false`, which only
-     * means "this implementation does not know": a plaintext row in an encrypted group is still
-     * refused by the server (EG013), so the worst case is a visible failure, never a downgrade.
-     */
-    public suspend fun requiresSealedSend(conversationId: ConversationId): Boolean = false
-
     public suspend fun storedMessage(messageId: MessageId): Message?
 
     /**

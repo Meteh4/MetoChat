@@ -83,7 +83,6 @@
     <string name="chat_link_preview_dismiss">Remove link preview</string>
     <string name="chat_location">Location</string>
     <string name="chat_message_unsupported">This message needs a newer version of MetoChat.</string>
-    <string name="chat_message_encrypted">Encrypted message</string>
     <string name="chat_error_too_many_files">You can attach up to %1$d files at once.</string>
     <string name="chat_error_file_too_large">Files can be at most %1$s.</string>
     <string name="chat_error_video_too_large_as_picked">This video is over %1$s, the most one message can carry, and this device cannot make it smaller. Pick a smaller video or send it from a phone.</string>
@@ -455,12 +454,8 @@
     <string name="chat_search_clear">Clear the search</string>
     <string name="chat_search_hint">Type to search in this chat.</string>
     <string name="chat_search_hint_subtitle">Find messages, photo and video captions, documents, polls, and shared places.</string>
-    <string name="chat_search_local_hint_subtitle">Encrypted chats are searched on this device. Only messages already loaded in this chat are included.</string>
     <string name="chat_search_empty">No messages found.</string>
     <string name="chat_search_empty_subtitle">Try searching with a different word or phrase.</string>
-    <string name="chat_search_local_empty_subtitle">No matches in the loaded messages. Load older messages in the chat, then search again.</string>
-    <string name="chat_search_local_caption">On this device</string>
-    <string name="chat_search_local_caption_limited">On this device — loaded messages only</string>
     <string name="chat_search_count_capped">%1$d+</string>
     <string name="chat_search_no_text">Tap to open</string>
     <string name="chat_search_failed">The search could not be completed.</string>
@@ -646,72 +641,11 @@
          Delivery Service records only the group ciphertext at one epoch (ADR 0077) — never a per-device delivery. -->
     <string name="chat_seen_by_leaf_note">Read status follows each member account. It does not show whether every device of a member received or opened this message.</string>
     <!-- E2EE (ADR 0048) -->
-    <string name="chat_error_decryption_failed">This device could not open the message. It may be for another device, a lost private key, or damaged data. Comparing safety numbers cannot restore a missing private key.</string>
-    <string name="chat_error_encryption_failed">This message could not be encrypted, so it was not sent.</string>
     <!-- P03-048: the MLS group could not be resolved, so nothing was sent and nothing was downgraded. -->
-    <string name="chat_error_group_unresolved">MetoChat could not resolve this group's encryption state, so the message was not sent. It is kept as pending and will go on retry once the group is available; it is never sent unencrypted or with an older group cipher.</string>
     <string name="chat_error_verification_required">Sending is paused: the encryption key is not ready, changed, or rejected. Retry if the first key is unavailable; review a changed or rejected key with the other person in Security.</string>
     <string name="chat_error_confirmation_unknown">We could not verify that the server stored this message exactly as sent. It cannot be retried safely. Check the chat before composing a new message.</string>
     <string name="chat_error_delivery_unknown">We could not tell whether the server stored this message. We will check the original message before retrying.</string>
     <!-- P03-047: a leaf added after a send gets future epochs only; this row is history that was never
          addressed to this device. It stays sealed, and nothing re-encrypts it here. -->
-    <string name="chat_error_history_before_device">This message was sent before this device joined the group, so it cannot be opened here. MetoChat does not re-send or re-encrypt older messages for a new device; reaching earlier history is a separate recovery choice.</string>
-    <string name="chat_error_key_changed_during_send">The key changed while this message may have been sent. Check with the other person before creating a new message.</string>
-    <string name="chat_error_key_unavailable">Trusted participant details or a usable sender key are unavailable. We will retry briefly while this chat is open. A QR scan is not required for first contact; check Security if this persists.</string>
-    <string name="chat_error_key_untrusted">The sender key or claimed sender does not match this chat. Check Security; never accept a changed key without comparing safety numbers.</string>
-    <string name="chat_e2ee_encrypted">End-to-end encrypted</string>
-    <string name="chat_e2ee_encrypted_label">Encrypted</string>
-    <string name="chat_e2ee_changed_warning">Safety number changed. Review before sending.</string>
-    <string name="chat_e2ee_mismatch_warning">Safety numbers don't match. Sending is paused.</string>
-    <string name="chat_e2ee_identity_warning">The contact and saved key do not match. Sending is paused.</string>
-    <string name="chat_e2ee_first_key_pending">Encryption keys for this chat aren't ready yet. Try again shortly; you don't need to scan a code.</string>
     <!-- Optional security details and exceptional key checks (ADR 0048) -->
-    <string name="chat_e2ee_verify_title">Chat security</string>
-    <string name="chat_e2ee_verify_hint">This chat uses end-to-end encryption. Comparing this number with the other person's screen is optional and can help confirm who controls the key. Check in person or on a separately trusted call: the first key comes from the server, and a substituted key could expose messages.</string>
-    <string name="chat_e2ee_verify_hint_verified">This number was marked as compared on this device. You can check it again with the other person. A matching number does not by itself prove someone's real-world identity.</string>
-    <string name="chat_e2ee_verify_hint_rejected">The numbers were reported as different. Sending stays paused until you compare the current number with the other person outside this chat. Enter their full number or scan their QR code.</string>
-    <string name="chat_e2ee_verify_hint_unidentified">The saved encryption key does not match this chat's contact. Sending is paused. Do not mark this number as compared; check the conversation and try again.</string>
-    <string name="chat_e2ee_verify_mismatch">The numbers did not match, the key changed, or the trust record is unavailable. Sending is paused until you compare the current numbers independently.</string>
-    <string name="chat_e2ee_verify_report_mismatch">Numbers don't match</string>
-    <string name="chat_e2ee_verify_enter_number">Enter the number from their screen</string>
-    <string name="chat_e2ee_verify_number_caption">Safety number</string>
-    <string name="chat_e2ee_verify_confirm">Confirm their number</string>
-    <string name="chat_e2ee_verify_mark_compared">I compared with them</string>
-    <string name="chat_e2ee_verify_close">Close</string>
-    <string name="chat_e2ee_verify_scan">Scan their code</string>
-    <string name="chat_e2ee_scan_title">Scan safety number</string>
-    <string name="chat_e2ee_scan_subtitle">Scan the other person's screen, not a code sent in this chat.</string>
-    <string name="chat_e2ee_scan_cancel">Cancel</string>
-    <string name="chat_e2ee_scan_unavailable">Camera unavailable. Compare the numbers directly; for a changed or rejected key, enter their full number.</string>
-    <string name="chat_e2ee_verify_qr_caption">Show this code to the other person</string>
-    <string name="chat_mls_comparison_open">Compare MLS devices</string>
-    <string name="chat_mls_comparison_dialog_title">MLS device identity</string>
-    <string name="chat_mls_comparison_body">These pairwise numbers come from MLS device credentials and are separate from the legacy chat safety number above. Compare the same number on both devices over a trusted channel. First contact is not independent authentication; marking a number compared records only your local attestation, and a match does not prove real-world identity.</string>
-    <string name="chat_mls_comparison_device">This device …%1$s (key %2$d) ↔ peer device …%3$s (key %4$d)</string>
-    <string name="chat_mls_comparison_number">Pairwise MLS safety number</string>
-    <string name="chat_mls_comparison_loading">Loading active peer MLS devices</string>
-    <string name="chat_mls_comparison_empty">No active peer MLS device credentials are available for comparison.</string>
-    <string name="chat_mls_comparison_error">MLS comparison is unavailable or changed. Refresh the directory and compare again.</string>
-    <string name="chat_mls_comparison_retry">Refresh comparisons</string>
-    <string name="chat_mls_comparison_mark">I compared device …%1$s</string>
-    <string name="chat_mls_comparison_close">Close</string>
-    <string name="chat_mls_assurance_first_contact">First contact — not verified</string>
-    <string name="chat_mls_assurance_unverified">Unverified</string>
-    <string name="chat_mls_assurance_change">Key change needs review</string>
-    <string name="chat_mls_assurance_rollback">Directory history moved backwards</string>
-    <string name="chat_mls_assurance_verified">Compared on this device — not independent authentication</string>
-    <string name="chat_e2ee_safety_number_qr_a11y">Safety number as a QR code. The number is written above it.</string>
-    <string name="chat_e2ee_safety_number_a11y">Safety number, read in fours: %1$s</string>
-    <string name="chat_mls_safety_number_a11y">MLS safety number, read in groups of five: %1$s</string>
-    <string name="chat_mls_safety_number_qr_a11y">MLS pairwise safety number as a QR code. The number is written above it.</string>
-    <string name="chat_mls_safety_number_scan_title">Scan MLS comparison number</string>
-    <string name="chat_mls_safety_number_scan_subtitle">Scan the other device's MLS number from its screen. A matching number alone does not verify identity.</string>
-    <string name="chat_mls_comparison_scan">Scan peer device …%1$s</string>
-    <string name="chat_mls_comparison_scan_match">The MLS numbers match. This does not verify identity. Mark compared only after checking with the other person.</string>
-    <string name="chat_mls_comparison_scan_mismatch">The scanned MLS number does not match this device pair.</string>
-    <string name="chat_e2ee_key_changed_title">Safety number changed</string>
-    <string name="chat_e2ee_key_changed_body">The other person's key changed. This could be a reinstall, a restore, or an attempt to replace their key. Compare the new number outside this chat. The old key stays pinned until you enter their full number or scan their QR code.</string>
-    <string name="chat_e2ee_key_changed_caption">New safety number</string>
-    <string name="chat_e2ee_key_changed_accept">Verify and use new key</string>
-    <string name="chat_e2ee_key_changed_later">Not now</string>
 </resources>

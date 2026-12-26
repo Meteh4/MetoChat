@@ -18,7 +18,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 
 /**
- * The preference a push uses to decide whether it may reveal a locally decrypted preview must be
+ * The preference a push uses to decide whether it may reveal a preview must be
  * the server's current answer, not the in-memory default of a freshly started process (ADR 0050,
  * R-PUSH-3).
  */

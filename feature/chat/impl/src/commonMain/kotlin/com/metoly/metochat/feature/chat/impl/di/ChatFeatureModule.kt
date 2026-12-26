@@ -60,8 +60,6 @@ val chatFeatureModule: Module = module {
             sendMessage = get(),
             retryMessage = get(),
             discardMessage = get(),
-            decryptMessage = get(),
-            deviceTrust = get(),
             setTyping = get(),
             markConversationRead = get(),
             observeConnectivity = get(),
@@ -81,11 +79,6 @@ val chatFeatureModule: Module = module {
             composerDraft = get(),
             unfurlLink = get(),
             observeRecentReactions = get(),
-            security = get(),
-            verifySafetyNumber = get(),
-            sealed = get(),
-            getMlsDeviceComparisons = get(),
-            markMlsDeviceCompared = get(),
         )
     }
     factoryOf(::ChatPeerUseCases)
@@ -116,8 +109,8 @@ val chatFeatureModule: Module = module {
     viewModel { (conversationId: String) ->
         ChatSearchViewModel(
             conversationId = ConversationId(conversationId), observeMessages = get(),
-            observeConversation = get(), searchMessages = get(), decryptMessage = get(),
-            security = get(), openingCache = get(), clock = get(),
+            observeConversation = get(), searchMessages = get(),
+            openingCache = get(), clock = get(),
         )
     }
     viewModel { (conversationId: String, clientId: String, position: Int) ->

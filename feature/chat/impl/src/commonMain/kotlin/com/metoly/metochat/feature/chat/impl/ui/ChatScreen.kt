@@ -58,7 +58,6 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -152,16 +151,7 @@ import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_scroll_to_bottom
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_toast_unblocked
 import com.metoly.metochat.feature.chat.impl.resources.chat_copied
-import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_changed_warning
-import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_first_key_pending
-import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_identity_warning
-import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_mismatch_warning
-import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_cancel
-import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_subtitle
-import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_title
-import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_unavailable
 import com.metoly.metochat.feature.chat.impl.resources.chat_empty
-import com.metoly.metochat.feature.chat.impl.resources.chat_error_key_untrusted
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_media_not_found
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_network
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_no_app_for_file
@@ -169,13 +159,8 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_fail
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_permission
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_too_short
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_unsupported
-import com.metoly.metochat.feature.chat.impl.resources.chat_menu_security
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expired
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_comparison_scan_match
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_comparison_scan_mismatch
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_safety_number_scan_subtitle
-import com.metoly.metochat.feature.chat.impl.resources.chat_mls_safety_number_scan_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_muted
 import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_unmuted
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_original_not_loaded
@@ -605,24 +590,7 @@ internal fun ChatDestination(
             ChatEffect.StickerRemoved -> scope.launch {
                 stickerToastState.show(getString(Res.string.chat_sticker_toast_removed), MetoToastKind.Success)
             }
-            // A missing first key is a retryable preparation issue, not a verification task.
-            ChatEffect.EncryptionKeyPending -> scope.launch {
-                toastState.show(getString(Res.string.chat_e2ee_first_key_pending), MetoToastKind.Info)
-            }
-            ChatEffect.MlsSafetyNumberMatched -> scope.launch {
-                toastState.show(getString(Res.string.chat_mls_comparison_scan_match), MetoToastKind.Info)
-            }
-            ChatEffect.MlsSafetyNumberMismatch -> scope.launch {
-                toastState.show(getString(Res.string.chat_mls_comparison_scan_mismatch), MetoToastKind.Error)
-            }
-            // E2EE: explain missing preparation separately from a mismatched or unusable key.
-            is ChatEffect.ShowDecryptionError -> scope.launch {
-                val kind = if (effect.reason == MessageError.KeyUnavailable) MetoToastKind.Info else MetoToastKind.Error
-                toastState.show(messageErrorText(effect.reason), kind)
-            }
-            is ChatEffect.KeyUntrusted -> scope.launch {
-                toastState.show(getString(Res.string.chat_error_key_untrusted), MetoToastKind.Info)
-            }
+            // Every other effect reports a failure.
             // Every other effect reports a failure.
             else -> scope.launch {
                 val host = if (viewModel.mediaEditor.value != null) mediaToastState else toastState
@@ -649,7 +617,6 @@ internal fun ChatDestination(
             stickerAssets = viewModel.stickerAssets,
             votingPollIds = viewModel.votingPollIds,
             pagingState = viewModel.pagingState,
-            securityState = viewModel.securityState,
             availabilityState = viewModel.availabilityState,
             openingDocumentKey = viewModel.openingDocumentKey,
             messageDeletion = viewModel.messageDeletion,
@@ -947,7 +914,6 @@ internal fun ChatScreen(
     stickerAssets: StateFlow<ImmutableList<StickerAssetUi>>,
     votingPollIds: StateFlow<ImmutableList<String>>,
     pagingState: StateFlow<ChatPagingUi>,
-    securityState: StateFlow<ChatSecurityStateUi>,
     availabilityState: StateFlow<ChatAvailabilityUi>,
     openingDocumentKey: StateFlow<String?>,
     messageDeletion: StateFlow<MessageDeletionUi?>,
@@ -987,7 +953,6 @@ internal fun ChatScreen(
 ) {
     val scope = rememberCoroutineScope()
     val dismissKeyboard = rememberKeyboardDismisser()
-    val securityUi by securityState.collectAsStateWithLifecycle()
     val availabilityUi by availabilityState.collectAsStateWithLifecycle()
     // The bubble menu needs connectivity while it is open: losing it disables Edit and the
     // reactions in place, with their reasons (R-OFF-10).
@@ -1216,20 +1181,12 @@ internal fun ChatScreen(
         if (!canDeleteSelected) isSelectedDeletionDialogVisible = false
     }
 
-    val directSecurity = securityUi.security
-    // Identity warnings need a resolved direct-chat contact; an absent peer during the opening
-    // load is not evidence that its pinned key belongs to someone else.
-    val securityAttention = if (securityUi.isEncrypted && state.peer?.isGroup == false) {
-        directSecurity?.attention()
-    } else null
-    val sendIsBlocked = (securityUi.isEncrypted || directSecurity != null) && state.peer?.isGroup != true &&
-        (directSecurity == null || directSecurity.isRejected || !directSecurity.isPeerIdentified ||
-            directSecurity.changedSafetyNumber != null || directSecurity.isMismatch || directSecurity.isKeyChangeMismatch)
-    val composerActions = remember(onAction, requestMicrophone, playback, haptics, pickers, navigation, sendIsBlocked) {
+    val composerActions = remember(onAction, requestMicrophone, playback, haptics, pickers, navigation) {
+    val composerActions = remember(onAction, requestMicrophone, playback, haptics, pickers, navigation) {
         ComposerActions(
             onSend = { text ->
                 onAction(ChatAction.SendMessage(text))
-                !sendIsBlocked
+                true
             },
             onTextChanged = { text -> onAction(ChatAction.InputChanged(text)) },
             onRemoveAttachment = { key -> onAction(ChatAction.RemoveAttachment(key)) },
@@ -1457,10 +1414,6 @@ internal fun ChatScreen(
                                     onUnmute = { onAction(ChatAction.UnmuteConversation) },
                                     onDeleteChat = onDeleteChat,
                                     modifier = topBarModifier,
-                                    isEncrypted = securityUi.isEncrypted,
-                                    onOpenSecurity = if (securityUi.isEncrypted && state.peer?.isGroup != true) {
-                                        { onAction(ChatAction.OpenSecurityDialog) }
-                                    } else null,
                                 )
                             }
                         }
@@ -1509,27 +1462,7 @@ internal fun ChatScreen(
                                             .onSizeChanged { size -> composerHeight = size.height },
                                     )
                                 } else if (!availabilityUi.isUnavailable) {
-                                    if (securityAttention != null) {
-                                        // Only a changed/rejected/misattributed key interrupts an
-                                        // encrypted chat. An untouched TOFU key never asks for codes.
-                                        Text(
-                                            text = stringResource(
-                                                when (securityAttention) {
-                                                    ChatSecurityAttention.KeyChanged -> Res.string.chat_e2ee_changed_warning
-                                                    ChatSecurityAttention.NumberRejected -> Res.string.chat_e2ee_mismatch_warning
-                                                    ChatSecurityAttention.PeerMismatch -> Res.string.chat_e2ee_identity_warning
-                                                },
-                                            ),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.fillMaxWidth()
-                                                .clickable(
-                                                    role = Role.Button,
-                                                    onClickLabel = stringResource(Res.string.chat_menu_security),
-                                                ) { onAction(ChatAction.OpenSecurityDialog) }
-                                                .padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.xs),
-                                        )
-                                    }
+                                    ConnectivityStateContent(isOffline = isOffline) { offline ->
                                     ConnectivityStateContent(isOffline = isOffline) { offline ->
                                         ComposerLinkPreviewStateContent(
                                             composerLinkPreview = composerLinkPreview,
@@ -1606,7 +1539,6 @@ internal fun ChatScreen(
                             canEditVideos = capabilities.canEditVideos,
                             canCompressVideos = capabilities.canCompressVideos,
                             captionState = composerState,
-                            isSendBlocked = sendIsBlocked,
                             toastState = mediaToastState,
                             onAction = onAction,
                             onAddMore = pickers.pickMedia,
@@ -1631,7 +1563,7 @@ internal fun ChatScreen(
     if (isPollSheetOpen) {
         CreatePollSheet(
             onSend = { question, options, multiple ->
-                if (!sendIsBlocked) isPollSheetOpen = false
+                isPollSheetOpen = false
                 onAction(ChatAction.SendPoll(MessageDraft.Poll(question, options, multiple)))
             },
             onDismiss = { isPollSheetOpen = false },
@@ -1685,98 +1617,7 @@ internal fun ChatScreen(
         onSelect = { duration -> onAction(ChatAction.MuteConversation(duration)) },
         onDismiss = { onAction(ChatAction.DismissMuteDialog) },
     )
-    // The native camera sheet lives outside Compose: resolve its copy before opening either
-    // safety-number dialog, and carry the number shown when the scan started for key changes.
-    val accentArgb = MaterialTheme.colorScheme.primary.toArgb().toLong()
-    val scanTitle = stringResource(Res.string.chat_e2ee_scan_title)
-    val scanSubtitle = stringResource(Res.string.chat_e2ee_scan_subtitle)
-    val scanCancel = stringResource(Res.string.chat_e2ee_scan_cancel)
-    val mlsScanTitle = stringResource(Res.string.chat_mls_safety_number_scan_title)
-    val mlsScanSubtitle = stringResource(Res.string.chat_mls_safety_number_scan_subtitle)
-    val onScanSafetyNumber = remember(accentArgb, scanTitle, scanSubtitle, scanCancel, onAction) {
-        { changedKeyNumber: String? ->
-            onAction(
-                ChatAction.ScanSafetyNumber(
-                    accentArgb = accentArgb,
-                    title = scanTitle,
-                    subtitle = scanSubtitle,
-                    cancelLabel = scanCancel,
-                    changedKeyNumber = changedKeyNumber,
-                ),
-            )
-        }
-    }
-    val onScanMlsSafetyNumber = remember(accentArgb, mlsScanTitle, mlsScanSubtitle, scanCancel, onAction) {
-        { comparison: MlsDeviceComparisonUi ->
-            onAction(
-                ChatAction.ScanMlsSafetyNumber(
-                    peerDeviceId = comparison.peerDeviceId,
-                    peerKeyVersion = comparison.peerKeyVersion,
-                    peerFingerprint = comparison.peerFingerprint,
-                    safetyNumber = comparison.safetyNumber,
-                    accentArgb = accentArgb,
-                    title = mlsScanTitle,
-                    subtitle = mlsScanSubtitle,
-                    cancelLabel = scanCancel,
-                ),
-            )
-        }
-    }
-    securityUi.security?.takeIf { security -> security.isDialogVisible && security.changedSafetyNumber == null }
-        ?.let { security ->
-            SafetyNumberVerificationDialog(
-                safetyNumber = security.safetyNumber,
-                isMismatch = security.isMismatch,
-                isVerified = security.isVerified,
-                isPeerIdentified = security.isPeerIdentified,
-                onCompared = { shown -> onAction(ChatAction.RecordManualComparison(shown)) },
-                onPeerNumber = { entered -> onAction(ChatAction.VerifySafetyNumber(entered)) },
-                onDismiss = { onAction(ChatAction.DismissSecurityDialog) },
-                onMismatch = { onAction(ChatAction.ReportSafetyNumberMismatch) },
-                canScan = security.canScanSafetyNumber,
-                onScan = { onScanSafetyNumber(null) },
-                onOpenMlsComparisons = { onAction(ChatAction.OpenMlsComparisonDialog) },
-            )
-        }
-    if (securityUi.isMlsComparisonDialogVisible) {
-        MlsDeviceComparisonDialog(
-            comparisons = securityUi.mlsComparisons,
-            isLoading = securityUi.isMlsComparisonsLoading,
-            isLoaded = securityUi.isMlsComparisonsLoaded,
-            hasError = securityUi.mlsComparisonFailure != null,
-            markingPeerDeviceId = securityUi.markingMlsPeerDeviceId,
-            canScan = securityUi.security?.canScanSafetyNumber == true,
-            onRetry = { onAction(ChatAction.OpenMlsComparisonDialog) },
-            onScan = onScanMlsSafetyNumber,
-            onMarkCompared = { comparison ->
-                onAction(
-                    ChatAction.MarkMlsDeviceCompared(
-                        peerDeviceId = comparison.peerDeviceId,
-                        peerKeyVersion = comparison.peerKeyVersion,
-                        peerFingerprint = comparison.peerFingerprint,
-                        safetyNumber = comparison.safetyNumber,
-                    ),
-                )
-            },
-            onDismiss = { onAction(ChatAction.DismissMlsComparisonDialog) },
-        )
-    }
-    // A reinstall, restore or directory substitution: a different key stays pending until the
-    // number on the peer's screen is entered/scanned, not merely accepted with a tap.
-    securityUi.security?.takeIf { security -> security.isKeyChangeDialogVisible }?.let { security ->
-        security.changedSafetyNumber?.let { changedSafetyNumber ->
-            PeerKeyChangedDialog(
-                newSafetyNumber = changedSafetyNumber,
-                isMismatch = security.isKeyChangeMismatch,
-                onAccept = { entered -> onAction(ChatAction.AcceptPeerKeyChange(entered, changedSafetyNumber)) },
-                onDismiss = { onAction(ChatAction.DismissPeerKeyChange) },
-                onMismatch = { onAction(ChatAction.ReportSafetyNumberMismatch) },
-                canScan = security.canScanSafetyNumber,
-                onScan = { onScanSafetyNumber(changedSafetyNumber) },
-                onOpenMlsComparisons = { onAction(ChatAction.OpenMlsComparisonDialog) },
-            )
-        }
-    }
+    ChatDeletionDialogStateContent(
     ChatDeletionDialogStateContent(
         dialogState = chatDeletionDialog,
         peerName = peerName,
@@ -1794,7 +1635,7 @@ private fun MessageItemUi.copyableText(): String? = when (val messageBody = body
     is MessageBodyUi.Document -> messageBody.caption
     is MessageBodyUi.Location -> messageBody.label
     is MessageBodyUi.Audio, is MessageBodyUi.Sticker, is MessageBodyUi.Poll, is MessageBodyUi.System,
-    MessageBodyUi.Unsupported, MessageBodyUi.Deleted, MessageBodyUi.Encrypted,
+    MessageBodyUi.Unsupported, MessageBodyUi.Deleted
     -> null
 }
 
@@ -1999,16 +1840,13 @@ private suspend fun ChatEffect.message(): String = when (this) {
         StickerLibraryError.StorageFailure -> getString(Res.string.chat_sticker_error_storage_failure)
         StickerLibraryError.AnimationTooLong -> getString(Res.string.chat_sticker_error_animation_too_long)
     }
-    // Camera failures still allow an optional manual comparison or exception-only peer entry.
-    ChatEffect.SafetyNumberScanUnavailable -> getString(Res.string.chat_e2ee_scan_unavailable)
     // Handled by the screen, never shown as text.
     is ChatEffect.PlayAudio, is ChatEffect.OpenFile, is ChatEffect.FillComposer,
     is ChatEffect.RestoreComposerDraft, ChatEffect.ChatDeleted, is ChatEffect.ConversationMuteChanged,
     is ChatEffect.StickerSaved, is ChatEffect.StickerAddedToPack, is ChatEffect.StickersImported,
-    ChatEffect.StickerRemoved, ChatEffect.PeerUnblocked, is ChatEffect.RequestForward, ChatEffect.OpenSearch,
-    // The E2EE effects are toasted by the screen (see the handler above), not reported as text.
-    is ChatEffect.ShowDecryptionError, is ChatEffect.KeyUntrusted, ChatEffect.EncryptionKeyPending,
-    ChatEffect.MlsSafetyNumberMatched, ChatEffect.MlsSafetyNumberMismatch,
+    ChatEffect.StickerRemoved, ChatEffect.PeerUnblocked, is ChatEffect.RequestForward, ChatEffect.OpenSearch
+    -> ""
+}
     -> ""
 }
 

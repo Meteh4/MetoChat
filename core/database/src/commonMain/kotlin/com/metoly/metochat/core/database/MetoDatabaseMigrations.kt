@@ -392,6 +392,32 @@ internal object MetoDatabaseMigrations {
         )
     }
 
+    /**
+     * 24 → 25, removes the encrypted-message storage added by versions 19–24: the MLS provider
+     * tables go away and the ciphertext columns on `messages` and `conversations` are dropped.
+     * Cached messages and conversation previews are re-downloaded in plaintext on the next
+     * refresh; the outbox, drafts and sticker library are untouched.
+     */
+    val MIGRATION_24_25: Migration = Migration(24, 25) { connection ->
+        connection.execAll(
+            "DROP TABLE IF EXISTS `mls_commit_journal`",
+            "DROP TABLE IF EXISTS `mls_incoming_events`",
+            "DROP TABLE IF EXISTS `mls_dedupe_markers`",
+            "DROP TABLE IF EXISTS `mls_storage_records`",
+            "ALTER TABLE `messages` DROP COLUMN `ciphertext`",
+            "ALTER TABLE `messages` DROP COLUMN `nonce`",
+            "ALTER TABLE `messages` DROP COLUMN `sender_key_id`",
+            "ALTER TABLE `messages` DROP COLUMN `is_encrypted`",
+            "ALTER TABLE `conversations` DROP COLUMN `last_message_ciphertext`",
+            "ALTER TABLE `conversations` DROP COLUMN `last_message_nonce`",
+            "ALTER TABLE `conversations` DROP COLUMN `last_message_sender_key_id`",
+            "ALTER TABLE `conversations` DROP COLUMN `last_message_client_id`",
+            "ALTER TABLE `conversations` DROP COLUMN `last_message_signature`",
+            "ALTER TABLE `conversations` DROP COLUMN `last_message_group_epoch`",
+            "ALTER TABLE `conversations` DROP COLUMN `last_message_is_encrypted`",
+        )
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -416,6 +442,7 @@ internal object MetoDatabaseMigrations {
         MIGRATION_21_22,
         MIGRATION_22_23,
         MIGRATION_23_24,
+        MIGRATION_24_25,
     )
 
     private fun SQLiteConnection.execAll(vararg statements: String) {

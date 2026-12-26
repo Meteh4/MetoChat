@@ -13,16 +13,6 @@ import kotlinx.serialization.Serializable
 private const val HTTP_UNAUTHORIZED = 401
 private const val DOMAIN_ERROR_CLASS = "MC"
 
-/**
- * E2EE RPCs raise `EE…` SQLSTATE codes instead of `MC…`
- * (`supabase/migrations/20261111120000_e2ee_messaging.sql`, `…_e2ee_key_exchange.sql`). They are
- * still domain refusals, not infrastructure failures. Group key delivery adds the `EG…` class and
- * the additive MLS ledger uses the `EM…` class.
- */
-private const val E2EE_ERROR_CLASS = "EE"
-private const val GROUP_E2EE_ERROR_CLASS = "EG"
-private const val MLS_ERROR_CLASS = "EM"
-
 /** Infrastructure-level classification of a failed Supabase call, shared by the feature error mappers. */
 @Serializable
 internal sealed interface RemoteFailure {
@@ -67,14 +57,7 @@ internal fun postgrestFailure(code: String?, statusCode: Int): RemoteFailure = w
         RemoteFailure.Unknown
     }
     code == RemoteErrorCodes.NOT_AUTHENTICATED ||
-        code == RemoteErrorCodes.E2EE_NOT_AUTHENTICATED ||
-        code == RemoteErrorCodes.GROUP_E2EE_NOT_AUTHENTICATED ||
         statusCode == HTTP_UNAUTHORIZED -> RemoteFailure.SessionExpired
-    code != null && (
-        code.startsWith(DOMAIN_ERROR_CLASS) ||
-            code.startsWith(E2EE_ERROR_CLASS) ||
-            code.startsWith(GROUP_E2EE_ERROR_CLASS) ||
-            code.startsWith(MLS_ERROR_CLASS)
-        ) -> RemoteFailure.Domain(code)
+    code != null && code.startsWith(DOMAIN_ERROR_CLASS) -> RemoteFailure.Domain(code)
     else -> RemoteFailure.Unknown
 }

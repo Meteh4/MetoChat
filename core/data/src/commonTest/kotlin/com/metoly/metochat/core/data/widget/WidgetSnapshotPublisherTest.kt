@@ -180,7 +180,7 @@ class WidgetSnapshotPublisherTest {
         assertEquals(1, sink.publishes.size)
         val decoded = WidgetSnapshotJson.decodeFromString(WidgetSnapshot.serializer(), sink.publishes.single())
         assertTrue(decoded.signedIn)
-        assertFalse(decoded.showPreviews, "Unconfirmed defaults must not publish E2EE plaintext")
+        assertFalse(decoded.showPreviews, "Unconfirmed defaults must not publish previews")
         assertEquals(1, reloader.count)
     }
 

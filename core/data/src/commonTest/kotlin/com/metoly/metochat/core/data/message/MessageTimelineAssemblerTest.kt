@@ -53,7 +53,7 @@ class MessageTimelineAssemblerTest {
     }
 
     @Test
-    fun deliveryUnknownCollisionRemainsVisibleAlongsideTheOlderStoredRow() {
+    fun failedCollisionRemainsVisibleAlongsideTheOlderStoredRow() {
         val storedRow = Message(
             id = MessageId("stored"),
             clientId = ClientMessageId("same-client"),
@@ -63,7 +63,7 @@ class MessageTimelineAssemblerTest {
             sentAt = Instant.parse("2026-11-01T10:00:00Z"),
         )
         val disputed = outgoing("same-client", 0f).copy(
-            status = OutgoingMessageStatus.Failed(MessageError.DeliveryUnknown),
+            status = OutgoingMessageStatus.Failed(MessageError.Unknown),
         )
 
         val timeline = timelineOf(
@@ -75,32 +75,6 @@ class MessageTimelineAssemblerTest {
         assertEquals(listOf("same-client"), timeline.outgoing.map { it.clientId.value })
     }
 
-    @Test
-    fun confirmedOwnMlsEchoUsesSessionContentWithoutChangingTheCiphertextRow() {
-        val encrypted = Message(
-            id = MessageId("message"),
-            clientId = ClientMessageId("client"),
-            conversationId = ConversationId("conversation"),
-            senderId = UserId("me"),
-            content = MessageContent.Encrypted("ciphertext", "nonce", "sender-key"),
-            sentAt = Instant.parse("2026-11-01T10:00:00Z"),
-        )
-        val page = PagedList(items = listOf(encrypted), isLoaded = true)
-        val assembler = MessageTimelineAssembler(viewerId = "me")
-        val remembered = mapOf(
-            encrypted.id to ConfirmedMlsEcho(
-                transport = "canonical-transport",
-                content = MessageContent.Text("local echo"),
-            ),
-        )
-
-        val displayed = assembler.of(page, emptyList(), remembered)
-        val repeated = assembler.of(page, emptyList(), remembered)
-
-        assertEquals(MessageContent.Encrypted("ciphertext", "nonce", "sender-key"), page.items.single().content)
-        assertEquals(MessageContent.Text("local echo"), displayed.messages.single().content)
-        assertSame(displayed.messages, repeated.messages)
-    }
 
     private fun outgoing(clientId: String, progress: Float) = OutgoingMessage(
         clientId = ClientMessageId(clientId),

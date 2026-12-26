@@ -24,7 +24,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -48,14 +47,7 @@ import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropStat
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.layout.LocalMetoBottomBarInset
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
-import com.metoly.metochat.core.domain.message.repository.BackupState
 import com.metoly.metochat.core.domain.notification.NotificationPermissionPrompt
-import com.metoly.metochat.core.domain.message.usecase.DeleteKeyBackupUseCase
-import com.metoly.metochat.core.domain.message.usecase.KeyBackupStatusUseCase
-import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_delete_backup_deleted_toast
-import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_delete_backup_failed_toast
-import com.metoly.metochat.core.domain.message.usecase.BackupKeysUseCase
-import com.metoly.metochat.core.domain.message.usecase.RestoreKeysUseCase
 import com.metoly.metochat.core.model.user.DataExportDeliveryMethod
 import com.metoly.metochat.core.ui.avatar.MetoAvatarViewer
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
@@ -70,11 +62,6 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_data_export_re
 import com.metoly.metochat.feature.profile.impl.resources.profile_data_export_save_failed_toast
 import com.metoly.metochat.feature.profile.impl.resources.profile_data_export_saved_toast
 import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account_code_sent
-import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_backup_created_toast
-import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_restore_success_toast
-import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_link_source_success
-import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_link_target_success
-import com.metoly.metochat.feature.profile.impl.ui.devices.DeviceLinkCompletion
 import com.metoly.metochat.feature.profile.impl.resources.profile_error_photo_too_large
 import com.metoly.metochat.feature.profile.impl.resources.profile_error_sign_out
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_hidden_by_system
@@ -100,28 +87,6 @@ internal fun ProfileDestination(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val toastState = rememberMetoToastState()
     val scope = rememberCoroutineScope()
-    // E2EE key backup (ADR 0048 §2.9): the sealing happens on the device, inside the use case.
-    val backupKeysUseCase = koinInject<BackupKeysUseCase>()
-    val restoreKeysUseCase = koinInject<RestoreKeysUseCase>()
-    val keyBackupStatus = koinInject<KeyBackupStatusUseCase>()
-    val deleteKeyBackup = koinInject<DeleteKeyBackupUseCase>()
-    var showKeyBackup by rememberSaveable { mutableStateOf(false) }
-    var showKeyRestore by rememberSaveable { mutableStateOf(false) }
-    var showDeviceLink by rememberSaveable { mutableStateOf(false) }
-    var showDeleteKeyBackup by rememberSaveable { mutableStateOf(false) }
-    // The security section says whether a backup exists, not only that one can be made (ADR 0048 §2.9).
-    // The check is repeated whenever this device changes the answer (a new backup, a restore, a
-    // delete): the flow asks the server once per collection, so a collected-once row would keep
-    // telling the user something that is no longer true.
-    var backupRecheck by remember { mutableIntStateOf(0) }
-    // The type argument is spelled out: given a key, `produceState` infers the state type from the
-    // initial value alone, and `BackupState.Unknown` is narrower than what the flow emits.
-    val backupState: BackupState by produceState<BackupState>(
-        initialValue = BackupState.Unknown,
-        backupRecheck,
-    ) {
-        keyBackupStatus().collect { state -> value = state }
-    }
     // A manual prompt also counts toward the one-time automatic request after sign-in.
     val permissionPrompt = koinInject<NotificationPermissionPrompt>()
     // Asked from the settings, right where the user sees that notifications are off (R-UI-*).
@@ -227,88 +192,9 @@ internal fun ProfileDestination(
             onOpenStorage = onOpenStorage,
             onOpenDevices = onOpenDevices,
             blockedUsersViewModel = koinViewModel<BlockedUsersViewModel>(),
-            onOpenKeyBackup = { showKeyBackup = true },
-            onOpenKeyRestore = { showKeyRestore = true },
-            onOpenDeviceLink = { showDeviceLink = true },
-            backupState = backupState,
-            onDeleteKeyBackup = { showDeleteKeyBackup = true },
         )
     }
 
-    // The key sheets open from the security section and wear the same glass as the sheets beside
-    // them (ADR 0048 §2.9); each one reports its own success, and the toast names what happened.
-    if (showKeyBackup) {
-        KeyBackupSheet(
-            backupKeysUseCase = backupKeysUseCase,
-            onBackupComplete = {
-                showKeyBackup = false
-                scope.launch {
-                    toastState.show(
-                        getString(Res.string.profile_e2ee_backup_created_toast),
-                        MetoToastKind.Success,
-                    )
-                    backupRecheck++
-                }
-            },
-            onDismiss = { showKeyBackup = false },
-        )
-    }
-
-    if (showDeleteKeyBackup) {
-        DeleteKeyBackupDialog(
-            onConfirm = {
-                showDeleteKeyBackup = false
-                scope.launch {
-                    val deleted = deleteKeyBackup()
-                    toastState.show(
-                        getString(
-                            if (deleted) {
-                                Res.string.profile_e2ee_delete_backup_deleted_toast
-                            } else {
-                                Res.string.profile_e2ee_delete_backup_failed_toast
-                            },
-                        ),
-                        if (deleted) MetoToastKind.Success else MetoToastKind.Error,
-                    )
-                    if (deleted) backupRecheck++
-                }
-            },
-            onDismiss = { showDeleteKeyBackup = false },
-        )
-    }
-
-    if (showKeyRestore) {
-        KeyRestoreSheet(
-            restoreKeysUseCase = restoreKeysUseCase,
-            onRestored = {
-                showKeyRestore = false
-                scope.launch {
-                    toastState.show(
-                        getString(Res.string.profile_e2ee_restore_success_toast),
-                        MetoToastKind.Success,
-                    )
-                    backupRecheck++
-                }
-            },
-            onDismiss = { showKeyRestore = false },
-        )
-    }
-
-    if (showDeviceLink) {
-        DeviceLinkSheet(
-            onLinked = { completion ->
-                showDeviceLink = false
-                scope.launch {
-                    val message = when (completion) {
-                        DeviceLinkCompletion.Target -> Res.string.profile_e2ee_link_target_success
-                        DeviceLinkCompletion.Source -> Res.string.profile_e2ee_link_source_success
-                    }
-                    toastState.show(getString(message), MetoToastKind.Success)
-                }
-            },
-            onDismiss = { showDeviceLink = false },
-        )
-    }
 }
 
 /**
@@ -328,11 +214,6 @@ internal fun ProfileScreen(
     onOpenStorage: () -> Unit,
     onOpenDevices: () -> Unit,
     blockedUsersViewModel: BlockedUsersViewModel,
-    onOpenKeyBackup: () -> Unit = {},
-    onOpenKeyRestore: () -> Unit = {},
-    onOpenDeviceLink: () -> Unit = {},
-    backupState: BackupState = BackupState.Unknown,
-    onDeleteKeyBackup: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val bottomBarInset = LocalMetoBottomBarInset.current
@@ -352,11 +233,6 @@ internal fun ProfileScreen(
                 onOpenStorage = onOpenStorage,
                 onOpenDevices = onOpenDevices,
                 onOpenRetention = { onAction(ProfileAction.OpenRetentionClicked) },
-                onOpenKeyBackup = onOpenKeyBackup,
-                onOpenKeyRestore = onOpenKeyRestore,
-                onOpenDeviceLink = onOpenDeviceLink,
-                backupState = backupState,
-                onDeleteKeyBackup = onDeleteKeyBackup,
                 topBarInset = topBarInset,
                 bottomBarInset = bottomBarInset,
                 modifier = Modifier.fillMaxSize().metoBackdropSource(profileBackdrop),
@@ -411,11 +287,6 @@ private fun ProfilePage(
     onOpenStorage: () -> Unit,
     onOpenDevices: () -> Unit,
     onOpenRetention: () -> Unit,
-    onOpenKeyBackup: () -> Unit,
-    onOpenKeyRestore: () -> Unit = {},
-    onOpenDeviceLink: () -> Unit = {},
-    backupState: BackupState = BackupState.Unknown,
-    onDeleteKeyBackup: () -> Unit = {},
     bottomBarInset: Dp,
     topBarInset: Dp,
     modifier: Modifier = Modifier,
@@ -440,11 +311,6 @@ private fun ProfilePage(
                 onOpenStorage = onOpenStorage,
                 onOpenDevices = onOpenDevices,
                 onOpenRetention = onOpenRetention,
-                onOpenKeyBackup = onOpenKeyBackup,
-                onOpenKeyRestore = onOpenKeyRestore,
-                onOpenDeviceLink = onOpenDeviceLink,
-                backupState = backupState,
-                onDeleteKeyBackup = onDeleteKeyBackup,
             )
             Spacer(Modifier.height(MetoSpacing.xl))
             // A backlog used to be visible only inside a chat (ADR 0041, B-11): here it is one tap

@@ -6,8 +6,7 @@ package com.metoly.metochat.core.model.widget
  * The on-device contract between the Kotlin app and the native home-screen widgets (ADR 0049).
  *
  * A widget cannot reach Koin, Room or the Supabase session: it runs in a separate process and only
- * reads a small device-encrypted snapshot the app publishes to a shared, app-private location.
- * The widget-only key lives in Android Keystore or shared iOS Keychain (never in this directory). These constants are
+ * reads a small snapshot the app publishes to a shared, app-private location. These constants are
  * shared by the publisher (`core:data`), the deep-link builders (`core:ui`, `:shared`), the Android
  * Glance widgets (`androidApp`) and — mirrored as literals with a cross-reference comment — the iOS
  * WidgetKit extension, so all of them agree on URLs, file names and limits.
@@ -17,12 +16,8 @@ public object WidgetContract {
     /** Directory (under `filesDir` on Android, under the App Group container on iOS) holding widget data. */
     public const val WIDGETS_DIR: String = "metochat_widgets"
 
-    /** Signed-in: AES-GCM envelope; signed-out: empty JSON marker. Never clear signed-in JSON. */
+    /** The snapshot JSON file; the signed-out state is an explicit JSON marker in the same file. */
     public const val SNAPSHOT_FILE: String = "snapshot.json"
-
-    /** AES-GCM envelope mirrored by the app and WidgetKit; not valid JSON when signed in. */
-    public const val SNAPSHOT_ENVELOPE_PREFIX: String = "mcw1:"
-    public const val SNAPSHOT_ENVELOPE_AAD: String = "MetoChat widget snapshot v1"
 
     /** Sub-directory of [WIDGETS_DIR] holding the downloaded avatar images (Base64 text files). */
     public const val AVATARS_DIR: String = "avatars"
