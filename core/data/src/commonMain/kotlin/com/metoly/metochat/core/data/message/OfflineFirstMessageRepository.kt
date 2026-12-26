@@ -178,7 +178,6 @@ internal class OfflineFirstMessageRepository(
             onRefreshed = { syncChanges(conversationId.value) },
         ) { before, limit ->
             val fetched = processIncomingMessages(
-                store = this@ConversationStore,
                 rows = remote.fetchMessages(conversationId.value, before?.toMessageCursor(), limit),
             )
             val entities = mutableListOf<MessageEntity>()
