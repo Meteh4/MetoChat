@@ -1,0 +1,363 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--suppress SpellCheckingInspection -->
+<resources>
+    <string name="profile_shortcut_edit">Edit profile</string>
+    <string name="profile_shortcut_bio">Edit bio</string>
+    <string name="profile_shortcut_notifications">Notifications</string>
+    <string name="profile_title">Profile</string>
+    <string name="profile_action_sign_out">Log out</string>
+    <string name="profile_action_sign_out_anyway">Log out anyway</string>
+    <string name="profile_action_cancel">Cancel</string>
+    <string name="profile_sign_out_title">Log out?</string>
+    <string name="profile_sign_out_body">You will need to sign in again to see your chats on this device.</string>
+    <!-- Shown instead of profile_sign_out_body while the private sticker backup is behind (ADR 0041). -->
+    <plurals name="profile_sign_out_sticker_warning">
+        <item quantity="one">You will need to sign in again, and %1$d sticker change has not been backed up yet. It stays on this device only and is lost when you log out.</item>
+        <item quantity="other">You will need to sign in again, and %1$d sticker changes have not been backed up yet. They stay on this device only and are lost when you log out.</item>
+    </plurals>
+    <!-- The backup notice above the log-out button (ADR 0041, B-11): the same three states the
+         sticker picker's card shows, worded for the profile where the picker is not on screen. -->
+    <plurals name="profile_sticker_backup_backing_up">
+        <item quantity="one">%1$d sticker change is on its way to your backup.</item>
+        <item quantity="other">%1$d sticker changes are on their way to your backup.</item>
+    </plurals>
+    <string name="profile_sticker_backup_delayed_title">Sticker backup is waiting</string>
+    <plurals name="profile_sticker_backup_delayed_offline">
+        <item quantity="one">%1$d sticker change waits for a connection. It is still on this device.</item>
+        <item quantity="other">%1$d sticker changes wait for a connection. They are still on this device.</item>
+    </plurals>
+    <plurals name="profile_sticker_backup_delayed_retrying">
+        <item quantity="one">%1$d sticker change has not reached your backup yet.</item>
+        <item quantity="other">%1$d sticker changes have not reached your backup yet.</item>
+    </plurals>
+    <string name="profile_sticker_backup_sync_now">Sync now</string>
+    <string name="profile_sticker_backup_sync_now_description">Retry backing up the sticker library</string>
+    <string name="profile_error_sign_out">This device was signed out. Other sessions may still be active.</string>
+    <string name="profile_action_save">Save</string>
+
+    <!-- Account deletion / right to be forgotten (ADR 0036).
+         Wording constrained by docs/security/product-claims-policy.md §5 and INC-002:
+         delete_account removes storage.objects catalog rows by SQL, which Supabase documents
+         as orphaning the physical file rather than deleting it. Do not restore "permanently
+         deleted" for uploaded files until P06 delivers the Storage API lifecycle and the
+         owner validates it (SR-21, P09-047). -->
+    <string name="profile_action_delete_account">Delete account</string>
+    <string name="profile_delete_account_row_subtitle">Delete your account and remove your data</string>
+    <string name="profile_delete_account_confirm_title">Delete account?</string>
+    <string name="profile_delete_account_confirm_body">Your profile, messages, and friend connections will be deleted, and your uploaded photos, voice notes, and stickers will be removed from your account. Uploaded files may remain in server storage after deletion. This action cannot be undone. We will send a verification code to your email to confirm.</string>
+    <string name="profile_delete_account_confirm_send_code">Send code</string>
+    <string name="profile_delete_account_sheet_title">Confirm account deletion</string>
+    <string name="profile_delete_account_sheet_subtitle">Enter your account email (%1$s) and the verification code we sent to permanently delete your account.</string>
+    <string name="profile_delete_account_sheet_subtitle_no_email">Enter your account email and the verification code we sent to permanently delete your account.</string>
+    <string name="profile_delete_account_email_label">Email address</string>
+    <string name="profile_delete_account_email_supporting">Type %1$s to confirm</string>
+    <string name="profile_delete_account_code_label">Verification code</string>
+    <string name="profile_delete_account_code_supporting">Enter the verification code from your email</string>
+    <string name="profile_delete_account_resend">Resend code</string>
+    <string name="profile_delete_account_resend_cooldown">Resend code in %1$ds</string>
+    <string name="profile_delete_account_code_sent">A verification code was sent to your email.</string>
+    <string name="profile_delete_account_submit">Delete account permanently</string>
+    <string name="profile_error_delete_email_blank">Enter your account email address</string>
+    <string name="profile_error_delete_email_invalid">Enter a valid email address</string>
+    <string name="profile_error_delete_email_mismatch">Doesn't match your signed-in account email</string>
+    <string name="profile_error_delete_code_blank">Enter the verification code</string>
+    <string name="profile_error_delete_code_invalid">Enter the 6–10 digit code from your email</string>
+    <string name="profile_error_delete_code_expired">The verification code is invalid or has expired.</string>
+    <string name="profile_error_delete_email_limit">Too many verification emails sent. Please wait a minute or use the latest code in your inbox.</string>
+    <string name="profile_error_delete_email_delivery">Couldn't send the verification email. Please try again later.</string>
+    <string name="profile_error_delete_rate_limited">Too many attempts. Please wait a moment and try again.</string>
+    <string name="profile_error_delete_failed">Couldn't delete your account. Please try again.</string>
+
+    <!-- The editable profile (ADR 0017): the photo, the sections and their glass sheets. -->
+    <string name="profile_avatar_edit">Change profile photo</string>
+    <string name="profile_avatar_open">View profile photo</string>
+    <string name="profile_avatar_close">Close profile photo</string>
+    <string name="profile_group_account">Account</string>
+    <string name="profile_group_app">Settings</string>
+    <string name="profile_section_details">Profile information</string>
+    <string name="profile_section_details_description">Name and username</string>
+    <string name="profile_section_bio">Bio</string>
+    <string name="profile_section_bio_empty">Tell people a little about yourself</string>
+    <string name="profile_section_notifications_description">What this account sends, and what this device shows</string>
+
+    <string name="profile_photo_title">Profile photo</string>
+    <string name="profile_photo_subtitle">Everyone you chat with sees it.</string>
+    <string name="profile_photo_choose">Choose from library</string>
+    <string name="profile_photo_remove">Remove photo</string>
+    <string name="profile_photo_pick_failed">Couldn't read that image. Please pick another.</string>
+
+    <string name="profile_details_title">Profile information</string>
+    <string name="profile_details_subtitle">Your name is shown next to your messages; your username is how people find you.</string>
+    <string name="profile_field_first_name">First name</string>
+    <string name="profile_field_last_name">Last name</string>
+    <string name="profile_field_last_name_hint">Optional</string>
+    <string name="profile_field_username">Username</string>
+    <string name="profile_field_username_hint">3–20 lowercase letters, digits or underscores</string>
+    <string name="profile_username_checking">Checking…</string>
+    <string name="profile_username_available">Available</string>
+    <string name="profile_username_taken">Already taken</string>
+
+    <string name="profile_bio_title">Bio</string>
+    <string name="profile_bio_subtitle">A line about you, shown on your profile.</string>
+    <string name="profile_field_bio">Bio</string>
+    <string name="profile_bio_counter">%1$d/%2$d</string>
+
+    <string name="profile_notifications_sheet_subtitle">What this account sends, and what this device shows.</string>
+
+    <string name="profile_updated_details">Profile updated</string>
+    <string name="profile_updated_bio">Bio updated</string>
+    <string name="profile_updated_photo">Profile photo updated</string>
+    <string name="profile_updated_photo_removed">Profile photo removed</string>
+
+    <string name="profile_error_first_name_blank">Enter your first name.</string>
+    <string name="profile_error_name_too_short">Use at least 2 characters.</string>
+    <string name="profile_error_name_too_long">Use at most 32 characters.</string>
+    <string name="profile_error_username_blank">Choose a username.</string>
+    <string name="profile_error_username_invalid">Only lowercase letters, digits and underscores, 3 to 20 of them.</string>
+    <string name="profile_error_username_taken">Someone already has this username.</string>
+    <string name="profile_error_bio_too_long">Keep it under 140 characters.</string>
+    <string name="profile_error_photo_too_large">That image is too large. Pick one under 20 MB.</string>
+    <string name="profile_error_photo_invalid">That file isn't an image this app can use.</string>
+    <string name="profile_error_network">You are offline. Profile changes need a connection.</string>
+    <string name="profile_error_session_expired">Your session expired. Sign in again to edit your profile.</string>
+    <string name="profile_error_unknown">Couldn't save the change. Please try again.</string>
+
+    <string name="profile_notifications_title">Notifications</string>
+    <string name="profile_notifications_messages">Direct messages</string>
+    <string name="profile_notifications_groups">Group messages</string>
+    <string name="profile_notifications_mentions">Mentions</string>
+    <string name="profile_notifications_mentions_description">Messages that call you by name reach you even in muted chats and when group messages are off.</string>
+    <string name="profile_notifications_friend_requests">Friend requests</string>
+    <string name="profile_notifications_preview">Show message text</string>
+    <string name="profile_notifications_preview_description">Off: a notification says what kind of message arrived, never what it says.</string>
+    <string name="profile_notifications_no_push_disabled">This device has no push notifications: new messages are announced inside the app while it is open.</string>
+    <string name="profile_notifications_permission_title">Notifications are switched off</string>
+    <string name="profile_notifications_permission_body">The system hides them, so new messages would only show up inside the app. You can change that in the system settings.</string>
+    <string name="profile_notifications_permission_action">Allow notifications</string>
+    <string name="profile_notifications_permission_settings">Open settings</string>
+    <string name="profile_notifications_hidden_by_system">Notifications stay off until you allow them in the system settings.</string>
+    <string name="profile_notifications_error_network">You are offline. Notification settings need a connection.</string>
+    <string name="profile_notifications_error_session_expired">Your session expired. Sign in again to change the notification settings.</string>
+    <string name="profile_notifications_error_device">This device was refused. Please try again.</string>
+    <string name="profile_notifications_error_unknown">Couldn't save the notification settings. Please try again.</string>
+
+    <!-- Storage: the files this device downloaded from its conversations (ADR 0014). -->
+    <string name="profile_storage_row">Storage and files</string>
+    <string name="profile_storage_row_description">What this device keeps of your chats, and the space it takes.</string>
+    <string name="storage_title">Storage and files</string>
+    <string name="storage_used_label">Downloaded to this device</string>
+    <string name="storage_files_section">Downloaded files</string>
+    <string name="storage_types_section">By file type</string>
+    <string name="storage_filter_all">All</string>
+    <string name="storage_filter_photos">Photos</string>
+    <string name="storage_filter_videos">Videos</string>
+    <string name="storage_filter_audio">Audio</string>
+    <string name="storage_filter_documents">Documents</string>
+    <string name="storage_no_filter_results">No downloaded files of this type.</string>
+    <string name="storage_manage">Manage files</string>
+    <string name="storage_selection_hint">Select the files you want to remove from this device.</string>
+    <string name="storage_back">Back</string>
+    <string name="storage_select">Select files</string>
+    <string name="storage_close_selection">Clear the selection</string>
+    <string name="storage_select_all">Select all</string>
+    <string name="storage_selected_count">%1$d selected</string>
+    <string name="storage_delete_selected">Delete the selected files</string>
+    <string name="storage_delete_all">Delete every downloaded file</string>
+    <string name="storage_deleting">Freeing the space…</string>
+    <string name="storage_hint">Downloaded files stay on this device, so they play, open and show with no connection.</string>
+    <string name="storage_saved_to_device">Also saved to this device's gallery</string>
+    <string name="storage_empty_title">Nothing downloaded yet</string>
+    <string name="storage_empty_body">A photo, video, recording or document you download in a chat is kept here.</string>
+    <string name="storage_delete_all_title">Delete every downloaded file?</string>
+    <string name="storage_delete_all_body">They stay in your conversations, but this device needs a connection to show them again.</string>
+    <string name="storage_delete_action">Delete</string>
+    <string name="storage_cancel">Cancel</string>
+    <plurals name="storage_file_count">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+
+    <!-- Appearance: how this device renders light and dark surfaces (ADR 0035). -->
+    <string name="profile_theme_title">Theme</string>
+    <string name="profile_theme_subtitle">Applies across the app on this device.</string>
+    <string name="profile_theme_system">System</string>
+    <string name="profile_theme_system_description">Follows this device\'s light or dark setting</string>
+    <string name="profile_theme_light">Light</string>
+    <string name="profile_theme_light_description">Always uses light surfaces</string>
+    <string name="profile_theme_dark">Dark</string>
+    <string name="profile_theme_dark_description">Always uses dark surfaces</string>
+
+    <!-- DSAR personal data export (ADR 0037). -->
+    <string name="profile_export_data">Export your data</string>
+    <string name="profile_export_data_subtitle">Download a copy of your personal data</string>
+    <string name="profile_export_data_subtitle_processing">Preparing your archive…</string>
+    <string name="profile_export_data_subtitle_ready">Archive ready to download</string>
+    <string name="profile_data_export_title">Export your data</string>
+    <string name="profile_data_export_hero_subtitle">A portable copy of your account data</string>
+    <string name="profile_data_export_included_summary">Profile, connections, messages and media</string>
+    <string name="profile_data_export_details_expanded">Expanded</string>
+    <string name="profile_data_export_details_collapsed">Collapsed</string>
+    <string name="profile_data_export_description">Request a portable .zip of your account data, conversations, and 24-hour media download links.</string>
+    <string name="profile_data_export_privacy_caption">Your archive is prepared in the background and stays available for 24 hours. You can request one every 24 hours.</string>
+    <string name="profile_data_export_included_section">What is included</string>
+    <string name="profile_data_export_included_profile">Account identity, profile details, presence privacy, and notification preferences</string>
+    <string name="profile_data_export_included_social">Friends, friend requests, and accounts you have blocked</string>
+    <string name="profile_data_export_included_messages">Conversations, visible messages, reactions, stars, and poll votes</string>
+    <string name="profile_data_export_included_media">Sticker packs and 24-hour signed download links for media</string>
+    <string name="profile_data_export_delivery_section">Delivery method</string>
+    <string name="profile_data_export_delivery_in_app_title">Download in app</string>
+    <string name="profile_data_export_delivery_in_app_subtitle">Save the .zip archive directly to this device when ready</string>
+    <string name="profile_data_export_delivery_email_title">Send link by email</string>
+    <string name="profile_data_export_delivery_email_subtitle">Receive a 24-hour download link at your account email and download in app</string>
+    <string name="profile_data_export_status_section">Latest export</string>
+    <string name="profile_data_export_status_pending">Queued — waiting for the export worker…</string>
+    <string name="profile_data_export_status_processing">Packaging your data archive…</string>
+    <string name="profile_data_export_status_ready">Ready to download</string>
+    <string name="profile_data_export_status_ready_email_sent">Ready to download · Email link sent</string>
+    <string name="profile_data_export_status_expired">Expired — archives are deleted after 24 hours</string>
+    <string name="profile_data_export_status_failed">Export could not be completed. You can request a new one.</string>
+    <string name="profile_data_export_requested_at">Requested %1$s</string>
+    <string name="profile_data_export_expires_at">Expires %1$s</string>
+    <string name="profile_data_export_rate_limit_until">You can request another export after %1$s.</string>
+    <string name="profile_data_export_request_action">Request data export</string>
+    <string name="profile_data_export_requesting_action">Requesting export…</string>
+    <string name="profile_data_export_download_action">Save archive (.zip)</string>
+    <string name="profile_data_export_downloading_action">Downloading archive…</string>
+    <string name="profile_data_export_refresh_action">Refresh status</string>
+    <string name="profile_data_export_requested_in_app_toast">Your data export has started. We will let you know when it is ready.</string>
+    <string name="profile_data_export_requested_email_toast">Your data export has started. A download link will also be sent to your email.</string>
+    <string name="profile_data_export_saved_toast">Your data archive was saved.</string>
+    <string name="profile_data_export_save_failed_toast">The data archive could not be saved to this location.</string>
+    <string name="profile_error_data_export_rate_limited">You can only request one data export every 24 hours.</string>
+    <string name="profile_error_data_export_in_progress">A data export is already being prepared for your account.</string>
+    <string name="profile_error_data_export_not_ready">This data export archive is no longer available.</string>
+    <string name="profile_error_data_export_invalid_method">Please choose a valid delivery method.</string>
+    <string name="profile_error_data_export_unknown">Your data export could not be completed. Please try again.</string>
+    <!-- Signed-in devices and sessions (ADR 0038) -->
+    <string name="profile_group_security">Security</string>
+    <string name="profile_devices_row_description">Where your account is signed in. Sign out a device you no longer use.</string>
+    <string name="profile_devices_row_only_this">Only this device is signed in</string>
+    <plurals name="profile_devices_row_others">
+        <item quantity="one">This device and %1$d other</item>
+        <item quantity="other">This device and %1$d others</item>
+    </plurals>
+    <string name="profile_devices_title">Devices</string>
+    <string name="profile_devices_overview_title">YOUR SESSIONS</string>
+    <string name="profile_devices_overview_hint">Review the devices signed in to your account and sign out any you do not recognize.</string>
+    <plurals name="profile_devices_overview_count">
+        <item quantity="one">%1$d device</item>
+        <item quantity="other">%1$d devices</item>
+    </plurals>
+    <string name="profile_devices_current_section">THIS DEVICE</string>
+    <string name="profile_devices_other_section">OTHER DEVICES</string>
+    <string name="profile_devices_current_badge">This device</string>
+    <plurals name="profile_devices_count_badge">
+        <item quantity="one">%1$d device</item>
+        <item quantity="other">%1$d devices</item>
+    </plurals>
+    <string name="profile_devices_no_others">No other devices are signed in.</string>
+    <string name="profile_devices_activity_now">Active now</string>
+    <string name="profile_devices_activity_yesterday">Yesterday</string>
+    <plurals name="profile_devices_activity_minutes">
+        <item quantity="one">Active %1$d minute ago</item>
+        <item quantity="other">Active %1$d minutes ago</item>
+    </plurals>
+    <plurals name="profile_devices_activity_hours">
+        <item quantity="one">Active %1$d hour ago</item>
+        <item quantity="other">Active %1$d hours ago</item>
+    </plurals>
+    <plurals name="profile_devices_activity_days">
+        <item quantity="one">Active %1$d day ago</item>
+        <item quantity="other">Active %1$d days ago</item>
+    </plurals>
+    <plurals name="profile_devices_activity_weeks">
+        <item quantity="one">Active %1$d week ago</item>
+        <item quantity="other">Active %1$d weeks ago</item>
+    </plurals>
+    <string name="profile_devices_inactive">Inactive</string>
+    <string name="profile_devices_platform_android">Android</string>
+    <string name="profile_devices_platform_ios">iOS</string>
+    <string name="profile_devices_platform_desktop">Desktop</string>
+    <string name="profile_devices_platform_unknown">Unknown platform</string>
+    <string name="profile_devices_name_unknown">Unknown device</string>
+    <string name="profile_devices_app_version">MetoChat %1$s</string>
+    <string name="profile_devices_sign_out">Sign out</string>
+    <string name="profile_devices_sign_out_description">Sign out %1$s</string>
+    <string name="profile_devices_sign_out_others">Sign out all other devices</string>
+    <string name="profile_devices_confirm_one_title">Sign out %1$s?</string>
+    <string name="profile_devices_confirm_one_body">That device is signed out right away and needs your password to sign in again. Messages it has not sent yet cannot be recovered.</string>
+    <plurals name="profile_devices_confirm_others_title">
+        <item quantity="one">Sign out %1$d other device?</item>
+        <item quantity="other">Sign out %1$d other devices?</item>
+    </plurals>
+    <string name="profile_devices_confirm_others_body">Every device except this one is signed out right away and needs your password to sign in again.</string>
+    <string name="profile_devices_confirm_action">Sign out</string>
+    <string name="profile_devices_signed_out_toast">%1$s was signed out.</string>
+    <plurals name="profile_devices_signed_out_others_toast">
+        <item quantity="one">%1$d device was signed out.</item>
+        <item quantity="other">%1$d devices were signed out.</item>
+    </plurals>
+    <string name="profile_devices_signed_out_others_none_toast">There were no other devices to sign out.</string>
+    <string name="profile_devices_sign_out_failed_toast">That device could not be signed out. Please try again.</string>
+    <string name="profile_devices_sign_out_others_failed_toast">The other devices could not be signed out. Please try again.</string>
+    <string name="profile_devices_session_ended_toast">This session has ended. Please sign in again.</string>
+    <string name="profile_devices_error_title">Could not load your devices</string>
+    <string name="profile_devices_error_network">Check your connection and try again.</string>
+    <string name="profile_devices_error_unknown">Something went wrong. Please try again.</string>
+    <string name="profile_devices_error_session_ended">This session has ended. Please sign in again.</string>
+    <string name="profile_devices_retry">Try again</string>
+    <string name="profile_devices_not_updated">Not up to date</string>
+    <string name="profile_devices_loading">Loading your devices…</string>
+    <string name="profile_devices_empty_title">No devices yet</string>
+    <string name="profile_devices_empty_body">Devices appear here as soon as you sign in on them.</string>
+
+    <!-- Presence & last-seen privacy (ADR 0039) -->
+    <string name="profile_presence_privacy_title">Last seen &amp; online</string>
+    <string name="profile_presence_privacy_subtitle">Choose who can see when you are online or were last active.</string>
+    <string name="profile_presence_privacy_everyone">Everyone</string>
+    <string name="profile_presence_privacy_everyone_description">Anyone on MetoChat who hasn\'t blocked or been blocked by you</string>
+    <string name="profile_presence_privacy_friends">Friends</string>
+    <string name="profile_presence_privacy_friends_description">Only accepted friends can see your online status and last seen</string>
+    <string name="profile_presence_privacy_nobody">Nobody</string>
+    <string name="profile_presence_privacy_nobody_description">Hide your online status and last seen from everyone</string>
+    <string name="profile_presence_privacy_reciprocity_note">If you don\'t share your last seen and online status with someone, you won\'t be able to see theirs either. Blocked accounts never see each other\'s status.</string>
+    <string name="profile_presence_privacy_error_network">You are offline. Presence privacy changes need a connection.</string>
+    <string name="profile_presence_privacy_error_session_expired">Your session expired. Sign in again to change privacy settings.</string>
+    <string name="profile_presence_privacy_error_unknown">Couldn\'t save your privacy setting. Please try again.</string>
+
+    <!-- Server-managed retention: informational, not a per-account control. -->
+    <string name="retention_row_title">Message and file retention</string>
+    <string name="retention_row_subtitle">How the app cleans up deleted messages and unused files</string>
+    <string name="retention_title">Message and file retention</string>
+    <string name="retention_subtitle">Deleted-message cleanup is managed by the service. Unused-file cleanup is paused until the safer storage lifecycle is verified.</string>
+    <string name="retention_tombstones_label">Deleted messages</string>
+    <string name="retention_tombstones_description">Deletion markers are kept temporarily so other devices can sync the change before they are cleaned up.</string>
+    <string name="retention_hidden_label">Messages hidden from view</string>
+    <string name="retention_hidden_description">Delete for me hides a message from your view, not from anyone else\'s. It stays hidden while the message exists; its marker is removed when the message or your account is deleted.</string>
+    <string name="retention_storage_label">Unused attachments</string>
+    <string name="retention_storage_description">Unused attachment cleanup is paused while the safer reference-checked storage lifecycle is being introduced.</string>
+
+    <!-- Blocked accounts management sheet (ADR 0029 §3, second amendment). -->
+    <string name="profile_blocked_row_title">Blocked accounts</string>
+    <string name="profile_blocked_row_description">Review the people you blocked and let them back in.</string>
+    <string name="profile_blocked_title">Blocked accounts</string>
+    <string name="profile_blocked_subtitle">People you blocked can\'t message you, add you as a friend, or see when you\'re online.</string>
+    <string name="profile_blocked_notice">They aren\'t told when you unblock them. Messages they sent while blocked won\'t be delivered later.</string>
+    <string name="profile_blocked_empty_title">No blocked accounts</string>
+    <string name="profile_blocked_empty_body">Accounts you block will appear here, and you can unblock them at any time.</string>
+    <string name="profile_blocked_error_body">Couldn\'t load your blocked accounts.</string>
+    <string name="profile_blocked_retry">Try again</string>
+    <string name="profile_blocked_action_unblock">Unblock</string>
+    <string name="profile_blocked_action_unblock_cd">Unblock %1$s</string>
+    <string name="profile_blocked_confirm_title">Unblock %1$s?</string>
+    <string name="profile_blocked_confirm_body">They\'ll be able to message you and see when you\'re online again. They won\'t be told that you unblocked them.</string>
+    <string name="profile_blocked_toast_unblocked">%1$s can message you again</string>
+    <string name="profile_blocked_toast_restored">%1$s is blocked again</string>
+    <string name="profile_blocked_toast_undo">Undo</string>
+    <plurals name="profile_blocked_count">
+        <item quantity="one">%1$d account</item>
+        <item quantity="other">%1$d accounts</item>
+    </plurals>
+    <!-- E2EE key backup (ADR 0048) -->
+    <!-- E2EE device linking (ADR 0052) -->
+</resources>

@@ -1,0 +1,93 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.conversation
+
+import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationKind
+import com.metoly.metochat.core.model.conversation.ConversationParticipant
+import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.conversation.ConversationRole
+import com.metoly.metochat.core.model.conversation.LastMessagePreview
+import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.MessageKind
+import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.model.user.UserProfile
+import com.metoly.metochat.core.network.conversation.dto.ConversationPreviewDto
+import com.metoly.metochat.core.network.message.dto.MessageKindDto
+
+internal fun ConversationPreviewDto.toDomain(): ConversationPreview {
+    val kind = ConversationKind.fromValue(conversationKind)
+    val peerIdValue = this.peerId
+    val peerUsernameValue = this.peerUsername
+    val peer = if (peerIdValue != null && peerUsernameValue != null) {
+        UserProfile(
+            id = UserId(peerIdValue),
+            username = peerUsernameValue,
+            displayName = peerDisplayName,
+            avatarUrl = peerAvatarUrl,
+        )
+    } else {
+        null
+    }
+    return ConversationPreview(
+        id = ConversationId(conversationId),
+        peer = peer,
+        lastActivityAt = lastMessageAt ?: createdAt,
+        lastMessage = lastMessagePreview(),
+        unreadCount = unreadCount.coerceAtLeast(0),
+        peerLastReadAt = peerLastReadAt,
+        kind = kind,
+        title = conversationTitle,
+        participants = participants.map { participant ->
+            ConversationParticipant(
+                profile = UserProfile(
+                    id = UserId(participant.userId),
+                    username = participant.username,
+                    displayName = participant.displayName,
+                    avatarUrl = participant.avatarUrl,
+                ),
+                role = ConversationRole.fromValue(participant.role),
+                lastReadAt = participant.lastReadAt,
+                joinedAt = participant.joinedAt,
+            )
+        },
+        currentUserRole = currentUserRole?.let { ConversationRole.fromValue(it) },
+        groupPhotoPath = groupPhotoPath,
+        mutedUntil = mutedUntil,
+        pinnedAt = pinnedAt,
+        archivedAt = archivedAt,
+    )
+}
+
+private fun ConversationPreviewDto.lastMessagePreview(): LastMessagePreview? {
+    val id = lastMessageId ?: return null
+    val senderId = lastMessageSenderId ?: return null
+    val sentAt = lastMessageCreatedAt ?: return null
+    return LastMessagePreview(
+        id = MessageId(id),
+        senderId = UserId(senderId),
+        kind = if (lastMessageDeleted) MessageKind.Deleted else messageKindOf(lastMessageKind),
+        text = if (lastMessageDeleted || lastMessageKind == MessageKindDto.SYSTEM) "" else lastMessageBody.orEmpty(),
+        sentAt = sentAt,
+        attachmentCount = (lastMessageAttachmentCount ?: 0).coerceAtLeast(0),
+        fileName = lastMessageFileName,
+        durationMillis = lastMessageDurationMs,
+        mentionsMe = lastMessageMentionsMe,
+    )
+}
+
+/** A `public.message_kind` value; `null` (servers before media messages) means text. */
+internal fun messageKindOf(value: String?): MessageKind = when (value) {
+    null, MessageKindDto.TEXT -> MessageKind.Text
+    MessageKindDto.IMAGE -> MessageKind.Image
+    MessageKindDto.MULTI_IMAGE -> MessageKind.MultiImage
+    MessageKindDto.VIDEO -> MessageKind.Video
+    MessageKindDto.AUDIO -> MessageKind.Audio
+    MessageKindDto.AUDIO_FILE -> MessageKind.AudioFile
+    MessageKindDto.DOCUMENT -> MessageKind.Document
+    MessageKindDto.LOCATION -> MessageKind.Location
+    MessageKindDto.STICKER -> MessageKind.Sticker
+    MessageKindDto.POLL -> MessageKind.Poll
+    MessageKindDto.SYSTEM -> MessageKind.System
+    else -> MessageKind.Unsupported
+}

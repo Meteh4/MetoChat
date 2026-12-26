@@ -1,0 +1,438 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.di
+
+import com.metoly.metochat.core.common.di.APPLICATION_SCOPE
+import com.metoly.metochat.core.data.auth.ExternalAuthErrorBus
+import com.metoly.metochat.core.data.auth.SupabaseAuthCallbackHandler
+import com.metoly.metochat.core.data.auth.SupabaseAuthRepository
+import com.metoly.metochat.core.data.common.deviceLanguageTag
+import com.metoly.metochat.core.data.connectivity.NetworkConnectivityRepository
+import com.metoly.metochat.core.data.connectivity.NetworkMonitor
+import com.metoly.metochat.core.data.connectivity.RealtimeLiveUpdatesRepository
+import com.metoly.metochat.core.data.conversation.OfflineFirstConversationRepository
+import com.metoly.metochat.core.data.friend.BlockedUsersRepositoryImpl
+import com.metoly.metochat.core.data.friend.OfflineFirstFriendRepository
+import com.metoly.metochat.core.data.group.OfflineFirstGroupRepository
+import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.local.LocalBlockedState
+import com.metoly.metochat.core.data.local.SessionLocalDataOwner
+import com.metoly.metochat.core.data.location.OsmLocationRepository
+import com.metoly.metochat.core.data.media.FileKitDeviceMediaSaver
+import com.metoly.metochat.core.data.media.FileKitImageCompressor
+import com.metoly.metochat.core.data.media.FileKitLocalFileStore
+import com.metoly.metochat.core.data.media.ImageCompressor
+import com.metoly.metochat.core.data.media.LocalFileStore
+import com.metoly.metochat.core.data.media.PersistentMediaFileRepository
+import com.metoly.metochat.core.data.media.SupabaseMediaRepository
+import com.metoly.metochat.core.data.media.VideoTranscoder
+import com.metoly.metochat.core.data.message.MessagePreparer
+import com.metoly.metochat.core.data.message.OfflineFirstComposerDraftRepository
+import com.metoly.metochat.core.data.message.OfflineFirstMessageRepository
+import com.metoly.metochat.core.data.message.OutboxWriter
+import com.metoly.metochat.core.data.message.RetentionJobRepositoryImpl
+import com.metoly.metochat.core.data.message.SupabaseTypingRepository
+import com.metoly.metochat.core.data.notification.DefaultPushRegistrationRepository
+import com.metoly.metochat.core.data.notification.InAppNotificationDecider
+import com.metoly.metochat.core.data.notification.OfflineFirstNotificationRepository
+import com.metoly.metochat.core.data.notification.OfflineFirstPushMessageAccess
+import com.metoly.metochat.core.data.notification.OfflineFirstRichPushPreview
+import com.metoly.metochat.core.data.notification.PushMessageAccess
+import com.metoly.metochat.core.data.notification.RealtimeInAppNotificationCenter
+import com.metoly.metochat.core.data.notification.StoredNotificationPermissionPrompt
+import com.metoly.metochat.core.data.presence.SupabasePresenceRepository
+import com.metoly.metochat.core.data.settings.DefaultThemePreferencesRepository
+import com.metoly.metochat.core.data.sticker.OfflineFirstStickerLibraryRepository
+import com.metoly.metochat.core.data.sticker.StickerAnimationNormalizer
+import com.metoly.metochat.core.data.sticker.StickerFileImporter
+import com.metoly.metochat.core.data.sticker.StickerLibraryBackupSynchronizer
+import com.metoly.metochat.core.data.user.OfflineFirstProfileRepository
+import com.metoly.metochat.core.data.user.OfflineFirstUserRepository
+import com.metoly.metochat.core.data.user.SupabaseDataExportRepository
+import com.metoly.metochat.core.data.user.SupabaseDeviceSessionRepository
+import com.metoly.metochat.core.data.widget.DefaultPendingMessageJump
+import com.metoly.metochat.core.data.widget.RoomWidgetDataSources
+import com.metoly.metochat.core.data.widget.WidgetAvatarLoader
+import com.metoly.metochat.core.data.widget.WidgetAvatarProvider
+import com.metoly.metochat.core.data.widget.WidgetDataSources
+import com.metoly.metochat.core.data.widget.WidgetSnapshotPublisher
+import com.metoly.metochat.core.database.dao.ConversationDao
+import com.metoly.metochat.core.database.dao.MessageDao
+import com.metoly.metochat.core.database.LocalDatabaseAvailability
+import com.metoly.metochat.core.database.RoomSchemaProbe
+import com.metoly.metochat.core.database.di.databaseModule
+import com.metoly.metochat.core.domain.auth.AuthCallbackHandler
+import com.metoly.metochat.core.domain.auth.repository.EmailAuthRepository
+import com.metoly.metochat.core.domain.auth.repository.PasswordRecoveryRepository
+import com.metoly.metochat.core.domain.auth.repository.SessionRepository
+import com.metoly.metochat.core.domain.auth.repository.SocialAuthRepository
+import com.metoly.metochat.core.domain.connectivity.repository.ConnectivityRepository
+import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesRepository
+import com.metoly.metochat.core.domain.conversation.repository.ConversationRepository
+import com.metoly.metochat.core.domain.friend.repository.BlockedUsersRepository
+import com.metoly.metochat.core.domain.friend.repository.FriendRepository
+import com.metoly.metochat.core.domain.group.repository.GroupRepository
+import com.metoly.metochat.core.domain.location.repository.LocationRepository
+import com.metoly.metochat.core.domain.media.library.DeviceMediaSaver
+import com.metoly.metochat.core.domain.media.repository.MediaFileRepository
+import com.metoly.metochat.core.domain.media.repository.MediaRepository
+import com.metoly.metochat.core.domain.media.video.VideoCompressor
+import com.metoly.metochat.core.domain.message.repository.ComposerDraftRepository
+import com.metoly.metochat.core.domain.message.repository.MessageRepository
+import com.metoly.metochat.core.domain.message.repository.RetentionJobRepository
+import com.metoly.metochat.core.domain.message.repository.TypingRepository
+import com.metoly.metochat.core.domain.notification.NotificationPermissionPrompt
+import com.metoly.metochat.core.domain.notification.RichPushPreview
+import com.metoly.metochat.core.domain.notification.repository.InAppNotificationCenter
+import com.metoly.metochat.core.domain.notification.repository.NotificationRepository
+import com.metoly.metochat.core.domain.notification.repository.PushRegistrationRepository
+import com.metoly.metochat.core.domain.presence.repository.PresenceRepository
+import com.metoly.metochat.core.domain.settings.repository.ThemePreferencesRepository
+import com.metoly.metochat.core.domain.sticker.StickerBackupRepository
+import com.metoly.metochat.core.domain.sticker.StickerLibraryRepository
+import com.metoly.metochat.core.domain.user.repository.DataExportRepository
+import com.metoly.metochat.core.domain.user.repository.DeviceSessionRepository
+import com.metoly.metochat.core.domain.user.repository.ProfileRepository
+import com.metoly.metochat.core.domain.user.repository.UserRepository
+import com.metoly.metochat.core.domain.widget.PendingMessageJump
+import com.metoly.metochat.core.domain.widget.WidgetReloader
+import com.metoly.metochat.core.network.di.networkModule
+import com.metoly.metochat.core.network.sticker.StickerLibraryBackupRemoteDataSource
+import kotlin.time.Clock
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import org.koin.core.module.Module
+import org.koin.core.qualifier.named
+import org.koin.dsl.binds
+import org.koin.dsl.module
+
+public val dataModule: Module = module {
+    includes(networkModule, databaseModule, platformDataModule)
+
+    // What this device can do to a video before it is sent — the platform transcoder is the one
+    // answer, so the editor's tools and the sender limits can never disagree (ADR 0028, ADR 0044).
+    single<VideoCompressor> { get<VideoTranscoder>() }
+
+    single<CoroutineScope>(named(APPLICATION_SCOPE)) { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
+    single<Clock> { Clock.System }
+
+    single { ExternalAuthErrorBus() }
+
+    single {
+        SupabaseAuthRepository(
+            auth = get(),
+            externalErrorBus = get(),
+            nativeIdTokenSource = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+        )
+    } binds arrayOf(
+        SessionRepository::class,
+        EmailAuthRepository::class,
+        SocialAuthRepository::class,
+        PasswordRecoveryRepository::class,
+    )
+
+    single<AuthCallbackHandler> { SupabaseAuthCallbackHandler(auth = get(), externalErrorBus = get()) }
+
+    // Offline first (PROJECT_RULES §8.8): the device database belongs to the signed-in user.
+    single<LocalDataOwner>(createdAtStart = true) {
+        SessionLocalDataOwner(
+            sessionRepository = get(),
+            metadata = get(),
+            eraser = get(),
+            files = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+        )
+    }
+    single(createdAtStart = true) {
+        LocalDatabaseAvailability(
+            probe = RoomSchemaProbe(get()),
+            scope = get(named(APPLICATION_SCOPE)),
+        )
+    }
+    // The one question the screen asks: may the app be used right now, and if not, why (P01-037).
+    single(createdAtStart = true) {
+        LocalBlockedState(
+            availability = get(),
+            owner = get(),
+            scope = get(named(APPLICATION_SCOPE)),
+        )
+    }
+    single<ConnectivityRepository> { NetworkConnectivityRepository(monitor = get()) }
+    single<LiveUpdatesRepository>(createdAtStart = true) {
+        RealtimeLiveUpdatesRepository(connection = get(), monitor = get(), scope = get(named(APPLICATION_SCOPE)))
+    }
+
+    single<UserRepository> {
+        OfflineFirstUserRepository(remote = get(), profiles = get(), owner = get(), network = get())
+    }
+    single<ProfileRepository> {
+        OfflineFirstProfileRepository(
+            remote = get(),
+            profiles = get(),
+            files = get(),
+            imageCompressor = get(),
+            owner = get(),
+            network = get(),
+        )
+    }
+    single<DataExportRepository> {
+        SupabaseDataExportRepository(
+            remote = get(),
+            owner = get(),
+            files = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+            ioDispatcher = get(named(IO_DISPATCHER)),
+        )
+    }
+    // Eager: the installation registers itself (and hears about remote sign-outs) from startup.
+    single<DeviceSessionRepository>(createdAtStart = true) {
+        SupabaseDeviceSessionRepository(
+            remote = get(),
+            owner = get(),
+            identity = get(),
+            liveUpdates = get(),
+            sessionRepository = get(),
+            clock = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+            ioDispatcher = get(named(IO_DISPATCHER)),
+        )
+    }
+    // The Profile tab's blocked-accounts sheet (ADR 0029 §3): a management list read on demand.
+    single<BlockedUsersRepository> { BlockedUsersRepositoryImpl(remote = get()) }
+    single<FriendRepository> {
+        OfflineFirstFriendRepository(
+            remote = get(),
+            friends = get(),
+            requests = get(),
+            pagingStates = get(),
+            transactions = get(),
+            owner = get(),
+            network = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+        )
+    }
+    // Eager: stored read receipts are sent as soon as the app runs, without opening a chat.
+    single<ConversationRepository>(createdAtStart = true) {
+        OfflineFirstConversationRepository(
+            remote = get(),
+            groupRemote = get(),
+            conversations = get(),
+            messages = get(),
+            outbox = get(),
+            drafts = get(),
+            pendingReads = get(),
+            pagingStates = get(),
+            transactions = get(),
+            owner = get(),
+            network = get(),
+            clock = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+        )
+    }
+    single<GroupRepository> {
+        OfflineFirstGroupRepository(
+            remote = get(),
+            media = get(),
+            files = get(),
+            imageCompressor = get(),
+            conversationsRemote = get(),
+            conversations = get(),
+            messages = get(),
+            outbox = get(),
+            drafts = get(),
+            pendingReads = get(),
+            pagingStates = get(),
+            transactions = get(),
+            owner = get(),
+            network = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+        )
+    }
+    // Eager: foreground presence heartbeats and clean disconnects run automatically for the signed-in
+    // account without waiting for a specific screen to observe peer status (ADR 0039).
+    single<PresenceRepository>(createdAtStart = true) {
+        SupabasePresenceRepository(
+            remote = get(),
+            sessionRepository = get(),
+            liveUpdates = get(),
+            network = get(),
+            preferences = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+            clock = get(),
+        )
+    }
+    single<LocalFileStore> { FileKitLocalFileStore() }
+    single<ImageCompressor> { FileKitImageCompressor() }
+    single<DeviceMediaSaver> { FileKitDeviceMediaSaver() }
+    // Eager (ADR 0041): the backup reconciles at startup and reports its status to the sign-out
+    // guard before any chat has been opened.
+    single(createdAtStart = true) {
+        StickerLibraryBackupSynchronizer(
+            dao = get(),
+            files = get(),
+            remote = get<StickerLibraryBackupRemoteDataSource>(),
+            owner = get(),
+            network = get<NetworkMonitor>(),
+            liveUpdates = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+        )
+    } binds arrayOf(StickerBackupRepository::class)
+    single { StickerAnimationNormalizer() }
+    single { StickerFileImporter(dao = get(), files = get(), clock = get(), normalizer = get()) }
+    single<StickerLibraryRepository> {
+        OfflineFirstStickerLibraryRepository(
+            dao = get(),
+            files = get(),
+            clock = get(),
+            backgroundRemover = get(),
+            backup = get(),
+            importer = get(),
+        )
+    }
+    single {
+        MessagePreparer(
+            files = get(),
+            imageCompressor = get(),
+            videoInspector = get(),
+            audioInspector = get(),
+            ioDispatcher = get(named(IO_DISPATCHER)),
+            videoTranscoder = get(),
+        )
+    }
+    single<MediaRepository> {
+        SupabaseMediaRepository(
+            remote = get(),
+            files = get(),
+            clock = get(),
+            ioDispatcher = get(named(IO_DISPATCHER)),
+        )
+    }
+    single<MediaFileRepository> {
+        PersistentMediaFileRepository(
+            remote = get(),
+            files = get(),
+            records = get(),
+            clock = get(),
+            ioDispatcher = get(named(IO_DISPATCHER)),
+        )
+    }
+    single<LocationRepository> {
+        OsmLocationRepository(device = get(), geocoding = get(), languageTag = ::deviceLanguageTag)
+    }
+    single { OutboxWriter(outbox = get(), owner = get(), scope = get(named(APPLICATION_SCOPE))) }
+    single<MessageRepository>(createdAtStart = true) {
+        OfflineFirstMessageRepository(
+            remote = get(),
+            media = get(),
+            preparer = get(),
+            files = get(),
+            messages = get(),
+            pagingStates = get(),
+            metadata = get(),
+            transactions = get(),
+            outbox = get(),
+            owner = get(),
+            network = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+            clock = get(),
+        )
+    }
+    // The composer's unsent text (ADR 0034): device-local, written when typing pauses.
+    single<RetentionJobRepository> { RetentionJobRepositoryImpl(supabase = get()) }
+    single<ComposerDraftRepository> {
+        OfflineFirstComposerDraftRepository(drafts = get(), owner = get(), clock = get())
+    }
+    single<TypingRepository> { SupabaseTypingRepository(remote = get(), sessionRepository = get()) }
+
+    // Notifications (ADR 0013). The in-app center is eager: announcements must work from the first
+    // foreground moment, without a screen that happens to collect them.
+    single { InAppNotificationDecider() }
+    single<NotificationRepository> {
+        OfflineFirstNotificationRepository(
+            remote = get(),
+            conversations = get(),
+            owner = get(),
+            network = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+        )
+    }
+    // Locally read rich push previews (ADR 0050). The port is common, but only a platform that
+    // receives data-only pushes — Android in phase 1 — calls it, before the OS notification is
+    // posted. Nothing here is eager: a push-only process resolves it on demand with a short budget.
+    single<PushMessageAccess> {
+        OfflineFirstPushMessageAccess(messages = get())
+    }
+    single<RichPushPreview> {
+        OfflineFirstRichPushPreview(
+            access = get(),
+            preferences = get(),
+            owner = get(),
+            network = get(),
+        )
+    }
+    single<InAppNotificationCenter>(createdAtStart = true) {
+        RealtimeInAppNotificationCenter(
+            remote = get(),
+            owner = get(),
+            network = get(),
+            liveUpdates = get(),
+            preferences = get(),
+            decider = get(),
+            clock = get(),
+            messaging = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+        )
+    }
+    single<NotificationPermissionPrompt> { StoredNotificationPermissionPrompt(store = get()) }
+
+    // Eager: the registration of this installation is kept in line with the session from startup on.
+    single<PushRegistrationRepository>(createdAtStart = true) {
+        DefaultPushRegistrationRepository(
+            messaging = get(),
+            remote = get(),
+            owner = get(),
+            network = get(),
+            liveUpdates = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+        )
+    }
+
+    // Device-local appearance preference (ADR 0035): survives restarts, process death, and sign-out.
+    single<ThemePreferencesRepository> {
+        DefaultThemePreferencesRepository(
+            store = get(),
+            ioDispatcher = get(named(IO_DISPATCHER)),
+        )
+    }
+
+    // Home-screen widgets (ADR 0049). Eager and application-scoped: it observes the offline Room
+    // cache and re-publishes a snapshot to the native widgets whenever chat data, preview or theme
+    // preferences change. Sign-out writes an explicit signed-out snapshot (K2); the platform sink
+    // and the OS reloader are bound in `platformDataModule` / the platform entry point.
+    single<PendingMessageJump> { DefaultPendingMessageJump() }
+    single<WidgetDataSources> {
+        RoomWidgetDataSources(
+            conversations = get<ConversationDao>(),
+            messages = get<MessageDao>(),
+        )
+    }
+    single<WidgetAvatarProvider> { WidgetAvatarLoader(media = get(), ioDispatcher = get(named(IO_DISPATCHER))) }
+    single<WidgetSnapshotPublisher>(createdAtStart = true) {
+        WidgetSnapshotPublisher(
+            dataSources = get(),
+            notifications = get<NotificationRepository>(),
+            themePreferences = get<ThemePreferencesRepository>(),
+            sessions = get<SessionRepository>(),
+            owner = get<LocalDataOwner>(),
+            sink = get(),
+            avatars = get(),
+            reloader = get<WidgetReloader>(),
+            ioDispatcher = get(named(IO_DISPATCHER)),
+            clock = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+            network = get<NetworkMonitor>(),
+        )
+    }
+}

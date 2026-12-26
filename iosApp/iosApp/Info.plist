@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.metoly.metochat.auth</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>metochat</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.metoly.metochat.google</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>$(GOOGLE_IOS_URL_SCHEME)</string>
+			</array>
+		</dict>
+	</array>
+	<key>GIDClientID</key>
+	<string>$(GOOGLE_IOS_CLIENT_ID)</string>
+	<key>MetoNativeAppleSignIn</key>
+	<string>$(METO_NATIVE_APPLE_SIGN_IN)</string>
+	<key>MetoAppleCapabilities</key>
+	<string>$(METO_APPLE_CAPABILITIES)</string>
+	<key>MetoNotificationKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)com.metoly.metochat.notifications</string>
+	<key>NSCameraUsageDescription</key>
+	<string>MetoChat uses the camera to take photos you send in chats and to scan a friend's QR code when you choose Scan.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>MetoChat uses your location only when you choose to share it in a chat.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>MetoChat uses the microphone to record voice messages.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>MetoChat saves photos and videos from your chats to your library when you choose Save.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<!-- Push notifications: the app is woken for a message, not only when the user opens it. -->
+		<string>remote-notification</string>
+	</array>
+</dict>
+</plist>

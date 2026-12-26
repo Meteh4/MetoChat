@@ -1,0 +1,81 @@
+Precise seeking in ComposeMediaPlayer's macOS desktop player (Copyright MetoChat contributors).
+
+Against: kdroidfilter/ComposeMediaPlayer v0.11.4 (master is identical in this method).
+Apply:   git apply docs/upstream/composemediaplayer-macos-precise-seek.patch   (in the library checkout)
+Build:   mediaplayer/src/jvmMain/native/macos/build.sh  (swiftc + clang; JAVA_HOME for the JNI headers)
+
+Why: `AVPlayer.seek(to:)` without tolerances is AVFoundation's fast seek and lands on the
+nearest keyframe — seconds from the requested time on ordinary footage — so the player's clock,
+`sliderPos` and every consumer's seek bar show a position the user never chose, and a seek to
+the end lands before it. ExoPlayer (Android) and the library's own iOS player seek exactly; the
+Windows player drops the frames before the target and the Linux player seeks with
+GST_SEEK_FLAG_ACCURATE, so macOS is the only inexact backend. See MetoChat ADR 0027.
+
+--- a/mediaplayer/src/jvmMain/native/macos/NativeVideoPlayer.swift
++++ b/mediaplayer/src/jvmMain/native/macos/NativeVideoPlayer.swift
+@@ -1307,6 +1307,12 @@
+     }
+ 
+     /// Seeks to the specified time (in seconds).
++    ///
++    /// Local files and non-HLS streams are seeked sample-accurately (zero tolerance). The
++    /// default `seek(to:)` lands on the nearest keyframe, which on ordinary footage can be
++    /// seconds away from the requested time — a seek to the end then lands before it and the
++    /// reported `currentTime` differs from what the caller asked for. HLS keeps a tolerance for
++    /// efficient segment-aligned seeking.
+     func seekTo(time: Double) {
+         guard let player = player else { return }
+         let newTime = CMTime(seconds: time, preferredTimescale: 600)
+@@ -1315,18 +1321,42 @@
+         if isHLSStream {
+             let tolerance = CMTime(seconds: 1.0, preferredTimescale: 600)
+             player.seek(to: newTime, toleranceBefore: tolerance, toleranceAfter: tolerance)
+-        } else {
+-            player.seek(to: newTime)
++            return
++        }
++
++        if isPlaying {
++            // The capture timer picks frames up at the landed position.
++            player.seek(to: newTime, toleranceBefore: .zero, toleranceAfter: .zero)
++            return
++        }
++
++        // Paused: an accurate seek decodes forward from the preceding keyframe, so the frame at
++        // the new position is only available once the seek has landed. The Kotlin side reads a
++        // single frame right after this call returns, so wait (bounded) for the seek to land and
++        // capture the frame then. The completion runs on an AVFoundation queue, never on the
++        // caller's thread, and this method is called from the Kotlin player's own dispatcher.
++        let landed = DispatchSemaphore(value: 0)
++        player.seek(to: newTime, toleranceBefore: .zero, toleranceAfter: .zero) { _ in
++            landed.signal()
++        }
++        _ = landed.wait(timeout: .now() + .milliseconds(500))
++        captureFrameAtCurrentTime()
++    }
+ 
+-            // Update frame at the new position if paused
+-            if !isPlaying, let output = videoOutput {
+-                if output.hasNewPixelBuffer(forItemTime: newTime),
+-                   let pixelBuffer = output.copyPixelBuffer(
+-                       forItemTime: newTime, itemTimeForDisplay: nil)
+-                {
+-                    retainLatestPixelBuffer(pixelBuffer)
+-                }
++    /// Captures the frame at the item's current time once the output has rendered it (polled
++    /// briefly: the output needs a moment after a seek lands), for display while paused.
++    private func captureFrameAtCurrentTime() {
++        guard let output = videoOutput, let item = player?.currentItem else { return }
++        let currentTime = item.currentTime()
++        for _ in 0..<10 {
++            if output.hasNewPixelBuffer(forItemTime: currentTime),
++               let pixelBuffer = output.copyPixelBuffer(
++                   forItemTime: currentTime, itemTimeForDisplay: nil)
++            {
++                retainLatestPixelBuffer(pixelBuffer)
++                return
+             }
++            usleep(10_000)
+         }
+     }
+ 

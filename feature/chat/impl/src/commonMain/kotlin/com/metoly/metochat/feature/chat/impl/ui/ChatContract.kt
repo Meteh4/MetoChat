@@ -1,0 +1,557 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+@file:UseSerializers(ImmutableListSerializer::class)
+
+package com.metoly.metochat.feature.chat.impl.ui
+
+import androidx.compose.runtime.Immutable
+import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
+import com.metoly.metochat.core.model.conversation.ConversationError
+import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.model.media.MediaError
+import com.metoly.metochat.core.model.media.MediaQuality
+import com.metoly.metochat.core.model.sticker.StickerLibraryError
+import com.metoly.metochat.core.model.sticker.StickerRef
+import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.media.RecordingError
+import com.metoly.metochat.core.model.notification.MuteDuration
+import com.metoly.metochat.core.model.message.MessageError
+import com.metoly.metochat.core.ui.paging.LoadMoreStatus
+import com.metoly.metochat.core.ui.time.DateLabel
+import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
+import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
+import com.metoly.metochat.feature.chat.impl.ui.model.ChatPeerUi
+import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MediaEditorUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
+import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
+import com.metoly.metochat.feature.chat.impl.ui.model.VideoEditsUi
+import com.metoly.metochat.feature.chat.impl.ui.model.VideoPreviewUi
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
+import kotlinx.serialization.UseSerializers
+
+/**
+ * Temporary editor state for creating a sticker in one of the user's packs.
+ *
+ * @property sourceBytes the photo as picked, decoded by the editor itself.
+ * @property sourceFile where the photo came from, which the automatic cutout reads again.
+ * @property canAutoCutout whether this device can find the subject by itself.
+ * @property isCuttingOut whether the automatic cutout is running.
+ * @property cutout the latest automatic cutout, for the editor to apply as a mask.
+ */
+@Immutable
+@Serializable
+internal data class StickerEditorUi(
+    val packId: String,
+    val name: String,
+    @Transient val sourceBytes: ByteArray? = null,
+    @Transient val sourceFile: LocalFile? = null,
+    val canAutoCutout: Boolean = false,
+    val isSaving: Boolean = false,
+    val isCuttingOut: Boolean = false,
+    @Transient val cutout: StickerCutoutUi? = null,
+) {
+    override fun equals(other: Any?): Boolean =
+        other is StickerEditorUi &&
+            packId == other.packId &&
+            name == other.name &&
+            sourceBytes contentEquals other.sourceBytes &&
+            sourceFile == other.sourceFile &&
+            canAutoCutout == other.canAutoCutout &&
+            isSaving == other.isSaving &&
+            isCuttingOut == other.isCuttingOut &&
+            cutout == other.cutout
+
+    override fun hashCode(): Int {
+        var result = packId.hashCode()
+        result = 31 * result + name.hashCode()
+        result = 31 * result + sourceBytes.contentHashCode()
+        result = 31 * result + (sourceFile?.hashCode() ?: 0)
+        result = 31 * result + canAutoCutout.hashCode()
+        result = 31 * result + isSaving.hashCode()
+        result = 31 * result + isCuttingOut.hashCode()
+        result = 31 * result + (cutout?.hashCode() ?: 0)
+        return result
+    }
+}
+
+/**
+ * One result of the automatic cutout: the subject on a transparent background, applied by the
+ * editor once per [revision] so a second run replaces the first.
+ */
+@Immutable
+internal class StickerCutoutUi(val revision: Int, val pngBytes: ByteArray)
+
+/**
+ * @property peer `null` until the conversation is loaded; group chats carry a group title and member count.
+ * @property items newest first.
+ */
+@Immutable
+@Serializable
+internal data class ChatUiState(
+    val peer: ChatPeerUi? = null,
+    val items: ImmutableList<ChatItemUi> = persistentListOf(),
+    val itemIndexOwner: String = "",
+    val itemIndexRevision: Long = 0L,
+    /** Changes only when the compact facts read by deletion-animation bookkeeping change. */
+    val burstRevision: Long = 0L,
+) {
+    /**
+     * The mapper's `ChatItemIdentityCache` reuses the same list instance when every row is
+     * unchanged. Comparing that reference avoids StateFlow's otherwise O(N) list equality on the
+     * main thread; a new list is a meaningful timeline frame, even if its rows happen to compare
+     * equal. [peer], [itemIndexOwner], [itemIndexRevision] and [burstRevision] remain
+     * value-compared; the revisions let the screen reuse key/id and deletion-burst indexes without
+     * rescanning content-only timeline changes.
+     */
+    override fun equals(other: Any?): Boolean =
+        other is ChatUiState &&
+            peer == other.peer &&
+            items === other.items &&
+            itemIndexOwner == other.itemIndexOwner &&
+            itemIndexRevision == other.itemIndexRevision &&
+            burstRevision == other.burstRevision
+
+    /** Equal values have equal scalar hashes; omitting the timeline avoids an O(N) traversal. */
+    override fun hashCode(): Int {
+        var result = peer?.hashCode() ?: 0
+        result = 31 * result + itemIndexOwner.hashCode()
+        result = 31 * result + itemIndexRevision.hashCode()
+        result = 31 * result + burstRevision.hashCode()
+        return result
+    }
+}
+
+/** Initial-load and unavailable branches for the chat body. */
+@Immutable
+@Serializable
+internal data class ChatAvailabilityUi(
+    val isUnavailable: Boolean = false,
+    val isLoading: Boolean = true,
+)
+
+/** The confirmation dialog for deleting this conversation. */
+@Immutable
+@Serializable
+internal data class ChatDeletionDialogUi(
+    val isVisible: Boolean = false,
+    val isDeleting: Boolean = false,
+)
+
+/** Staged files and their media-analysis state, consumed by the composer and media editor only. */
+@Immutable
+@Serializable
+internal data class ChatStagedAttachmentsUi(
+    val attachments: ImmutableList<StagedAttachmentUi> = persistentListOf(),
+    val videoPreviews: ImmutableList<VideoPreviewUi> = persistentListOf(),
+    val hasUnsendableVideo: Boolean = false,
+)
+
+/** Paging controls consumed only by the message list. */
+@Immutable
+@Serializable
+internal data class ChatPagingUi(
+    val canLoadOlder: Boolean = false,
+    val loadOlderStatus: LoadMoreStatus = LoadMoreStatus.Idle,
+)
+
+/** Device-level features consumed by the composer and media editor. */
+@Immutable
+@Serializable
+internal data class ChatDeviceCapabilitiesUi(
+    val canRecordVoice: Boolean = false,
+    val canEditVideos: Boolean = false,
+    val canCompressVideos: Boolean = false,
+)
+
+@Serializable
+internal sealed interface ChatAction {
+
+    /** Sends the staged attachments (with [text] as caption) or a text message. */
+    @Serializable
+    data class SendMessage(val text: String) : ChatAction
+
+    /**
+     * Sends a sticker at once: stickers are never staged above the composer. [ref] names the
+     * library or bundled sticker it was picked from, so it is remembered among the recent ones.
+     */
+    @Serializable
+    data class SendSticker(
+        val draft: com.metoly.metochat.core.model.message.MessageDraft,
+        val ref: StickerRef? = null,
+    ) : ChatAction
+
+    /** Loads the original bytes of a visible uploaded sticker so animated WebP can be rendered. */
+    @Serializable
+    data class LoadStickerAsset(val messageKey: String, val source: MediaSource) : ChatAction
+
+    /** Releases sticker bytes after their bubble leaves composition. */
+    @Serializable
+    data class UnloadStickerAsset(val messageKey: String) : ChatAction
+
+    /** Selects the active local pack in the sticker library. */
+    @Serializable
+    data class SelectStickerPack(val packId: String) : ChatAction
+
+    /** Starts a delayed sticker backup at once instead of waiting for its next retry. */
+    @Serializable
+    data object RetryStickerBackup : ChatAction
+
+    @Serializable
+    data class CreateStickerPack(val name: String) : ChatAction
+
+    @Serializable
+    data class DeleteStickerPack(val packId: String) : ChatAction
+
+    @Serializable
+    data class RenameStickerPack(val packId: String, val name: String) : ChatAction
+
+    /** Keeps a sticker received in the chat in one of the user's packs. */
+    @Serializable
+    data class SaveStickerToPack(val packId: String, val source: MediaSource, val name: String) : ChatAction
+
+    /** Imports files copied from the system picker into the selected device-local pack. */
+    @Serializable
+    data class ImportStickerFiles(
+        val packId: String,
+        val files: List<LocalFile>,
+        val unreadableCount: Int = 0,
+    ) : ChatAction
+
+    @Serializable
+    data class RemoveSticker(val packId: String, val stickerId: String) : ChatAction
+
+    /** Loads a photo into the sticker editor; it is not changed or saved until the user confirms. */
+    @Serializable
+    data class CreateStickerFromPhoto(val packId: String, val file: LocalFile) : ChatAction
+
+    /** Runs the device's automatic cutout on the editor's photo; the editor applies the result. */
+    data object RemoveStickerBackground : ChatAction
+
+    /** Saves the image produced by the sticker editor into its selected local pack. */
+    @Serializable
+    data class SaveStickerEdits(val packId: String, val name: String, val pngBytes: ByteArray) : ChatAction {
+        override fun equals(other: Any?): Boolean =
+            other is SaveStickerEdits &&
+                packId == other.packId &&
+                name == other.name &&
+                pngBytes.contentEquals(other.pngBytes)
+
+        override fun hashCode(): Int {
+            var result = packId.hashCode()
+            result = 31 * result + name.hashCode()
+            result = 31 * result + pngBytes.contentHashCode()
+            return result
+        }
+    }
+
+    @Serializable
+    data object CancelStickerEditor : ChatAction
+
+    /** Creates a poll at once: polls are stored by the server, never staged above the composer. */
+    @Serializable
+    data class SendPoll(val draft: com.metoly.metochat.core.model.message.MessageDraft.Poll) : ChatAction
+
+    /** Votes on a poll: [optionIds] replace the earlier choices; an empty list withdraws the vote. */
+    data class VoteOnPoll(val messageId: String, val optionIds: ImmutableList<String>) : ChatAction
+
+    /**
+     * The composer text changed (not held in the state: R-PERF-10). It drives the typing indicator
+     * and, after a pause, the stored draft of the chat ([ChatEffect.RestoreComposerDraft] brings it
+     * back — ADR 0034).
+     */
+    @Serializable
+    data class InputChanged(val text: String) : ChatAction
+
+    /**
+     * Files picked by the user from [source] (which decides how they are sent).
+     * [unreadableCount] files could not be read and were left out.
+     */
+    @Serializable
+    data class AttachFiles(
+        val files: List<LocalFile>,
+        val source: AttachSource,
+        val unreadableCount: Int = 0,
+    ) : ChatAction
+
+    @Serializable
+    data class RemoveAttachment(val key: String) : ChatAction
+
+    /** Moves staged file [key] to position [toIndex] among the staged files (a drag in the editor's strip). */
+    @Serializable
+    data class MoveAttachment(val key: String, val toIndex: Int) : ChatAction
+
+    /** Opens the media editor on staged file [key], or on the first staged photo or video. */
+    @Serializable
+    data class OpenMediaEditor(val key: String? = null) : ChatAction
+
+    /** Closes the media editor; the files stay staged above the composer. */
+    @Serializable
+    data object CloseMediaEditor : ChatAction
+
+    /** Staged photo [key] now shows [edits], rendered into [rendered]; the picked photo is kept as the original. */
+    @Serializable
+    data class ApplyImageEdits(val key: String, val edits: ImageEditsUi, val rendered: LocalFile) : ChatAction
+
+    /** Staged photo [key] goes back to the picked photo. */
+    @Serializable
+    data class ClearImageEdits(val key: String) : ChatAction
+
+    @Serializable
+    data class SetAttachmentQuality(val key: String, val quality: MediaQuality) : ChatAction
+
+    /** Staged video [key] is sent cut and muted as [edits] say; `null` sends it whole, with its sound. */
+    @Serializable
+    data class SetVideoEdits(val key: String, val edits: VideoEditsUi?) : ChatAction
+
+    /** Reads staged video [key] again for the editor's video tools when its preview is missing. */
+    @Serializable
+    data class LoadVideoPreview(val key: String) : ChatAction
+
+    /** Start recording a voice message; the microphone permission is already granted. */
+    @Serializable
+    data object StartRecording : ChatAction
+
+    /** Finish the recording: send it, or throw it away. */
+    @Serializable
+    data class StopRecording(val send: Boolean) : ChatAction
+
+    @Serializable
+    data object MicrophonePermissionDenied : ChatAction
+
+    /**
+     * Fetch a message's file onto this device, so it plays, opens and shows without a connection:
+     * what a bubble's download control asks for, and what a photo asks for as soon as it is seen.
+     * Progress goes to `MediaDownloads` (one bubble reads it) rather than through an effect, and a
+     * file that is already here or already arriving is ignored.
+     *
+     * @property isAutomatic a photo fetched because it is on screen, not because the user asked:
+     *   these wait their turn behind a small number of permits and fail quietly.
+     */
+    @Serializable
+    data class DownloadMedia(
+        val source: MediaSource,
+        val file: MediaFileUi,
+        val isAutomatic: Boolean = false,
+    ) : ChatAction
+
+    /** Play the voice message of message [key]: its file arrives as [ChatEffect.PlayAudio]. */
+    @Serializable
+    data class PrepareAudio(val key: String, val source: MediaSource) : ChatAction
+
+    /** Open the document of message [key] in another app (downloading it first if needed). */
+    @Serializable
+    data class OpenDocument(val key: String, val source: MediaSource, val fileName: String) : ChatAction
+
+    /** No app on the device could open a document. */
+    @Serializable
+    data object DocumentNotOpenable : ChatAction
+
+    @Serializable
+    data object LoadOlderMessages : ChatAction
+
+    /** Loading older messages failed; the user asks again. */
+    @Serializable
+    data object RetryLoadOlderMessages : ChatAction
+
+    @Serializable
+    data class RetryMessage(val clientId: String) : ChatAction
+
+    /** Throws away an own message that is not stored yet (failed, or canceled while uploading). */
+    @Serializable
+    data class DeleteMessage(val clientId: String) : ChatAction
+
+    /**
+     * Opens the menu of message [key]: a long press on its bubble, or the selection bar's "more
+     * actions" button while it is the only selected message.
+     */
+    @Serializable
+    data class OpenMessageActions(val key: String) : ChatAction
+
+    /** Removes the selected stored messages for this user and discards selected failed outbox items. */
+    @Serializable
+    data class DeleteSelectedMessages(val keys: List<String>) : ChatAction
+
+    /** Stars or unstars all selected stored messages. */
+    @Serializable
+    data class ToggleSelectedStars(val keys: List<String>, val starred: Boolean) : ChatAction
+
+    @Serializable
+    data object DismissMessageActions : ChatAction
+
+    /** Reacts with [emoji], or removes the reaction when it is already the user's. */
+    @Serializable
+    data class ToggleReaction(val messageId: String, val emoji: String) : ChatAction
+    data class ToggleStar(val messageId: String, val starred: Boolean) : ChatAction
+
+    /** Swipe or "Reply": the next message quotes message [key]. */
+    @Serializable
+    data class StartReply(val key: String) : ChatAction
+
+    /** "Edit": the field gets the text of message [messageId] ([ChatEffect.FillComposer]). */
+    @Serializable
+    data class StartEdit(val messageId: String) : ChatAction
+
+    /** Closes the reply / edit bar above the field. */
+    @Serializable
+    data object CancelComposerMode : ChatAction
+
+    /** Dismisses the unfurled link preview card above the composer for the URL currently typed. */
+    @Serializable
+    data object DismissComposerLinkPreview : ChatAction
+
+    /** "Delete" in the actions sheet of message [key]. */
+    @Serializable
+    data class RequestMessageDeletion(val key: String) : ChatAction
+
+    /** Confirms [ChatUiState.messageDeletion]: removes it from this device only, or for everyone. */
+    @Serializable
+    data class ConfirmMessageDeletion(val forEveryone: Boolean) : ChatAction
+
+    @Serializable
+    data object DismissMessageDeletion : ChatAction
+
+    /** The message list has consumed deletion animation request [id]. */
+    @Serializable
+    data class MessageDeletionAnimationConsumed(val id: Long) : ChatAction
+
+    /** Opens the choice of how long notifications of this chat stay off. */
+    @Serializable
+    data object OpenMuteDialog : ChatAction
+
+    @Serializable
+    data object DismissMuteDialog : ChatAction
+
+    /** Silences notifications of this chat for [duration]. */
+    @Serializable
+    data class MuteConversation(val duration: MuteDuration) : ChatAction
+
+    /** Switches notifications of this chat back on. */
+    @Serializable
+    data object UnmuteConversation : ChatAction
+
+    /**
+     * Brings this chat back from the Archive to the chat list (ADR 0033). Archiving is durable, so
+     * the chat screen is where the user is told it happened — a notification tap lands here.
+     */
+    @Serializable
+    data object UnarchiveConversation : ChatAction
+
+    @Serializable
+    data object RequestChatDeletion : ChatAction
+
+    @Serializable
+    data object ConfirmChatDeletion : ChatAction
+
+    @Serializable
+    data object DismissChatDeletion : ChatAction
+
+    /** The screen is resumed (`true`) or paused; messages are marked as read only while visible. */
+    @Serializable
+    data class VisibilityChanged(val isVisible: Boolean) : ChatAction
+
+    /** "Search messages" in the overflow menu: opens the independent search destination. */
+    @Serializable
+    data object OpenSearch : ChatAction
+
+    /** Lifts the block on the peer of this direct chat (ADR 0029). */
+    @Serializable
+    data object UnblockPeer : ChatAction
+
+    /** The user picked the result [messageId]: the search closes and the chat jumps to it. */
+    @Serializable
+    data class OpenSearchResult(val messageId: String) : ChatAction
+
+    /** The timeline reached the message the search jumped to (or the user was told it is gone). */
+    @Serializable
+    data object SearchJumpHandled : ChatAction
+
+    /**
+     * "Forward" in the actions sheet of message [key]: the picker opens (ADR 0005 §8). The picker
+     * itself forwards and reports — this screen only leads to it, like the location picker sends
+     * its own message.
+     */
+    @Serializable
+    data class RequestForward(val key: String) : ChatAction
+}
+
+@Serializable
+internal sealed interface ChatEffect {
+    /** Navigate to the conversation-scoped search destination. */
+    @Serializable
+    data object OpenSearch : ChatEffect
+
+    @Serializable
+    data class ShowMessageError(val error: MessageError) : ChatEffect
+
+    @Serializable
+    data class ShowConversationError(val error: ConversationError) : ChatEffect
+
+    /** Notifications of this chat were silenced ([isMuted]), or switched back on. */
+    @Serializable
+    data class ConversationMuteChanged(val isMuted: Boolean) : ChatEffect
+
+    /** The block on the peer was lifted: messaging is open again. */
+    data object PeerUnblocked : ChatEffect
+
+    @Serializable
+    data class ShowRecordingError(val error: RecordingError) : ChatEffect
+
+    @Serializable
+    data class ShowMediaError(val error: MediaError) : ChatEffect
+
+    @Serializable
+    data object ShowNoAppForDocument : ChatEffect
+
+    @Serializable
+    data class ShowStickerLibraryError(val error: StickerLibraryError) : ChatEffect
+
+    /** The editor's sticker is in [packId]; the screen returns to the library on that pack. */
+    @Serializable
+    data class StickerSaved(val packId: String) : ChatEffect
+
+    /** A sticker from the chat was kept in the pack named [packName]. */
+    @Serializable
+    data class StickerAddedToPack(val packName: String) : ChatEffect
+
+    /** Imported sticker files are in their pack (some may have been left out as unreadable). */
+    @Serializable
+    data class StickersImported(val count: Int, val skipped: Int) : ChatEffect
+
+    @Serializable
+    data object StickerRemoved : ChatEffect
+
+    /** The voice message of message [key] cannot be played. */
+    @Serializable
+    data class AudioUnavailable(val key: String, val error: MediaError) : ChatEffect
+
+    /** Start playing the voice message of message [key] from [uri]. */
+    @Serializable
+    data class PlayAudio(val key: String, val uri: String) : ChatEffect
+
+    /** Open the local file at [path] with the default app. */
+    @Serializable
+    data class OpenFile(val path: String) : ChatEffect
+
+    /** Put [text] into the message field and focus it (editing starts, or a failed edit is kept). */
+    @Serializable
+    data class FillComposer(val text: String) : ChatEffect
+
+    /**
+     * Put [text] into the message field without focusing it: the draft this conversation kept is
+     * back, and the field waits for the user's next tap (ADR 0034).
+     */
+    @Serializable
+    data class RestoreComposerDraft(val text: String) : ChatEffect
+
+    /** Forward the message with [messageId]: the picker shows (ADR 0005 §8). */
+    @Serializable
+    data class RequestForward(val messageId: String) : ChatEffect
+
+    /** The chat was deleted; the screen closes. */
+    @Serializable
+    data object ChatDeleted : ChatEffect
+}

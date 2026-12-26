@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+    Apple capabilities of this build (one entitlements file is signed in, see Config.xcconfig):
+    - Sign in with Apple (com.apple.developer.applesignin)
+    - Push Notifications (aps-environment): required by APNs, see docs/adr/0013-notifications.md.
+    Both need a paid Apple Developer Program team; Xcode adds the matching capabilities to the App ID.
+-->
+<plist version="1.0">
+<dict>
+	<!-- Keep the app's existing default group first; share the notification snapshot group with the extension. -->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+		<string>$(AppIdentifierPrefix)com.metoly.metochat.notifications</string>
+	</array>
+	<key>com.apple.security.application-groups</key>
+	<array><string>group.com.metoly.metochat.Metochat</string></array>
+	<key>aps-environment</key>
+	<string>development</string>
+	<key>com.apple.developer.applesignin</key>
+	<array>
+		<string>Default</string>
+	</array>
+</dict>
+</plist>

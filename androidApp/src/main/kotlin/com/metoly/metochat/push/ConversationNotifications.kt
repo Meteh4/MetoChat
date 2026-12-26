@@ -1,0 +1,263 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.push
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import android.service.notification.StatusBarNotification
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationCompat.MessagingStyle
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
+import androidx.core.content.ContextCompat
+import androidx.core.content.LocusIdCompat
+import androidx.core.graphics.drawable.IconCompat
+import co.touchlab.kermit.Logger
+import com.metoly.metochat.R
+import com.metoly.metochat.core.data.notification.AndroidPushSession
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * The notification of a conversation (ADR 0023): one per chat, drawn as a conversation — the
+ * sender's avatar, the last messages as a thread, the photo or sticker in place of its caption, a
+ * "Reply" field and a "Mark as read" button. A newer message of the same chat joins the thread
+ * instead of replacing it; a reply typed in the panel joins it as "You".
+ *
+ * Posting is two-phase so a message is on screen at once: first with what is on disk (a lettered
+ * disc when the avatar was never seen), then again, silently, with the avatar and the picture once
+ * they are fetched. Both are the same notification (same tag), so the user sees one entry change.
+ */
+internal class ConversationNotifications(private val context: Context) {
+
+    private val log = Logger.withTag("PushService")
+    private val manager = NotificationManagerCompat.from(context)
+    private val media = NotificationMedia(context)
+    private val summary = NotificationSummary(context)
+
+    /** Shows the message; `false` when the user hides this kind of notification. */
+    suspend fun show(payload: PushPayload): Boolean {
+        val thread = ConversationThread.of(payload) ?: return false
+        if (!NotificationChannels.canNotify(context, thread.channelId)) return false
+        val senderName = payload.senderName.ifBlank { payload.title }.ifBlank { thread.title.orEmpty() }
+        val quickAvatar = media.cachedAvatar(senderName, payload.senderAvatarUrl) ?: media.placeholderAvatar(senderName)
+        post(thread, payload, Parts(senderName, quickAvatar), alert = true)
+
+        val rich = withTimeoutOrNull(ENRICH_TIMEOUT) {
+            coroutineScope {
+                val avatar = async { media.avatar(senderName, payload.senderAvatarUrl) }
+                val hasSession = async { AndroidPushSession.awaitSession(SESSION_TIMEOUT) }
+                val picture = async { if (hasSession.await()) media.picture(payload) else null }
+                val photo = async {
+                    if (thread.isGroup && hasSession.await()) media.groupPhoto(payload.conversationPhotoPath) else null
+                }
+                Parts(senderName, avatar.await(), picture.await(), photo.await())
+            }
+        }
+        if (rich == null) {
+            log.w { "The avatar and the picture were not fetched within $ENRICH_TIMEOUT; the first post stays." }
+            return true
+        }
+        post(thread, payload, rich, alert = false)
+        return true
+    }
+
+    /** Adds what the user typed in the panel to the thread, as "You"; nothing without a thread. */
+    fun appendOwnReply(conversationId: String, text: String) {
+        val posted = active(conversationId) ?: return
+        val thread = ConversationThread.from(posted.notification) ?: return
+        val existing = MessagingStyle.extractMessagingStyleFromNotification(posted.notification) ?: return
+        val me = me()
+        val reply = MessagingStyle.Message(text, System.currentTimeMillis(), me)
+        val style = styleOf(thread, me, history = existing.messages, message = reply)
+        val notification = builder(thread, style, alert = false)
+            .setContentTitle(posted.notification.extras?.getCharSequence(Notification.EXTRA_TITLE))
+            .setContentText("${context.getString(R.string.notification_you)}: $text")
+            .setLargeIcon(posted.notification.getLargeIcon())
+            .build()
+        notify(thread, notification)
+    }
+
+    /** Posts the thread of [conversationId] again as it is; ends the panel's "sending" spinner. */
+    @SuppressLint("MissingPermission") // It is already in the panel: the permission was there.
+    fun refresh(conversationId: String) {
+        val posted = active(conversationId) ?: return
+        runCatching { manager.notify(conversationId, ID_CONVERSATION, posted.notification) }
+    }
+
+    /** The thread of [conversationId] as posted; `null` when there is none in the panel. */
+    fun thread(conversationId: String): ConversationThread? =
+        active(conversationId)?.let { ConversationThread.from(it.notification) }
+
+    /** Drops the thread of [conversationId]: the user read it here or elsewhere. */
+    fun dismiss(conversationId: String) {
+        manager.cancel(conversationId, ID_CONVERSATION)
+        summary.update()
+    }
+
+    /**
+     * The account read [conversationId] on some device. The thread goes — unless its last line is
+     * the user's own reply from this panel: that read was theirs, and the reply stays visible.
+     */
+    fun dismissIfUnanswered(conversationId: String) {
+        val posted = active(conversationId) ?: return
+        val last = MessagingStyle.extractMessagingStyleFromNotification(posted.notification)?.messages?.lastOrNull()
+        if (last?.person?.key == KEY_ME) return
+        dismiss(conversationId)
+    }
+
+    /** Clears everything of this account (sign-out): the panel, the shortcuts, the cached pictures. */
+    fun cancelAll() {
+        manager.cancelAll()
+        ConversationShortcuts.removeAll(context)
+        NotificationImages.clear(context)
+    }
+
+    private fun post(thread: ConversationThread, payload: PushPayload, parts: Parts, alert: Boolean) {
+        val sender = Person.Builder()
+            .setName(parts.senderName)
+            .setKey(payload.senderId ?: parts.senderName)
+            .apply { parts.avatar?.let { setIcon(IconCompat.createWithBitmap(it)) } }
+            .build()
+        // A mention says so in the line itself: the sender is already above it, and "Mentioned you"
+        // is the one thing that decides whether the notification is read now (ADR 0040).
+        val text = if (payload.isMention) {
+            context.getString(R.string.notification_mention_line, payload.preview)
+        } else {
+            payload.preview
+        }
+        val message = MessagingStyle.Message(text, payload.sentAtMillis, sender).apply {
+            parts.picture?.let { setData(PICTURE_MIME_TYPE, it) }
+            payload.messageId?.let { extras.putString(EXTRA_MESSAGE_ID, it) }
+        }
+        val history = active(thread.conversationId)
+            ?.let { MessagingStyle.extractMessagingStyleFromNotification(it.notification) }
+            ?.messages
+            .orEmpty()
+        val style = styleOf(thread, me(), history, message)
+        val icon = parts.groupPhoto ?: parts.avatar.takeUnless { thread.isGroup }
+        val notification = builder(thread, style, alert)
+            .setContentTitle(thread.title ?: parts.senderName)
+            .setContentText(
+                when {
+                    payload.isMention && payload.locallyOpened -> context.getString(
+                        R.string.notification_mention_summary,
+                        parts.senderName,
+                        payload.preview,
+                    )
+                    payload.isMention -> payload.body
+                    thread.isGroup -> "${parts.senderName}: ${payload.preview}"
+                    else -> payload.preview
+                },
+            )
+            .setLargeIcon(icon)
+            .addPerson(sender)
+            .build()
+        // The shortcut first: Android files the notification under its conversation only if the
+        // shortcut it names already exists when it is posted.
+        ConversationShortcuts.push(
+            context,
+            conversationId = thread.conversationId,
+            title = thread.title ?: parts.senderName,
+            icon = icon,
+            person = sender.takeUnless { thread.isGroup },
+            deepLink = thread.deepLink,
+        )
+        notify(thread, notification)
+        summary.update(payload.badge)
+    }
+
+    /**
+     * The thread with [message] last. A line already there for the same message — the first pass
+     * of this very message, or a push FCM delivered twice — is replaced, not doubled: by the
+     * message id the line remembers, or by sender, time and text for lines without one.
+     */
+    private fun styleOf(
+        thread: ConversationThread,
+        me: Person,
+        history: List<MessagingStyle.Message>,
+        message: MessagingStyle.Message,
+    ): MessagingStyle {
+        val style = MessagingStyle(me)
+            .setGroupConversation(thread.isGroup)
+            .setConversationTitle(thread.title)
+        history
+            .filterNot { it.isSameAs(message) }
+            .takeLast(MAX_HISTORY - 1)
+            .forEach { style.addMessage(it) }
+        style.addMessage(message)
+        return style
+    }
+
+    private fun builder(thread: ConversationThread, style: MessagingStyle, alert: Boolean): NotificationCompat.Builder =
+        NotificationCompat.Builder(context, thread.channelId)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(ContextCompat.getColor(context, R.color.notification_accent))
+            .setStyle(style)
+            .setWhen(style.messages.lastOrNull()?.timestamp ?: System.currentTimeMillis())
+            .setShowWhen(true)
+            .setContentIntent(NotificationIntents.open(context, thread.deepLink, thread.conversationId))
+            .addAction(NotificationIntents.replyAction(context, thread.conversationId))
+            .addAction(NotificationIntents.markReadAction(context, thread.conversationId))
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(!alert)
+            .setGroup(NotificationSummary.GROUP_KEY)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+            .setShortcutId(thread.conversationId)
+            .setLocusId(LocusIdCompat(thread.conversationId))
+            .addExtras(thread.toBundle())
+
+    @SuppressLint("MissingPermission") // Guarded by canNotify: the user may hide notifications any moment.
+    private fun notify(thread: ConversationThread, notification: Notification) {
+        runCatching { manager.notify(thread.conversationId, ID_CONVERSATION, notification) }
+    }
+
+    private fun active(conversationId: String): StatusBarNotification? =
+        runCatching { manager.activeNotifications }.getOrDefault(emptyList())
+            .firstOrNull { it.id == ID_CONVERSATION && it.tag == conversationId }
+
+    private fun me(): Person =
+        Person.Builder().setName(context.getString(R.string.notification_you)).setKey(KEY_ME).build()
+
+    private fun MessagingStyle.Message.isSameAs(other: MessagingStyle.Message): Boolean {
+        val messageId = extras.getString(EXTRA_MESSAGE_ID)
+        if (messageId != null && messageId == other.extras.getString(EXTRA_MESSAGE_ID)) return true
+        return timestamp == other.timestamp &&
+            person?.key == other.person?.key &&
+            text?.toString() == other.text?.toString()
+    }
+
+    private class Parts(
+        val senderName: String,
+        val avatar: Bitmap?,
+        val picture: Uri? = null,
+        val groupPhoto: Bitmap? = null,
+    )
+
+    companion object {
+        /** The id of every conversation notification; the tag tells them apart. */
+        const val ID_CONVERSATION: Int = 1
+
+        /** The key of the user in a thread; what "Mark as read" and reads elsewhere look at. */
+        const val KEY_ME: String = "me"
+
+        private const val MAX_HISTORY = 10
+
+        /** The id of the message a thread line stands for, kept in the line's extras. */
+        private const val EXTRA_MESSAGE_ID = "com.metoly.metochat.push.message_id"
+
+        /** Cache files are PNG whatever the message carried (NotificationImages.write). */
+        private const val PICTURE_MIME_TYPE = "image/png"
+
+        private val ENRICH_TIMEOUT = 8.seconds
+        private val SESSION_TIMEOUT = 4.seconds
+    }
+}

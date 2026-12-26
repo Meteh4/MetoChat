@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Files the notification panel reads through NotificationFileProvider: the pictures of message
+    notifications (photos, stickers, avatars), written into the cache by the app's push service.
+-->
+<paths>
+    <cache-path name="notifications" path="notifications/" />
+</paths>

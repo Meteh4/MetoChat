@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--suppress SpellCheckingInspection -->
+<resources>
+    <string name="ui_date_today">Today</string>
+    <string name="ui_date_yesterday">Yesterday</string>
+    <string name="ui_paging_load_failed">Couldn’t load more</string>
+    <string name="ui_paging_retry">Retry</string>
+    <string name="ui_connectivity_waiting">Waiting for network…</string>
+    <!-- Shared presence and last-seen status texts (ADR 0039). -->
+    <string name="ui_presence_online">Online</string>
+    <string name="ui_presence_last_seen_just_now">Last seen just now</string>
+    <string name="ui_presence_last_seen_minutes_ago">Last seen %1$dm ago</string>
+    <string name="ui_presence_last_seen_today_at">Last seen today at %1$s</string>
+    <string name="ui_presence_last_seen_yesterday_at">Last seen yesterday at %1$s</string>
+    <string name="ui_presence_last_seen_on_date">Last seen %1$s</string>
+    <!-- In-app notification banner: the foreground counterpart of a push notification. -->
+    <string name="ui_notification_new_message">New message</string>
+    <string name="ui_notification_photo">Photo</string>
+    <plurals name="ui_notification_photos">
+        <item quantity="one">%1$d photo</item>
+        <item quantity="other">%1$d photos</item>
+    </plurals>
+    <string name="ui_notification_video">Video</string>
+    <string name="ui_notification_voice">Voice message</string>
+    <string name="ui_notification_audio">Audio file</string>
+    <string name="ui_notification_document">Document</string>
+    <string name="ui_notification_location">Location</string>
+    <string name="ui_notification_sticker">Sticker</string>
+    <string name="ui_notification_poll">Poll</string>
+    <string name="ui_notification_group_untitled">Group chat</string>
+    <string name="ui_notification_group_body">%1$s: %2$s</string>
+    <!-- A message that calls the reader by name; the same promise as its push notification (ADR 0040). -->
+    <string name="ui_notification_mention_group_body">%1$s mentioned you: %2$s</string>
+    <string name="ui_notification_mention_body">Mentioned you: %1$s</string>
+    <!-- The system tray menu: the two things a user expects of an app that sits in that area (ADR 0042). -->
+    <string name="ui_tray_open">Open MetoChat</string>
+    <string name="ui_tray_quit">Quit MetoChat</string>
+</resources>

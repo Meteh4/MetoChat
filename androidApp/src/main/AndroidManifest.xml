@@ -1,0 +1,242 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--suppress SpellCheckingInspection -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Connectivity callbacks: offline mode pauses sync and resumes it when the network returns. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Voice messages. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Location messages: the user may grant only the approximate location. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!--
+        No photo / video read permissions on purpose (ADR 0025): photos and videos are picked with
+        the system photo picker, which needs none, so the app stays outside the Google Play
+        "Photo and video permissions" policy.
+    -->
+    <!--
+        "Save" in the media viewer: Android 10+ adds to the shared Pictures / Movies collections
+        without a permission; older versions need this one (asked right before saving).
+    -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+    <!--
+        Notifications (message and friend-request pushes, ADR 0013). Asked for in the notification
+        settings; denied, the app registers no device and shows nothing.
+    -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!--
+        No CAMERA permission on purpose: photos are taken by the system camera app
+        (ACTION_IMAGE_CAPTURE), and QR codes are scanned by Google Play services' code scanner,
+        which owns its camera UI. Neither needs the app to declare CAMERA (ADR 0025 / ADR 0047).
+        Files picked or taken are shared through FileKit's own FileProvider.
+    -->
+
+    <!-- None of these is required: the matching feature is hidden on devices without it. -->
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+    <uses-feature android:name="android.hardware.location.network" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+
+    <!--
+        ADR 0048 §2.5: the E2EE identity key lives in the Room database and the decrypted media in
+        the files directory, so neither may leave the device through a platform backup — the
+        password-sealed key backup is the only way history is meant to be recoverable. See
+        res/xml/backup_rules.xml (Android 11 and older) and data_extraction_rules.xml (Android 12+,
+        including device-to-device transfer).
+    -->
+    <application
+        android:name=".MetoChatApplication"
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.MetoChat">
+        <!-- singleTask: OAuth / email redirects return to the existing task via onNewIntent. -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Incoming text, links and files: no storage permission; sender grants URI read access. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <!-- Supabase auth callback: metochat://auth-callback (must match AuthDeepLink). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data
+                    android:host="auth-callback"
+                    android:scheme="metochat" />
+            </intent-filter>
+            <!-- Notification taps: metochat://chat/<conversation id> (must match DeepLinkRoutes). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data
+                    android:host="chat"
+                    android:scheme="metochat" />
+            </intent-filter>
+            <!-- metochat://friend-requests -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data
+                    android:host="friend-requests"
+                    android:scheme="metochat" />
+            </intent-filter>
+            <!-- Friend invites: metochat://user/<handle>, also what every QR code encodes (ADR 0047). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data
+                    android:host="user"
+                    android:pathPrefix="/"
+                    android:scheme="metochat" />
+            </intent-filter>
+        </activity>
+
+        <!--
+            Firebase Cloud Messaging. The installation is registered under its Firebase Installation
+            ID (the meta-data flag below), never under the deprecated registration token. The app
+            initializes Firebase itself from the values of `local.properties`
+            (see `FirebaseAndroidConfig`), so no google-services.json and no Google Services plugin
+            are needed.
+        -->
+        <!--
+            The SDK's startup provider initializes the default app from the `google_app_id` resource,
+            which only the Google Services plugin writes. This build has none (ADR 0013), so the
+            provider could only log "no default options were found" and leave the process without a
+            Firebase app until the app made one. `MetoChatApplication` initializes Firebase itself,
+            before any component of the process can run, so the provider is removed from the merge.
+        -->
+        <provider
+            android:name="com.google.firebase.provider.FirebaseInitProvider"
+            android:authorities="${applicationId}.firebaseinitprovider"
+            tools:node="remove" />
+
+        <meta-data
+            android:name="firebase_messaging_installation_id_enabled"
+            android:value="true" />
+        <!-- Pre-download Google Play services' permission-free QR scanner module when available. -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="barcode_ui" />
+        <service
+            android:name=".push.MetoFirebaseMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <!--
+            The buttons of the app's notifications (ADR 0023): "Reply", "Mark as read", "Accept",
+            "Decline". Not exported: only this app's pending intents reach it.
+        -->
+        <receiver
+            android:name=".push.NotificationActionReceiver"
+            android:exported="false" />
+
+        <!--
+            The pictures of message notifications (photos, stickers) are files in the app's cache;
+            the notification panel reads them through this provider, one grant per notification.
+            Its own subclass and authority, so it never collides with FileKit's provider.
+        -->
+        <provider
+            android:name=".push.NotificationFileProvider"
+            android:authorities="${applicationId}.notifications"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/notification_paths" />
+        </provider>
+
+        <!--
+            Per-instance widget settings (ADR 0049 §7): the scope, preview, unread filter and
+            theme of one placed widget. Exported and ACTION_APPWIDGET_CONFIGURE: the launcher
+            starts it when the widget is added or reconfigured. It reads only the local snapshot.
+        -->
+        <activity
+            android:name=".widget.WidgetConfigActivity"
+            android:exported="true"
+            android:label="@string/widget_config_label"
+            android:theme="@style/Theme.MetoChat">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <!--
+            Home-screen widgets (ADR 0049). Exported: the system AppWidgetManager sends their
+            APPWIDGET_UPDATE broadcast to these receivers. They only read app-private files.
+        -->
+        <receiver
+            android:name=".widget.ChatsWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_chats_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/chats_widget_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.MessagesWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_messages_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/messages_widget_info" />
+        </receiver>
+        <!--
+            Redraws both widgets after the app published a new snapshot. Not exported: only the
+            app's own targeted broadcast reaches it.
+        -->
+        <receiver
+            android:name=".widget.WidgetRefreshReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.metoly.metochat.action.WIDGET_REFRESH" />
+            </intent-filter>
+        </receiver>
+    </application>
+
+</manifest>

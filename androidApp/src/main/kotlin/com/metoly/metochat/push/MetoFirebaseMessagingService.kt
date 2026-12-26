@@ -1,0 +1,94 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.push
+
+import android.annotation.SuppressLint
+import co.touchlab.kermit.Logger
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
+import com.metoly.metochat.core.data.notification.AndroidPushSession
+import com.metoly.metochat.core.data.notification.AndroidPushTargets
+import kotlinx.coroutines.runBlocking
+
+/**
+ * Receives what the `send-push` Edge Function sends to this installation.
+ *
+ * Android messages are **data only** (no `notification` block), so the SDK never shows anything by
+ * itself and this service is always in control:
+ *
+ * - the app is on screen → nothing is posted; the in-app banner announces the message (ADR 0013);
+ * - the app is in the background → the notification of the chat, drawn by [AppNotifications]
+ *   (ADR 0023), whose tap opens the chat through the same deep link a push carries;
+ * - a *silent* push says the account read a chat on another device → its notification goes, on
+ *   screen or not.
+ *
+ * FCM targets this installation by its **Firebase Installation ID**, delivered to [onRegistered].
+ *
+ * Everything that happens here is logged, because "the notification did not arrive" has two very
+ * different causes: FCM never delivered anything (the device is not registered, the project or the
+ * key is wrong), or it arrived and was not shown (the app looked like it was on screen, or the user
+ * hides notifications). The log tells the two apart (`adb logcat -s PushService`); no identifier is
+ * ever logged, only that one was received.
+ */
+// FCM 26+ delivers installation changes via onRegistered/onUnregistered instead of onNewToken.
+@SuppressLint("MissingFirebaseInstanceTokenRefresh")
+class MetoFirebaseMessagingService : FirebaseMessagingService() {
+
+    private val log = Logger.withTag(TAG)
+
+    override fun onRegistered(installationId: String) {
+        log.i { "FCM registered this installation; it can now receive notifications." }
+        AndroidPushTargets.onTargetRegistered(this, installationId)
+    }
+
+    override fun onUnregistered(installationId: String) {
+        log.i { "FCM unregistered this installation; it stops receiving notifications." }
+        AndroidPushTargets.onTargetUnregistered(this)
+    }
+
+    override fun onMessageReceived(message: RemoteMessage) {
+        val payload = PushPayload(message.data)
+        val type = payload.type
+        if (type == null) {
+            log.w { "FCM delivered a message without a type; nothing can be shown." }
+            return
+        }
+        if (type == PushPayload.TYPE_CONVERSATION_READ) {
+            payload.conversationId?.let { AppNotifications.conversationRead(this, it) }
+            log.i { "A chat was read on another device; its notification was dropped." }
+            return
+        }
+        // The banner of the running app has already shown it (and the message is in the chat list).
+        if (AndroidPushTargets.isAppInForeground()) {
+            log.i { "FCM delivered a $type while the app is on screen; the banner announces it." }
+            return
+        }
+        // Between pushes the chat may still be "on screen" in a paused app (it comes back to it).
+        val onScreen = payload.conversationId?.let(AndroidPushSession::isConversationOnScreen) == true
+        if ((type == PushPayload.TYPE_MESSAGE || type == PushPayload.TYPE_MENTION) && onScreen) {
+            log.i { "FCM delivered a message of the chat that is open; nothing to show." }
+            return
+        }
+
+        // This runs on FCM's own background thread, which waits for the work to finish (the
+        // pictures are fetched with short timeouts); a coroutine that outlives it could be killed.
+        // The stored message is read here, before the first post, so the quick post and the silent
+        // rich re-post carry the same line (ADR 0050). A miss costs at most a few seconds.
+        val shown = runBlocking {
+            val enriched = PushPreviewEnricher.enrich(payload)
+            AppNotifications.show(this@MetoFirebaseMessagingService, enriched)
+        }
+        if (shown) {
+            log.i { "Showed the notification of a pushed $type." }
+        } else {
+            log.w {
+                "The pushed $type was not shown: the user hides notifications of this app " +
+                    "(system settings), or the payload had no text."
+            }
+        }
+    }
+
+    private companion object {
+        const val TAG: String = "PushService"
+    }
+}

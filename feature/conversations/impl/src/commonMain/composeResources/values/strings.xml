@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--suppress SpellCheckingInspection -->
+<resources>
+    <string name="conversations_title">Chats</string>
+    <string name="conversations_action_add_friend">Add friend</string>
+    <string name="conversations_action_create_chat">New chat</string>
+    <string name="conversations_search_open">Search chats</string>
+    <string name="conversations_search_close">Close search</string>
+    <string name="conversations_search_placeholder">Search chats</string>
+    <string name="conversations_search_clear">Clear search</string>
+    <string name="conversations_filter_all">All</string>
+    <string name="conversations_filter_unread">Unread</string>
+    <string name="conversations_filter_muted">Muted</string>
+    <string name="conversations_filter_archived">Archive</string>
+    <string name="conversations_empty_headline">A good chat starts here</string>
+    <string name="conversations_empty_body">Pick a friend and say hello. Your chats will be here when you return.</string>
+    <string name="conversations_empty_offline_title">No chats saved on this device</string>
+    <string name="conversations_empty_offline_body">Reconnect to check for conversations.</string>
+    <string name="conversations_empty_search">No chats found</string>
+    <string name="conversations_empty_search_body">Try another name or message, or clear the search and filters.</string>
+    <string name="conversations_empty_search_clear">Clear search and filters</string>
+    <string name="conversations_empty_search_offline_body">You're offline, so only the chats saved on this device were searched.</string>
+    <string name="conversations_search_failed">Search didn't finish</string>
+    <string name="conversations_search_failed_body">The chats couldn't be searched just now. Check your connection and try again.</string>
+    <string name="conversations_search_failed_retry">Try again</string>
+    <string name="conversations_last_message_mine_prefix">You:</string>
+    <string name="conversations_preview_photo">Photo</string>
+    <plurals name="conversations_preview_photos">
+        <item quantity="one">%1$d photo</item>
+        <item quantity="other">%1$d photos</item>
+    </plurals>
+    <string name="conversations_preview_video">Video</string>
+    <string name="conversations_preview_video_duration">Video (%1$s)</string>
+    <string name="conversations_preview_voice">Voice message</string>
+    <string name="conversations_preview_voice_duration">Voice message (%1$s)</string>
+    <string name="conversations_preview_audio">Audio</string>
+    <string name="conversations_preview_document">Document</string>
+    <string name="conversations_preview_location">Location</string>
+    <string name="conversations_preview_unsupported">Unsupported message</string>
+    <string name="conversations_preview_deleted">Message deleted</string>
+    <string name="conversations_row_actions">Chat actions</string>
+    <string name="conversations_pin">Pin chat</string>
+    <string name="conversations_unpin">Unpin chat</string>
+    <string name="conversations_pinned">Pinned</string>
+    <string name="conversations_pin_failed">Couldn't update the pin. Check your connection and try again.</string>
+    <string name="conversations_archive_chat">Archive chat</string>
+    <string name="conversations_unarchive_chat">Unarchive chat</string>
+    <string name="conversations_archive_failed">Couldn't update the archive. Check your connection and try again.</string>
+    <string name="conversations_empty_archive">No archived chats</string>
+    <string name="conversations_empty_archive_body">Archiving keeps a chat and its messages, away from your main list. Long press a chat to archive it; open the Archive to bring one back.</string>
+    <string name="conversations_empty_archive_offline_body">The Archive isn't on this device yet. It loads when you're back online.</string>
+    <string name="conversations_empty_archive_back">Back to chats</string>
+    <string name="conversations_archived_confirmation">Chat archived</string>
+    <string name="conversations_unarchived_confirmation">Chat moved back to Chats</string>
+    <string name="conversations_archive_undo">Undo</string>
+    <plurals name="conversations_filter_archived_unread">
+        <item quantity="one">Archive, %1$d unread message</item>
+        <item quantity="other">Archive, %1$d unread messages</item>
+    </plurals>
+    <string name="conversations_delete_chat">Delete chat</string>
+    <string name="conversations_muted">Muted</string>
+    <string name="conversations_delete_title">Delete chat with %1$s?</string>
+    <string name="conversations_delete_body">All messages are removed from your devices. The other person keeps their copy, and the chat comes back if either of you writes again.</string>
+    <string name="conversations_delete_confirm">Delete</string>
+    <string name="conversations_delete_cancel">Cancel</string>
+    <string name="conversations_error_network">Couldn't load your chats. Check your connection.</string>
+    <string name="conversations_error_session_expired">Your session has expired. Please sign in again.</string>
+    <string name="conversations_error_unknown">Something went wrong while loading your chats.</string>
+    <string name="conversations_preview_sticker">Sticker</string>
+    <string name="conversations_preview_poll">Poll</string>
+    <string name="conversations_preview_group_activity">Group activity</string>
+    <string name="conversations_open_contact">Open contact info</string>
+</resources>

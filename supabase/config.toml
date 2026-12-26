@@ -1,0 +1,79 @@
+# Copyright MetoChat contributors.
+# Supabase CLI configuration (local development + `supabase config push` for the hosted project).
+# Only auth-related settings are listed; every other key uses the CLI defaults.
+project_id = "metochat"
+
+[auth]
+enabled = true
+# OAuth and email links return to the app through this URL (see AuthDeepLink in core:domain).
+site_url = "metochat://auth-callback"
+# Desktop OAuth uses a temporary localhost callback server on a random port.
+additional_redirect_urls = ["metochat://auth-callback", "http://localhost:*", "http://localhost:*/**"]
+jwt_expiry = 3600
+enable_refresh_token_rotation = true
+enable_signup = true
+# Must match PasswordPolicy in core:domain (8+ characters, letters and digits).
+minimum_password_length = 8
+password_requirements = "letters_digits"
+
+[auth.rate_limit]
+# Emails per hour (sign-up codes, resends, recovery codes). The app enforces a 60 s cooldown.
+email_sent = 30
+
+[auth.email]
+enable_signup = true
+# Sign-up requires the 6-digit code from the confirmation email.
+enable_confirmations = true
+double_confirm_changes = true
+secure_password_change = false
+max_frequency = "1m0s"
+# Must stay within OtpCodeValidator (6..10 digits) in core:domain.
+otp_length = 6
+otp_expiry = 3600
+
+[auth.email.template.confirmation]
+subject = "Your MetoChat verification code"
+content_path = "./supabase/templates/confirmation.html"
+
+[auth.email.template.recovery]
+subject = "Reset your MetoChat password"
+content_path = "./supabase/templates/recovery.html"
+
+[auth.email.template.reauthentication]
+subject = "Confirm your MetoChat account deletion"
+content_path = "./supabase/templates/reauthentication.html"
+
+# Notification pushes (ADR 0013) and asynchronous DSAR data export worker (ADR 0037). The SQL
+# triggers/RPCs post events with a shared secret in a header (`x-metochat-push-secret`), so the
+# functions must not require a gateway JWT; `export-user-data` also verifies a user Bearer token
+# when nudged directly by the client. `supabase/README.md` lists the secrets the functions read.
+[functions.send-push]
+verify_jwt = false
+
+[functions.export-user-data]
+verify_jwt = false
+
+[functions.unfurl-link]
+verify_jwt = false
+
+# P06-024 attachment deletion worker (ADR 0070 step 4). `verify_jwt = false` for the same reason as
+# the others: it is invoked by `dispatch_attachment_deletion_worker()` through pg_net, which has no
+# user session to carry a gateway JWT, so the shared secret header
+# `x-metochat-attachment-deletion-secret` is its only gate — the secret is read from the function
+# environment and is never logged or echoed. It holds the `service_role` key, which is the whole point
+# of the box's acceptance: service credentials stay server-only, so a client may never reach it.
+[functions.delete-queued-attachments]
+verify_jwt = false
+
+# OAuth providers: set the env vars (e.g. in supabase/.env, git-ignored) and switch `enabled` to true.
+[auth.external.google]
+enabled = false
+client_id = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID)"
+secret = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET)"
+skip_nonce_check = false
+
+[auth.external.apple]
+enabled = false
+client_id = "env(SUPABASE_AUTH_EXTERNAL_APPLE_CLIENT_ID)"
+secret = "env(SUPABASE_AUTH_EXTERNAL_APPLE_SECRET)"
+skip_nonce_check = false
