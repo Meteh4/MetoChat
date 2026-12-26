@@ -17,7 +17,6 @@ import kotlinx.serialization.Serializable
  * @property failureJson `null` while pending; otherwise the failure as `MessageError` JSON.
  * @property deliveryJson how far the delivery got (draft, prepared files, uploads) as JSON.
  */
- */
 @Serializable
 @Entity(
     tableName = "outbox",

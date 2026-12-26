@@ -400,7 +400,6 @@ private fun PeerPill(
                             modifier = Modifier.weight(1f, fill = false),
                         )
                         if (isMuted) {
-                        if (isMuted) {
                             Icon(
                                 painter = painterResource(MetoIcons.NotificationsOff),
                                 contentDescription = stringResource(Res.string.chat_muted),

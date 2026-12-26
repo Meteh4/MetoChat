@@ -424,7 +424,7 @@ class ChatItemsMapperTest {
             conversationId = conversation,
             content = MessageContent.Text("a different encrypted attempt"),
             createdAt = Instant.parse("2026-10-08T10:09:00Z"),
-            status = OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown),
+            status = OutgoingMessageStatus.Failed(MessageError.Unknown),
         )
         val timeline = MessageTimeline(viewerId = UserId("me"), messages = listOf(stored), outgoing = listOf(failed))
 

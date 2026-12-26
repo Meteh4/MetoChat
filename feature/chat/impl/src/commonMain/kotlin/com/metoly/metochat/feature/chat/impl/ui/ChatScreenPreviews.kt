@@ -124,9 +124,6 @@ private fun ChatConversationLightPreview() {
 @Preview
 @Composable
 private fun ChatLastSeenYesterdayDarkPreview() {
-@Preview
-@Composable
-private fun ChatLastSeenYesterdayDarkPreview() {
     ChatPreview(
         ChatUiState(
             peer = PreviewPeer,

@@ -117,7 +117,6 @@ internal class DevicesViewModel(
     }
 
     private fun askToSignOut(device: DeviceUi) {
-    private fun askToSignOut(device: DeviceUi) {
         if (device.isCurrent || local.value.isBusy) return
         local.update { it.copy(confirmation = DeviceRevocationConfirmation.One(device)) }
     }
@@ -137,7 +136,6 @@ internal class DevicesViewModel(
     }
 
     private fun revoke(device: DeviceUi) {
-    private fun revoke(device: DeviceUi) {
         local.update { it.copy(confirmation = null, revokingDeviceId = device.id) }
         viewModelScope.launch {
             val result = revokeDeviceSession(deviceSessionId = device.id)
@@ -154,7 +152,6 @@ internal class DevicesViewModel(
         }
     }
 
-    private fun revokeOthers() {
     private fun revokeOthers() {
         local.update { it.copy(confirmation = null, isRevokingOthers = true) }
         viewModelScope.launch {

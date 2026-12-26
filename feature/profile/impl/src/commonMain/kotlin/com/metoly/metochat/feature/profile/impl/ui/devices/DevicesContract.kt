@@ -112,7 +112,6 @@ internal sealed interface DeviceRevocationConfirmation {
     data class Others(val count: Int) : DeviceRevocationConfirmation
 
 }
-}
 
 /** Why the list could not be loaded; each one is worded on the screen. */
 @Serializable
@@ -148,7 +147,6 @@ internal sealed interface DevicesAction {
     @Serializable
     data object LoadErrorDismissed : DevicesAction
 
-}
 }
 
 /** What the screen says out loud once an action ended; the list itself follows the repository. */

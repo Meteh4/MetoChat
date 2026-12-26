@@ -196,7 +196,6 @@ private data class LocalState(
 private data class ScreenState(val local: LocalState)
 
 /** The on-device sticker library as the picker shows it: packs, recents and the backup status. */
-/** The on-device sticker library as the picker shows it: packs, recents and the backup status. */
 @Immutable
 @Serializable
 internal data class ChatStickerLibraryState(
@@ -870,8 +869,6 @@ internal class ChatViewModel(
 
     /**
      * Puts back what this conversation's composer held when it was last left (ADR 0034): the text,
-    /**
-     * Puts back what this conversation's composer held when it was last left (ADR 0034): the text,
      * without opening the keyboard — the user came to read — and the reply it quoted.
      *
      * Only the [ComposerDraft.replyTo] is kept here: the quote's label is built where it is shown
@@ -1298,7 +1295,6 @@ internal class ChatViewModel(
             is ChatAction.MessageDeletionAnimationConsumed -> removeMessageDeletionAnimations(setOf(action.id))
             ChatAction.OpenMuteDialog -> localState.update { it.copy(isMuteDialogVisible = true) }
             ChatAction.DismissMuteDialog -> localState.update { it.copy(isMuteDialogVisible = false) }
-            is ChatAction.MuteConversation -> setMuted(action.duration.endsAt(clock.now()))
             is ChatAction.MuteConversation -> setMuted(action.duration.endsAt(clock.now()))
             ChatAction.UnmuteConversation -> setMuted(null)
             ChatAction.UnarchiveConversation -> unarchive()

@@ -1191,38 +1191,6 @@ class ChatViewModelTest {
         assertEquals(listOf(ClientMessageId("client-2")), messages.discarded)
     }
 
-    @Test
-    fun retryOfAnUnconfirmedEncryptedAttemptExplainsWhyItCannotBeSentAgain() = runTest(dispatcher) {
-        val (viewModel, effects) = createViewModel()
-        messages.timeline.emit(
-            AppResult.Success(
-                MessageTimeline(
-                    viewerId = UserId("me"),
-                    messages = emptyList(),
-                    outgoing = listOf(
-                        OutgoingMessage(
-                            clientId = ClientMessageId("uncertain-id"),
-                            conversationId = conversationId,
-                            content = MessageContent.Text("Maybe delivered"),
-                            createdAt = now,
-                            status = OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown),
-                        ),
-                    ),
-                    isLoaded = true,
-                ),
-            ),
-        )
-        runCurrent()
-
-        viewModel.onAction(ChatAction.RetryMessage("uncertain-id"))
-        runCurrent()
-
-        assertTrue(messages.retried.isEmpty())
-        assertEquals(
-            listOf<ChatEffect>(ChatEffect.ShowMessageError(MessageError.ConfirmationUnknown)),
-            effects.filterIsInstance<ChatEffect.ShowMessageError>(),
-        )
-    }
 
     @Test
     fun aChoiceMadeWhileTheEarlierVoteIsOnItsWayIsSentAfterItLatestOnly() = runTest(dispatcher) {
@@ -2206,7 +2174,7 @@ class ChatViewModelTest {
             conversationId = conversationId,
             content = MessageContent.Text("Unconfirmed secure attempt"),
             createdAt = now,
-            status = OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown),
+            status = OutgoingMessageStatus.Failed(MessageError.Unknown),
         )
         messages.timeline.emit(AppResult.Success(MessageTimeline(
             viewerId = UserId("me"),

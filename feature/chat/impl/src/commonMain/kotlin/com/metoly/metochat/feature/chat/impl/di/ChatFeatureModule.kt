@@ -95,7 +95,6 @@ val chatFeatureModule: Module = module {
             openingCache = get(),
             chatIntents = get(),
             stickerHandoff = get(),
-            qrCodeScanner = get(),
         )
     }
     viewModel { (conversationId: String, initialPackId: String) ->

@@ -1182,7 +1182,6 @@ internal fun ChatScreen(
     }
 
     val composerActions = remember(onAction, requestMicrophone, playback, haptics, pickers, navigation) {
-    val composerActions = remember(onAction, requestMicrophone, playback, haptics, pickers, navigation) {
         ComposerActions(
             onSend = { text ->
                 onAction(ChatAction.SendMessage(text))
@@ -1463,7 +1462,6 @@ internal fun ChatScreen(
                                     )
                                 } else if (!availabilityUi.isUnavailable) {
                                     ConnectivityStateContent(isOffline = isOffline) { offline ->
-                                    ConnectivityStateContent(isOffline = isOffline) { offline ->
                                         ComposerLinkPreviewStateContent(
                                             composerLinkPreview = composerLinkPreview,
                                         ) { preview ->
@@ -1617,7 +1615,6 @@ internal fun ChatScreen(
         onSelect = { duration -> onAction(ChatAction.MuteConversation(duration)) },
         onDismiss = { onAction(ChatAction.DismissMuteDialog) },
     )
-    ChatDeletionDialogStateContent(
     ChatDeletionDialogStateContent(
         dialogState = chatDeletionDialog,
         peerName = peerName,
@@ -1845,8 +1842,6 @@ private suspend fun ChatEffect.message(): String = when (this) {
     is ChatEffect.RestoreComposerDraft, ChatEffect.ChatDeleted, is ChatEffect.ConversationMuteChanged,
     is ChatEffect.StickerSaved, is ChatEffect.StickerAddedToPack, is ChatEffect.StickersImported,
     ChatEffect.StickerRemoved, ChatEffect.PeerUnblocked, is ChatEffect.RequestForward, ChatEffect.OpenSearch
-    -> ""
-}
     -> ""
 }
 
