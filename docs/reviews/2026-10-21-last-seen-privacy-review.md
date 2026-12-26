@@ -2,7 +2,7 @@
 
 - **Date:** 2026-10-22
 - **Branch:** `arena/23af1bb0-metochat`
-- **Supabase Project:** `wflcfgmqwymgqnuuxwqc` (PostgreSQL `17.11.0.002`, `export-user-data` v4 `ACTIVE`)
+- **Supabase Project:** `your-project-ref` (PostgreSQL `17.11.0.002`, `export-user-data` v4 `ACTIVE`)
 - **Migrations Applied Live:**
   1. `20261102120000_last_seen_privacy.sql` (`20261021213438` on remote)
   2. `20261103120000_presence_multidevice_and_reciprocity.sql` (`20261021220606` on remote)
@@ -31,9 +31,9 @@
 
 ---
 
-## 2. Live PostgreSQL 17.11 Verification Matrix (`wflcfgmqwymgqnuuxwqc`)
+## 2. Live PostgreSQL 17.11 Verification Matrix (`your-project-ref`)
 
-All 16 assertions executed inside a rolled-back transaction against live `wflcfgmqwymgqnuuxwqc` passed cleanly:
+All 16 assertions executed inside a rolled-back transaction against live `your-project-ref` passed cleanly:
 
 1. Multi-device partial disconnect (`android-pixel` disconnects while `desktop-mac` remains active -> `is_online = true`, zero flap).
 2. Multi-device final disconnect (`desktop-mac` disconnects -> `is_online = false`, `last_seen_at` stamped).

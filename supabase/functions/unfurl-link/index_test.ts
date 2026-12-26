@@ -132,7 +132,7 @@ Deno.test("URL syntax & host policy supports public-web default, @curated preset
     requireHttps: false,
     allowedHostPatterns: ["github.com", "*.github.com", "kotlinlang.org"],
     blockedHostPatterns: parseBlockedHostPatterns("malware.github.com"),
-    selfHostname: "wflcfgmqwymgqnuuxwqc.supabase.co",
+    selfHostname: "your-project-ref.supabase.co",
   };
 
   await expectSsrfBlocked(() => validateUrlSyntaxAndHost("javascript:alert(1)", closedOpts), "scheme_not_allowlisted");
@@ -145,7 +145,7 @@ Deno.test("URL syntax & host policy supports public-web default, @curated preset
   await expectSsrfBlocked(() => validateUrlSyntaxAndHost("http://0x7f000001/", closedOpts), "ip_literal_not_allowed");
   await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://localhost/test", closedOpts), "internal_host_not_allowed");
   await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://api.internal/v1", closedOpts), "internal_host_not_allowed");
-  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://wflcfgmqwymgqnuuxwqc.supabase.co/rest/v1", closedOpts), "internal_host_not_allowed");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://your-project-ref.supabase.co/rest/v1", closedOpts), "internal_host_not_allowed");
   await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://malware.github.com/payload", closedOpts), "host_blocked");
   await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://unlisted.example.org/post", closedOpts), "host_not_allowlisted");
 
@@ -162,7 +162,7 @@ Deno.test("URL syntax & host policy supports public-web default, @curated preset
   const idnUrl = validateUrlSyntaxAndHost("https://münchen.de/rathaus", {
     requireHttps: false,
     allowedHostPatterns: publicWebDefaults,
-    selfHostname: "wflcfgmqwymgqnuuxwqc.supabase.co",
+    selfHostname: "your-project-ref.supabase.co",
   });
   equal(idnUrl.hostname, "xn--mnchen-3ya.de");
 
@@ -249,7 +249,7 @@ Deno.test("unfurlUrlSafely blocks redirects to private targets, protocol downgra
   let hopCount = 0;
   const preview = await unfurlUrlSafely(
     "https://www.github.com/Meteh4/MetoChat",
-    { allowedHostPatterns: ["*"], selfHostname: "wflcfgmqwymgqnuuxwqc.supabase.co" },
+    { allowedHostPatterns: ["*"], selfHostname: "your-project-ref.supabase.co" },
     {
       dns: publicDns,
       fetchFn: async () => {

@@ -2,7 +2,7 @@
 
 - **Roadmap:** P06-019 [IMPL] *Use private-bucket authorization for protected content downloads.* Acceptance: *an unauthorized
   account cannot fetch the ciphertext through a broad Storage policy.*
-- **Date:** 2026-11-11, live project `wflcfgmqwymgqnuuxwqc`.
+- **Date:** 2026-11-11, live project `your-project-ref`.
 - **Verdict:** **acceptance met, no change required.** Everything below was read from the running database, not from migration text.
 
 ## 1. Which buckets are private

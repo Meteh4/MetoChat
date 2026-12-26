@@ -6,42 +6,42 @@
 # It never calls `supabase db push` without --dry-run. The actual push is a
 # separate, deliberate step taken only after this output has been reviewed.
 #
-# Target WAS: MetoChat-Dev (jvgmwgzewzoruiesfqdn), with production
-# (wflcfgmqwymgqnuuxwqc) refused. That inversion no longer holds.
+# Target WAS: MetoChat-Dev (your-dev-project-ref), with production
+# (your-project-ref) refused. That inversion no longer holds.
 set -euo pipefail
 
 # =============================================================================================
 # RETIRED — N/A BY OWNER DECISION 2026-11-10. THIS SCRIPT REFUSES TO RUN.
 #
-# The second Supabase project this script targeted (MetoChat-Dev, jvgmwgzewzoruiesfqdn) HAS BEEN
-# DELETED: GET /v1/projects/jvgmwgzewzoruiesfqdn returns `404 Resource has been removed` and
+# The second Supabase project this script targeted (MetoChat-Dev, your-dev-project-ref) HAS BEEN
+# DELETED: GET /v1/projects/your-dev-project-ref returns `404 Resource has been removed` and
 # list_projects returns exactly one project. The owner's decision, restated 2026-11-10: "Metochat
 # dev kullanılmayacak. Dev diye bir şey yok... uygulama henüz yayınlanmadığı için ana proje zaten
 # dev görevi görüyor. İçerisindeki tüm veri vazgeçilebilir test verileri."
 #
 # So the whole premise below is gone: there is no "production vs dev" pair to keep apart, no Stage A
 # parity to reproduce, no set of files to hold out of a dry run, and the single project
-# wflcfgmqwymgqnuuxwqc is now the only permitted target rather than a refused one.
+# your-project-ref is now the only permitted target rather than a refused one.
 #
 # The file is KEPT, not deleted, so the reasoning and the guard technique stay traceable (owner's
 # choice: retire under an N/A banner). Its constants are historical: EXPECTED_TOTAL/EXPECTED_PENDING
 # and UNAPPLIED_VERSIONS describe the tree as it was on 2026-11-10, and the 13/13 stub-CLI evidence
 # in AUDIT-078 refers to this script BEFORE the hard stop below was added.
 #
-# What to do instead: apply migrations with `supabase db push` against wflcfgmqwymgqnuuxwqc as
+# What to do instead: apply migrations with `supabase db push` against your-project-ref as
 # described in docs/qa/p06-isolated-verification-runbook.md §2 (owner-run, all seven files, journal
 # included). Do not resurrect this script by editing DEV_REF.
 # =============================================================================================
 cat >&2 <<'RETIRED'
 STOP: this script is retired (N/A) by owner decision 2026-11-10.
 The dev project it targeted no longer exists (404 Resource has been removed), and the single
-project wflcfgmqwymgqnuuxwqc is now the only target — the opposite of what this script enforces.
+project your-project-ref is now the only target — the opposite of what this script enforces.
 See docs/qa/p06-isolated-verification-runbook.md §2 for the procedure that replaces it.
 RETIRED
 exit 2
 
-DEV_REF="jvgmwgzewzoruiesfqdn"
-PROD_REF="wflcfgmqwymgqnuuxwqc"
+DEV_REF="your-dev-project-ref"
+PROD_REF="your-project-ref"
 GUARD="supabase/migrations/20270118120300_retention_storage_safety_guard.sql"
 JOURNAL="supabase/migrations/20270118120400_storage_deletion_journal.sql"
 REGISTRY="supabase/migrations/20270118120500_attachment_object_registry.sql"

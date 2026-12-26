@@ -2,7 +2,7 @@
 
 **Date:** 2026-10-23
 **Branch:** `arena/d9350edb-metochat`
-**Modules Audited:** `:core:domain`, `:core:data`, `:feature:chat:impl`, `supabase` (`wflcfgmqwymgqnuuxwqc`)
+**Modules Audited:** `:core:domain`, `:core:data`, `:feature:chat:impl`, `supabase` (`your-project-ref`)
 **Reviewers (4 Specialist Lenses):**
 - Principal Product Analyst & Senior UX Designer
 - Senior UI / Design-System Architect (`PROJECT_RULES.md` §11, `COMPONENT_RULES.md` `R-COMP-1..54`)

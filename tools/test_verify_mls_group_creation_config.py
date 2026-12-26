@@ -287,7 +287,7 @@ class Case(unittest.TestCase):
     def test_a_read_back_and_an_admission_of_none_cannot_coexist(self) -> None:
         root = stage()
         edit_span(root, guard.DOC, r"\*\*Live read-back \(2026-11-17,",
-                  "**Live read-back (2026-11-17, `select`-only, project `wflcfgmqwymgqnuuxwqc`).** No live catalog "
+                  "**Live read-back (2026-11-17, `select`-only, project `your-project-ref`).** No live catalog "
                   "read was made and none was run for this box.")
         self.assertTrue(any("C7:" in f and "one of the two" in f for f in guard.findings(root)))
 

@@ -60,8 +60,8 @@ Run from the repository root, in three steps: **0.** confirm what is already app
 local tree; **1.** review the exact file that will be applied; **2.** link and apply.
 
 > **Target changed 2026-11-10.** This procedure says "the **test** project"; there is no second project any
-> more — `jvgmwgzewzoruiesfqdn` returns `404 Resource has been removed` and the only project is
-> `wflcfgmqwymgqnuuxwqc`, which the owner designated as both target and dev because the app is unreleased and
+> more — `your-dev-project-ref` returns `404 Resource has been removed` and the only project is
+> `your-project-ref`, which the owner designated as both target and dev because the app is unreleased and
 > its data is expendable. The guard is in fact **already applied** there (ledger head `20270118120300`), so
 > step 2 is a no-op today and this section is kept for a re-deploy or a fresh project.
 
@@ -72,7 +72,7 @@ comment, so the command aborts (see AUDIT-080).
 supabase migration list --linked
 git log --oneline -1 -- supabase/migrations/20270118120300_retention_storage_safety_guard.sql
 sha256sum supabase/migrations/20270118120300_retention_storage_safety_guard.sql
-supabase link --project-ref wflcfgmqwymgqnuuxwqc
+supabase link --project-ref your-project-ref
 supabase db push
 ```
 

@@ -8,7 +8,7 @@
 //
 // Scope and limits, stated so this is never over-read:
 //   * LOCAL EVIDENCE ONLY. PGlite is not the production project; acceptance for P06-033 is verified
-//     against wflcfgmqwymgqnuuxwqc by probe L (docs/qa/p06-isolated-verification-runbook.md §6h).
+//     against your-project-ref by probe L (docs/qa/p06-isolated-verification-runbook.md §6h).
 //   * 20270118120800 is skipped: it is a one-time data backfill over the real message_attachments
 //     shape, and it adds no column this test reads.
 //   * Nothing here erases anything. There is no Storage API, no worker and no byte deletion in the

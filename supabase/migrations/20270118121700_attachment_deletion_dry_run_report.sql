@@ -54,7 +54,7 @@
 -- stated explicitly rather than left to inference — that the number of objects that would be
 -- PHYSICALLY deleted today is zero, because no worker exists.
 --
--- BASE-M, read-only, live (2026-11-09, project wflcfgmqwymgqnuuxwqc, ledger 90 head
+-- BASE-M, read-only, live (2026-11-09, project your-project-ref, ledger 90 head
 -- 20270118121600): registry 23 rows, all `lifecycle_state = 'uploaded'`; by class avatar 2,
 -- sticker 20, dsar_export 1; references 23 rows over 23 distinct objects; predicate candidates 0 and
 -- classified candidates 0, so all 23 fall in `excluded_referenced`; deletion_eligible 0,

@@ -3,8 +3,8 @@
 > ## RETIRED — N/A by owner decision 2026-11-10. Do not follow this procedure.
 >
 > **The second project this document builds no longer exists.** Read-only confirmation on 2026-11-10:
-> `GET /v1/projects/jvgmwgzewzoruiesfqdn` returns **`404 Resource has been removed`**, and `list_projects`
-> returns exactly one project — `wflcfgmqwymgqnuuxwqc` (ap-northeast-2, PostgreSQL 17.11.0.002,
+> `GET /v1/projects/your-dev-project-ref` returns **`404 Resource has been removed`**, and `list_projects`
+> returns exactly one project — `your-project-ref` (ap-northeast-2, PostgreSQL 17.11.0.002,
 > ACTIVE_HEALTHY). The owner's decision, restated the same day: *"Metochat dev kullanılmayacak. Dev diye bir
 > şey yok. tamamen aklından çıkart bunu lütfen. Uygulama henüz yayınlanmadığı için ana proje zaten dev
 > görevi görüyor. İçerisindeki tüm veri vazgeçilebilir test verileri."*
@@ -108,8 +108,8 @@ The owner created the second project. Verified read-only through the connector *
 
 | Role as recorded 2026-11-09 | Name | Project ref | Region | Postgres | Status read 2026-11-10 |
 | --- | --- | --- | --- | --- | --- |
-| Production — "never a target" | metehan.soydan900@gmail.com's Project | `wflcfgmqwymgqnuuxwqc` | ap-northeast-2 | 17.11.0.002 | **the only project that exists, and now the only target** |
-| Dev — "the only permitted target" | **MetoChat-Dev** | **`jvgmwgzewzoruiesfqdn`** | ap-northeast-1 | 17.11.0.018 | **DELETED — `404 Resource has been removed`** |
+| Production — "never a target" | the project owner's existing project | `your-project-ref` | ap-northeast-2 | 17.11.0.002 | **the only project that exists, and now the only target** |
+| Dev — "the only permitted target" | **MetoChat-Dev** | **`your-dev-project-ref`** | ap-northeast-1 | 17.11.0.018 | **DELETED — `404 Resource has been removed`** |
 
 Both halves of that role assignment are now wrong, in opposite directions: the project that was never to be
 touched is the only one left, and the one that was the only permitted target is gone. When it was deleted is
@@ -319,7 +319,7 @@ project is *linked*, and linking is silent:
 
 | Role | Project ref |
 | --- | --- |
-| Production — **never** a target of this runbook | `wflcfgmqwymgqnuuxwqc` |
+| Production — **never** a target of this runbook | `your-project-ref` |
 | Test — the only permitted target | `<paste the new ref>` |
 
 ## 2. The ordering trap — do not skip this section
@@ -449,7 +449,7 @@ Verified by reading the migration set, so these are not surprises later:
   `vault.create_secret(...)` as a commented manual step. Push is out of scope here; leave it unset.
 - **Buckets are created by migrations** (`avatars`, `chat-media`, `link-previews`, `sticker-library`,
   `dsar-exports`), so you do not need to create them by hand.
-- **No migration hardcodes the production ref.** The only occurrences of `wflcfgmqwymgqnuuxwqc` in
+- **No migration hardcodes the production ref.** The only occurrences of `your-project-ref` in
   `supabase/` are in `functions/unfurl-link/index_test.ts` fixtures. The migration set is
   project-agnostic and safe to apply to a new project.
 
@@ -512,7 +512,7 @@ forces a journal failure on purpose — **that is the step that must never touch
 
 ## 7. What to report back
 
-- The **test project ref**, and confirmation it is distinct from `wflcfgmqwymgqnuuxwqc`.
+- The **test project ref**, and confirmation it is distinct from `your-project-ref`.
 - The three §5 values verbatim.
 - Whether `pg_cron` was enabled, and whether retention is scheduled or manual.
 - Anything the dashboard did differently from this runbook (plan offered, project limit reached,

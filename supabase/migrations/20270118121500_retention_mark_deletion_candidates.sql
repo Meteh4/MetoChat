@@ -71,7 +71,7 @@
 --   * Fail-closed knob. The value is read as `is distinct from 'true'`, so a missing row, a NULL, a
 --     typo or an empty string all mean CLOSED. Only an explicit 'true' marks anything. `retention_run()`
 --     is scheduled daily at 03:00 UTC by pg_cron (20261108120000 §5, and pg_cron IS installed on
---     wflcfgmqwymgqnuuxwqc), so this guard is what keeps the daily job inert.
+--     your-project-ref), so this guard is what keeps the daily job inert.
 --   * Lock-based claim, per ADR step 3. Each candidate row is re-read `FOR UPDATE` before it is
 --     marked. `attachment_object_references.object_id` is a foreign key, so an INSERT of a reference
 --     takes `FOR KEY SHARE` on the parent registry row, and `FOR KEY SHARE` conflicts with `FOR
@@ -112,7 +112,7 @@
 --   path (`sweep_expired_upload_reservations`, P06-007) and are not touched here.
 --
 -- VERIFICATION: applying this file is an owner action (`supabase db push` against
---   wflcfgmqwymgqnuuxwqc per docs/qa/p06-isolated-verification-runbook.md §2); the agent deploys
+--   your-project-ref per docs/qa/p06-isolated-verification-runbook.md §2); the agent deploys
 --   nothing. Acceptance is verified by probe K (runbook §6g), designed and PRE-REGISTERED but NOT run
 --   here: it writes fixtures and flips the knob inside a self-rolling-back transaction, so it needs
 --   its own explicit owner approval. Live BASE-K before deploy (read-only, 2026-11-10): ledger 88

@@ -416,8 +416,8 @@ class Case(unittest.TestCase):
 
     def test_a_read_without_the_project_ref_cannot_be_re_checked(self) -> None:
         root = stage()
-        doc_edit(root, "project `wflcfgmqwymgqnuuxwqc`,", "the project,")
-        self.assertTrue(any("F7" in f and "wflcfgmqwymgqnuuxwqc" in f for f in fnd(root)), fnd(root))
+        doc_edit(root, "project `your-project-ref`,", "the project,")
+        self.assertTrue(any("F7" in f and "your-project-ref" in f for f in fnd(root)), fnd(root))
 
     def test_a_read_that_omits_the_trigger_it_relies_on_is_a_finding(self) -> None:
         root = stage()

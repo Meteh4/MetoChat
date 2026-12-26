@@ -16,7 +16,7 @@
 //      lifecycle states, no run-log row, no catalog row.
 //
 // LOCAL EVIDENCE ONLY. PGlite is not the deployed project; acceptance for P06-031 is verified against
-// wflcfgmqwymgqnuuxwqc by probe M (docs/qa/p06-isolated-verification-runbook.md §6i).
+// your-project-ref by probe M (docs/qa/p06-isolated-verification-runbook.md §6i).
 
 import { PGlite } from "@electric-sql/pglite";
 import { readFile } from "node:fs/promises";

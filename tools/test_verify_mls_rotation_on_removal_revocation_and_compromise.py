@@ -684,8 +684,8 @@ class F7DeploymentLayersAndRegistration(Case):
         self.assertFails(root, "F7: deployment read is missing read-only query discipline")
 
         root2 = stage()
-        edit(root2, guard.DOC, "`wflcfgmqwymgqnuuxwqc`", "the production database")
-        edit(root2, guard.DOC, "`wflcfgmqwymgqnuuxwqc`", "the production database")
+        edit(root2, guard.DOC, "`your-project-ref`", "the production database")
+        edit(root2, guard.DOC, "`your-project-ref`", "the production database")
         self.assertFails(root2, "F7: deployment read is missing Supabase project ref")
 
     def test_adding_last_resort_column_in_migration_fails_f7(self) -> None:

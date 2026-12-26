@@ -16,7 +16,7 @@
 //      the function name appears in exactly one migration file, the one that defines it.
 //
 // LOCAL EVIDENCE ONLY. PGlite is not the deployed project; P06-035's acceptance needs the deployed
-// function's output read back from wflcfgmqwymgqnuuxwqc after `supabase db push`.
+// function's output read back from your-project-ref after `supabase db push`.
 
 import { PGlite } from "@electric-sql/pglite";
 import { readFile, readdir } from "node:fs/promises";

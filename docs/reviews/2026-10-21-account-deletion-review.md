@@ -2,7 +2,7 @@
 
 - **Date:** 2026-10-21
 - **Scope:** End-to-end audit of account deletion (Right to be Forgotten, GDPR Art. 17 / KVKK, Apple App Store §5.1.1(v), Google Play Data Safety): `docs/adr/0036-account-deletion.md`, `supabase/migrations/20261030120000_account_deletion.sql`, `supabase/templates/reauthentication.html`, `supabase/config.toml`, `core:model`, `core:network`, `core:domain`, `core:data`, `core:designsystem`, and `feature:profile:impl`.
-- **Verdict:** **PASS** — all six findings identified during the review have been remediated and verified against the live Supabase project (`wflcfgmqwymgqnuuxwqc`) and unit test suites.
+- **Verdict:** **PASS** — all six findings identified during the review have been remediated and verified against the live Supabase project (`your-project-ref`) and unit test suites.
 
 ---
 

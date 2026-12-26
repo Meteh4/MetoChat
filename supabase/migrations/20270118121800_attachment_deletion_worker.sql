@@ -11,7 +11,7 @@
 -- The box's acceptance is narrow and this file stays inside it: **service credentials remain
 -- server-only and every result is checked.**
 --
--- OWNER SCOPE DECISIONS RECORDED BEFORE WRITING (2026-11-09, project wflcfgmqwymgqnuuxwqc):
+-- OWNER SCOPE DECISIONS RECORDED BEFORE WRITING (2026-11-09, project your-project-ref):
 --   * `registry_only` — this worker drains the REGISTRY queue (`attachment_objects` rows in
 --     `deletion_eligible`, claimed into `deletion_queued`). It does NOT drain
 --     `storage_deletion_journal`, whose 24 rows stay `physical_state = 'unknown'`. The journal is
@@ -122,7 +122,7 @@
 -- every other response, including an unrecognised not-found, maps to `missing` or `failed`, i.e. to
 -- "not erased". No byte is deleted by applying this file.
 --
--- BASE-N, read-only, live (2026-11-09, project wflcfgmqwymgqnuuxwqc, ledger 91 head 20270118121700):
+-- BASE-N, read-only, live (2026-11-09, project your-project-ref, ledger 91 head 20270118121700):
 --   registry 23 rows, all `lifecycle_state = 'uploaded'`; deletion_eligible 0; deletion_queued 0;
 --   `object_generation` set on 0 rows; `physical_state <> 'unknown'` on 0 rows; references 23;
 --   predicate candidates 0; storage_deletion_journal 24 rows, ALL `physical_state = 'unknown'`, all

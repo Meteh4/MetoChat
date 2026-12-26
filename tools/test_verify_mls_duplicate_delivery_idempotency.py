@@ -556,8 +556,8 @@ class DeployedReadAndLayerVerdicts(Case):
 
     def test_an_undated_read_is_a_finding(self):
         root = stage()
-        doc_edit(root, "`select`-only read of project `wflcfgmqwymgqnuuxwqc` on 2026-11-17,",
-                 "`select`-only read of project `wflcfgmqwymgqnuuxwqc`,")
+        doc_edit(root, "`select`-only read of project `your-project-ref` on 2026-11-17,",
+                 "`select`-only read of project `your-project-ref`,")
         self.has(root, "F7: the read carries no date")
 
     def test_a_read_that_stops_naming_the_catalog_is_a_finding(self):

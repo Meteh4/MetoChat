@@ -110,7 +110,7 @@
 -- NOTE FOR DEPLOYMENT: the Stage A scripts (tools/apply-dev-stage-a.sh, tools/setup-dev-environment.sh)
 --   are RETIRED / N/A by owner decision 2026-11-10 (the second dev project was deleted; both refuse to
 --   run), so their EXPECTED_TOTAL is historical and is deliberately NOT bumped here. The deploy path is
---   `supabase db push` against wflcfgmqwymgqnuuxwqc per docs/qa/p06-isolated-verification-runbook.md §2
+--   `supabase db push` against your-project-ref per docs/qa/p06-isolated-verification-runbook.md §2
 --   (owner-run), which lists this file when the owner approves applying it.
 -- =============================================================================================
 

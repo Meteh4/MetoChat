@@ -22,7 +22,7 @@ MEASURED: MLS-track lifecycle functions naming an admin role in their body = 0; 
 body tests an admin role = 3; migrations defining a proposal lane = 0; leaf_count decrements in the migration
 tree = 0; client-callable group ownership-transfer RPCs = 0; tables written inside accept_mls_group_commit = 3
 
-**Live read-back (2026-11-17, `select`-only, project `wflcfgmqwymgqnuuxwqc`):** every count above agrees with the
+**Live read-back (2026-11-17, `select`-only, project `your-project-ref`):** every count above agrees with the
 deployed database. `pg_proc` holds all eight definitions, each `prosecdef = true`; the four MLS-track bodies test no
 admin role and the three membership-track bodies do; `handoff_mls_group_creator_before_profile_delete` has
 `has_function_privilege('authenticated', …, 'execute') = false` and one non-internal trigger on `profiles`, so §4's

@@ -174,7 +174,7 @@ project it deletes zero rows. **A new migration must not copy it.** If a migrati
 Git, the fix is `supabase migration repair` run by the owner or removing the file *and* its row together, with the
 reason written into the roadmap — not a `delete` inside applied SQL.
 
-## 5. Live state behind §1 (read this turn, `select` only, `wflcfgmqwymgqnuuxwqc`)
+## 5. Live state behind §1 (read this turn, `select` only, `your-project-ref`)
 
 The tables §1 protects are already protected, which is why the rule can be absolute instead of aspirational:
 

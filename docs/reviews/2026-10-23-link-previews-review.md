@@ -39,7 +39,7 @@ square (`60.dp` thumbnail) Compose Multiplatform cards across Android, iOS, and 
 
 All Round-1 findings (**F-01**–**F-09**) and all Round-2 perfection items (**G-01**–**G-08**) are
 resolved, unit-tested (**207/207 automated tests green across Deno 2.9 & OpenJDK 25**), and verified
-live against `wflcfgmqwymgqnuuxwqc`.
+live against `your-project-ref`.
 
 ### Findings & perfection register
 

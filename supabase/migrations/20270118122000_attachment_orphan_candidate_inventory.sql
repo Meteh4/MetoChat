@@ -9,7 +9,7 @@
 -- header names the gap — "a per-object inventory is a different, separately reviewed artifact
 -- (P06-035)" — and this file is that artifact.
 --
--- THE LIVE HOLE IT MAKES VISIBLE (read 2026-11-11, project wflcfgmqwymgqnuuxwqc, ledger 93 head
+-- THE LIVE HOLE IT MAKES VISIBLE (read 2026-11-11, project your-project-ref, ledger 93 head
 -- 20270118121900): storage.objects holds 37 rows, attachment_objects holds 25, and 19 catalog objects
 -- have no registry row at all — 13 of them in `chat-media` — totalling 39 367 022 bytes, oldest
 -- 2026-10-23. Zero of the 19 has a storage_deletion_journal row, so nothing has ever attempted to

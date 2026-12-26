@@ -2,7 +2,7 @@
 
 - **Why:** by the end of this day eleven functions had changed and every check had been about *one* box. Nothing had asked whether
   the tables still agree with each other.
-- **Method:** `tools/registry-invariant-sweep.sql`, read-only, eleven checks, run live against `wflcfgmqwymgqnuuxwqc`. Thirteen
+- **Method:** `tools/registry-invariant-sweep.sql`, read-only, eleven checks, run live against `your-project-ref`. Thirteen
   registry objects were added and three deploys landed the same day, so a contradiction was plausible, not hypothetical.
 
 ## Results

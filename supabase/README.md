@@ -536,7 +536,7 @@ select p.proname, format_type(p.prorettype, null) as returns, p.prosecdef as def
  order by p.proname;
 ```
 
-Expected at the time of writing (2026-11-16, project `wflcfgmqwymgqnuuxwqc`): four table rows with policy counts
+Expected at the time of writing (2026-11-16, project `your-project-ref`): four table rows with policy counts
 2 / 2 / 0 / 0 and `authenticated.select` on the first two only; and 23 function rows, 22 of them definer, 6 of
 them `returns trigger`, 21 pinning `search_path=""`. Every one of those numbers also falls out of `--report`
 above, which reads only `supabase/migrations/` — that is why they are printed here as a check and not as a

@@ -28,7 +28,7 @@ Everything in §2 was returned by the live database. Everything in §3 is read f
 
 ## 2. Observed live facts
 
-Project `wflcfgmqwymgqnuuxwqc` (`ap-northeast-2`, `ACTIVE_HEALTHY`, PostgreSQL 17.11.0.002).
+Project `your-project-ref` (`ap-northeast-2`, `ACTIVE_HEALTHY`, PostgreSQL 17.11.0.002).
 
 ### 2.1 The containment migration is not deployed
 

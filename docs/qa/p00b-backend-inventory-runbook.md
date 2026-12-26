@@ -159,7 +159,7 @@ Those three determine whether the containment approved under P00-037 is urgent o
 ## 7a. Agent-observed values, ready for owner ratification (P00-111, 2026-11-09)
 
 **Observed 2026-11-09 13:42 UTC** (sandbox observation clock; the connector returns no server
-timestamp of its own). Read through the owner-connected Supabase connector against `wflcfgmqwymgqnuuxwqc`
+timestamp of its own). Read through the owner-connected Supabase connector against `your-project-ref`
 (PostgreSQL 17.11), **read-only**. These were previously observed but never filed in any document,
 which meant P00-022b…e and P00-026a…d had to be started from scratch. They are recorded here so the
 owner can **verify and ratify** rather than re-derive.

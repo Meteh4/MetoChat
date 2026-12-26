@@ -180,7 +180,7 @@ def check(root: Path) -> Findings:
         f.red.append("the document must leave the reader a route to re-check the live values — the Management API "
                      "path or the dashboard screen. Without one, this file becomes the only place the numbers "
                      "exist, which is precisely the authority it denies having.")
-    if "wflcfgmqwymgqnuuxwqc" not in doc:
+    if "your-project-ref" not in doc:
         f.red.append("the document must name which project the numbers came from.")
 
     # The contrast, re-derived rather than keyword-matched. A required *name* can be satisfied by any mention of

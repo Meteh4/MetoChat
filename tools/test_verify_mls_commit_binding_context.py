@@ -352,7 +352,7 @@ class Case(unittest.TestCase):
 
     def test_a_read_back_that_names_no_project_ref_cannot_be_rechecked(self) -> None:
         root = stage()
-        doc_edit(root, "against project `wflcfgmqwymgqnuuxwqc`", "against the project")
+        doc_edit(root, "against project `your-project-ref`", "against the project")
         self.assertTrue(any(f.startswith("F7:") and "project ref" in f for f in guard.findings(root)))
 
     def test_an_undated_run_is_not_a_verdict(self) -> None:

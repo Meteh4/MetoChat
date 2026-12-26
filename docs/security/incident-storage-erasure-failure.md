@@ -76,7 +76,7 @@ and disables it. **The protection was knowingly bypassed.**
 
 ## 4. Live blast radius — four found, three still unsafe
 
-Read from `pg_proc` on `wflcfgmqwymgqnuuxwqc`; every row below returned `true` for both columns.
+Read from `pg_proc` on `your-project-ref`; every row below returned `true` for both columns.
 
 | Live function | Direct SQL delete | Bypasses guard | Purpose |
 | --- | --- | --- | --- |

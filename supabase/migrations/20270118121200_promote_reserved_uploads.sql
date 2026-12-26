@@ -43,7 +43,7 @@
 --   count, finalization tag); nothing here adds a column, a table or a vocabulary they own. The
 --   optional expected-size parameter is the only forward-compatible hook, and it is additive.
 --   **Evidence this predicate is not too strict for the data that exists** (measured read-only on
---   2026-11-10, project `wflcfgmqwymgqnuuxwqc`, 37 catalog rows): 37/37 have `metadata`, 37/37 have
+--   2026-11-10, project `your-project-ref`, 37 catalog rows): 37/37 have `metadata`, 37/37 have
 --   a numeric `size`, **37/37 have size > 0**, 0 have size = 0, 37/37 have a mimetype, 37/37 have
 --   `created_at`, `archived_at` is NULL on all 37, `is_delete_marker` is false on all 37, and there
 --   are **0** duplicate `(bucket_id, name)` groups — per bucket avatars 4/4, chat-media 13/13,

@@ -83,7 +83,7 @@ P04-014 evidence page).
 ```
 mode = read-only
 measured = 2026-11-16
-project_ref = wflcfgmqwymgqnuuxwqc
+project_ref = your-project-ref
 mls_tables = 10
 rls_on = 10
 commit_table_policies = 0

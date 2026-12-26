@@ -53,7 +53,7 @@ You need:
 - **S3 credentials** — Supabase Dashboard → Storage → Settings → *S3 Connection* → new access key.
   Create them in the dashboard; never paste secret keys into chat.
 - **The endpoint and region** — shown on that same Settings page. This project is `ap-northeast-2`,
-  ref `wflcfgmqwymgqnuuxwqc`, but confirm against the page.
+  ref `your-project-ref`, but confirm against the page.
 - **AWS CLI v2** installed locally.
 
 ## 1. Configure a profile
@@ -68,7 +68,7 @@ Settings page. Output format: `json`.
 Set the endpoint once for readability:
 
 ```bash
-export SB_ENDPOINT="https://wflcfgmqwymgqnuuxwqc.supabase.co/storage/v1/s3"
+export SB_ENDPOINT="https://your-project-ref.supabase.co/storage/v1/s3"
 export SB_REGION="ap-northeast-2"
 ```
 

@@ -43,7 +43,7 @@ migrations and would be created reading a table that is not there yet.
 
 ## 3. What was read, so §1 is a procedure and not a preference
 
-Measured this turn from the tree (and, where marked live, from `wflcfgmqwymgqnuuxwqc` by `select` only):
+Measured this turn from the tree (and, where marked live, from `your-project-ref` by `select` only):
 
 - workflow_files = 0
 - functions_deployed = 4

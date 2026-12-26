@@ -83,7 +83,7 @@
 --     box must not be closed on a parse or on the SQL half alone.
 --
 -- VERIFICATION: applying this file is an owner action (`supabase db push` against
---   wflcfgmqwymgqnuuxwqc per docs/qa/p06-isolated-verification-runbook.md §2); the agent deploys
+--   your-project-ref per docs/qa/p06-isolated-verification-runbook.md §2); the agent deploys
 --   nothing. Acceptance is verified by probe L (runbook §6h), designed and PRE-REGISTERED but NOT run
 --   here: L2 invokes `retention_run()` once, which appends one audit row, so it needs its own explicit
 --   owner approval. Live BASE-L before deploy (read-only, 2026-11-10): ledger 89 head

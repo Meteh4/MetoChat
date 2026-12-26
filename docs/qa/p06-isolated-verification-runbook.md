@@ -4,9 +4,9 @@
 > project no longer exists.** On 2026-11-10 the owner restated the 2026-11-09 production-only decision in
 > stronger terms: *"Metochat dev kullanılmayacak. Dev diye bir şey yok... uygulama henüz yayınlanmadığı için
 > ana proje zaten dev görevi görüyor. İçerisindeki tüm veri vazgeçilebilir test verileri."* Read-only
-> confirmation the same day: `jvgmwgzewzoruiesfqdn` returns **`404 Resource has been removed`** and
+> confirmation the same day: `your-dev-project-ref` returns **`404 Resource has been removed`** and
 > `list_projects` returns exactly one project. The filename is kept only because a dozen documents link to
-> it; every target below is now the single project **`wflcfgmqwymgqnuuxwqc`**.
+> it; every target below is now the single project **`your-project-ref`**.
 
 > **On the catalog deletes in this document (P06-042).** Every `delete from storage.objects` below removes
 > **throwaway probe fixtures only** — rows named `p06-probe-*` that this runbook itself created, inside the
@@ -52,7 +52,7 @@ a byte.
 decision covers *running these probes against the single project*. Applying the seven migrations is the
 owner's own action (§2). Running the three backfills is part of the probes the owner assigned to the agent
 (§5.3, §6a.6, §6b.9) — they are data writes, so their output is recorded as evidence and never as a claim
-that bytes exist. There is no second project any more: `wflcfgmqwymgqnuuxwqc` **is** the target of every
+that bytes exist. There is no second project any more: `your-project-ref` **is** the target of every
 step, its data is expendable test data, and it is also the database the deployed application talks to, so the
 least-impact rules in §5.1 and §6b.2 are requirements and not preferences.
 
@@ -62,7 +62,7 @@ least-impact rules in §5.1 and §6b.2 are requirements and not preferences.
 
 | # | Precondition | How to check |
 | --- | --- | --- |
-| 1 | Target is the single project **`wflcfgmqwymgqnuuxwqc`** (there is no other) | §1 |
+| 1 | Target is the single project **`your-project-ref`** (there is no other) | §1 |
 | 2 | Ledger before §2 is **77**, head `20270118120300` — verified read-only on 2026-11-10 | §1 |
 | 3 | Checkout is on `arena/39eca1a8-metochat` at or after the P06-006 commit and `git status` is clean | `git log --oneline -1` |
 | 4 | The tree holds **84** migration files; before §2, seven of them are unapplied | `ls supabase/migrations/*.sql \| wc -l` |
@@ -133,10 +133,10 @@ supabase projects list
 
 | Command | Expected |
 | --- | --- |
-| `cat supabase/.temp/project-ref` | prints **`wflcfgmqwymgqnuuxwqc`** — the only project that exists |
+| `cat supabase/.temp/project-ref` | prints **`your-project-ref`** — the only project that exists |
 | `supabase projects list` | **exactly one row**; if a second project reappears, stop and report it |
 
-The old rule at this point was "**STOP if the ref is `wflcfgmqwymgqnuuxwqc`** — that is production". It is
+The old rule at this point was "**STOP if the ref is `your-project-ref`** — that is production". It is
 **reversed by the owner's 2026-11-10 decision**: that ref is now the only permitted target, because the app is
 unreleased and its data is expendable. What replaces the rule is not "anything goes" but three concrete
 constraints: the migration push stays the owner's (§2), destructive steps keep their own approval (§7/§7a),
@@ -218,7 +218,7 @@ pwd
 git remote
 git log --oneline -1
 ls supabase/migrations/*.sql | wc -l
-supabase link --project-ref wflcfgmqwymgqnuuxwqc
+supabase link --project-ref your-project-ref
 cat supabase/.temp/project-ref
 supabase db push --linked --dry-run
 ```
@@ -236,7 +236,7 @@ git status --porcelain supabase/migrations/
 | `git remote` | the name of the fetch remote. On the owner's Mac it is **`main`**, not `origin` | use the printed name in any fetch — `git fetch origin …` fails there with `'origin' does not appear to be a git repository` |
 | `git log --oneline -1` | a commit whose subject is `docs(qa): make every owner-pasteable shell block comment-free (AUDIT-080)`, or any later one | **`69539f9` is the paste-trap version** — its §2 still has inline `#` comments that abort in interactive zsh (AUDIT-080). Update the checkout before pasting anything below |
 | `ls supabase/migrations/*.sql \| wc -l` | **84** | a file is missing or extra; do not push |
-| `cat supabase/.temp/project-ref` | **`wflcfgmqwymgqnuuxwqc`** | re-link; never push to an unknown ref |
+| `cat supabase/.temp/project-ref` | **`your-project-ref`** | re-link; never push to an unknown ref |
 | `supabase db push --linked --dry-run` | `DRY RUN: migrations will *not* be pushed to the database.`, then **exactly seven**, in this order: `20270118120400` storage_deletion_journal · `20270118120500` attachment_object_registry · `20270118120600` attachment_object_references · `20270118120700` attachment_reference_capture · `20270118120800` attachment_registry_backfill · `20270118120900` group_photo_registration · `20270118121000` remaining_media_class_registration | **do not push**; send the listing |
 | `supabase db push --linked` | applies exactly those seven and records them in the ledger | send the output verbatim, including any error |
 | `git status --porcelain supabase/migrations/` | **prints nothing** | a file was moved or edited; restore it before anything else |
@@ -253,7 +253,7 @@ v2.122.0.
 
 **Recorded pre-check run, 2026-11-10 (owner).** The pre-check block was pasted into interactive zsh and every
 step matched: `git log --oneline -1` showed `5de96978` with this runbook's commit subject, the file count was
-**84**, `supabase link` finished, `cat supabase/.temp/project-ref` printed `wflcfgmqwymgqnuuxwqc`, and the dry
+**84**, `supabase link` finished, `cat supabase/.temp/project-ref` printed `your-project-ref`, and the dry
 run listed **exactly the seven** files in the order above. Two failures in that same paste were harmless and
 are the reason the first two rows exist: `cd /path/to/MetoChat` (a placeholder I should never have handed over)
 and `git fetch origin …`, because the checkout's remote is named `main`. The agent then re-read the target
@@ -326,7 +326,7 @@ should be **0** and the 13 unclaimed `chat-media` objects should still be there.
 
 > **RECORDED 2026-11-10 (AUDIT-090): this push is DONE and every expectation below matched.** Kept as the
 > procedure of record, not as something still to run. Observed: `git remote` → the owner's fetch remote,
-> `ls supabase/migrations/*.sql | wc -l` → **86**, project-ref `wflcfgmqwymgqnuuxwqc`, dry run → the `DRY RUN`
+> `ls supabase/migrations/*.sql | wc -l` → **86**, project-ref `your-project-ref`, dry run → the `DRY RUN`
 > banner plus **exactly one** file (`20270118121200_promote_reserved_uploads.sql`), push → `Applying migration
 > 20270118121200_promote_reserved_uploads.sql... Finished supabase db push.`, and
 > `git status --porcelain supabase/migrations/` → **no output**. Live afterwards: ledger **86**, head
@@ -371,7 +371,7 @@ pwd
 git remote
 git log --oneline -1
 ls supabase/migrations/*.sql | wc -l
-supabase link --project-ref wflcfgmqwymgqnuuxwqc
+supabase link --project-ref your-project-ref
 cat supabase/.temp/project-ref
 supabase db push --linked --dry-run
 ```
@@ -389,7 +389,7 @@ git status --porcelain supabase/migrations/
 | `git remote` | the fetch remote's name. On the owner's Mac it is **`main`**, not `origin` | use the printed name in any fetch — `git fetch origin …` fails there |
 | `git log --oneline -1` | the AUDIT-089 commit, subject starting `feat(db): P06-008` | **a stale checkout.** `git fetch` has been failing on GitHub authentication since AUDIT-086; fix that first (`gh auth login`, or move the remote to SSH) and never push from a checkout that does not show this commit |
 | `ls supabase/migrations/*.sql \| wc -l` | **86** | a file is missing or extra; do not push |
-| `cat supabase/.temp/project-ref` | **`wflcfgmqwymgqnuuxwqc`** | re-link; never push to an unknown ref |
+| `cat supabase/.temp/project-ref` | **`your-project-ref`** | re-link; never push to an unknown ref |
 | `supabase db push --linked --dry-run` | the `DRY RUN` banner, then **exactly one** file: `20270118121200_promote_reserved_uploads.sql` | **zero** means the ledger already holds a row the repository does not explain; **more than one** means a file nobody reviewed. Stop in both cases and send the output |
 | `supabase db push --linked` | applies that one file and records it, ledger **85 → 86** | send the output verbatim, including any error; the file is idempotent, so a re-run is safe **after** the error is read |
 | `git status --porcelain supabase/migrations/` | **prints nothing** | a file was moved or edited; restore it before anything else |
@@ -456,7 +456,7 @@ pwd
 git remote
 git log --oneline -1
 ls supabase/migrations/*.sql | wc -l
-supabase link --project-ref wflcfgmqwymgqnuuxwqc
+supabase link --project-ref your-project-ref
 cat supabase/.temp/project-ref
 supabase db push --linked --dry-run
 ```
@@ -474,7 +474,7 @@ git status --porcelain supabase/migrations/
 | `git remote` | the fetch remote's name. On the owner's Mac it is **`main`**, not `origin` | use the printed name in the fetch below |
 | `git log --oneline -1` | the AUDIT-092 commit, subject starting `feat(db): P06-009` | **a stale checkout.** `git fetch <remote> arena/39eca1a8-metochat`, then `git merge --ff-only <remote>/arena/39eca1a8-metochat`; re-check before pushing |
 | `ls supabase/migrations/*.sql \| wc -l` | **87** | a file is missing or extra; do not push |
-| `cat supabase/.temp/project-ref` | **`wflcfgmqwymgqnuuxwqc`** | re-link; never push to an unknown ref |
+| `cat supabase/.temp/project-ref` | **`your-project-ref`** | re-link; never push to an unknown ref |
 | `supabase db push --linked --dry-run` | the `DRY RUN` banner, then **exactly one** file: `20270118121300_message_attachment_capture.sql` | more than one file means the checkout is ahead of the live ledger; stop and report |
 | `supabase db push --linked` | applies that one file and records it, ledger **86 → 87** | send the output verbatim; do not retry blindly |
 | `git status --porcelain supabase/migrations/` | **prints nothing** | a file was moved or edited; restore it before any re-push |
@@ -534,7 +534,7 @@ pwd
 git remote
 git log --oneline -1
 ls supabase/migrations/*.sql | wc -l
-supabase link --project-ref wflcfgmqwymgqnuuxwqc
+supabase link --project-ref your-project-ref
 cat supabase/.temp/project-ref
 supabase db push --linked --dry-run
 ```
@@ -550,7 +550,7 @@ git status --porcelain supabase/migrations/
 | --- | --- | --- |
 | `git log --oneline -1` | the AUDIT-096 commit, subject starting `feat(p06): P06-022 artifact` | **a stale checkout.** `git fetch <remote> arena/39eca1a8-metochat`, then `git merge --ff-only <remote>/arena/39eca1a8-metochat`; re-check |
 | `ls supabase/migrations/*.sql \| wc -l` | **88** | a file is missing or extra; do not push |
-| `cat supabase/.temp/project-ref` | **`wflcfgmqwymgqnuuxwqc`** | re-link; never push to an unknown ref |
+| `cat supabase/.temp/project-ref` | **`your-project-ref`** | re-link; never push to an unknown ref |
 | `supabase db push --linked --dry-run` | the `DRY RUN` banner, then **exactly one** file: `20270118121400_attachment_deletion_candidates.sql` | more than one file means the checkout is ahead of the live ledger; stop and report |
 | `supabase db push --linked` | applies that one file, ledger **87 → 88** | send the output verbatim; do not retry blindly |
 | `git status --porcelain supabase/migrations/` | **prints nothing** | a file was moved or edited; restore it before any re-push |
@@ -623,7 +623,7 @@ pwd
 git remote
 git log --oneline -1
 ls supabase/migrations/*.sql | wc -l
-supabase link --project-ref wflcfgmqwymgqnuuxwqc
+supabase link --project-ref your-project-ref
 cat supabase/.temp/project-ref
 supabase db push --linked --dry-run
 ```
@@ -639,7 +639,7 @@ git status --porcelain supabase/migrations/
 | --- | --- | --- |
 | `git log --oneline -1` | the AUDIT-099 commit, subject starting `feat(p06): P06-023 artifact` | **a stale checkout.** `git fetch <remote> arena/39eca1a8-metochat`, then `git merge --ff-only <remote>/arena/39eca1a8-metochat`; re-check |
 | `ls supabase/migrations/*.sql \| wc -l` | **89** | a file is missing or extra; do not push |
-| `cat supabase/.temp/project-ref` | **`wflcfgmqwymgqnuuxwqc`** | re-link; never push to an unknown ref |
+| `cat supabase/.temp/project-ref` | **`your-project-ref`** | re-link; never push to an unknown ref |
 | `supabase db push --linked --dry-run` | the `DRY RUN` banner, then **exactly one** file: `20270118121500_retention_mark_deletion_candidates.sql` | more than one file means the checkout is ahead of the live ledger; stop and report |
 | `supabase db push --linked` | applies that one file, ledger **88 → 89** | send the output verbatim; do not retry blindly |
 | `git status --porcelain supabase/migrations/` | **prints nothing** | a file was moved or edited; restore it before any re-push |
@@ -710,7 +710,7 @@ pwd
 git remote
 git log --oneline -1
 ls supabase/migrations/*.sql | wc -l
-supabase link --project-ref wflcfgmqwymgqnuuxwqc
+supabase link --project-ref your-project-ref
 cat supabase/.temp/project-ref
 supabase db push --linked --dry-run
 ```
@@ -726,7 +726,7 @@ git status --porcelain supabase/migrations/
 | --- | --- | --- |
 | `git log --oneline -1` | the AUDIT-101 commit, subject starting `feat(p06): P06-033 artifact` | **a stale checkout.** `git fetch <remote> arena/39eca1a8-metochat`, then `git merge --ff-only <remote>/arena/39eca1a8-metochat`; re-check |
 | `ls supabase/migrations/*.sql \| wc -l` | **90** | a file is missing or extra; do not push |
-| `cat supabase/.temp/project-ref` | **`wflcfgmqwymgqnuuxwqc`** | re-link; never push to an unknown ref |
+| `cat supabase/.temp/project-ref` | **`your-project-ref`** | re-link; never push to an unknown ref |
 | `supabase db push --linked --dry-run` | the `DRY RUN` banner, then **exactly one** file: `20270118121600_retention_run_log_lifecycle_counts.sql` | more than one file means the checkout is ahead of the live ledger; stop and report |
 | `supabase db push --linked` | applies that one file, ledger **89 → 90** | send the output verbatim; do not retry blindly |
 | `git status --porcelain supabase/migrations/` | **prints nothing** | a file was moved or edited; restore it before any re-push |
@@ -807,7 +807,7 @@ If `report_fn` is **1**, this file was already applied; do not push, report it i
 pwd
 git log --oneline -1
 ls supabase/migrations/*.sql | wc -l
-supabase link --project-ref wflcfgmqwymgqnuuxwqc
+supabase link --project-ref your-project-ref
 cat supabase/.temp/project-ref
 supabase db push --linked --dry-run
 ```
@@ -823,7 +823,7 @@ git status --porcelain supabase/migrations/
 | --- | --- | --- |
 | `git log --oneline -1` | the AUDIT-104 commit, subject starting `feat(p06): P06-031 artifact` | **a stale checkout.** `git fetch <remote> arena/39eca1a8-metochat`, then `git merge --ff-only <remote>/arena/39eca1a8-metochat`; re-check |
 | `ls supabase/migrations/*.sql \| wc -l` | **91** | a file is missing or extra; do not push |
-| `cat supabase/.temp/project-ref` | **`wflcfgmqwymgqnuuxwqc`** | re-link; never push to an unknown ref |
+| `cat supabase/.temp/project-ref` | **`your-project-ref`** | re-link; never push to an unknown ref |
 | `supabase db push --linked --dry-run` | the `DRY RUN` banner, then **exactly one** file: `20270118121700_attachment_deletion_dry_run_report.sql` | more than one file means the checkout is ahead of the live ledger; stop and report |
 | `supabase db push --linked` | applies that one file, ledger **90 → 91** | send the output verbatim; do not retry blindly |
 | `git status --porcelain supabase/migrations/` | **prints nothing** | a file was moved or edited; restore it before any re-push |
@@ -885,7 +885,7 @@ If `worker_fns` is **3**, this file was already applied; do not push, report it 
 pwd
 git log --oneline -1
 ls supabase/migrations/*.sql | wc -l
-supabase link --project-ref wflcfgmqwymgqnuuxwqc
+supabase link --project-ref your-project-ref
 cat supabase/.temp/project-ref
 supabase db push --linked --dry-run
 ```
@@ -901,7 +901,7 @@ git status --porcelain supabase/migrations/
 | --- | --- | --- |
 | `git log --oneline -1` | the P06-024 artifact commit, subject starting `feat(p06): P06-024 artifact` | **a stale checkout.** `git fetch <remote> arena/39eca1a8-metochat`, then `git merge --ff-only <remote>/arena/39eca1a8-metochat`; re-check |
 | `ls supabase/migrations/*.sql \| wc -l` | **92** | a file is missing or extra; do not push |
-| `cat supabase/.temp/project-ref` | **`wflcfgmqwymgqnuuxwqc`** | re-link; never push to an unknown ref |
+| `cat supabase/.temp/project-ref` | **`your-project-ref`** | re-link; never push to an unknown ref |
 | `supabase db push --linked --dry-run` | the `DRY RUN` banner, then **exactly one** file: `20270118121800_attachment_deletion_worker.sql` | more than one file means the checkout is ahead of the live ledger; stop and report |
 | `supabase db push --linked` | applies that one file, ledger **91 → 92** | send the output verbatim; do not retry blindly |
 | `git status --porcelain supabase/migrations/` | **prints nothing** | a file was moved or edited; restore it before any re-push |
@@ -941,7 +941,7 @@ invokes the function directly and does not need it. The value must be **the same
 keep `/tmp/adw-secret.txt` until this is done:
 
 ```sql
-select vault.create_secret('https://wflcfgmqwymgqnuuxwqc.supabase.co/functions/v1/delete-queued-attachments', 'attachment_deletion_worker_url');
+select vault.create_secret('https://your-project-ref.supabase.co/functions/v1/delete-queued-attachments', 'attachment_deletion_worker_url');
 select vault.create_secret('<the same value as ATTACHMENT_DELETION_WORKER_SECRET>', 'attachment_deletion_worker_secret');
 select name from vault.decrypted_secrets where name like 'attachment_deletion_worker%' order by name;
 ```
@@ -5246,7 +5246,7 @@ catalog **37** — every value identical to BASE-N. A closed knob moved nothing.
 printf 'P06-024 probe N throwaway fixture, safe to delete' > /tmp/throwaway-a.bin
 ls -l /tmp/throwaway-a.bin
 export SUPABASE_SERVICE_ROLE_KEY='<paste the service_role key once; never into chat>'
-curl -sS -X POST "https://wflcfgmqwymgqnuuxwqc.supabase.co/storage/v1/object/chat-media/p06-probe-n/throwaway-a.bin" \
+curl -sS -X POST "https://your-project-ref.supabase.co/storage/v1/object/chat-media/p06-probe-n/throwaway-a.bin" \
   -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
   -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
   -H "Content-Type: application/octet-stream" \
@@ -5406,7 +5406,7 @@ secret stays in the file created in §2h.2 and appears in this shell's process l
 written into the repository and never pasted into chat.
 
 ```bash
-curl -sS -X POST "https://wflcfgmqwymgqnuuxwqc.supabase.co/functions/v1/delete-queued-attachments" \
+curl -sS -X POST "https://your-project-ref.supabase.co/functions/v1/delete-queued-attachments" \
   -H "Content-Type: application/json" \
   -H "x-metochat-attachment-deletion-secret: $(cat /tmp/adw-secret.txt)" \
   -d '{"max_objects": 5}'
