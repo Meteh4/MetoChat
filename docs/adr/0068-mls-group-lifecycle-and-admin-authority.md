@@ -1,5 +1,7 @@
 # ADR 0068: MLS group lifecycle, commit semantics, and where authority actually sits
 
+> **Superseded — E2EE/MLS removed.** End-to-end encryption was removed from the app in favour of plaintext messaging (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). This ADR is retained as the historical record of the removed design; it no longer describes current behaviour.
+
 - **Status:** Accepted under owner delegation, 2026-11-17 (roadmap P04-001). This record writes down decisions the
   shipped tree already implements and draws the boundary the box asked to have drawn. It adds no code, no schema, no
   dependency, and re-decides nothing ADR 0064, ADR 0077 or ADR 0078 owns.

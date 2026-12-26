@@ -26,10 +26,8 @@ import kotlinx.serialization.serializer
 
 private val log = Logger.withTag("MessageEntityMapper")
 
-internal fun Message.toEntity(): MessageEntity {
-    // `content` is a public property of another module, so it cannot be smart cast; cast once.
-    val encrypted = content as? MessageContent.Encrypted
-    return MessageEntity(
+internal fun Message.toEntity(): MessageEntity =
+    MessageEntity(
         id = id.value,
         conversationId = conversationId.value,
         senderId = senderId.value,
@@ -42,12 +40,7 @@ internal fun Message.toEntity(): MessageEntity {
         isStarred = isStarred,
         mentionsJson = mentions.takeIf { it.isNotEmpty() }?.let { LocalJson.encodeToString(MentionsSerializer, it) },
         linkPreviewJson = linkPreview?.let { LocalJson.encodeToString(LinkPreview.serializer(), it) },
-        ciphertext = encrypted?.ciphertext,
-        nonce = encrypted?.nonce,
-        senderKeyId = encrypted?.senderKeyId,
-        isEncrypted = encrypted != null,
     )
-}
 
 private val ReactionsSerializer = ListSerializer(MessageReaction.serializer())
 private val MentionsSerializer = ListSerializer(UserId.serializer())

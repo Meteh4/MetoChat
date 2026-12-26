@@ -109,7 +109,6 @@
     <string name="groups_preview_group_activity">Group activity</string>
     <string name="groups_preview_unsupported">Unsupported message</string>
     <string name="groups_preview_deleted">Message deleted</string>
-    <string name="groups_preview_encrypted">Encrypted message</string>
     <string name="groups_preview_unknown_sender">Unknown sender</string>
     <string name="groups_search_open">Search groups</string>
     <string name="groups_search_close">Close search</string>

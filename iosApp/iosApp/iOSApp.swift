@@ -11,11 +11,6 @@ struct iOSApp: App {
     @State private var shareError = false
 
     init() {
-        // Load the UniFFI-backed Rust core before dependency injection. Failure is retained as a
-        // typed Error and never redirects MLS operations to a legacy cipher.
-        let mlsCoreReady = IosMlsCoreBootstrapRuntime.initialize()
-        assert(mlsCoreReady, "MLS core bootstrap failed; inspect IosMlsCoreBootstrapRuntime.failure")
-
         // Native Google / Apple sign-in, Core Location, push notifications and the AVFoundation
         // QR scanner are implemented in Swift and injected into Kotlin.
         IosKoinInitializerKt.doInitKoin(

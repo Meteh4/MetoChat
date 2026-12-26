@@ -11,14 +11,6 @@ import WidgetKit
 /// on the main thread, so the call is hopped there regardless of which coroutine published.
 final class WidgetBridge: NSObject, IosWidgetBridge {
 
-    func protectSnapshot(json: String) -> String? {
-        WidgetSnapshotProtection.protect(json: json)
-    }
-
-    func forgetSnapshotKey() -> Bool {
-        WidgetSnapshotProtection.forget()
-    }
-
     func reloadTimelines() {
         if Thread.isMainThread {
             WidgetCenter.shared.reloadAllTimelines()

@@ -87,8 +87,7 @@ internal fun SeenBySheet(
             }
             // P03-046: the honest scope of what this sheet can say. A read cursor is an account fact
             // (ADR 0046) — one member reading on one device moves the cursor for that member's
-            // account — while the Delivery Service only ever recorded one group ciphertext at one
-            // epoch (ADR 0077). Nothing here may be read as "every device of these people has this
+            // account. Nothing here may be read as "every device of these people has this
             // message", so the sheet says what the numbers are instead of leaving the guess out.
             Text(
                 text = stringResource(Res.string.chat_seen_by_leaf_note),

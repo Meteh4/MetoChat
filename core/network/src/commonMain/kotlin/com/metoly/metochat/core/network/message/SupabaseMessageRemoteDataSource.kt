@@ -4,20 +4,14 @@ package com.metoly.metochat.core.network.message
 
 import com.metoly.metochat.core.network.SupabaseCredentials
 import com.metoly.metochat.core.network.SupabaseJson
-import com.metoly.metochat.core.network.message.dto.ConfirmMlsMessageRequestDto
-import com.metoly.metochat.core.network.message.dto.EncryptedPollBallotDto
 import com.metoly.metochat.core.network.message.dto.CreatePollRequestDto
 import com.metoly.metochat.core.network.message.dto.LinkPreviewDto
 import com.metoly.metochat.core.network.message.dto.MessageChangesDto
 import com.metoly.metochat.core.network.message.dto.MessageCursorDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
-import com.metoly.metochat.core.network.message.dto.MlsMessageConfirmationDto
 import com.metoly.metochat.core.network.message.dto.NewAttachmentDto
 import com.metoly.metochat.core.network.message.dto.NewLocationDto
-import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
-import com.metoly.metochat.core.network.message.dto.SendGroupEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
-import com.metoly.metochat.core.network.message.dto.SendMlsMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.UnfurlLinkResponseDto
 import com.metoly.metochat.core.network.realtime.RealtimeTopics
 import com.metoly.metochat.core.network.realtime.SharedRealtimeChannels
@@ -109,135 +103,6 @@ internal class SupabaseMessageRemoteDataSource(
         return singleRow(response, "send_message")
     }
 
-    override suspend fun sendEncryptedMessage(
-        conversationId: String,
-        clientId: String,
-        request: SendEncryptedMessageRequestDto,
-    ): MessageDto {
-        val response = supabase.postgrest
-            .rpc(
-                "send_encrypted_message",
-                buildJsonObject {
-                    put("p_conversation_id", conversationId)
-                    put("p_client_id", clientId)
-                    put("p_ciphertext", request.ciphertext)
-                    put("p_nonce", request.nonce)
-                    put("p_sender_key_id", request.senderKeyId)
-                    put("p_kind", request.kind)
-                    put("p_reply_to_id", request.replyToId)
-                },
-            )
-            .decodeAs<JsonElement>()
-        return singleRow(response, "send_encrypted_message")
-    }
-
-    override suspend fun sendGroupEncryptedMessage(
-        conversationId: String,
-        clientId: String,
-        request: SendGroupEncryptedMessageRequestDto,
-    ): MessageDto {
-        val response = supabase.postgrest
-            .rpc(
-                "send_group_encrypted_message",
-                buildJsonObject {
-                    put("p_conversation_id", conversationId)
-                    put("p_client_id", clientId)
-                    put("p_ciphertext", request.ciphertext)
-                    put("p_nonce", request.nonce)
-                    put("p_sender_key_id", request.senderKeyId)
-                    put("p_signature", request.signature)
-                    put("p_epoch", request.epoch)
-                    put("p_kind", request.kind)
-                    put("p_reply_to_id", request.replyToId)
-                },
-            )
-            .decodeAs<JsonElement>()
-        return singleRow(response, "send_group_encrypted_message")
-    }
-
-    override suspend fun sendMlsMessage(
-        conversationId: String,
-        clientId: String,
-        request: SendMlsMessageRequestDto,
-    ): MessageDto {
-        val response = supabase.postgrest
-            .rpc(
-                "send_mls_message",
-                buildJsonObject {
-                    put("p_conversation_id", conversationId)
-                    put("p_client_id", clientId)
-                    put("p_mls_transport", request.transport)
-                    put("p_mls_group_id", request.groupId)
-                    put("p_mls_epoch", request.epoch)
-                    put("p_mls_message_digest", request.messageDigest)
-                    put("p_kind", request.kind)
-                    put("p_reply_to_id", request.replyToId)
-                },
-            )
-            .decodeAs<JsonElement>()
-        return singleRow(response, "send_mls_message")
-    }
-
-    override suspend fun commitMlsMessage(
-        conversationId: String,
-        clientId: String,
-        request: ConfirmMlsMessageRequestDto,
-    ): MlsMessageConfirmationDto {
-        val response = supabase.postgrest
-            .rpc(
-                "commit_mls_message",
-                buildJsonObject {
-                    put("p_conversation_id", conversationId)
-                    put("p_client_id", clientId)
-                    put("p_mls_transport", request.transport)
-                    put("p_mls_group_id", request.groupId)
-                    put("p_mls_epoch", request.epoch)
-                    put("p_mls_message_digest", request.messageDigest)
-                },
-            )
-            .decodeAs<JsonElement>()
-        return confirmationRow(response, "commit_mls_message")
-            ?: error("commit_mls_message returned no row")
-    }
-
-    override suspend fun confirmMlsMessage(
-        conversationId: String,
-        clientId: String,
-        request: ConfirmMlsMessageRequestDto,
-    ): MlsMessageConfirmationDto? {
-        val response = supabase.postgrest
-            .rpc(
-                "confirm_mls_message",
-                buildJsonObject {
-                    put("p_conversation_id", conversationId)
-                    put("p_client_id", clientId)
-                    put("p_mls_transport", request.transport)
-                    put("p_mls_group_id", request.groupId)
-                    put("p_mls_epoch", request.epoch)
-                    put("p_mls_message_digest", request.messageDigest)
-                },
-            )
-            .decodeAs<JsonElement>()
-        return confirmationRow(response, "confirm_mls_message")
-    }
-
-    override suspend fun fetchEncryptedMessages(
-        conversationId: String,
-        before: MessageCursorDto?,
-        limit: Int,
-    ): List<MessageDto> =
-        supabase.postgrest
-            .rpc(
-                "get_encrypted_messages",
-                buildJsonObject {
-                    put("p_conversation_id", conversationId)
-                    put("p_before_created_at", before?.createdAt?.toString())
-                    put("p_before_id", before?.id)
-                    put("p_limit", limit)
-                },
-            )
-            .decodeList<MessageDto>()
-
     override suspend fun fetchChanges(conversationId: String, since: Instant, limit: Int): MessageChangesDto {
         val response = supabase.postgrest
             .rpc(
@@ -263,50 +128,6 @@ internal class SupabaseMessageRemoteDataSource(
             )
             .decodeAs<JsonElement>()
         return singleRow(response, "edit_message")
-    }
-
-    override suspend fun editEncryptedMessage(
-        messageId: String,
-        ciphertext: String,
-        nonce: String,
-        senderKeyId: String,
-    ): MessageDto {
-        val response = supabase.postgrest
-            .rpc(
-                "edit_encrypted_message",
-                buildJsonObject {
-                    put("p_message_id", messageId)
-                    put("p_ciphertext", ciphertext)
-                    put("p_nonce", nonce)
-                    put("p_sender_key_id", senderKeyId)
-                },
-            )
-            .decodeAs<JsonElement>()
-        return singleRow(response, "edit_encrypted_message")
-    }
-
-    override suspend fun editGroupEncryptedMessage(
-        messageId: String,
-        ciphertext: String,
-        nonce: String,
-        senderKeyId: String,
-        signature: String,
-        epoch: Int,
-    ): MessageDto {
-        val response = supabase.postgrest
-            .rpc(
-                "edit_group_encrypted_message",
-                buildJsonObject {
-                    put("p_message_id", messageId)
-                    put("p_ciphertext", ciphertext)
-                    put("p_nonce", nonce)
-                    put("p_sender_key_id", senderKeyId)
-                    put("p_signature", signature)
-                    put("p_epoch", epoch)
-                },
-            )
-            .decodeAs<JsonElement>()
-        return singleRow(response, "edit_group_encrypted_message")
     }
 
     override suspend fun deleteMessageForEveryone(messageId: String): List<String> {
@@ -373,32 +194,6 @@ internal class SupabaseMessageRemoteDataSource(
         )
     }
 
-    override suspend fun fetchEncryptedPollBallots(conversationId: String, messageIds: List<String>): List<EncryptedPollBallotDto> =
-        supabase.postgrest.rpc("get_encrypted_poll_ballots", buildJsonObject {
-            put("p_conversation_id", conversationId)
-            put("p_message_ids", json.encodeToJsonElement(ListSerializer(String.serializer()), messageIds))
-        }).decodeList<EncryptedPollBallotDto>()
-
-    override suspend fun setEncryptedPollBallot(
-        messageId: String,
-        ciphertext: String,
-        nonce: String,
-        senderKeyId: String,
-        signature: String?,
-        epoch: Int?,
-    ) {
-        supabase.postgrest.rpc("set_encrypted_poll_ballot", buildJsonObject {
-            put("p_message_id", messageId)
-            put("p_ciphertext", ciphertext)
-            put("p_nonce", nonce)
-            put("p_sender_key_id", senderKeyId)
-            // Explicit nulls: the server tells a group ballot (both present) from a direct one
-            // (both absent) by these two, and refuses the mismatch.
-            put("p_signature", signature)
-            put("p_epoch", epoch)
-        })
-    }
-
     override suspend fun forwardMessage(sourceMessageId: String, targetConversationId: String, clientId: String): MessageDto {
         val response = supabase.postgrest
             .rpc(
@@ -460,18 +255,6 @@ internal class SupabaseMessageRemoteDataSource(
         val row = (response as? JsonArray)?.firstOrNull() ?: response
         check(row !is JsonNull) { "$function returned no row" }
         return json.decodeFromJsonElement(MessageDto.serializer(), row)
-    }
-
-    /** The confirmation RPC is `setof`: an empty array is a safe unknown-delivery result. */
-    private fun confirmationRow(response: JsonElement, function: String): MlsMessageConfirmationDto? {
-        val row = (response as? JsonArray)?.firstOrNull()
-            ?: response.takeUnless { it is JsonArray || it is JsonNull }
-            ?: return null
-        return runCatching {
-            json.decodeFromJsonElement(MlsMessageConfirmationDto.serializer(), row)
-        }.getOrElse { error ->
-            throw IllegalStateException("$function returned an invalid confirmation row", error)
-        }
     }
 
     override fun messageChanges(conversationId: String): Flow<Unit> = channels.signals(

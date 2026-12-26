@@ -253,8 +253,6 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
     pollVotes,
     stickerPacks,
     stickerItems,
-    e2eeDeviceKeys,
-    e2eeKeyBackups,
   ] = await Promise.all([
     fetchAuthUserSummary(config, userId),
     restSelect<Record<string, unknown>>(
@@ -416,30 +414,6 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
         order: "pack_id.asc,position.asc,id.asc",
       }),
     ),
-    // ADR 0048 §2.9: the E2EE material the account holds. The **public** device keys, which are
-    // what the ciphertext in messages.json was sealed against, and the caller's own key backup —
-    // sealed on the device with a password-derived key, so the server exports it without ever being
-    // able to read it. The private keys never reach the server, so no export can contain them;
-    // without them that ciphertext cannot be opened, which is what makes this a complete record of
-    // what the service stores rather than a readable copy of the messages.
-    restSelect<Record<string, unknown>>(
-      config,
-      "device_keys",
-      new URLSearchParams({
-        user_id: `eq.${userId}`,
-        select: "id,device_id,public_key,fingerprint,created_at",
-        order: "created_at.asc,id.asc",
-      }),
-    ),
-    restSelect<Record<string, unknown>>(
-      config,
-      "key_backups",
-      new URLSearchParams({
-        user_id: `eq.${userId}`,
-        select: "encrypted_key_bundle,salt,version,created_at,updated_at",
-        limit: "1",
-      }),
-    ),
   ]);
 
   const hiddenMessageIds = new Set(
@@ -531,12 +505,6 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
         sender_id: msg.sender_id,
         kind: msg.kind,
         body: isDeleted ? null : msg.body,
-        // Sealed content, exactly as the server stores it: openable only with the key this account
-        // holds (ADR 0048 §2.9 — plaintext is not exportable from the server, ciphertext is).
-        ciphertext: isDeleted ? null : msg.ciphertext,
-        nonce: isDeleted ? null : msg.nonce,
-        sender_key_id: isDeleted ? null : msg.sender_key_id,
-        is_encrypted: msg.is_encrypted === true,
         reply_to_id: msg.reply_to_id,
         latitude: isDeleted ? null : msg.latitude,
         longitude: isDeleted ? null : msg.longitude,
@@ -699,9 +667,6 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
       // session id, so the counts are safe to state in the manifest.
       registered_devices: deviceRows.length,
       signed_in_devices: deviceSessionRows.length,
-      // ADR 0048 §2.9: the published E2EE device keys and the (sealed) key backup, if any.
-      e2ee_device_keys: e2eeDeviceKeys.length,
-      e2ee_key_backups: e2eeKeyBackups.length,
     },
     files: [
       "export_manifest.json",
@@ -781,21 +746,6 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
       content: prettyJson({
         packs: stickerPacks,
         items: stickerItems,
-      }),
-      modifiedAt: now,
-    },
-    {
-      name: "e2ee.json",
-      content: prettyJson({
-        note:
-          "Message content in this archive is ciphertext: it is sealed with a key that exists only " +
-          "on the devices of the people in the conversation, so MetoChat cannot read it and cannot " +
-          "export it as text. device_keys are the public halves that were published — the matching " +
-          "private keys never left the devices. key_backups is your own key bundle, sealed on the " +
-          "device with your backup password: nobody but you can open it, and without that password " +
-          "it cannot be opened at all.",
-        device_keys: e2eeDeviceKeys,
-        key_backups: e2eeKeyBackups,
       }),
       modifiedAt: now,
     },
@@ -935,10 +885,7 @@ async function fetchConversationMessagesKeyset(
     const params = new URLSearchParams({
       conversation_id: `eq.${conversationId}`,
       select:
-        // ADR 0048 §2.9: a sealed message has no `body` — its content is the ciphertext, which is
-        // the user's own data and the only copy of it the server holds. Exporting the row without
-        // these columns used to hand back an empty message and attachments nobody could open.
-        "id,conversation_id,sender_id,kind,body,ciphertext,nonce,sender_key_id,is_encrypted," +
+        "id,conversation_id,sender_id,kind,body," +
         "latitude,longitude,location_label,link_preview,reply_to_id,created_at,edited_at,deleted_at",
       order: "created_at.asc,id.asc",
       limit: `${PAGE_SIZE}`,

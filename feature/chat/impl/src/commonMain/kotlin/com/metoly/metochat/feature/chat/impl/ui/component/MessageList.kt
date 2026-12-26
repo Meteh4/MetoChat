@@ -91,8 +91,8 @@ private const val CONTENT_TYPE_DAY = 0
 private const val CONTENT_TYPE_TYPING = 1
 private const val CONTENT_TYPE_LOADING = 2
 private const val CONTENT_TYPE_MESSAGE_BASE = 3
-// Indices 0..13 include the sealed-message layout (13); keep side/reply ranges disjoint.
-private const val MESSAGE_BODY_KIND_COUNT = 14
+// Indices 0..12 include the link-preview layout (12); keep side/reply ranges disjoint.
+private const val MESSAGE_BODY_KIND_COUNT = 13
 private const val MESSAGE_SIDE_VARIANTS = 2
 private const val MESSAGE_REPLY_VARIANTS = 2
 private const val CONTENT_TYPE_GROUP_EVENT = CONTENT_TYPE_MESSAGE_BASE +
@@ -269,7 +269,6 @@ private fun MessageBodyUi.kindIndex(): Int = when (this) {
     is MessageBodyUi.System -> 11
     MessageBodyUi.Unsupported -> 9
     MessageBodyUi.Deleted -> 10
-    MessageBodyUi.Encrypted -> 13
 }
 
 /** Physical edge an arriving row starts from for its logical side and current layout direction. */

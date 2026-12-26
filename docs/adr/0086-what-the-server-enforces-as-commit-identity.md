@@ -1,5 +1,7 @@
 # ADR 0086 — Which identities the server enforces for a commit
 
+> **Superseded — E2EE/MLS removed.** End-to-end encryption was removed from the app in favour of plaintext messaging (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). This ADR is retained as the historical record of the removed design; it no longer describes current behaviour.
+
 - **Status:** **Accepted** — option A, decided 2026-11-17.
 - **Date:** 2026-11-17
 - **Boxes affected:** P04-029 (closes on this decision, not on code); relates to P04-014

@@ -14,7 +14,6 @@ import com.metoly.metochat.core.model.conversation.ConversationParticipant
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.conversation.LastMessagePreview
-import com.metoly.metochat.core.model.conversation.SealedPreview
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.model.user.UserId
@@ -37,14 +36,6 @@ internal fun ConversationPreview.toEntity(): ConversationEntity = ConversationEn
     lastMessageSenderId = lastMessage?.senderId?.value,
     lastMessageKind = lastMessage?.kind?.name,
     lastMessageText = lastMessage?.text,
-    // A sealed newest message is cached as ciphertext; its plaintext never reaches this table.
-    lastMessageCiphertext = lastMessage?.sealed?.ciphertext,
-    lastMessageNonce = lastMessage?.sealed?.nonce,
-    lastMessageSenderKeyId = lastMessage?.sealed?.senderKeyId,
-    lastMessageClientId = lastMessage?.sealed?.clientId,
-    lastMessageSignature = lastMessage?.sealed?.signature,
-    lastMessageGroupEpoch = lastMessage?.sealed?.groupEpoch,
-    lastMessageIsEncrypted = lastMessage?.sealed != null,
     lastMessageSentMicros = lastMessage?.sentAt?.toEpochMicros(),
     lastMessageAttachmentCount = lastMessage?.attachmentCount ?: 0,
     lastMessageFileName = lastMessage?.fileName,
@@ -112,26 +103,6 @@ private fun ConversationEntity.lastMessagePreview(): LastMessagePreview? {
         fileName = lastMessageFileName,
         durationMillis = lastMessageDurationMillis,
         mentionsMe = lastMessageMentionsMe,
-        // The plaintext columns above belong to a plaintext row; a sealed one carries its
-        // ciphertext instead and is opened by `SealedPreviewOpener` (ADR 0048 §2.10).
-        sealed = if (lastMessageIsEncrypted) {
-            val ciphertext = lastMessageCiphertext
-            val nonce = lastMessageNonce
-            if (ciphertext != null && nonce != null) {
-                SealedPreview(
-                    ciphertext = ciphertext,
-                    nonce = nonce,
-                    senderKeyId = lastMessageSenderKeyId.orEmpty(),
-                    clientId = lastMessageClientId,
-                    signature = lastMessageSignature,
-                    groupEpoch = lastMessageGroupEpoch,
-                )
-            } else {
-                null
-            }
-        } else {
-            null
-        },
     )
 }
 

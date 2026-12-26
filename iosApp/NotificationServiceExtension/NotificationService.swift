@@ -1,9 +1,9 @@
 import Foundation
 import UserNotifications
 
-/// APNs alert mutator. The original generic alert is kept until authentication AND (for photos)
-/// the small attachment succeed. iOS timeouts, missing keys, disabled previews and all failures
-/// deliver that original alert exactly once; no plaintext is written into push data or logs.
+/// APNs alert mutator. The original generic alert is kept until the preview setting is confirmed
+/// on the server AND (for photos) the small attachment succeeds. iOS timeouts, a missing session
+/// snapshot, disabled previews and all failures deliver that original alert exactly once.
 final class NotificationService: UNNotificationServiceExtension {
     private let gate = NSLock()
     private var handler: ((UNNotificationContent) -> Void)?
@@ -16,7 +16,9 @@ final class NotificationService: UNNotificationServiceExtension {
         original = request.content
         handler = contentHandler
         gate.unlock()
-        guard let envelope = request.content.userInfo["sealed_message"] as? [String: Any] else {
+        let type = request.content.userInfo["type"] as? String
+        guard type == "message" || type == "mention",
+              let previewText = nonEmpty(request.content.userInfo["preview"]) else {
             finish()
             return
         }
@@ -24,17 +26,17 @@ final class NotificationService: UNNotificationServiceExtension {
             guard let self else { return }
             guard let snapshot = NotificationSnapshotStore.read(),
                   await NotificationPreviewPermission.confirmed(snapshot),
-                  !Task.isCancelled,
-                  let preview = NotificationPreviewCrypto.decode(envelope,
-                                                                 routing: request.content.userInfo,
-                                                                 snapshot: snapshot) else {
+                  !Task.isCancelled else {
                 self.finish()
                 return
             }
             var attachment: UNNotificationAttachment?
-            if let photo = preview.photo {
-                // Do not reveal a caption as a partial preview of a failed or untrusted photo.
-                attachment = await NotificationPhoto.attachment(photo, snapshot: snapshot)
+            if let path = nonEmpty(request.content.userInfo["attachment_path"]) {
+                // Do not reveal a caption as a partial preview of a failed photo.
+                let isSticker = request.content.userInfo["message_kind"] as? String == "sticker"
+                attachment = await NotificationPhoto.attachment(path: path,
+                                                                 isSticker: isSticker,
+                                                                 snapshot: snapshot)
                 guard attachment != nil else { self.finish(); return }
             }
             guard !Task.isCancelled,
@@ -42,10 +44,9 @@ final class NotificationService: UNNotificationServiceExtension {
                 self.finish()
                 return
             }
-            let sender = (request.content.userInfo["sender_name"] as? String)
-                .flatMap { $0.isEmpty ? nil : $0 } ?? "Someone"
+            let sender = nonEmpty(request.content.userInfo["sender_name"]) ?? "Someone"
             changed.body = request.content.userInfo["conversation_kind"] as? String == "group"
-                ? "\(sender): \(preview.text)" : preview.text
+                ? "\(sender): \(previewText)" : previewText
             if let attachment { changed.attachments = [attachment] }
             self.finish(changed)
         }
@@ -54,6 +55,11 @@ final class NotificationService: UNNotificationServiceExtension {
     override func serviceExtensionTimeWillExpire() {
         work?.cancel()
         finish()
+    }
+
+    private func nonEmpty(_ value: Any?) -> String? {
+        guard let text = value as? String, !text.isEmpty else { return nil }
+        return text
     }
 
     private func finish(_ changed: UNNotificationContent? = nil) {

@@ -81,16 +81,6 @@ class ConversationItemUiMapperTest {
         assertEquals(DateLabel.Text("14:05"), item.timestamp)
     }
 
-    /**
-     * A sealed message arrives as a text row with no body — the server never saw what it says
-     * (ADR 0048 §2.6) — so the row says that the message is encrypted instead of looking empty.
-     */
-    @Test
-    fun aSealedLastMessageIsNamedRatherThanShownEmpty() {
-        val item = preview(lastMessage(jane.id, text = "")).map()
-
-        assertEquals(LastMessageUi(kind = MessageKind.Encrypted, text = ""), item.lastMessage)
-    }
 
     @Test
     fun ownLastMessageIsMarked() {

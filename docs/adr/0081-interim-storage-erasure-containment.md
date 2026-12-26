@@ -1,5 +1,7 @@
 # ADR 0081 — Interim containment for the Storage erasure gap
 
+> **Superseded — E2EE/MLS removed.** End-to-end encryption was removed from the app in favour of plaintext messaging (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). This ADR is retained as the historical record of the removed design; it no longer describes current behaviour.
+
 - **Status:** Accepted 2026-11-09 (P00-097, under the owner's standing delegation) — artifact still unvalidated and unapplied
 - **Date:** 2026-11-09
 - **Tasks:** P00-097…P00-101; durable fix remains P06-022…P06-042

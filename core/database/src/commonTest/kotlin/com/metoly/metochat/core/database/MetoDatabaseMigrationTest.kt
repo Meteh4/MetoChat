@@ -15,9 +15,9 @@ import kotlinx.coroutines.test.runTest
  *
  * The helper compares migrated databases with compiler-exported historical schemas, which this
  * repository has not committed yet (see `core/database/schemas/README.md`). A build of the current
- * version 24 exports only `24.json`; earlier versions need their original exports. These tests
+ * version 25 exports only `25.json`; earlier versions need their original exports. These tests
  * guard the version chain and key data-preserving SQL, but cannot validate the full Room schema.
- * Add helper-based migration validation after the real 1–24 exports are committed.
+ * Add helper-based migration validation after the real 1–25 exports are committed.
  */
 class MetoDatabaseMigrationTest {
 
@@ -103,7 +103,7 @@ class MetoDatabaseMigrationTest {
     }
 
     @Test
-    fun upgradingFromVersion18AddsNullableE2eeColumnsAndKeepsStoredMessages() = runTest {
+    fun upgradingFromVersion18AddsNullableMessageColumnsAndKeepsStoredMessages() = runTest {
         val driver = BundledSQLiteDriver()
         val connection = driver.open(":memory:")
         try {
@@ -142,19 +142,18 @@ class MetoDatabaseMigrationTest {
         try {
             connection.execSQL(
                 "CREATE TABLE `conversations` (`id` TEXT NOT NULL PRIMARY KEY, " +
-                    "`last_message_text` TEXT, `last_message_ciphertext` TEXT, " +
-                    "`last_message_is_encrypted` INTEGER NOT NULL DEFAULT 0)",
+                    "`last_message_text` TEXT)",
             )
             connection.execSQL(
-                "INSERT INTO `conversations` (`id`, `last_message_text`, `last_message_is_encrypted`) " +
-                    "VALUES ('chat-1', 'see you at eight', 0)",
+                "INSERT INTO `conversations` (`id`, `last_message_text`) " +
+                    "VALUES ('chat-1', 'see you at eight')",
             )
 
             MetoDatabaseMigrations.MIGRATION_20_21.migrate(connection)
 
             assertEquals(20, MetoDatabaseMigrations.MIGRATION_20_21.startVersion)
             assertEquals(21, MetoDatabaseMigrations.MIGRATION_20_21.endVersion)
-            // Nothing is dropped, and a row cached before this step simply has no group preview.
+            // Nothing is dropped; the new preview columns start empty on the cached row.
             assertEquals(
                 expected = "see you at eight",
                 actual = connection.textValue(
@@ -175,7 +174,7 @@ class MetoDatabaseMigrationTest {
     }
 
     @Test
-    fun upgradingFromVersion19KeepsStoredConversationsAndAddsTheSealedPreviewColumns() = runTest {
+    fun upgradingFromVersion19KeepsStoredConversationsAndAddsThePreviewColumns() = runTest {
         val driver = BundledSQLiteDriver()
         val connection = driver.open(":memory:")
         try {
@@ -192,7 +191,7 @@ class MetoDatabaseMigrationTest {
 
             assertEquals(19, MetoDatabaseMigrations.MIGRATION_19_20.startVersion)
             assertEquals(20, MetoDatabaseMigrations.MIGRATION_19_20.endVersion)
-            // The plaintext row is untouched: no ciphertext, and the flag stays false.
+            // The stored row is untouched; the new preview columns start empty/false.
             assertEquals(
                 expected = "see you at eight",
                 actual = connection.textValue(
@@ -260,7 +259,7 @@ class MetoDatabaseMigrationTest {
     }
 
     @Test
-    fun upgradingToVersion22CreatesAnEmptyCiphertextOnlyMlsRecordTable() = runTest {
+    fun upgradingToVersion22CreatesAnEmptyLegacyKeyValueTable() = runTest {
         val driver = BundledSQLiteDriver()
         val connection = driver.open(":memory:")
         try {
@@ -271,7 +270,7 @@ class MetoDatabaseMigrationTest {
             assertEquals(
                 expected = 0,
                 actual = connection.intValue("SELECT COUNT(*) FROM `mls_storage_records`"),
-                "upgrading a legacy database must not invent MLS state",
+                "upgrading a legacy database must not invent rows in a table it just created",
             )
             connection.execSQL(
                 "INSERT INTO `mls_storage_records` " +
@@ -398,6 +397,63 @@ class MetoDatabaseMigrationTest {
                     "SELECT hex(`pre_state_digest`) FROM `mls_commit_journal` " +
                         "WHERE `canonical_id` = 'canonical-1'",
                 ),
+            )
+        } finally {
+            connection.close()
+        }
+    }
+
+    @Test
+    fun upgradingToVersion25DropsTheLegacyKeyEnvelopeColumnsAndKeepsStoredRows() = runTest {
+        val driver = BundledSQLiteDriver()
+        val connection = driver.open(":memory:")
+        try {
+            // The two tables as version 24 knew them, with one stored row each. Only the columns
+            // this migration touches are declared; the assertions are about what 24 -> 25 does.
+            connection.execSQL(
+                "CREATE TABLE `messages` (`id` TEXT NOT NULL PRIMARY KEY, `content_json` TEXT NOT NULL, " +
+                    "`ciphertext` TEXT, `nonce` TEXT, `sender_key_id` TEXT, " +
+                    "`is_encrypted` INTEGER NOT NULL DEFAULT 0)",
+            )
+            connection.execSQL("INSERT INTO `messages` (`id`, `content_json`) VALUES ('msg-1', '{\"type\":\"text\"}')")
+            connection.execSQL(
+                "CREATE TABLE `conversations` (`id` TEXT NOT NULL PRIMARY KEY, `last_message_text` TEXT, " +
+                    "`last_message_ciphertext` TEXT, `last_message_nonce` TEXT, `last_message_sender_key_id` TEXT, " +
+                    "`last_message_client_id` TEXT, `last_message_signature` TEXT, `last_message_group_epoch` INTEGER, " +
+                    "`last_message_is_encrypted` INTEGER NOT NULL DEFAULT 0)",
+            )
+            connection.execSQL(
+                "INSERT INTO `conversations` (`id`, `last_message_text`) VALUES ('chat-1', 'see you at eight')",
+            )
+
+            MetoDatabaseMigrations.MIGRATION_24_25.migrate(connection)
+
+            assertEquals(24, MetoDatabaseMigrations.MIGRATION_24_25.startVersion)
+            assertEquals(25, MetoDatabaseMigrations.MIGRATION_24_25.endVersion)
+            // The stored content survives; only the retired envelope columns are gone.
+            assertEquals(
+                expected = "{\"type\":\"text\"}",
+                actual = connection.textValue("SELECT `content_json` FROM `messages` WHERE `id` = 'msg-1'"),
+            )
+            assertEquals(
+                expected = 0,
+                actual = connection.intValue(
+                    "SELECT COUNT(*) FROM pragma_table_info('messages') WHERE `name` IN " +
+                        "('ciphertext', 'nonce', 'sender_key_id', 'is_encrypted')",
+                ),
+            )
+            assertEquals(
+                expected = 0,
+                actual = connection.intValue(
+                    "SELECT COUNT(*) FROM pragma_table_info('conversations') WHERE `name` IN " +
+                        "('last_message_ciphertext', 'last_message_nonce', 'last_message_sender_key_id', " +
+                        "'last_message_client_id', 'last_message_signature', 'last_message_group_epoch', " +
+                        "'last_message_is_encrypted')",
+                ),
+            )
+            assertEquals(
+                expected = "see you at eight",
+                actual = connection.textValue("SELECT `last_message_text` FROM `conversations` WHERE `id` = 'chat-1'"),
             )
         } finally {
             connection.close()

@@ -3,7 +3,6 @@
 package com.metoly.metochat.core.data.fake
 
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
-import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.OwnerWork
 import com.metoly.metochat.core.database.LocalTransactions
@@ -39,12 +38,12 @@ internal class FakeMessageDao : MessageDao {
             .take(limit)
     }
 
-    /** Mirrors the widget query: omit own and sealed rows, rank within each chat, then cap globally. */
+    /** Mirrors the widget query: omit own rows, rank within each chat, then cap globally. */
     override fun observeRecentIncomingBalanced(viewerId: String, perChat: Int, limit: Int): Flow<List<MessageEntity>> =
         rows.map { all ->
             val seenPerChat = mutableMapOf<String, Int>()
             all.values
-                .filter { it.senderId != viewerId && !it.isEncrypted }
+                .filter { it.senderId != viewerId }
                 .sortedWith(compareByDescending<MessageEntity> { it.sentAtMicros }.thenByDescending { it.id })
                 .filter { row ->
                     val seen = seenPerChat[row.conversationId] ?: 0
@@ -179,7 +178,6 @@ internal class FakeMediaFileDao : MediaFileDao {
 internal class FakeMetadataDao : MetadataDao {
 
     val rows = MutableStateFlow<Map<String, String>>(emptyMap())
-    var failDesignations: Boolean = false
 
     override suspend fun get(name: String): String? = rows.value[name]
 
@@ -192,9 +190,6 @@ internal class FakeMetadataDao : MetadataDao {
     }
 
     override suspend fun put(entry: MetadataEntity) {
-        if (failDesignations && entry.name.startsWith(E2eeKeyManager.DESIGNATED_PREFIX)) {
-            throw IllegalStateException("Designation storage unavailable")
-        }
         rows.update { it + (entry.name to entry.value) }
     }
 

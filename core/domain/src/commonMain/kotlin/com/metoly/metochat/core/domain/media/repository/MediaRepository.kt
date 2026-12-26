@@ -31,15 +31,4 @@ public interface MediaRepository {
 
     /** Reads a small image from the local device or the private message-media bucket. */
     public suspend fun loadImageBytes(source: MediaSource): AppResult<ByteArray, MediaError>
-
-    /**
-     * A local, *decrypted* copy of a sealed object (ADR 0048 §2.6), for the image loader and
-     * anything else that needs a file: a sealed object cannot be streamed, because the reader would
-     * receive ciphertext.
-     *
-     * Returns `Success(null)` when [source] is not sealed, which is the caller's signal to keep
-     * using [authorizedUrl] and the plain URL. A failure means the object could not be downloaded
-     * or could not be opened — never a silent fall back to the plain bytes.
-     */
-    public suspend fun decryptedCopy(source: MediaSource.Remote): AppResult<String?, MediaError>
 }

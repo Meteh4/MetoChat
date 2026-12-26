@@ -12,7 +12,6 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.util.Base64
 import android.util.LruCache
-import com.metoly.metochat.core.data.widget.AndroidWidgetSnapshotProtection
 import com.metoly.metochat.core.model.widget.WidgetContract
 import com.metoly.metochat.core.model.widget.WidgetSnapshot
 import java.io.File
@@ -42,14 +41,9 @@ internal object WidgetSnapshotReader {
         val file = File(root(context), WidgetContract.SNAPSHOT_FILE)
         if (!file.isFile) return null
         if (file.length() > 2_000_000L) return null
-        val text = file.readText()
-        val opened = AndroidWidgetSnapshotProtection.open(text)
-        if (opened != null) return json.decodeFromString(WidgetSnapshot.serializer(), opened)
-        // A signed-out marker has no personal data; never accept a legacy plaintext signed-in
-        // snapshot (including on upgrade) or a damaged encrypted envelope.
-        json.decodeFromString(WidgetSnapshot.serializer(), text).takeIf {
-            !it.signedIn && it.chats.isEmpty() && it.messages.isEmpty()
-        }
+        // The publisher writes plain JSON (ADR 0049 §2). An envelope written by an older
+        // build fails to decode here and yields the empty state, never a crash.
+        json.decodeFromString(WidgetSnapshot.serializer(), file.readText())
     } catch (error: Exception) {
         // A damaged or half-written file must never crash a widget; show the empty state instead.
         null

@@ -221,7 +221,7 @@ private fun MessageTimeline.outgoingItemKey(
 ): String {
     val key = "${viewerId.value}:${message.clientId.value}"
     val disputed = when (val error = (message.status as? OutgoingMessageStatus.Failed)?.error) {
-        MessageError.ConfirmationUnknown, MessageError.DeliveryUnknown -> true
+        MessageError.Unknown -> true
         else -> false
     }
     return if (disputed && message.clientId.value in ownStoredClientIds) "outbox:$key" else key
@@ -260,7 +260,7 @@ internal fun buildChatItems(
     // Most renders have none, so the O(N) index is built on demand, not on every timeline.
     val ownStoredClientIds = if (timeline.outgoing.any {
             when ((it.status as? OutgoingMessageStatus.Failed)?.error) {
-                MessageError.ConfirmationUnknown, MessageError.DeliveryUnknown -> true
+                MessageError.Unknown -> true
                 else -> false
             }
         }) {

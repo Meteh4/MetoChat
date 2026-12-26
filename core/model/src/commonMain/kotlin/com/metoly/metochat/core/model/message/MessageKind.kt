@@ -31,6 +31,4 @@ public enum class MessageKind {
 
     /** A message deleted for everyone (whatever it was before). */
     Deleted,
-    /** E2EE ciphertext message (ADR 0048). */
-    Encrypted,
 }

@@ -17,6 +17,6 @@ internal const val DEVICE_ID_PREFERENCE_KEY: String = "device_installation_id"
 internal interface DeviceIdentity {
     fun deviceInfo(): LocalDeviceInfo
 
-    /** Debug-probe support: start a new installation identity without exporting/copying MLS keys. */
+    /** Debug-probe support: start a new installation identity on this device. */
     fun rotateInstallationIdForTest(): String? = null
 }

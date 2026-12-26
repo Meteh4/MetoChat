@@ -81,7 +81,6 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_message_delete
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_deleted_mine
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_deleted_peer
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_deselect_label
-import com.metoly.metochat.feature.chat.impl.resources.chat_message_encrypted
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_failed
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_mentions_you
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_retry
@@ -146,8 +145,6 @@ private const val QUOTE_ALPHA = 0.12f
 private val ReactionOverlap = MetoSpacing.xs + MetoSpacing.xxs
 private val DeletedIconSize = MetoSpacing.lg
 
-/** The lock of a sealed row, sized like the tombstone's icon beside it. */
-private val SealedIconSize = MetoSpacing.lg
 /**
  * The bubble's corner radius. The delete burst reads it too, so the pieces it cuts tile the bubble
  * the row drew instead of an approximation of it (R-MOT-7).
@@ -224,7 +221,6 @@ internal fun MessageBubble(
     val isSending = message.status == MessageStatusUi.Sending
     val isActive = message.body != MessageBodyUi.Deleted &&
         message.body != MessageBodyUi.Unsupported &&
-        message.body != MessageBodyUi.Encrypted &&
         message.body !is MessageBodyUi.System
     // A sticker has no bubble: it is drawn on the chat background, so its text uses the surface colors.
     val isSticker = message.body is MessageBodyUi.Sticker
@@ -544,7 +540,7 @@ private fun MessageBodyUi.hasFixedWidth(): Boolean = when (this) {
     is MessageBodyUi.Document, is MessageBodyUi.Location, is MessageBodyUi.Sticker, is MessageBodyUi.Poll,
     -> true
     is MessageBodyUi.Text, is MessageBodyUi.System,
-    MessageBodyUi.Unsupported, MessageBodyUi.Deleted, MessageBodyUi.Encrypted -> false
+    MessageBodyUi.Unsupported, MessageBodyUi.Deleted -> false
 }
 
 /**
@@ -892,9 +888,6 @@ private fun BubbleBody(
                 )
             }
 
-            // Sealed and not opened on this device: a lock and the plain truth, never "this
-            // message needs a newer version" (ADR 0048 §2.3).
-            MessageBodyUi.Encrypted -> SealedBody(message, contentColor)
         }
     }
 }
@@ -931,43 +924,7 @@ private fun Caption(caption: String?) {
     )
 }
 
-/**
- * "Encrypted message": a sealed row this device has not opened (ADR 0048 §2.3) — either still
- * being opened or sealed for a key this device no longer holds.
- */
-@Composable
-private fun SealedBody(message: MessageItemUi, contentColor: Color) {
-    Column(
-        modifier = Modifier.padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm),
-    ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                painter = painterResource(MetoIcons.Lock),
-                contentDescription = null,
-                tint = contentColor.copy(alpha = SECONDARY_CONTENT_ALPHA),
-                modifier = Modifier.size(SealedIconSize),
-            )
-            Text(
-                text = stringResource(Res.string.chat_message_encrypted),
-                style = MaterialTheme.typography.bodyMedium,
-                fontStyle = FontStyle.Italic,
-                color = contentColor.copy(alpha = SECONDARY_CONTENT_ALPHA),
-            )
-        }
-        MessageMeta(
-            message.time,
-            message.status,
-            message.isEdited,
-            contentColor,
-            Modifier.align(Alignment.End),
-            isStarred = message.isStarred,
-        )
-    }
-}
-
+/** "This message was deleted", the tombstone an edited-in `AnimatedContent` crossfades into. */
 /** "This message was deleted", the tombstone an edited-in `AnimatedContent` crossfades into. */
 @Composable
 private fun DeletedBody(isMine: Boolean, time: String, contentColor: Color) {

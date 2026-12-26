@@ -1,5 +1,7 @@
 # ADR 0077: MLS Authentication/Delivery Service split and commit ordering
 
+> **Superseded — E2EE/MLS removed.** End-to-end encryption was removed from the app in favour of plaintext messaging (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). This ADR is retained as the historical record of the removed design; it no longer describes current behaviour.
+
 - **Status:** Accepted under owner delegation, 2026-11-08 (roadmap P00-077). No schema, function, or client code has been written or deployed by this record.
 - **Date:** 2026-11-08
 - **Owners:** backend-lead, protocol-engineer, security-architect

@@ -242,69 +242,6 @@
         <item quantity="other">This device and %1$d others</item>
     </plurals>
     <string name="profile_devices_title">Devices</string>
-    <string name="profile_devices_security_title">End-to-end encryption</string>
-    <string name="profile_devices_security_hint">Device status and key fingerprints. A first contact is not independent identity verification.</string>
-    <string name="profile_devices_security_self_update_hint">If you suspect this device’s MLS leaf is compromised, request an immediate self-update for locally recorded groups. The local list may omit groups; this does not remove other devices or prove post-compromise security.</string>
-    <string name="profile_devices_security_self_update">I suspect compromise — rotate my MLS leaf now</string>
-    <string name="profile_devices_security_self_update_queued">Immediate MLS self-update requested for recorded joined groups. The local list may omit groups; a request is not proof that a group accepted it.</string>
-    <string name="profile_devices_security_self_update_failed">Could not queue every MLS self-update. Some groups may already be queued or accepted; check before retrying.</string>
-    <string name="profile_devices_mls_recovery_button">Recover groups blocked by a rejected MLS commit</string>
-    <string name="profile_devices_mls_recovery_title">Try MLS group recovery?</string>
-    <string name="profile_devices_mls_recovery_body">For locally recorded joined groups, this checks whether this device rejected an ordered Commit. The local list may omit groups. If a rejection is found, it may publish a self-update that supersedes that exact event. The Delivery Service cannot validate MLS cryptography. Nothing is sent if no rejected Commit is found, and this does not rejoin externally.</string>
-    <string name="profile_devices_mls_recovery_confirm">Attempt recovery</string>
-    <string name="profile_devices_mls_recovery_success">Recovery Commit accepted and merged on this device for %1$d group(s). Other devices must still validate and catch up.</string>
-    <string name="profile_devices_mls_recovery_partial">Recovery succeeded for %1$d group(s); %2$d group(s) remain unresolved or could not be checked.</string>
-    <string name="profile_devices_mls_recovery_none">No rejected, unresolved Commit was found in the checked groups. The local list may omit groups. No recovery Commit was sent.</string>
-    <string name="profile_devices_mls_recovery_empty">No recorded joined MLS groups were available to check. The local list may omit groups.</string>
-    <string name="profile_devices_mls_recovery_failed">Recovery could not be verified. No success is claimed; check the security warning before trying again.</string>
-    <string name="profile_devices_mls_fork_incident">Possible MLS state divergence: group …%1$s, epoch %2$d; %3$d independently pinned peer(s) disagreed. New incoming content stays sealed while catch-up is blocked. This is a local suspicion, not proof of malicious server behavior.</string>
-    <string name="profile_devices_mls_fork_recover_button">Check fork recovery availability</string>
-    <string name="profile_devices_mls_fork_recovery_title">Check MLS fork recovery?</string>
-    <string name="profile_devices_mls_fork_recovery_body">Fork recovery is currently unavailable on this device. Checking will not start a recovery attempt. Avoid sending sensitive messages in this group until its security can be verified.</string>
-    <string name="profile_devices_mls_fork_recovery_confirm">Check availability</string>
-    <string name="profile_devices_mls_fork_recovered">Fork recovery committed on this device; other devices still need to validate and catch up.</string>
-    <string name="profile_devices_mls_fork_recovery_failed">Fork recovery failed before submission; the attempt was counted. Avoid sending sensitive messages until the group is verified.</string>
-    <string name="profile_devices_mls_fork_no_verdict">No fork verdict is recorded for this conversation; nothing was attempted.</string>
-    <string name="profile_devices_mls_fork_recovery_stopped">The recovery attempt limit is reached; no further attempt will be made automatically.</string>
-    <string name="profile_devices_mls_fork_recovery_unavailable">Fork recovery is unavailable or its outcome is uncertain. Avoid sending sensitive messages until the group is verified.</string>
-    <string name="profile_devices_mls_fork_status_unavailable">This device could not read its protected MLS fork-status record. The absence of a warning is not confirmation that group states are consistent.</string>
-    <string name="profile_devices_security_current">This device</string>
-    <string name="profile_devices_security_other">Device %1$s</string>
-    <string name="profile_devices_security_key_version">Key version %1$d</string>
-    <string name="profile_devices_security_can_send">Sensitive messages may be sent to this device.</string>
-    <string name="profile_devices_security_cannot_send">Sensitive messages are blocked for this key until it is reviewed.</string>
-    <string name="profile_devices_security_can_receive">Active recipient</string>
-    <string name="profile_devices_security_not_recipient">Not an active recipient</string>
-    <string name="profile_devices_security_first_contact">First contact — not independently verified</string>
-    <string name="profile_devices_security_unverified">Unverified key</string>
-    <string name="profile_devices_security_change">Key changed — review required</string>
-    <string name="profile_devices_security_rollback">Key version moved backwards — security alert</string>
-    <string name="profile_devices_security_verified">Fingerprint compared and approved</string>
-    <string name="profile_devices_security_state_pending">Pending approval</string>
-    <string name="profile_devices_security_state_active">Active</string>
-    <string name="profile_devices_security_state_revoked">Revoked</string>
-    <string name="profile_devices_security_state_replaced">Replaced</string>
-    <string name="profile_devices_security_state_legacy">Legacy only</string>
-    <string name="profile_devices_security_notice_title">Review this key change</string>
-    <string name="profile_devices_security_notice_alarm">This is a rollback alarm. It cannot be approved here.</string>
-    <string name="profile_devices_security_review_hint">Only approve after comparing this full fingerprint with the person’s device in person. Scanning or seeing a match alone is not identity verification.</string>
-    <string name="profile_devices_security_approve">I compared this fingerprint in person</string>
-    <string name="profile_devices_security_retry">Retry security list</string>
-    <!-- P03-098: the revoke copy is checked by tools/verify-mls-revoke-claims.py. Two rules hold it in place:
-         it may not claim the device left an encrypted group (only a group commit can do that, and that is
-         P03-102), and it may not promise that already-received messages become unreadable. -->
-    <string name="profile_devices_security_revoke">Revoke this device’s keys</string>
-    <string name="profile_devices_security_revoke_title">Revoke device %1$s?</string>
-    <string name="profile_devices_security_revoke_confirm">Revoke keys</string>
-    <string name="profile_devices_security_revoke_body">The server stops treating this device as an approved recipient: no new key packages are issued for it, and new messages will no longer be encrypted to it. The revocation is recorded in the account’s key history.
-
-It is not removed from encrypted conversations it has already joined, and the messages it already received stay readable to it. Leaving a group happens in that group’s next commit, which this app does not perform yet.</string>
-    <string name="profile_devices_security_revoked_toast">Key distribution to that device stopped</string>
-    <string name="profile_devices_security_revoke_not_eligible_toast">No device in service matched that key version, so nothing was revoked. The list has been refreshed.</string>
-    <string name="profile_devices_security_revoke_unavailable_toast">The server did not answer. The device may or may not be revoked — check this list before trying again.</string>
-    <string name="profile_devices_security_revoke_unauthenticated_toast">Sign in again to revoke a device.</string>
-    <string name="profile_devices_security_load_error">Couldn’t load end-to-end encryption devices. Please try again.</string>
-    <string name="profile_devices_security_empty">No end-to-end encryption devices are registered for this account yet.</string>
     <string name="profile_devices_overview_title">YOUR SESSIONS</string>
     <string name="profile_devices_overview_hint">Review the devices signed in to your account and sign out any you do not recognize.</string>
     <plurals name="profile_devices_overview_count">
@@ -422,57 +359,5 @@ It is not removed from encrypted conversations it has already joined, and the me
         <item quantity="other">%1$d accounts</item>
     </plurals>
     <!-- E2EE key backup (ADR 0048) -->
-    <string name="profile_e2ee_backup_title">E2EE key backup</string>
-    <string name="profile_e2ee_backup_subtitle">Back up your device key so you can read your encrypted messages on a new device.</string>
-    <string name="profile_e2ee_backup_password_label">Password</string>
-    <string name="profile_e2ee_backup_password_placeholder">At least 12 characters</string>
-    <string name="profile_e2ee_confirm_password_label">Confirm password</string>
-    <string name="profile_e2ee_passwords_dont_match">Passwords do not match</string>
-    <string name="profile_e2ee_create_backup">Create backup</string>
-    <string name="profile_e2ee_backup_created_toast">Key backup saved</string>
-    <string name="profile_e2ee_backup_warning">If you lose the backup password you lose access to your encrypted messages. MetoChat does not store your password.</string>
-    <string name="profile_e2ee_restore_title">Restore encrypted keys</string>
-    <string name="profile_e2ee_restore_subtitle">Read your encrypted messages again after a reinstall or on a new device.</string>
-    <string name="profile_e2ee_restore_password_label">Backup password</string>
-    <string name="profile_e2ee_restore_action">Restore keys</string>
-    <string name="profile_e2ee_restore_wrong_password">That password does not open the backup.</string>
-    <string name="profile_e2ee_restore_no_backup">This account has no key backup yet.</string>
-    <string name="profile_e2ee_restore_success_toast">Keys restored</string>
-    <string name="profile_e2ee_backup_failed">The key backup could not be saved. Check your connection and try again.</string>
-    <string name="profile_e2ee_restore_failed">The keys could not be restored. Check your connection and try again.</string>
-    <string name="profile_e2ee_restore_warning">Restoring replaces the key this device uses now. Messages sealed for the current key will not open with the restored one.</string>
-    <string name="profile_e2ee_backup_state_backed_up">Backed up — recover your history on a new device</string>
-    <string name="profile_e2ee_backup_state_missing">Not backed up — a reinstall loses your history</string>
-    <string name="profile_e2ee_delete_backup_title">Delete key backup</string>
-    <string name="profile_e2ee_delete_backup_body">The backup is removed from your account. This device keeps its key and its messages, but a reinstall or a new device will no longer be able to read your encrypted history, and nobody — including MetoChat — can restore it.</string>
-    <string name="profile_e2ee_delete_backup_confirm">Delete backup</string>
-    <string name="profile_e2ee_delete_backup_cancel">Keep it</string>
-    <string name="profile_e2ee_delete_backup_deleted_toast">Key backup deleted</string>
-    <string name="profile_e2ee_delete_backup_failed_toast">The key backup could not be deleted. Check your connection and try again.</string>
-    <string name="profile_e2ee_backup_offline_warning">The backup is stored sealed, and only this password opens it — so it is only as strong as the password. Anyone who copies it can try passwords offline, without MetoChat or a rate limit, which is why a long one matters.</string>
     <!-- E2EE device linking (ADR 0052) -->
-    <string name="profile_e2ee_link_device_title">Link a device</string>
-    <string name="profile_e2ee_link_device_subtitle">Share your encrypted message history with another device that you control.</string>
-    <string name="profile_e2ee_link_qr_instructions">On your signed-in phone, open Profile → Link a device and scan this code.</string>
-    <string name="profile_e2ee_link_scan_button">Scan a device code</string>
-    <string name="profile_e2ee_link_scan_prompt">Scan the QR code shown by another device already signed in to your account.</string>
-    <string name="profile_e2ee_link_confirm_title">Share your account key with this device?</string>
-    <string name="profile_e2ee_link_confirm_body">Only continue if you are linking a device you control. This sends the account key in encrypted form and gives that device access to your encrypted message history.</string>
-    <string name="profile_e2ee_link_confirm_button">Share account key</string>
-    <string name="profile_e2ee_link_waiting">Waiting for approval from your other device…</string>
-    <string name="profile_e2ee_link_expires">This code expires in three minutes and can be used once.</string>
-    <string name="profile_e2ee_link_security_warning">A linked device receives the account key and can read its encrypted message history. Signing it out cannot erase a key copy already transferred to that device.</string>
-    <string name="profile_e2ee_link_target_key_warning">Linking replaces this device’s temporary key. Messages already encrypted only for this key may become unreadable.</string>
-    <string name="profile_e2ee_link_preparing">Preparing a secure device link…</string>
-    <string name="profile_e2ee_link_authorizing">Encrypting and sending your account key…</string>
-    <string name="profile_e2ee_link_target_success">Device linked. This device can now read the account’s encrypted messages.</string>
-    <string name="profile_e2ee_link_source_success">Encrypted key sent. The other device will finish linking when it receives it.</string>
-    <string name="profile_e2ee_link_invalid_code">This is not a valid MetoChat device-link code. Try scanning again.</string>
-    <string name="profile_e2ee_link_expired">This link expired. Close this sheet and start again.</string>
-    <string name="profile_e2ee_link_failed">The device could not be linked. Check your connection and try again.</string>
-    <string name="profile_e2ee_link_scanner_unavailable">QR scanning is unavailable on this device.</string>
-    <string name="profile_e2ee_link_permission_denied">Camera access was denied. Allow camera access in system settings and try again.</string>
-    <string name="profile_e2ee_link_scan_title">Link a device</string>
-    <string name="profile_e2ee_link_scan_subtitle">Scan the code on the device you want to link</string>
-    <string name="profile_e2ee_link_scan_cancel">Cancel</string>
 </resources>

@@ -68,7 +68,7 @@ internal data class MessageItemUi(
  *
  * Both lists are **member accounts**, split by the account-level read cursor — never devices. A name
  * in [seen] says that the person's account reached this message; it says nothing about each of their
- * phones, and a DS acceptance of the group ciphertext says nothing about any leaf at all (ADR 0077).
+ * phones.
  * The sheet keeps that limit in its own footer (P03-046), so the counts and the caveat travel together.
  *
  * @property seen members whose read cursor reaches the message, most recent reader first.
@@ -242,16 +242,7 @@ internal sealed interface MessageBodyUi {
     @Serializable
     data object Unsupported : MessageBodyUi
 
-    /**
-     * A sealed message this device has not opened — yet, or at all (ADR 0048 §2.3).
-     *
-     * It is *not* [Unsupported]: the message is perfectly well understood, its plaintext just is
-     * not here. The bubble says that instead of claiming the app is out of date, which is what an
-     * E2EE chat used to say for a moment on every send.
-     */
-    @Serializable
-    data object Encrypted : MessageBodyUi
-
+    /** Deleted for everyone by its sender. */
     /** Deleted for everyone by its sender. */
     @Serializable
     data object Deleted : MessageBodyUi

@@ -3,7 +3,6 @@
 package com.metoly.metochat.feature.chat.impl.ui.contact
 
 import com.metoly.metochat.core.common.AppResult
-import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.domain.conversation.usecase.CreateDirectConversationUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.DeleteConversationUseCase
@@ -17,7 +16,6 @@ import com.metoly.metochat.core.domain.friend.usecase.RespondToFriendRequestUseC
 import com.metoly.metochat.core.domain.friend.usecase.SendFriendRequestUseCase
 import com.metoly.metochat.core.domain.group.repository.GroupRepository
 import com.metoly.metochat.core.domain.group.usecase.ObserveGroupsUseCase
-import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveConversationMediaUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SetConversationMutedUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
@@ -70,7 +68,6 @@ import kotlinx.coroutines.test.setMain
 @OptIn(ExperimentalCoroutinesApi::class)
 class ContactInfoViewModelTest {
 
-    private val cryptoPlatform = CryptoPlatform()
 
     private val dispatcher = StandardTestDispatcher()
     private val ayse = UserProfile(id = UserId("ayse"), username = "aysedemir", displayName = "Ayse Demir")
@@ -228,10 +225,7 @@ class ContactInfoViewModelTest {
                 removeFriend = RemoveFriendUseCase(friends),
                 blockUser = BlockUserUseCase(friends),
                 reportUser = ReportUserUseCase(friends),
-                observeConversationMedia = ObserveConversationMediaUseCase(
-                    messages,
-                    DecryptMessageUseCase(cryptoPlatform, messages),
-                ),
+                observeConversationMedia = ObserveConversationMediaUseCase(messages),
                 observeGroups = ObserveGroupsUseCase(groupRepository),
                 setConversationMuted = SetConversationMutedUseCase(notifications),
                 deleteConversation = DeleteConversationUseCase(conversations),

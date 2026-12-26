@@ -6,12 +6,11 @@ import com.metoly.metochat.core.model.message.MessageContent
 
 /**
  * The text a content carries that is safe to show in a one-line preview: a body, a caption or a
- * place name. Kinds without one (a voice note, a sticker, a poll, a seal we could not open) return
- * an empty string, and the caller falls back to the kind's own wording.
+ * place name. Kinds without one (a voice note, a sticker, a poll, a system event) return an
+ * empty string, and the caller falls back to the kind's own wording.
  *
- * Shared by the chat list (ADR 0048 §2.10) and the locally decrypted push preview (ADR 0050), so
- * both surfaces say exactly the same thing for the same opened content. It is a pure mapping: the
- * content is already plaintext in memory, and nothing here stores it.
+ * Shared by the chat list and the locally built push preview, so both surfaces say exactly the
+ * same thing for the same content.
  */
 internal fun MessageContent.previewText(): String = when (this) {
     is MessageContent.Text -> body
@@ -25,7 +24,6 @@ internal fun MessageContent.previewText(): String = when (this) {
     is MessageContent.Sticker,
     is MessageContent.Poll,
     is MessageContent.System,
-    is MessageContent.Encrypted,
     MessageContent.Deleted,
     MessageContent.Unsupported,
     -> ""

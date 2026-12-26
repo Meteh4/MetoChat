@@ -5,7 +5,6 @@ package com.metoly.metochat.feature.chat.impl.ui
 
 import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
-import com.metoly.metochat.core.domain.device.MlsDeviceComparisonFailure
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaError
@@ -87,53 +86,8 @@ internal data class StickerEditorUi(
 internal class StickerCutoutUi(val revision: Int, val pngBytes: ByteArray)
 
 /**
- * The encryption of the open chat, as the screen shows it (ADR 0048 §2.2).
- *
- * @property safetyNumber the number of this device and the peer's device; both people see the same
- *   one, which is what makes reading it out to each other mean something.
- * @property isVerified a local record that the user reported comparing this exact pair of keys,
- *   or scanned the other person's matching number; it is not proof of real-world identity.
- * @property isRejected the user reported this number as a mismatch; sending stays blocked.
- * @property isPeerIdentified the account shown in the chat still matches the pinned peer account.
- * @property isDialogVisible the optional security details are open.
- * @property isMismatch a reported number mismatch or an unreadable/rejected trust record.
- * @property isKeyChangeMismatch the new number did not match, or the candidate changed again.
- * @property canScanSafetyNumber this platform can read the other phone's code with the camera;
- *   optional details can scan it, and exceptional key checks can avoid typing the full number.
- * @property changedSafetyNumber the number of a key the directory now publishes for the peer, when
- *   it is not the pinned one: a reinstall, restore or directory substitution may have occurred.
- *   The pin stays in place until the user compares the new number independently. `null` when current.
- * @property isKeyChangeDialogVisible the "safety number changed" dialog is open.
- */
-@Immutable
-@Serializable
-internal data class ChatSecurityUi(
-    val safetyNumber: String,
-    val isVerified: Boolean = false,
-    val isRejected: Boolean = false,
-    val isPeerIdentified: Boolean = false,
-    val isDialogVisible: Boolean = false,
-    val isMismatch: Boolean = false,
-    val isKeyChangeMismatch: Boolean = false,
-    val changedSafetyNumber: String? = null,
-    val isKeyChangeDialogVisible: Boolean = false,
-    val canScanSafetyNumber: Boolean = false,
-)
-
-/** Only actual security exceptions interrupt an otherwise encrypted chat. */
-internal enum class ChatSecurityAttention { KeyChanged, NumberRejected, PeerMismatch }
-
-internal fun ChatSecurityUi.attention(): ChatSecurityAttention? = when {
-    changedSafetyNumber != null -> ChatSecurityAttention.KeyChanged
-    isRejected || isMismatch || isKeyChangeMismatch -> ChatSecurityAttention.NumberRejected
-    !isPeerIdentified -> ChatSecurityAttention.PeerMismatch
-    else -> null
-}
-
-/**
  * @property peer `null` until the conversation is loaded; group chats carry a group title and member count.
- * @property items newest first. Low-frequency availability and security projections are collected
- *   separately so this timeline state stays focused on the primary message window.
+ * @property items newest first.
  */
 @Immutable
 @Serializable
@@ -170,35 +124,6 @@ internal data class ChatUiState(
         return result
     }
 }
-
-/** One MLS pairwise credential comparison; kept separate from the legacy chat identity/key state. */
-@Immutable
-@Serializable
-internal data class MlsDeviceComparisonUi(
-    val localDeviceId: String,
-    val localKeyVersion: Int,
-    val peerDeviceId: String,
-    val peerKeyVersion: Int,
-    val peerFingerprint: String,
-    val safetyNumber: String,
-    val assuranceLabelKey: String,
-    val isVerified: Boolean,
-    val canMarkCompared: Boolean,
-)
-
-/** Encryption and safety-number presentation; security changes do not rebuild the timeline state. */
-@Immutable
-@Serializable
-internal data class ChatSecurityStateUi(
-    val security: ChatSecurityUi? = null,
-    val isEncrypted: Boolean = false,
-    val mlsComparisons: ImmutableList<MlsDeviceComparisonUi> = persistentListOf(),
-    val isMlsComparisonDialogVisible: Boolean = false,
-    val isMlsComparisonsLoading: Boolean = false,
-    val isMlsComparisonsLoaded: Boolean = false,
-    val mlsComparisonFailure: MlsDeviceComparisonFailure? = null,
-    val markingMlsPeerDeviceId: String? = null,
-)
 
 /** Initial-load and unavailable branches for the chat body. */
 @Immutable
@@ -500,74 +425,6 @@ internal sealed interface ChatAction {
     @Serializable
     data object DismissMuteDialog : ChatAction
 
-    /** Shows this chat's legacy safety-number details (ADR 0048 §2.2). */
-    @Serializable
-    data object OpenSecurityDialog : ChatAction
-
-    /** Opens the separate MLS credential comparison surface, using the peer directory reader. */
-    @Serializable
-    data object OpenMlsComparisonDialog : ChatAction
-
-    @Serializable
-    data object DismissMlsComparisonDialog : ChatAction
-
-    /** Attests to comparing this exact MLS credential pair shown in the dialog. */
-    @Serializable
-    data class MarkMlsDeviceCompared(
-        val peerDeviceId: String,
-        val peerKeyVersion: Int,
-        val peerFingerprint: String,
-        val safetyNumber: String,
-    ) : ChatAction
-
-    /** Scans one peer device's MLS number; a match never records comparison by itself. */
-    @Serializable
-    data class ScanMlsSafetyNumber(
-        val peerDeviceId: String,
-        val peerKeyVersion: Int,
-        val peerFingerprint: String,
-        val safetyNumber: String,
-        val accentArgb: Long,
-        val title: String,
-        val subtitle: String,
-        val cancelLabel: String,
-    ) : ChatAction
-
-    @Serializable
-    data object DismissSecurityDialog : ChatAction
-
-    data object ReportSafetyNumberMismatch : ChatAction
-
-    /** Explicit local attestation after comparing the shown number outside this chat. */
-    @Serializable
-    data class RecordManualComparison(val shownSafetyNumber: String) : ChatAction
-
-    /** The number from the peer's screen: a scan, or typed only after a reported mismatch. */
-    @Serializable
-    data class VerifySafetyNumber(val entered: String) : ChatAction
-
-    /** The peer's number and the exact candidate number displayed when comparison began. */
-    @Serializable
-    data class AcceptPeerKeyChange(val entered: String, val shownSafetyNumber: String) : ChatAction
-
-    /** Leaves the pin as it is: the chat stays sealed until the change is accepted. */
-    @Serializable
-    data object DismissPeerKeyChange : ChatAction
-
-    /**
-     * Opens the native camera sheet to read the other phone's safety number instead of typing it.
-     * The labels are resolved from Compose Resources before they cross into a native sheet.
-     */
-    @Serializable
-    data class ScanSafetyNumber(
-        val accentArgb: Long,
-        val title: String,
-        val subtitle: String,
-        val cancelLabel: String,
-        /** The candidate displayed when scanning started; `null` for the current pin. */
-        val changedKeyNumber: String? = null,
-    ) : ChatAction
-
     /** Silences notifications of this chat for [duration]. */
     @Serializable
     data class MuteConversation(val duration: MuteDuration) : ChatAction
@@ -632,34 +489,6 @@ internal sealed interface ChatEffect {
 
     @Serializable
     data class ShowConversationError(val error: ConversationError) : ChatEffect
-
-    /** The first peer key is not ready: keep the draft, then retry without a QR prompt. */
-    @Serializable
-    data object EncryptionKeyPending : ChatEffect
-
-    /** E2EE: one aggregate explanation for ciphertext this device could not open. */
-    @Serializable
-    data class ShowDecryptionError(val reason: MessageError) : ChatEffect
-
-    /** E2EE: the sender's device key is not yet trusted. */
-    @Serializable
-    data class KeyUntrusted(val messageId: String, val deviceId: String) : ChatEffect
-
-    /**
-     * E2EE: the camera could not be used to read the peer's safety number — no permission, no
-     * camera, or no scanner on this platform. First-contact comparison can be recorded manually;
-     * after an explicit mismatch or key change the peer's complete number can still be typed.
-     */
-    @Serializable
-    data object SafetyNumberScanUnavailable : ChatEffect
-
-    /** The scanned MLS pairwise number matched; the person must still explicitly attest. */
-    @Serializable
-    data object MlsSafetyNumberMatched : ChatEffect
-
-    /** The scanned MLS pairwise number differed from the displayed device pair. */
-    @Serializable
-    data object MlsSafetyNumberMismatch : ChatEffect
 
     /** Notifications of this chat were silenced ([isMuted]), or switched back on. */
     @Serializable

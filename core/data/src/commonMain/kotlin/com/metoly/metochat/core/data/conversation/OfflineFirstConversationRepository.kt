@@ -9,9 +9,6 @@ import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.data.common.keepListening
 import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
-import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
-import com.metoly.metochat.core.data.e2ee.MlsGroupStateDeletionCoordinator
-import com.metoly.metochat.core.data.e2ee.mlsFailureCode
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.PerUser
 import com.metoly.metochat.core.data.local.toEpochMicros
@@ -71,8 +68,6 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class OfflineFirstConversationRepository(
     private val remote: ConversationRemoteDataSource,
-    private val e2ee: E2eeKeyManager,
-    private val sealedPreviews: SealedPreviewOpener,
     private val groupRemote: GroupRemoteDataSource,
     private val conversations: ConversationDao,
     private val messages: MessageDao,
@@ -85,7 +80,6 @@ internal class OfflineFirstConversationRepository(
     private val network: NetworkMonitor,
     private val clock: Clock,
     private val applicationScope: CoroutineScope,
-    private val groupStateDeletion: MlsGroupStateDeletionCoordinator? = null,
 ) : ConversationRepository {
 
     private val log = Logger.withTag("ConversationRepository")
@@ -223,18 +217,11 @@ internal class OfflineFirstConversationRepository(
                 pagers[userId]
                     .of(list)
                     .observe(changes = remote.conversationChanges(userId), isOnline = network.isOnline, isFatal = ::isFatal)
-                    .combine(e2ee.observePinnedKeyChanges()) { event, _ -> event }
                     .map { event ->
-                        // Written out instead of `toResult`: opening a sealed preview suspends, and
-                        // this mapping is the one place that needs it (ADR 0048 §2.10). A sealed
-                        // newest message is cached as ciphertext and opened here, on the device,
-                        // so the list can say what it says.
                         when (event) {
                             is PagerEvent.Loaded -> AppResult.Success(
                                 PagedList(
-                                    items = event.list.items.map { entity ->
-                                        sealedPreviews.open(entity.toDomain())
-                                    },
+                                    items = event.list.items.map { entity -> entity.toDomain() },
                                     hasMore = event.list.hasMore,
                                     isLoaded = event.list.isLoaded,
                                 ),
@@ -293,8 +280,7 @@ internal class OfflineFirstConversationRepository(
             )
             val page = rows.take(SEARCH_PAGE_SIZE)
             SearchPage(
-                // A search result is not stored, so its sealed preview is opened right here.
-                items = page.map { row -> sealedPreviews.open(row.toDomain()) },
+                items = page.map { row -> row.toDomain() },
                 nextCursor = page.lastOrNull()?.let { row ->
                     ConversationCursor(
                         lastActivityAt = row.lastMessageAt ?: row.createdAt,
@@ -335,22 +321,12 @@ internal class OfflineFirstConversationRepository(
                         while (true) {
                             val error = suspendRunCatching {
                                 val fresh = remote.fetchConversation(id.value) ?: groupRemote.fetchGroup(id.value)
-                                val groupRetired = fresh?.conversationKind == "group" &&
-                                    groupStateDeletion?.registerConversation(fresh.conversationId) == false
-                                if (fresh == null || groupRetired) {
-                                    val cachedGroup = conversations.get(id.value)?.kind == ConversationKind.Group.value
-                                    if (cachedGroup || groupRetired) {
-                                        // The server/detail response is not allowed to rehydrate a
-                                        // retired group. Retry the native erase as well: a prior
-                                        // provider refusal leaves the tombstone in place and must
-                                        // never become an invitation to reopen the GroupId.
-                                        groupStateDeletion?.deleteConversationGroup(id.value)
-                                    }
+                                if (fresh == null) {
                                     clearCachedConversation(id.value)
                                 } else {
                                     conversations.upsert(listOf(fresh.toDomain().toEntity()))
                                 }
-                                missing.value = fresh == null || groupRetired
+                                missing.value = fresh == null
                             }.exceptionOrNull() ?: break
                             log.w(error) { "Refreshing a conversation failed" }
                             if (attempt == 0 && network.isOnline.value) send(AppResult.Failure(error.toConversationError()))
@@ -360,12 +336,11 @@ internal class OfflineFirstConversationRepository(
                     }
             }
         }
-        combine(conversations.observe(id.value), missing, e2ee.observeReadiness(id)) { row, isMissing, _ ->
-            val retired = row != null && groupStateDeletion?.isConversationDeleted(id.value) == true
-            (if (retired) null else row) to (isMissing || retired)
+        combine(conversations.observe(id.value), missing) { row, isMissing ->
+            row to isMissing
         }.collect { (row, isMissing) ->
             when {
-                row != null -> send(AppResult.Success(sealedPreviews.open(row.toDomain())))
+                row != null -> send(AppResult.Success(row.toDomain()))
                 isMissing -> send(AppResult.Success(null))
                 // Unknown yet: nothing stored and not fetched.
                 else -> Unit
@@ -375,45 +350,12 @@ internal class OfflineFirstConversationRepository(
 
     override suspend fun createDirectConversation(friendId: UserId): AppResult<ConversationId, ConversationError> =
         suspendRunCatching { remote.createDirectConversation(friendId.value) }.fold(
-            onSuccess = { id ->
-                val conversationId = ConversationId(id)
-                // A new chat is end-to-end encrypted (ADR 0048). The designation is awaited and
-                // must persist before we let the composer open: a failed write is not a plaintext
-                // fallback. The peer key is pinned in the background when available; its first
-                // use can seal messages without a QR scan, but stays visibly unverified. Existing
-                // history is not converted, which keeps legacy chats exactly as they were.
-                val designation = suspendRunCatching { e2ee.designate(conversationId, friendId.value) }
-                    .onFailure { error ->
-                        log.w { "Marking the conversation as E2EE failed code=${error.mlsFailureCode().value}" }
-                    }
-                if (designation.isFailure) {
-                    // Do not hand a newly created chat to the composer as a plaintext fallback.
-                    AppResult.Failure(ConversationError.Unknown)
-                } else {
-                    pinPeerKey(conversationId)
-                    AppResult.Success(conversationId)
-                }
-            },
+            onSuccess = { id -> AppResult.Success(ConversationId(id)) },
             onFailure = { error ->
                 log.w(error) { "Creating a direct conversation failed" }
                 AppResult.Failure(error.toConversationError())
             },
         )
-
-    /**
-     * Pins the peer key of a freshly created chat when the network allows it.
-     *
-     * Runs in the application scope so the chat opens immediately; the pin is retried on the next
-     * send and whenever a ciphertext arrives in the conversation.
-     */
-    private fun pinPeerKey(conversationId: ConversationId) {
-        applicationScope.launch {
-            suspendRunCatching { e2ee.activate(conversationId, allowWithHistory = false) }
-                .onFailure { error ->
-                    log.w { "Pinning the peer key failed code=${error.mlsFailureCode().value}" }
-                }
-        }
-    }
 
     override suspend fun markAsRead(conversationId: ConversationId, lastMessageId: MessageId): EmptyResult<ConversationError> {
         if (owner.userId.value == null) return AppResult.Failure(ConversationError.SessionExpired)
@@ -507,10 +449,8 @@ internal class OfflineFirstConversationRepository(
         if (owner.userId.value == null) return AppResult.Failure(ConversationError.SessionExpired)
         // Online only: the server decides what disappears (ADR 0005).
         if (!network.isOnline.value) return AppResult.Failure(ConversationError.Network)
-        val wasGroup = conversations.get(conversationId.value)?.kind == ConversationKind.Group.value
         return suspendRunCatching {
             remote.deleteConversation(conversationId.value)
-            if (wasGroup) groupStateDeletion?.deleteConversationGroup(conversationId.value)
             clearCachedConversation(conversationId.value)
         }.fold(
             onSuccess = { AppResult.Success(Unit) },

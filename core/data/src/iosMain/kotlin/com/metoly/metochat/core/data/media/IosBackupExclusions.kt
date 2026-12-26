@@ -12,17 +12,16 @@ import platform.Foundation.NSURL
 import platform.Foundation.NSURLIsExcludedFromBackupKey
 
 /**
- * Keeps MetoChat's own data out of the iCloud/iTunes backup (ADR 0048 §2.5).
+ * Keeps MetoChat's own data out of the iCloud/iTunes backup.
  *
- * Two directories matter, and both hold what E2EE promises stays on this device: [databasesDir]
- * holds the Room database — including the `crypto:` identity key that opens every E2EE message —
- * and [filesDir] holds the decrypted copies of sealed media, the outbox and the sticker library. An
- * app container is in the device backup by default, so without this the key travels to iCloud and a
- * restore on another device can read history that the backup password was supposed to guard.
+ * Two directories matter, and both hold account-local data that must stay on this device:
+ * [databasesDir] holds the Room database (the offline cache, drafts and the outbox), and
+ * [filesDir] holds downloaded media, the outbox files and the sticker library. An app container
+ * is in the device backup by default, so without this a backup would carry one account's private
+ * cache to another device.
  *
- * The directories hold nothing the user would miss in a restore: history comes back from the server
- * as ciphertext (and is readable again after the password-sealed key restore), and the settings that
- * should follow the user live in `NSUserDefaults`.
+ * The directories hold nothing the user would miss in a restore: history comes back from the
+ * server, and the settings that should follow the user live in `NSUserDefaults`.
  *
  * Called once from the iOS entry point, before anything touches the database.
  */
@@ -32,9 +31,9 @@ import platform.Foundation.NSURLIsExcludedFromBackupKey
 public fun excludeAppDataFromBackup() {
     val log = Logger.withTag("BackupExclusions")
     listOf(
-        // The identity key and the whole local cache.
+        // The whole local cache.
         FileKit.databasesDir.path,
-        // Decrypted media, the outbox and the sticker library.
+        // Downloaded media, the outbox and the sticker library.
         FileKit.filesDir.path,
     ).forEach { path ->
         runCatching {

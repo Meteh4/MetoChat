@@ -56,11 +56,10 @@ class MessageSearchTextTest {
     }
 
     @Test
-    fun `deleted sealed and unreadable messages never match`() {
+    fun `deleted and unreadable messages never match`() {
         assertFalse(MessageSearchText.matches(message(MessageContent.Deleted), "message"))
-        assertFalse(MessageSearchText.matches(message(MessageContent.Encrypted("cipher", "nonce", "key")), "message"))
         assertFalse(MessageSearchText.matches(message(MessageContent.Unsupported), "message"))
-        assertNull(MessageSearchText.snippet(message(MessageContent.Encrypted("cipher", "nonce", "key"))))
+        assertNull(MessageSearchText.snippet(message(MessageContent.Deleted)))
     }
 
     private fun message(content: MessageContent) = Message(

@@ -3,7 +3,6 @@
 package com.metoly.metochat.feature.chat.impl.ui.media
 
 import com.metoly.metochat.core.common.AppResult
-import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
 import com.metoly.metochat.core.domain.media.usecase.DownloadMediaUseCase
@@ -15,7 +14,6 @@ import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
-import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveConversationMediaUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.model.conversation.ConversationId
@@ -76,7 +74,6 @@ import kotlinx.datetime.TimeZone
 @OptIn(ExperimentalCoroutinesApi::class)
 class MediaViewerViewModelTest {
 
-    private val cryptoPlatform = CryptoPlatform()
 
     private val dispatcher = StandardTestDispatcher()
     private val conversationId = ConversationId("conversation")
@@ -159,10 +156,7 @@ class MediaViewerViewModelTest {
             startClientId = clientId,
             startPosition = position,
             useCases = MediaViewerUseCases(
-                observeConversationMedia = ObserveConversationMediaUseCase(
-                    messages,
-                    DecryptMessageUseCase(cryptoPlatform, messages),
-                ),
+                observeConversationMedia = ObserveConversationMediaUseCase(messages),
                 observeConversation = ObserveConversationUseCase(conversations),
                 observeStoredMedia = ObserveStoredMediaUseCase(mediaFiles),
                 loadOlderMessages = LoadOlderMessagesUseCase(messages),

@@ -1,5 +1,7 @@
 # ADR 0067: MLS conversation adapter and legacy boundary
 
+> **Superseded — E2EE/MLS removed.** End-to-end encryption was removed from the app in favour of plaintext messaging (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). This ADR is retained as the historical record of the removed design; it no longer describes current behaviour.
+
 - **Status:** Draft — architecture synthesis for P03-001; no production adapter, dependency, schema, or server change is implied.
 - **Date:** 2026-11-09
 - **Owners:** mobile-lead, protocol-engineer, security-architect

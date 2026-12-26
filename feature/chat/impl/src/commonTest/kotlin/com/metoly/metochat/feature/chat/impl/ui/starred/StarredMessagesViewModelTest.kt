@@ -3,9 +3,7 @@
 package com.metoly.metochat.feature.chat.impl.ui.starred
 
 import com.metoly.metochat.core.common.AppResult
-import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationsUseCase
-import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadStarredMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
 import com.metoly.metochat.core.model.conversation.ConversationId
@@ -48,8 +46,6 @@ import kotlinx.coroutines.test.setMain
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class StarredMessagesViewModelTest {
-
-    private val cryptoPlatform = CryptoPlatform()
 
     private val dispatcher = StandardTestDispatcher()
     private val now = Instant.parse("2026-10-16T12:00:00Z")
@@ -94,10 +90,7 @@ class StarredMessagesViewModelTest {
     }
 
     private fun createViewModel(): StarredMessagesViewModel = StarredMessagesViewModel(
-        loadStarredMessages = LoadStarredMessagesUseCase(
-            messages,
-            DecryptMessageUseCase(cryptoPlatform, messages),
-        ),
+        loadStarredMessages = LoadStarredMessagesUseCase(messages),
         setMessageStar = SetMessageStarUseCase(messages),
         observeConversations = ObserveConversationsUseCase(conversations),
         chatIntents = chatIntents,

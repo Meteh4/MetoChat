@@ -19,11 +19,8 @@ import com.metoly.metochat.core.domain.media.usecase.PreviewVideoUseCase
 import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.message.usecase.ClearComposerDraftUseCase
-import com.metoly.metochat.core.domain.message.usecase.ConversationSecurityUseCase
-import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
-import com.metoly.metochat.core.domain.message.usecase.DeviceTrustUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
@@ -37,12 +34,8 @@ import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
-import com.metoly.metochat.core.domain.message.usecase.IsSealedConversationUseCase
 import com.metoly.metochat.core.domain.message.usecase.UnfurlLinkUseCase
-import com.metoly.metochat.core.domain.message.usecase.VerifySafetyNumberUseCase
 import com.metoly.metochat.core.domain.message.usecase.VoteOnPollUseCase
-import com.metoly.metochat.core.domain.device.GetMlsDeviceComparisonsUseCase
-import com.metoly.metochat.core.domain.device.MarkMlsDeviceComparedUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SetActiveConversationUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SetConversationMutedUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
@@ -59,8 +52,6 @@ internal class ChatUseCases(
     val sendMessage: SendMessageUseCase,
     val retryMessage: RetryMessageUseCase,
     val discardMessage: DiscardMessageUseCase,
-    val decryptMessage: DecryptMessageUseCase,
-    val deviceTrust: DeviceTrustUseCase,
     val setTyping: SetTypingUseCase,
     val markConversationRead: MarkConversationReadUseCase,
     val observeConnectivity: ObserveConnectivityUseCase,
@@ -80,23 +71,6 @@ internal class ChatUseCases(
     val composerDraft: ChatComposerDraftUseCases,
     val unfurlLink: UnfurlLinkUseCase? = null,
     val observeRecentReactions: ObserveRecentReactionsUseCase? = null,
-    /**
-     * The encryption of this chat: its safety number and the user's verification of it
-     * (ADR 0048 §2.2). Optional like the two above, so a test that only exercises messaging does
-     * not have to stand up a key directory.
-     */
-    val security: ConversationSecurityUseCase? = null,
-    /** Compares what the user typed with the safety number [security] shows. */
-    val verifySafetyNumber: VerifySafetyNumberUseCase? = null,
-    /**
-     * Whether this chat seals its messages (ADR 0048, ADR 0057) — a group the server switched on
-     * has no safety number and is still encrypted, so the screen asks this instead of inferring it
-     * from the key state.
-     */
-    val sealed: IsSealedConversationUseCase? = null,
-    /** MLS directory comparison and the explicit local attestation path, separate from legacy chat-key trust. */
-    val getMlsDeviceComparisons: GetMlsDeviceComparisonsUseCase? = null,
-    val markMlsDeviceCompared: MarkMlsDeviceComparedUseCase? = null,
 )
 
 /**

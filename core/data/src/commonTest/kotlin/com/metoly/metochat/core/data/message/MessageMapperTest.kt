@@ -52,25 +52,21 @@ class MessageMapperTest {
     }
 
     @Test
-    fun aSealedReplyFromAnotherDeviceKeepsItsLinkAcrossRoomStorage() {
-        val sealed = dto(MessageKindDto.TEXT).copy(
-            isEncrypted = true,
-            ciphertext = "opaque",
-            nonce = "nonce",
-            senderKeyId = "sender-key",
+    fun aReplyKeepsItsLinkAcrossRoomStorage() {
+        val message = dto(MessageKindDto.TEXT).copy(
             replyToId = "quoted-id",
             replyTo = ReplyPreviewDto(
                 id = "quoted-id",
                 senderId = "other-person",
                 kind = MessageKindDto.TEXT,
-                body = null,
+                body = "Lunch?",
             ),
         ).toDomain()
 
-        assertEquals(MessageId("quoted-id"), sealed.replyTo?.messageId)
-        assertEquals(MessageKind.Text, sealed.replyTo?.kind)
-        assertEquals("", sealed.replyTo?.text)
-        assertEquals(sealed, sealed.toEntity().toDomain())
+        assertEquals(MessageId("quoted-id"), message.replyTo?.messageId)
+        assertEquals(MessageKind.Text, message.replyTo?.kind)
+        assertEquals("Lunch?", message.replyTo?.text)
+        assertEquals(message, message.toEntity().toDomain())
     }
 
     @Test
@@ -224,39 +220,6 @@ class MessageMapperTest {
         assertEquals(MessageContent.Unsupported, dto(MessageKindDto.SYSTEM, body = "{\"event\":\"unknown\"}").toContent())
     }
 
-    @Test
-    fun groupSealMetadataIsCarriedAndMalformedMarkersAreDropped() {
-        val group = dto(MessageKindDto.TEXT).copy(
-            ciphertext = "cipher",
-            nonce = "nonce",
-            senderKeyId = "key",
-            isEncrypted = true,
-            signature = "signature",
-            groupEpoch = 7,
-        ).toContent()
-        assertEquals(
-            MessageContent.Encrypted(
-                ciphertext = "cipher",
-                nonce = "nonce",
-                senderKeyId = "key",
-                kindHint = MessageKind.Text,
-                signature = "signature",
-                groupEpoch = 7L,
-            ),
-            group,
-        )
-        // A direct sealed message has no group markers; a nonsense epoch is not a group message.
-        val direct = dto(MessageKindDto.TEXT).copy(
-            ciphertext = "cipher",
-            nonce = "nonce",
-            senderKeyId = "key",
-            isEncrypted = true,
-            signature = " ",
-            groupEpoch = 0,
-        ).toContent()
-        assertNull((direct as MessageContent.Encrypted).signature)
-        assertNull(direct.groupEpoch)
-    }
 
     @Test
     fun unknownKindsAndIncompleteRowsAreUnsupported() {

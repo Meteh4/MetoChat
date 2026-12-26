@@ -37,7 +37,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -65,7 +64,6 @@ import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropStat
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.user.DevicePlatform
-import com.metoly.metochat.core.domain.device.DeviceSecurityRow
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.feature.profile.impl.resources.Res
 import com.metoly.metochat.feature.profile.impl.resources.profile_action_cancel
@@ -100,66 +98,6 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_devices_platfo
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_platform_desktop
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_platform_ios
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_platform_unknown
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_title
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_hint
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_self_update
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_self_update_failed
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_self_update_hint
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_self_update_queued
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_recovery_body
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_fork_incident
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_fork_status_unavailable
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_recovery_button
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_recovery_confirm
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_recovery_empty
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_recovery_failed
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_recovery_none
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_recovery_partial
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_recovery_success
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_recovery_title
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_fork_recover_button
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_fork_recovery_body
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_fork_recovery_confirm
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_fork_recovery_failed
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_fork_recovery_stopped
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_fork_recovery_title
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_fork_recovery_unavailable
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_fork_recovered
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_mls_fork_no_verdict
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_current
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_other
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_key_version
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_can_send
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_cannot_send
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_can_receive
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_not_recipient
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_first_contact
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_unverified
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_change
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_rollback
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_verified
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_state_pending
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_state_active
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_state_revoked
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_state_replaced
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_state_legacy
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_notice_title
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_notice_alarm
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_review_hint
-import com.metoly.metochat.core.domain.device.DeviceRevokeOutcome
-import com.metoly.metochat.core.domain.device.MlsForkRecoveryStatus
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_approve
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_revoke
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_revoke_body
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_revoke_confirm
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_revoke_not_eligible_toast
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_revoke_title
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_revoke_unauthenticated_toast
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_revoke_unavailable_toast
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_revoked_toast
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_retry
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_load_error
-import com.metoly.metochat.feature.profile.impl.resources.profile_devices_security_empty
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_retry
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_session_ended_toast
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_sign_out
@@ -201,26 +139,12 @@ internal fun DevicesDestination(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val toastState = rememberMetoToastState()
     val scope = rememberCoroutineScope()
-    // Opening the screen asks the server again: a security list must not show a stale answer.
+    // Opening the screen asks the server again: the list must not show a stale answer.
     LaunchedEffect(Unit) { viewModel.onAction(DevicesAction.Open) }
     val noneToSignOut = stringResource(Res.string.profile_devices_signed_out_others_none_toast)
     val signOutFailed = stringResource(Res.string.profile_devices_sign_out_failed_toast)
     val othersSignOutFailed = stringResource(Res.string.profile_devices_sign_out_others_failed_toast)
     val sessionEnded = stringResource(Res.string.profile_devices_session_ended_toast)
-    val keyRevoked = stringResource(Res.string.profile_devices_security_revoked_toast)
-    val selfUpdateQueued = stringResource(Res.string.profile_devices_security_self_update_queued)
-    val selfUpdateFailed = stringResource(Res.string.profile_devices_security_self_update_failed)
-    val recoveryNone = stringResource(Res.string.profile_devices_mls_recovery_none)
-    val recoveryEmpty = stringResource(Res.string.profile_devices_mls_recovery_empty)
-    val recoveryFailed = stringResource(Res.string.profile_devices_mls_recovery_failed)
-    val forkRecovered = stringResource(Res.string.profile_devices_mls_fork_recovered)
-    val forkRecoveryFailed = stringResource(Res.string.profile_devices_mls_fork_recovery_failed)
-    val forkNoVerdict = stringResource(Res.string.profile_devices_mls_fork_no_verdict)
-    val forkRecoveryStopped = stringResource(Res.string.profile_devices_mls_fork_recovery_stopped)
-    val forkRecoveryUnavailable = stringResource(Res.string.profile_devices_mls_fork_recovery_unavailable)
-    val revokeNotEligible = stringResource(Res.string.profile_devices_security_revoke_not_eligible_toast)
-    val revokeUnavailable = stringResource(Res.string.profile_devices_security_revoke_unavailable_toast)
-    val revokeUnauthenticated = stringResource(Res.string.profile_devices_security_revoke_unauthenticated_toast)
     val unnamedDevice = stringResource(Res.string.profile_devices_name_unknown)
 
     ObserveAsEvents(viewModel.effects) { effect ->
@@ -248,70 +172,7 @@ internal fun DevicesDestination(
             DevicesEffect.OthersSignOutFailed ->
                 scope.launch { toastState.show(othersSignOutFailed, MetoToastKind.Error) }
             DevicesEffect.SessionEnded -> scope.launch { toastState.show(sessionEnded, MetoToastKind.Error) }
-            is DevicesEffect.KeyDistributionStopped -> scope.launch {
-                toastState.show(keyRevoked, MetoToastKind.Success)
-            }
-            // Each reason gets its own sentence, because they are different facts: "nothing matched", "no
-            // session", and "no answer" must not collapse into one generic failure, and none of them may say
-            // the device was removed from anything.
-            DevicesEffect.MlsSelfUpdateQueued -> scope.launch {
-                toastState.show(selfUpdateQueued, MetoToastKind.Success)
-            }
-            DevicesEffect.MlsSelfUpdateQueueFailed -> scope.launch {
-                toastState.show(selfUpdateFailed, MetoToastKind.Error)
-            }
-            is DevicesEffect.MlsCommitRecoveryFinished -> scope.launch {
-                val summary = effect.summary
-                val message = when {
-                    !summary.available -> recoveryFailed
-                    summary.eligibleGroups == 0 -> recoveryEmpty
-                    summary.recovered == 0 && summary.refused == 0 -> recoveryNone
-                    summary.recovered == 0 -> recoveryFailed
-                    summary.refused == 0 -> getString(
-                        Res.string.profile_devices_mls_recovery_success,
-                        summary.recovered,
-                    )
-                    else -> getString(
-                        Res.string.profile_devices_mls_recovery_partial,
-                        summary.recovered,
-                        summary.refused,
-                    )
-                }
-                val kind = when {
-                    summary.recovered > 0 -> MetoToastKind.Success
-                    summary.refused == 0 -> MetoToastKind.Info
-                    else -> MetoToastKind.Error
-                }
-                toastState.show(message, kind)
-            }
-            is DevicesEffect.MlsForkRecoveryFinished -> scope.launch {
-                val status = effect.summary.status
-                val message = when (status) {
-                    MlsForkRecoveryStatus.Recovered -> forkRecovered
-                    MlsForkRecoveryStatus.Failed -> forkRecoveryFailed
-                    MlsForkRecoveryStatus.NotSuspected -> forkNoVerdict
-                    MlsForkRecoveryStatus.Stopped -> forkRecoveryStopped
-                    MlsForkRecoveryStatus.Unavailable -> forkRecoveryUnavailable
-                }
-                // Only a locally committed recovery is shown as success. This toast does not
-                // assert that every send path is blocked or that peers have converged.
-                val kind = when (status) {
-                    MlsForkRecoveryStatus.Recovered -> MetoToastKind.Success
-                    MlsForkRecoveryStatus.NotSuspected, MlsForkRecoveryStatus.Stopped -> MetoToastKind.Info
-                    MlsForkRecoveryStatus.Failed, MlsForkRecoveryStatus.Unavailable -> MetoToastKind.Error
-                }
-                toastState.show(message, kind)
-            }
-            is DevicesEffect.RevokeUnchanged -> scope.launch {
-                val message = when (effect.reason) {
-                    DeviceRevokeOutcome.NotEligible -> revokeNotEligible
-                    DeviceRevokeOutcome.NotAuthenticated -> revokeUnauthenticated
-                    DeviceRevokeOutcome.Unavailable, DeviceRevokeOutcome.Retired -> revokeUnavailable
-                }
-                // Every one of these is an Error rather than a neutral note: nothing was achieved. The
-                // difference between them lives in the sentence, not in the colour.
-                toastState.show(message, MetoToastKind.Error)
-            }
+
         }
     }
 
@@ -510,223 +371,7 @@ private fun DevicesList(
                 },
             )
         }
-        item(key = "e2ee-security", contentType = "security") {
-            DeviceSecuritySection(state = state, onAction = onAction)
-        }
     }
-}
-
-/** The MLS directory and review queue, deliberately separate from sign-in sessions. */
-@Composable
-private fun DeviceSecuritySection(state: DevicesUiState, onAction: (DevicesAction) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm)) {
-        MetoSectionCaption(stringResource(Res.string.profile_devices_security_title))
-        Text(
-            text = stringResource(Res.string.profile_devices_security_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = stringResource(Res.string.profile_devices_security_self_update_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (!state.isSecurityLoading && state.securityLoadError == null && state.mlsForkIncidents == null) {
-            Text(
-                text = stringResource(Res.string.profile_devices_mls_fork_status_unavailable),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
-        state.mlsForkIncidents.orEmpty().forEach { incident ->
-            Text(
-                text = stringResource(
-                    Res.string.profile_devices_mls_fork_incident,
-                    incident.conversationId.takeLast(8),
-                    incident.epoch,
-                    incident.divergentPeerCount,
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-            // P04-059: the only entry point into ADR 0078 §2 recovery — one button per
-            // conversation, always behind the confirmation dialog, never automatic.
-            MetoSecondaryButton(
-                text = stringResource(Res.string.profile_devices_mls_fork_recover_button),
-                onClick = { onAction(DevicesAction.RecoverMlsForkClicked(incident.conversationId)) },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !state.isBusy,
-                loading = state.isRecoveringMlsFork,
-            )
-        }
-        MetoSecondaryButton(
-            text = stringResource(Res.string.profile_devices_security_self_update),
-            onClick = { onAction(DevicesAction.RequestImmediateMlsSelfUpdate) },
-            modifier = Modifier.fillMaxWidth(),
-            enabled = !state.isBusy,
-            loading = state.isRequestingMlsSelfUpdate,
-        )
-        MetoSecondaryButton(
-            text = stringResource(Res.string.profile_devices_mls_recovery_button),
-            onClick = { onAction(DevicesAction.RecoverRejectedMlsCommitsClicked) },
-            modifier = Modifier.fillMaxWidth(),
-            enabled = !state.isBusy,
-            loading = state.isRecoveringMlsGroups,
-        )
-        if (state.securityLoadError != null) {
-            Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs)) {
-                Text(
-                    text = stringResource(Res.string.profile_devices_security_load_error),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-                MetoSecondaryButton(
-                    text = stringResource(Res.string.profile_devices_security_retry),
-                    onClick = { onAction(DevicesAction.RefreshClicked) },
-                    loading = state.isSecurityLoading,
-                )
-            }
-        } else if (state.isSecurityLoading && state.securityRows.isEmpty()) {
-            MetoLoadingIndicator(label = stringResource(Res.string.profile_devices_loading))
-        }
-        state.securityRows.forEach { row ->
-            DeviceSecurityTile(
-                row,
-                busyDeviceId = state.securityActionDeviceId,
-                onRevoke = { device -> onAction(DevicesAction.RevokeDeviceClicked(device)) },
-            )
-        }
-        if (!state.isSecurityLoading && state.securityLoadError == null && state.securityRows.isEmpty()) {
-            Text(
-                text = stringResource(Res.string.profile_devices_security_empty),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        state.securityNotices.forEach { notice ->
-            MetoGlassSurface(modifier = Modifier.fillMaxWidth(), tint = MaterialTheme.colorScheme.error.copy(alpha = 0.08f)) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(MetoSpacing.md),
-                    verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
-                ) {
-                    Text(
-                        text = stringResource(Res.string.profile_devices_security_notice_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    Text(
-                        text = stringResource(Res.string.profile_devices_security_other, notice.deviceId),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        text = stringResource(Res.string.profile_devices_security_key_version, notice.keyVersion),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                    Text(
-                        text = notice.signingKeyFingerprint,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                    if (notice.isAlarm) {
-                        Text(
-                            text = stringResource(Res.string.profile_devices_security_notice_alarm),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    } else {
-                        Text(
-                            text = stringResource(Res.string.profile_devices_security_review_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        MetoSecondaryButton(
-                            text = stringResource(Res.string.profile_devices_security_approve),
-                            onClick = { onAction(DevicesAction.ApproveSecurityNotice(notice)) },
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !state.isSecurityLoading,
-                            loading = state.isSecurityLoading,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DeviceSecurityTile(
-    row: DeviceSecurityRow,
-    busyDeviceId: String?,
-    onRevoke: (DeviceSecurityRow) -> Unit,
-) {
-    MetoGlassSurface(modifier = Modifier.fillMaxWidth(), tint = ProfileSectionColors.Security.copy(alpha = 0.06f)) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(MetoSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
-        ) {
-            Text(
-                text = if (row.isCurrentDevice) stringResource(Res.string.profile_devices_security_current)
-                else stringResource(Res.string.profile_devices_security_other, row.deviceId),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(text = row.lifecycleLabel.localizedLifecycle(), style = MaterialTheme.typography.labelMedium)
-            Text(text = row.assuranceLabelKey.localizedSecurityLabel(), style = MaterialTheme.typography.bodyMedium)
-            Text(
-                text = stringResource(Res.string.profile_devices_security_key_version, row.keyVersion),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = row.signingKeyFingerprint,
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace,
-            )
-            Text(
-                text = stringResource(if (row.canReceive) Res.string.profile_devices_security_can_receive else Res.string.profile_devices_security_not_recipient),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = stringResource(if (row.maySendSensitive) Res.string.profile_devices_security_can_send else Res.string.profile_devices_security_cannot_send),
-                style = MaterialTheme.typography.bodySmall,
-                color = if (row.maySendSensitive) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-            )
-            // Only rows the server would accept a revoke for, and never the row this app is running on.
-            // The row itself carries the decision (DeviceSecurityRow.canBeRevoked) so that a second list —
-            // a preview, an accessibility surface — cannot invent a button the write path would refuse.
-            if (row.canBeRevoked) {
-                MetoSecondaryButton(
-                    text = stringResource(Res.string.profile_devices_security_revoke),
-                    onClick = { onRevoke(row) },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = busyDeviceId == null,
-                    loading = busyDeviceId == row.deviceId,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun String.localizedSecurityLabel(): String = when (this) {
-    "security.banner.first_contact" -> stringResource(Res.string.profile_devices_security_first_contact)
-    "security.banner.unverified" -> stringResource(Res.string.profile_devices_security_unverified)
-    "security.banner.change_unreviewed" -> stringResource(Res.string.profile_devices_security_change)
-    "security.banner.rollback_detected" -> stringResource(Res.string.profile_devices_security_rollback)
-    "security.banner.verified" -> stringResource(Res.string.profile_devices_security_verified)
-    else -> stringResource(Res.string.profile_devices_security_unverified)
-}
-
-@Composable
-private fun String.localizedLifecycle(): String = when (this) {
-    "PendingApproval" -> stringResource(Res.string.profile_devices_security_state_pending)
-    "Active" -> stringResource(Res.string.profile_devices_security_state_active)
-    "Revoked" -> stringResource(Res.string.profile_devices_security_state_revoked)
-    "Replaced" -> stringResource(Res.string.profile_devices_security_state_replaced)
-    "LegacyOnly" -> stringResource(Res.string.profile_devices_security_state_legacy)
-    else -> this
 }
 
 /** A summary of the returned session list, including sessions marked inactive. */
@@ -997,53 +642,6 @@ private fun DevicesConfirmation(state: DevicesUiState, onAction: (DevicesAction)
                 ),
             )
         }
-        is DeviceRevocationConfirmation.KeyPackage -> MetoAlertDialog(
-            onDismissRequest = { onAction(DevicesAction.ConfirmationDismissed) },
-            title = stringResource(Res.string.profile_devices_security_revoke_title, confirmation.row.shortId),
-            // This body is the whole point of P03-098's third clause: it says what the write does, and it
-            // says in the same breath what it does not do. tools/verify-mls-revoke-claims.py fails the build if
-            // either half is edited away, because an optimistic copy here is the bug the box was opened for.
-            body = stringResource(Res.string.profile_devices_security_revoke_body),
-            icon = MetoIcons.Block,
-            tint = MaterialTheme.colorScheme.error,
-            confirm = MetoDialogAction(
-                text = stringResource(Res.string.profile_devices_security_revoke_confirm),
-                onClick = { onAction(DevicesAction.ConfirmationAccepted) },
-                isDestructive = true,
-            ),
-            dismiss = MetoDialogAction(
-                text = stringResource(Res.string.profile_action_cancel),
-                onClick = { onAction(DevicesAction.ConfirmationDismissed) },
-            ),
-        )
-        DeviceRevocationConfirmation.MlsCommitRecovery -> MetoAlertDialog(
-            onDismissRequest = { onAction(DevicesAction.ConfirmationDismissed) },
-            title = stringResource(Res.string.profile_devices_mls_recovery_title),
-            body = stringResource(Res.string.profile_devices_mls_recovery_body),
-            tint = MaterialTheme.colorScheme.primary,
-            confirm = MetoDialogAction(
-                text = stringResource(Res.string.profile_devices_mls_recovery_confirm),
-                onClick = { onAction(DevicesAction.ConfirmationAccepted) },
-            ),
-            dismiss = MetoDialogAction(
-                text = stringResource(Res.string.profile_action_cancel),
-                onClick = { onAction(DevicesAction.ConfirmationDismissed) },
-            ),
-        )
-        is DeviceRevocationConfirmation.MlsForkRecovery -> MetoAlertDialog(
-            onDismissRequest = { onAction(DevicesAction.ConfirmationDismissed) },
-            title = stringResource(Res.string.profile_devices_mls_fork_recovery_title),
-            body = stringResource(Res.string.profile_devices_mls_fork_recovery_body),
-            tint = MaterialTheme.colorScheme.primary,
-            confirm = MetoDialogAction(
-                text = stringResource(Res.string.profile_devices_mls_fork_recovery_confirm),
-                onClick = { onAction(DevicesAction.ConfirmationAccepted) },
-            ),
-            dismiss = MetoDialogAction(
-                text = stringResource(Res.string.profile_action_cancel),
-                onClick = { onAction(DevicesAction.ConfirmationDismissed) },
-            ),
-        )
         is DeviceRevocationConfirmation.Others -> MetoAlertDialog(
             onDismissRequest = { onAction(DevicesAction.ConfirmationDismissed) },
             title = pluralStringResource(

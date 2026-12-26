@@ -76,8 +76,7 @@ private const val CountCap = 99
 
 /**
  * How long typing pauses before the term reaches the search: the same pause the friend search
- * uses, and the keystrokes stay in the field (R-PERF-10). Plaintext chats ask the server; encrypted
- * chats search the opened timeline on the device (ADR 0054).
+ * uses, and the keystrokes stay in the field (R-PERF-10). The server answers the settled term.
  */
 private const val SearchDebounceMillis = MetoUserSearch.DEBOUNCE_MILLIS
 

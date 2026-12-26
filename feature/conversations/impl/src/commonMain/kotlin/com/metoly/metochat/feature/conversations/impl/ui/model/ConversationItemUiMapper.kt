@@ -45,14 +45,7 @@ internal fun ConversationPreview.toItemUi(
 }
 
 internal fun LastMessagePreview.toLastMessageUi(): LastMessageUi {
-    // A sealed message reaches the list as a text row without a body: the server never sees what it
-    // says (ADR 0048 §2.6), and a plaintext text always has one. Naming it keeps the row from
-    // looking empty, without guessing at content nobody here can read.
-    val shownKind = if (kind == MessageKind.Text && text.isBlank() && attachmentCount == 0) {
-        MessageKind.Encrypted
-    } else {
-        kind
-    }
+    val shownKind = kind
     return LastMessageUi(
         kind = shownKind,
         // Single line in the list: line breaks would be cut off. Sticker ids and system-event JSON
@@ -69,7 +62,7 @@ internal fun LastMessagePreview.toLastMessageUi(): LastMessageUi {
 
 /** Kinds whose preview is a label (their text is an id, a JSON event, or nothing to show). */
 private fun showingLabel(kind: MessageKind): Boolean = when (kind) {
-    MessageKind.Sticker, MessageKind.Poll, MessageKind.System, MessageKind.Encrypted -> true
+    MessageKind.Sticker, MessageKind.Poll, MessageKind.System -> true
     MessageKind.Text, MessageKind.Image, MessageKind.MultiImage, MessageKind.Video, MessageKind.Audio,
     MessageKind.AudioFile, MessageKind.Document, MessageKind.Location, MessageKind.Unsupported,
     MessageKind.Deleted,
@@ -80,7 +73,7 @@ private fun LastMessagePreview.detailOf(kind: MessageKind): String? = when (kind
     MessageKind.Document, MessageKind.AudioFile -> fileName
     MessageKind.Audio, MessageKind.Video -> durationMillis?.let(MediaFormatter::duration)
     MessageKind.Text, MessageKind.Image, MessageKind.MultiImage, MessageKind.Location, MessageKind.Unsupported,
-    MessageKind.Deleted, MessageKind.Sticker, MessageKind.Poll, MessageKind.System, MessageKind.Encrypted,
+    MessageKind.Deleted, MessageKind.Sticker, MessageKind.Poll, MessageKind.System,
     -> null
 }
 

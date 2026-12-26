@@ -18,17 +18,6 @@ public object MessageLimits {
     /** Upload limit of one file (also the Supabase free plan limit). */
     public const val MAX_FILE_BYTES: Long = 50L * 1024 * 1024
 
-    /**
-     * Upload limit of the `chat-media` bucket as it stands in Storage: exactly [MAX_FILE_BYTES].
-     *
-     * A **sealed** file is bigger than the file it seals — one 16-byte GCM tag per 4 MiB chunk —
-     * so a file at [MAX_FILE_BYTES] becomes 208 bytes too large and Storage rejects it after it
-     * has been sealed and uploaded. Senders check the sealed size against this before the first
-     * byte leaves the device (ADR 0048 §2.6); the fix for a sender is to send a slightly smaller
-     * file, and the error it shows is the ordinary "file too large".
-     */
-    public const val MAX_SEALED_FILE_BYTES: Long = 52_428_800
-
     /** Captions follow the text rules. */
     public const val MAX_CAPTION_LENGTH: Int = MessageValidator.MAX_LENGTH
 

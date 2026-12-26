@@ -25,6 +25,5 @@ public enum class WidgetContentKind {
     Location,
     Poll,
     Sticker,
-    Encrypted,
     Unsupported,
 }

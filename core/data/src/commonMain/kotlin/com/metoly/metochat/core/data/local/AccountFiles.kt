@@ -10,14 +10,14 @@ private val log = Logger.withTag("AccountFiles")
 
 /**
  * Deletes every file this device holds **for the account it is about to stop holding**: the outbox, the sticker library, the downloaded
- * media, the exported archives, and the cache of decrypted copies an image loader needed in order to draw a sealed photo or poster frame.
+ * media, the exported archives, and the media cache an image loader reads in order to draw a photo or poster frame.
  *
  * It is a function rather than five lines inside the sign-out flow because it is the whole of one promise — nothing of that account stays on
  * the device — and a promise that cannot be called directly cannot be proved directly. `SessionLocalDataOwner` calls it; the tests call it too,
  * with no coroutine scheduling in between.
  *
- * Every directory is attempted even when an earlier one fails: a device that cannot delete its outbox should still lose the plaintext of
- * protected photos in its cache. Each failure is logged with the directory it belongs to, and the caller is not interrupted.
+ * Every directory is attempted even when an earlier one fails: a device that cannot delete its outbox should still lose this account's
+ * photos in its cache. Each failure is logged with the directory it belongs to, and the caller is not interrupted.
  *
  * **Answers whether the device really holds nothing** (P01-033). The five attempts still all run, but the answer is `false` if any of them
  * threw — a failure that is only logged is a failure the erase outcome cannot see, and the account that follows would be told the device is
@@ -46,12 +46,12 @@ internal suspend fun wipeAccountFiles(files: LocalFileStore): Boolean {
             log.w(it) { "Deleting the exported data archives failed" }
             allGone = false
         }
-    // P06-017: the same account's **decrypted** copies live in the cache, not in the media directory, and no record names them. Signing out
-    // is the one moment the device promises to hold nothing of that account, so the cache goes with everything else; leaving it would keep
-    // the plaintext of protected photos after the account it belonged to is gone.
+    // P06-017: downloaded copies the image loader cached live in the cache directory, not in the media directory, and no record names
+    // them. Signing out is the one moment the device promises to hold nothing of that account, so the cache goes with everything else;
+    // leaving it would keep this account's photos after the account it belonged to is gone.
     suspendRunCatching { files.delete(files.downloadsDirectory()) }
         .onFailure {
-            log.w(it) { "Deleting the decrypted media cache failed" }
+            log.w(it) { "Deleting the media cache failed" }
             allGone = false
         }
     return allGone

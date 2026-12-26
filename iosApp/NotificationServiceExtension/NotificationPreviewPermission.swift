@@ -1,7 +1,7 @@
 import Foundation
 
 /// The app's last known setting is not authoritative after it is suspended: another device can
-/// switch previews off. Confirm the current server value before opening any pushed ciphertext.
+/// switch previews off. Confirm the current server value before revealing any pushed preview.
 /// Offline, expired session, timeout, malformed answer and redirects all mean generic content.
 enum NotificationPreviewPermission {
     private struct Row: Decodable { let preview_enabled: Bool }

@@ -16,9 +16,9 @@ Rules
     S1  the logout call site names its scope and it is `LOCAL`; a bare `auth.signOut()` is refused whatever
         the client library defaults to, because a normal logout must not inherit a scope; and the local clear
         stays on the failure path, so an offline logout still ends the session on this device;
-    S2  the three operations stay three things: `SessionRepository.signOut()` takes no parameter and owns no
-        revoke member, `DeviceSessionRepository` keeps `revoke(deviceSessionId:)` and `revokeOthers()` apart
-        from it, and the cryptographic revocation stays on `DeviceSecurityCenter`;
+    S2  the two session operations stay two things: `SessionRepository.signOut()` takes no parameter and owns
+        no revoke member, and `DeviceSessionRepository` keeps `revoke(deviceSessionId:)` and
+        `revokeOthers()` apart from it;
     S3  no sign-out string in any locale claims that history, messages or other devices were destroyed, and
         the English body keeps saying *this device* -- the one phrase that makes the copy local rather than
         global.
@@ -36,7 +36,6 @@ AUTH_DIR = f"{DATA}/auth"
 REPOSITORY = f"{AUTH_DIR}/SupabaseAuthRepository.kt"
 SESSION_REPOSITORY = "core/domain/src/commonMain/kotlin/com/metoly/metochat/core/domain/auth/repository/SessionRepository.kt"
 DEVICE_SESSIONS = "core/domain/src/commonMain/kotlin/com/metoly/metochat/core/domain/user/repository/DeviceSessionRepository.kt"
-SECURITY_CENTER = "core/domain/src/commonMain/kotlin/com/metoly/metochat/core/domain/device/DeviceSecurityCenter.kt"
 
 #: A file ships copy if it sits in a `values*` resource dir under a Compose `composeResources` tree or an
 #: Android `res` tree. Matched on path *structure* rather than a fixed depth, so a new module or a new locale
@@ -140,11 +139,9 @@ def check(root: Path) -> tuple[list[str], list[str]]:
     if "signOut(SignOutScope.LOCAL)" not in logout:
         errors.append("S1: the local logout path no longer calls auth.signOut with the LOCAL scope spelled out")
 
-    # --- S2: three operations, three owners ----------------------------------------------------------------
+    # --- S2: two session operations, two owners ------------------------------------------------------------
     session_repository = (root / SESSION_REPOSITORY).read_text(encoding="utf-8")
     device_sessions = (root / DEVICE_SESSIONS).read_text(encoding="utf-8")
-    security_center = (root / SECURITY_CENTER).read_text(encoding="utf-8")
-
     if not re.search(r"suspend fun signOut\(\s*\):", session_repository):
         errors.append("S2: SessionRepository.signOut gained a parameter -- ending a session is not configurable per call")
     for collapsed in ("revokeOthers", "revokeAll", "signOutEverywhere", "global"):
@@ -155,14 +152,6 @@ def check(root: Path) -> tuple[list[str], list[str]]:
             errors.append(f"S2: DeviceSessionRepository lost {member} -- other-session end and logout are one act again")
     if "fun signOut(" in device_sessions:
         errors.append("S2: DeviceSessionRepository declares signOut -- the current session moved into the remote list")
-    revocation = re.search(r"suspend fun (revoke\w*)\(([^)]*)\):\s*(\w+)", security_center)
-    if revocation is None:
-        errors.append("S2: DeviceSecurityCenter lost its revocation member -- MLS device revocation needs an owner")
-    elif revocation.group(3) == "EmptyResult":
-        errors.append(
-            "S2: DeviceSecurityCenter." + revocation.group(1) + " answers EmptyResult, so a server-side change and a "
-            "refused attempt are one answer again -- the outcome type is the precedent P02-031 asks logout to follow"
-        )
 
     # --- S3: the copy cannot claim a destruction it does not perform ---------------------------------------
     entries = string_entries(root)
@@ -255,7 +244,7 @@ def main() -> int:
         return 1
     print(
         "PASS: the logout call site names SignOutScope.LOCAL and clears the local session even when the remote "
-        "call fails, the three operations keep three separate owners, and no sign-out string in any shipped "
+        "call fails, the two session operations keep separate owners, and no sign-out string in any shipped "
         "locale claims that history, messages or other devices were destroyed."
     )
     return 0

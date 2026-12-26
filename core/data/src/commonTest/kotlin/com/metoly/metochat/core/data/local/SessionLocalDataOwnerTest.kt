@@ -3,8 +3,6 @@
 package com.metoly.metochat.core.data.local
 
 import com.metoly.metochat.core.data.fake.FakeMetadataDao
-import com.metoly.metochat.core.data.e2ee.VaultEraser
-import com.metoly.metochat.core.data.e2ee.VaultEraseOutcome
 import com.metoly.metochat.core.data.media.LocalFileStore
 import com.metoly.metochat.core.data.message.FakeLocalFileStore
 import com.metoly.metochat.core.data.message.FakeSessionRepository
@@ -32,8 +30,8 @@ import kotlinx.coroutines.test.runTest
  * Whose data the device holds, and what leaves with it (PROJECT_RULES §8.8, P06-017).
  *
  * The owner decision itself is old behaviour; what these cases add is the reach of the erase. Signing out is the one moment the device
- * promises to hold nothing of that account, and until this change the decrypted copies an image loader had left in the cache stayed behind
- * — the plaintext of protected photos, kept after the account it belonged to was gone.
+ * promises to hold nothing of that account, and until this change the cached copies an image loader had left in the cache stayed behind
+ * — copies of the account’s own photos, kept on the device after the account it belonged to was gone.
  *
  * The wipe itself is proved without any of this, in [AccountFilesTest], which calls it directly. What is left here is the decision around
  * it: which `AuthState` changes erase, and what the device holds afterwards. Failures are thrown as `check` — an `IllegalStateException`
@@ -44,11 +42,11 @@ import kotlinx.coroutines.test.runTest
 class SessionLocalDataOwnerTest {
 
     @Test
-    fun aSignedOutStartErasesTheDecryptedCopiesTheCacheHeld() = runTest {
-        // The device comes up signed out with a cache left by the account that was signed in before it: that account's plaintext does not
+    fun aSignedOutStartErasesWhatTheCacheHeld() = runTest {
+        // The device comes up signed out with a cache left by the account that was signed in before it: that account's cached copies do not
         // survive the first decision. Only the first emission is needed here — see P06-070 for why the transition is a separate question.
         val files = FakeLocalFileStore()
-        files.write(files.downloadsDirectory(), SEALED_PHOTO, BYTES)
+        files.write(files.downloadsDirectory(), CACHED_PHOTO, BYTES)
         val erased = mutableListOf<String>()
         val owner = localDataOwner(session = FakeSessionRepository(userId = null), files = files, erased = erased)
 
@@ -58,7 +56,7 @@ class SessionLocalDataOwnerTest {
         check(erased.isNotEmpty()) { "a signed-out device did not erase its database; owner=${owner.userId.value}" }
         assertTrue(
             files.files.keys.none { it.startsWith(files.downloadsDirectory()) },
-            "the plaintext of a protected photo does not outlive the account it belonged to; files=${files.files.keys}",
+            "a cached copy does not outlive the account it belonged to; files=${files.files.keys}",
         )
     }
 
@@ -66,7 +64,7 @@ class SessionLocalDataOwnerTest {
     fun aStartAsTheStoredOwnerKeepsTheCache() = runTest {
         // The other direction: the data belongs to whoever is signed in, so an offline start shows it at once and erases nothing.
         val files = FakeLocalFileStore()
-        val cached = files.write(files.downloadsDirectory(), SEALED_PHOTO, BYTES)
+        val cached = files.write(files.downloadsDirectory(), CACHED_PHOTO, BYTES)
         val erased = mutableListOf<String>()
         val owner = localDataOwner(session = FakeSessionRepository(userId = OWNER), files = files, erased = erased)
 
@@ -84,7 +82,7 @@ class SessionLocalDataOwnerTest {
         // owner published — so no read can see this account's rows against the other account's files.
         val session = FakeSessionRepository(userId = OTHER)
         val files = FakeLocalFileStore()
-        files.write(files.downloadsDirectory(), SEALED_PHOTO, BYTES)
+        files.write(files.downloadsDirectory(), CACHED_PHOTO, BYTES)
         val erased = mutableListOf<String>()
         val metadata = FakeMetadataDao()
         metadata.rows.value = mapOf(MetadataEntity.OWNER_USER_ID to OWNER)
@@ -92,7 +90,6 @@ class SessionLocalDataOwnerTest {
             sessionRepository = session,
             metadata = metadata,
             eraser = recorder(erased),
-            vault = VaultEraser { VaultEraseOutcome.Complete },
             files = files,
             applicationScope = backgroundScope,
         ).also { runCurrent() }
@@ -103,7 +100,7 @@ class SessionLocalDataOwnerTest {
         check(erased.size == 1) { "the previous account's data is erased exactly once: erased=$erased" }
         assertTrue(
             files.files.keys.none { it.startsWith(files.downloadsDirectory()) },
-            "the previous account's decrypted copies go with it; files=${files.files.keys}",
+            "the previous account's cached copies go with it; files=${files.files.keys}",
         )
     }
 
@@ -114,7 +111,7 @@ class SessionLocalDataOwnerTest {
         // earlier attempt could not separate from a real gap.
         val session = FakeSessionRepository(userId = OWNER)
         val files = FakeLocalFileStore()
-        files.write(files.downloadsDirectory(), SEALED_PHOTO, BYTES)
+        files.write(files.downloadsDirectory(), CACHED_PHOTO, BYTES)
         val erased = mutableListOf<String>()
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
         try {
@@ -129,7 +126,7 @@ class SessionLocalDataOwnerTest {
             check(erased.isNotEmpty()) { "the erase did not run for the transition; erased=$erased" }
             assertTrue(
                 files.files.keys.none { it.startsWith(files.downloadsDirectory()) },
-                "a sign-out left the decrypted copies behind; files=${files.files.keys}",
+                "a sign-out left the cached copies behind; files=${files.files.keys}",
             )
         } finally {
             scope.cancel()
@@ -155,7 +152,6 @@ class SessionLocalDataOwnerTest {
                 sessionRepository = session,
                 metadata = metadata,
                 eraser = eraser,
-                vault = VaultEraser { VaultEraseOutcome.Complete },
                 files = files,
                 applicationScope = scope,
             )
@@ -191,7 +187,6 @@ class SessionLocalDataOwnerTest {
                 sessionRepository = session,
                 metadata = metadata,
                 eraser = eraser,
-                vault = VaultEraser { VaultEraseOutcome.Complete },
                 files = FakeLocalFileStore(),
                 applicationScope = scope,
             )
@@ -216,7 +211,7 @@ class SessionLocalDataOwnerTest {
         val metadata = FakeMetadataDao()
         metadata.rows.value = mapOf(MetadataEntity.OWNER_USER_ID to STORED_OWNER)
         val stored = FakeLocalFileStore()
-        stored.write(stored.downloadsDirectory(), SEALED_PHOTO, BYTES)
+        stored.write(stored.downloadsDirectory(), CACHED_PHOTO, BYTES)
         val files = object : LocalFileStore by stored {
             override suspend fun delete(path: String) {
                 if (path == stored.downloadsDirectory()) throw IllegalStateException("the cache cannot be written to")
@@ -231,7 +226,6 @@ class SessionLocalDataOwnerTest {
                 eraser = object : LocalDataEraser {
                     override suspend fun eraseAll() = Unit
                 },
-                vault = VaultEraser { VaultEraseOutcome.Complete },
                 files = files,
                 applicationScope = scope,
             )
@@ -264,32 +258,6 @@ class SessionLocalDataOwnerTest {
     }
 
     @Test
-    fun aVaultEraseThatCannotVerifyEveryNameBlocksTheHandover() = runTest {
-        // P01-030: the tables and files are erasable; the secrets are what a sign-out most needs to be sure about. A name that does not read back as absent is a failed
-        // erase, not a warning in a log.
-        val session = FakeSessionRepository(userId = OTHER)
-        val metadata = FakeMetadataDao()
-        metadata.rows.value = mapOf(MetadataEntity.OWNER_USER_ID to STORED_OWNER)
-        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
-        try {
-            val owner = SessionLocalDataOwner(
-                sessionRepository = session,
-                metadata = metadata,
-                eraser = object : LocalDataEraser {
-                    override suspend fun eraseAll() = Unit
-                },
-                vault = VaultEraser { VaultEraseOutcome.Incomplete(listOf("record-master-key")) },
-                files = FakeLocalFileStore(),
-                applicationScope = scope,
-            )
-
-            check(owner.userId.value == null) { "a failed vault erase handed the device over: ${owner.userId.value}" }
-            check(owner.state.value == LocalOwnerState.EraseFailed(OTHER)) { "the vault failure did not reach the erase outcome: ${owner.state.value}" }
-        } finally {
-            scope.cancel()
-        }
-    }
-
     @Test
     fun ownerScopedWorkThatWillNotStopBlocksTheHandover() = runTest {
         // P01-028: cancellation is cooperative. A job still running may still write, so the erase is failed rather than run underneath it.
@@ -305,7 +273,6 @@ class SessionLocalDataOwnerTest {
                 eraser = object : LocalDataEraser {
                     override suspend fun eraseAll() = Unit
                 },
-                vault = VaultEraser { VaultEraseOutcome.Complete },
                 files = FakeLocalFileStore(),
                 applicationScope = scope,
                 ownerWork = work,
@@ -353,7 +320,6 @@ class SessionLocalDataOwnerTest {
                 eraser = object : LocalDataEraser {
                     override suspend fun eraseAll() = Unit
                 },
-                vault = VaultEraser { VaultEraseOutcome.Complete },
                 files = FakeLocalFileStore(),
                 applicationScope = scope,
                 ownerWork = work,
@@ -392,7 +358,6 @@ class SessionLocalDataOwnerTest {
                 eraser = object : LocalDataEraser {
                     override suspend fun eraseAll() = Unit
                 },
-                vault = VaultEraser { VaultEraseOutcome.Complete },
                 files = FakeLocalFileStore(),
                 applicationScope = scope,
                 ownerWork = work,
@@ -443,7 +408,6 @@ class SessionLocalDataOwnerTest {
                 sessionRepository = session,
                 metadata = metadata,
                 eraser = FirstCallFailingEraser(erased),
-                vault = VaultEraser { VaultEraseOutcome.Complete },
                 files = FakeLocalFileStore(),
                 applicationScope = scope,
             )
@@ -514,7 +478,6 @@ class SessionLocalDataOwnerTest {
             sessionRepository = session,
             metadata = metadata,
             eraser = recorder(erased),
-            vault = VaultEraser { VaultEraseOutcome.Complete },
             files = files,
             applicationScope = scope,
         ).also { runCurrent() }
@@ -531,6 +494,6 @@ class SessionLocalDataOwnerTest {
         const val OWNER = "owner"
         const val OTHER = "somebody-else"
         const val STORED_OWNER = "owner"
-        const val SEALED_PHOTO = "sealed-photo.png"
+        const val CACHED_PHOTO = "cached-photo.png"
     }
 }

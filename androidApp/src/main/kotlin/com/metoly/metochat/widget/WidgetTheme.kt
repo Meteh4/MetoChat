@@ -200,7 +200,6 @@ internal fun kindLabel(kind: WidgetContentKind, showPreviews: Boolean): String {
         WidgetContentKind.Location -> R.string.widget_kind_location
         WidgetContentKind.Poll -> R.string.widget_kind_poll
         WidgetContentKind.Sticker -> R.string.widget_kind_sticker
-        WidgetContentKind.Encrypted -> R.string.widget_kind_encrypted
         WidgetContentKind.Unsupported -> R.string.widget_kind_message
     }
     return context.getString(resId)

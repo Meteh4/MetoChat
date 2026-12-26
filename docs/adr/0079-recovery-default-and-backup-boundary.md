@@ -1,5 +1,7 @@
 # ADR 0079: Recovery default and the history-backup product boundary
 
+> **Superseded — E2EE/MLS removed.** End-to-end encryption was removed from the app in favour of plaintext messaging (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). This ADR is retained as the historical record of the removed design; it no longer describes current behaviour.
+
 - **Status:** Accepted, 2026-11-08. The owner directed that the recovery default follow WhatsApp's approach ("recovery default konusunda WhatsApp inisiyatif alınabilir"). This record adopts the parts of that approach that survive contact with this project's infrastructure and explicitly refuses the parts that do not. No code, schema, or dependency has been added by this record.
 - **Date:** 2026-11-08
 - **Owners:** protocol-engineer, backend-lead, mobile-lead

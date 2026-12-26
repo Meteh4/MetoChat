@@ -1,5 +1,7 @@
 # ADR 0064: E2EE protocol and library selection
 
+> **Superseded — E2EE/MLS removed.** End-to-end encryption was removed from the app in favour of plaintext messaging (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). This ADR is retained as the historical record of the removed design; it no longer describes current behaviour.
+
 - **Status:** Accepted for protocol/library selection (owner decision, 2026-11-08): **MLS (RFC 9420) through OpenMLS 0.9.2**. Protocol parameters accepted under owner delegation on 2026-11-08 (P00-075, see below). Downstream design ADRs 0065–0073 and the remaining P00 sub-decisions stay unapproved.
 - **Date:** 2026-11-08
 - **Owners:** security-architect, protocol-engineer, mobile-lead, backend-lead

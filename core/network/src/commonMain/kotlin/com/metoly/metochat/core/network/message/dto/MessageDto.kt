@@ -23,22 +23,6 @@ public data class MessageDto(
     @SerialName("client_id") val clientId: String,
     @SerialName("kind") val kind: String = MessageKindDto.TEXT,
     @SerialName("body") val body: String? = null,
-    @SerialName("ciphertext") val ciphertext: String? = null,
-    @SerialName("nonce") val nonce: String? = null,
-    @SerialName("sender_key_id") val senderKeyId: String? = null,
-    @SerialName("is_encrypted") val isEncrypted: Boolean = false,
-    /** Independent group-message signature (ADR 0057); null for direct and plaintext rows. */
-    @SerialName("signature") val signature: String? = null,
-    /** Membership epoch of a group ciphertext (ADR 0057); null for direct and plaintext rows. */
-    @SerialName("group_epoch") val groupEpoch: Int? = null,
-    /** Base64url encoded MlsTransportEnvelope for a serialized OpenMLS application message. */
-    @SerialName("mls_transport") val mlsTransport: String? = null,
-    /** Base64url GroupId binding returned by the MLS send RPC; null on legacy/view rows. */
-    @SerialName("mls_group_id") val mlsGroupId: String? = null,
-    /** Epoch binding returned by the MLS send RPC; null on legacy/view rows. */
-    @SerialName("mls_epoch") val mlsEpoch: Long? = null,
-    /** Base64url SHA-256 of the serialized MLS message returned by the MLS send RPC. */
-    @SerialName("mls_message_digest") val mlsMessageDigest: String? = null,
     @SerialName("latitude") val latitude: Double? = null,
     @SerialName("longitude") val longitude: Double? = null,
     @SerialName("location_label") val locationLabel: String? = null,

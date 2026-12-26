@@ -1,5 +1,7 @@
 # ADR 0075: MLS key history and the transparency level this app does not claim
 
+> **Superseded — E2EE/MLS removed.** End-to-end encryption was removed from the app in favour of plaintext messaging (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). This ADR is retained as the historical record of the removed design; it no longer describes current behaviour.
+
 - **Status:** Drafted by measurement on 2026-11-16 under roadmap **P02-052**. **This document decides nothing.**
   **P02-053 was recorded the same day by the owner as option A** — keep the client-checkpoint level and enforce the
   wording; the choice, the alternatives and their consequences were visible to the owner before it was made, and

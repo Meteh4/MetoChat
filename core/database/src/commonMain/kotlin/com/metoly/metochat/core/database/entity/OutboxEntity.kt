@@ -12,11 +12,10 @@ import kotlinx.serialization.Serializable
  * An own message the server has not confirmed yet. Persisted so that messages written offline,
  * or while the app was killed, are still delivered later.
  *
- * @property contentJson the sealed payload of the row (`sealed1:` bytes, P01-016): the content the sender sees, how far the delivery got, and the error, sealed under
- *   the owner and the client id. A row written before that change holds `MessageContent` as JSON here and is read from the columns below.
- * @property failureJson `null` while pending. Sealed rows carry the error inside [contentJson]; a pre-change row keeps it here as `MessageError` JSON.
- * @property deliveryJson how far the delivery got (draft, prepared files, uploads) as JSON. Empty for sealed rows: the draft and the quote are message content and
- *   travel inside [contentJson].
+ * @property contentJson the `OutgoingMessage` as JSON: the content the sender sees, how far the
+ *   delivery got, and the error.
+ * @property failureJson `null` while pending; otherwise the failure as `MessageError` JSON.
+ * @property deliveryJson how far the delivery got (draft, prepared files, uploads) as JSON.
  */
 @Serializable
 @Entity(

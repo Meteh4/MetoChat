@@ -45,34 +45,9 @@ public data class ConversationEntity(
     /** `public.message_kind` value. */
     @ColumnInfo(name = "last_message_kind")
     val lastMessageKind: String?,
-    /** The plaintext body of the newest message; `null` when it is sealed (ADR 0048 §2.10). */
+    /** The body of the newest message; `null` when it has none. */
     @ColumnInfo(name = "last_message_text")
     val lastMessageText: String?,
-    /**
-     * The sealed preview of the newest message (ADR 0048 §2.10). A sealed row has no body, so the
-     * ciphertext is cached here and opened on demand — the plaintext preview is never written to
-     * the database, exactly like the sealed messages themselves: it lives in memory only.
-     */
-    @ColumnInfo(name = "last_message_ciphertext")
-    val lastMessageCiphertext: String? = null,
-    @ColumnInfo(name = "last_message_nonce")
-    val lastMessageNonce: String? = null,
-    @ColumnInfo(name = "last_message_sender_key_id")
-    val lastMessageSenderKeyId: String? = null,
-    /**
-     * The message the sealed preview was bound to (ADR 0057). A group payload cannot be opened
-     * without it; `null` for a direct sealed row, which is bound to its conversation alone.
-     */
-    @ColumnInfo(name = "last_message_client_id")
-    val lastMessageClientId: String? = null,
-    /** The group signature over [lastMessageCiphertext]; `null` for a direct sealed row. */
-    @ColumnInfo(name = "last_message_signature")
-    val lastMessageSignature: String? = null,
-    /** The membership epoch of the group key that sealed the preview; `null` for a direct row. */
-    @ColumnInfo(name = "last_message_group_epoch")
-    val lastMessageGroupEpoch: Long? = null,
-    @ColumnInfo(name = "last_message_is_encrypted", defaultValue = "0")
-    val lastMessageIsEncrypted: Boolean = false,
     @ColumnInfo(name = "last_message_sent_micros")
     val lastMessageSentMicros: Long?,
     @ColumnInfo(name = "last_message_attachment_count")
