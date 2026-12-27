@@ -71,6 +71,12 @@ the device, its latest content supplies the preview instead. A mismatched link i
 than misattributed. Editing the reply preserves its sealed snapshot. Old E2EE sends that never
 stored a reply id cannot be reliably reconstructed after the fact.
 
+> **Correction (ADR 0087, 2026-12-27):** the sealed-reply paragraph above described the removed
+> E2EE design. Replies are plaintext now: the server stores the quoted message's `reply_to_id`
+> and its snapshot fields alongside the message content, readable server-side like the message
+> itself. The id/sender matching and deleted-target rules above still apply; nothing about a
+> reply is sealed, and no epoch or file-key boundary exists.
+
 ### 5. Change sync for stored messages
 Every change of a message (edit, deletion, reaction, a quoted message changing) bumps
 `messages.updated_at`. After each refresh of a conversation's newest page the repository calls

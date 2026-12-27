@@ -181,10 +181,10 @@ class LiveRepositoryTest(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(len(report["verified"]), 13)
         self.assertEqual(columns, 29)
-        # Rebuilds include the P03 21->22, 22->23, and 23->24 migrations in addition to
-        # the earlier five rebuilds; they are deliberately reported as skipped rather than
-        # treated as verified by the column-delta checker.
-        self.assertEqual(len(report["skipped"]), 8)
+        # Rebuilds include the P03 21->22, 22->23, 23->24 migrations in addition to the
+        # earlier five rebuilds and the plaintext 24->25 rebuild; they are deliberately
+        # reported as skipped rather than treated as verified by the column-delta checker.
+        self.assertEqual(len(report["skipped"]), 9)
         # Blocked by the missing 15.json (P00-107). Not silently treated as verified.
         self.assertEqual(len(report["blocked"]), 2)
         self.assertTrue(all("15.json" in entry for entry in report["blocked"]))

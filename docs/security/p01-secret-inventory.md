@@ -1,5 +1,8 @@
 # P01-009 — Every secret this device holds, and the decision for each
 
+> **Superseded in part (ADR 0087, 2026-12-27).** Rows 1–7 (device identity keys, trusted-device records, group sender keys, key pins, sealed drafts/outbox) describe classes that no longer exist — there are no E2EE keys or vault on the device. What remains current: session tokens and push-target handling (rows 13–15 in part), the media/scratch-cache hygiene rows (8–12), and the principle that anything not on the list is unexamined. The inventory below is the 2026-11-12 record; read the row decisions for removed classes as historical.
+
+
 **Source inspection, 2026-11-12, at `0b5e65e`.** This is an inventory of what the repository *does*, not a claim about what a running device holds; where a class could not be
 measured from source, it says so instead of guessing. The decisions are the ones P01 executes; two of them are product policy and are marked so the owner can reverse them
 without rewriting the inventory.

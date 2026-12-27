@@ -46,8 +46,10 @@ owed under roadmap tasks P09-025, P09-046, and P09-054. Producing that
 requires the resolved dependency graph of an actual build, which has not
 been generated here.
 
-Compatibility notes for the selected E2EE stack (recorded, not yet integrated
--- no cryptographic protocol dependency has been added to this repository):
+Compatibility notes for a previously selected E2EE stack (recorded while it was
+being evaluated; ADR 0087 removed it — no cryptographic protocol dependency is
+used by this repository today, and none of the components below is linked into
+any shipped artifact):
 
   - OpenMLS and its companion crates: MIT. Permissive; compatible with
     AGPL-3.0, with attribution retained.
@@ -56,8 +58,8 @@ Compatibility notes for the selected E2EE stack (recorded, not yet integrated
     License mechanism, provided they are not marked "Incompatible With
     Secondary Licenses". Modified MPL files must be made available under
     MPL-2.0.
-  - JNA: dual licensed Apache-2.0 OR LGPL-2.1-or-later. Apache-2.0 is elected
-    for this project (ADR 0076). Apache-2.0 is compatible with AGPL-3.0.
+  - JNA: dual licensed Apache-2.0 OR LGPL-2.1-or-later. Apache-2.0 was elected
+    for that design (ADR 0076); Apache-2.0 is compatible with AGPL-3.0.
   - cargo-ndk: Apache-2.0. Build tooling.
 
 These are engineering compatibility notes, not legal advice.

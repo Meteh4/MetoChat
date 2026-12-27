@@ -1,5 +1,8 @@
 # P01-017 — The message-cache policy: what is a record and what is a copy
 
+> **Superseded (ADR 0087, 2026-12-27).** This 2026-11-12 source inspection describes the vault/sealed local-cache design. That design was removed with E2EE: at database v25 every row below (messages, drafts, outbox) is stored in plaintext locally, there is no vault or sealed column, and the server holds the same plaintext. Retained as the historical record; see `core/database/README.md` for the current map.
+
+
 **Source inspection, 2026-11-12, at `f5c2d16`.** This is the policy P01-018 will apply. It answers one question per place a message can appear: is this the
 record, or is it a copy the app made for itself?
 

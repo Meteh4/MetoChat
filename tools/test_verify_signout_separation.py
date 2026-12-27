@@ -31,7 +31,6 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO = Path(guard.REPOSITORY)
 SESSION = Path(guard.SESSION_REPOSITORY)
 DEVICES = Path(guard.DEVICE_SESSIONS)
-CENTER = Path(guard.SECURITY_CENTER)
 STRINGS = Path("feature/profile/impl/src/commonMain/composeResources/values/strings.xml")
 
 #: Copied whole so the guard's directory walk sees the same shape it sees in the real tree.
@@ -154,19 +153,6 @@ class TestThreeOwners(Fixture):
     def test_losing_the_bulk_member_fires_s2(self) -> None:
         self.edit(DEVICES, "public suspend fun revokeOthers()", "public suspend fun revokeOthersOnServer()")
         self.assertTrue(any("other-session end and logout are one act again" in e for e in self.errors()), self.errors())
-
-    def test_losing_the_cryptographic_revocation_member_fires_s2(self) -> None:
-        text = (self.root / CENTER).read_text(encoding="utf-8")
-        self.assertTrue(re.search(r"suspend fun revoke\w*\(", text), "the center's revocation member moved")
-        self.edit(CENTER, "public suspend fun revoke(deviceId: String", "public suspend fun retireDevice(deviceId: String")
-        self.assertTrue(any("MLS device revocation needs an owner" in e for e in self.errors()), self.errors())
-
-
-    def test_a_revocation_that_stops_answering_nothing_fires_s2(self) -> None:
-        """DeviceRevokeOutcome is the shape P02-031 wants for logout; flattening it is the regression."""
-        self.edit(CENTER, "public suspend fun revoke(deviceId: String, keyVersion: Int): DeviceRevokeOutcome",
-                  "public suspend fun revoke(deviceId: String, keyVersion: Int): EmptyResult<DeviceSessionError>")
-        self.assertTrue(any("answers EmptyResult" in e for e in self.errors()), self.errors())
 
 
 class TestCopyClaims(Fixture):

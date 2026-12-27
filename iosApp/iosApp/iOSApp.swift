@@ -27,7 +27,7 @@ struct iOSApp: App {
         WindowGroup {
             ContentView()
                 .task { consumePendingShare() }
-                .alert(Locale.current.language.languageCode?.identifier == "tr" ? "Paylaşılan içerik açılamadı" : "Could not open shared content",
+                .alert("Could not open shared content",
                        isPresented: $shareError) { Button("OK", role: .cancel) {} }
                 .onOpenURL { url in
                     if url.scheme == "metochat", url.host == "incoming-share" {

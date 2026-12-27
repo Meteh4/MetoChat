@@ -1,12 +1,12 @@
 # ADR 0081 — Interim containment for the Storage erasure gap
 
-> **Superseded — E2EE/MLS removed.** End-to-end encryption was removed from the app in favour of plaintext messaging (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). This ADR is retained as the historical record of the removed design; it no longer describes current behaviour.
+> **Partially superseded (ADR 0087, 2026-12-27) — E2EE/MLS parts removed.** End-to-end encryption is not in the app: messages are stored and synced as plaintext (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). The parts of this ADR that describe sealed/encrypted content, keys, or MLS no longer describe current behaviour; the remaining decisions stand.
 
 - **Status:** Accepted 2026-11-09 (P00-097, under the owner's standing delegation) — artifact still unvalidated and unapplied
 - **Date:** 2026-11-09
 - **Tasks:** P00-097…P00-101; durable fix remains P06-022…P06-042
 - **Requirements:** SR-20, SR-21
-- **Incidents:** INC-001 (`incident-retention-storage-loss.md`), INC-002 (`incident-storage-erasure-failure.md`)
+- **Incidents:** INC-001 and INC-002 (`docs/security/incidents.md`)
 
 ## 1. Context
 
@@ -168,5 +168,5 @@ nothing, since there is no path to journal.
 - Supabase Docs, *Storage: unexpectedly high usage* — direct SQL deletion leaves orphaned files
   consuming space.
 - Live `storage.protect_delete()` body and `protect_objects_delete` trigger, read 2026-11-09.
-- `docs/qa/storage-deletion-journal-runbook.md` — review, validation, deployment, re-check.
-- `docs/qa/storage-orphan-reconciliation-runbook.md` — historical inventory (P00-092).
+- `docs/qa.md#retention-and-storage-safety` — review, validation, deployment, re-check.
+- `docs/qa.md#retention-and-storage-safety` — historical inventory (P00-092).

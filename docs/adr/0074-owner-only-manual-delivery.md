@@ -1,5 +1,8 @@
 # ADR 0074: Owner-only manual delivery and no CI/CD
 
+> **Partially superseded (ADR 0087, 2026-12-27) — E2EE/MLS parts removed.** End-to-end encryption is not in the app: messages are stored and synced as plaintext (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). The parts of this ADR that describe sealed/encrypted content, keys, or MLS no longer describe current behaviour; the remaining decisions stand.
+
+
 - **Status:** Accepted 2026-11-08 (P00-060). This ratifies the owner's own standing instruction rather than recording a delegated choice: the owner has repeatedly and explicitly directed that the project adds no CI/CD and that all builds, tests, and validation are performed manually on their own devices and tools. No new option was selected here.
 - **Date:** 2026-11-08
 - **Owners:** project-owner, security-architect, qa-lead, release-owner
@@ -34,7 +37,7 @@ Manual validation can provide declared-scope evidence, but it is not an independ
 - platform, OS, and device alias;
 - Supabase environment and deployed function/migration identity;
 - procedure ID, expected result, actual result, and pass/fail/blocked state;
-- redacted evidence reference where useful, using the identifier scheme and local-storage workflow approved under P00-064 (`docs/qa/manual-evidence-workflow.md`).
+- redacted evidence reference where useful, using the identifier scheme and local-storage workflow approved under P00-064 (`docs/qa/manual-evidence-workflow.md`, removed in the 2026-12-27 cleanup; see git history).
 
 Unavailable devices/platforms are blocked, not passed. Android results do not pass iOS checks. A failed manual check stays unchecked and links to an atomic fix task.
 

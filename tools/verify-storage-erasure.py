@@ -263,7 +263,7 @@ def evaluate(latest: dict[str, tuple[str, int, int]]) -> list[str]:
             errors.append(
                 f"NEW unsafe Storage deletion in {name} ({filename}): "
                 f"{deletes} DELETE, {bypasses} bypass. SQL deletion orphans objects; "
-                "use the Storage API. See docs/security/incident-storage-erasure-failure.md."
+                "use the Storage API. See docs/security/incidents.md."
             )
             continue
         allowed_deletes, allowed_bypasses, task = KNOWN_UNSAFE[name]

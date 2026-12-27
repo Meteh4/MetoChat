@@ -183,7 +183,7 @@ forever, because tombstones are kept in both stores by design (ADR 0012 §3).
 
 `./gradlew :core:data:allTests :core:database:allTests :feature:chat:impl:allTests
 :feature:profile:impl:allTests detekt` plus the manual matrix in
-`docs/reviews/2026-10-22-sticker-backup-sync-review.md` §7. The status policy is covered by
+`docs/reviews/2026-10-22-sticker-backup-sync-review.md` §7 (file removed in the 2026-12-27 cleanup; see git history). The status policy is covered by
 `StickerBackupStatusPolicyTest`; the triggers, the abandoned pass, the foreground-only timer and the
 shared status by `StickerLibraryBackupSynchronizerTest`; the card's decisions by
 `StickerBackupCardStateTest`; the migration chain by `MetoDatabaseMigrationTest`; and the picker,

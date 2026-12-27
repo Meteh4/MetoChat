@@ -43,11 +43,12 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <!--
-        ADR 0048 §2.5: the E2EE identity key lives in the Room database and the decrypted media in
-        the files directory, so neither may leave the device through a platform backup — the
-        password-sealed key backup is the only way history is meant to be recoverable. See
-        res/xml/backup_rules.xml (Android 11 and older) and data_extraction_rules.xml (Android 12+,
-        including device-to-device transfer).
+        The Room database holds a plaintext cache of the signed-in account's messages and the
+        files directory holds its media, outbox and drafts (ADR 0087: there is no E2EE key to
+        protect, and no encryption at rest). None of it may leave the device through a platform
+        backup or device-to-device transfer: history re-syncs from the server, and unsent work
+        is device-local by design. See res/xml/backup_rules.xml (Android 11 and older) and
+        data_extraction_rules.xml (Android 12+, including device-to-device transfer).
     -->
     <application
         android:name=".MetoChatApplication"

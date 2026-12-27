@@ -274,6 +274,12 @@ device of the account for nothing. No polling, no dedicated channel.
   injectable (`mapError`) precisely because a Supabase exception cannot be built without an
   `HttpResponse`, so the `MC028` → local sign-out path is testable at all.
 
+> **Correction (ADR 0087, 2026-12-27):** the "Revoke a device's keys" operation below described
+> the MLS device directory, which the plaintext migration dropped (`mls_devices` and friends no
+> longer exist server-side, and there are no device keys to revoke). Signing a session out is now
+> the only device operation: it ends that installation's access to the account. The session rows
+> and schema-reading paragraphs below that name MLS tables are historical.
+
 ## The three operations the Devices screen offers (P02-054)
 
 These are three different acts with three different effects, and the screen must never let them read as one

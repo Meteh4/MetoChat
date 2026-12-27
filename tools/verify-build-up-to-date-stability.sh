@@ -69,7 +69,7 @@
 #   P00-118 REGRESSION    -> the collector warning is back, which is a different and worse finding.
 #
 # NOTE ON EVIDENCE: this script prints numbers; it does not file them. The measurement becomes evidence
-# only when its report block is recorded in docs/qa/e2ee-owner-handoff.md as an audit entry.
+# only when its report block is recorded in docs/qa.md as an audit entry.
 set -euo pipefail
 
 TASK=":androidApp:assembleDebug"
@@ -144,7 +144,7 @@ executed_task_families() {
 KGP_DIAGNOSTIC_TASK="kmpPartiallyResolvedDependenciesChecker"
 
 # The owner's decision of 2026-11-10 ACCEPTS this floor
-# (docs/qa/build-up-to-date-stability-check.md §8.6): no Gradle property is set, and 25 instances of the
+# (docs/qa.md#build-stability §8.6): no Gradle property is set, and 25 instances of the
 # hook task - one per KMP module at Kotlin 2.4.21 - are recorded as a permanent, upstream-by-design
 # condition of :androidApp:assembleDebug with the configuration cache off. Recording the acceptance here is
 # what keeps the tool usable: without a baseline every future run would report DOES NOT CONVERGE for a
@@ -564,7 +564,7 @@ paths), so 'no source change' may not hold. An IDE writing to the checkout would
             say ""
             say "Interpretation: the only tasks re-executing are the $floor_count instances of"
             say "'$ACCEPTED_FLOOR_TASK', which is the floor the owner accepted on 2026-11-10"
-            say "(docs/qa/build-up-to-date-stability-check.md §8.6). It is a Kotlin Gradle Plugin"
+            say "(docs/qa.md#build-stability §8.6). It is a Kotlin Gradle Plugin"
             say "diagnostics hook that declares no outputs, so it cannot be up-to-date; its height is the"
             say "KMP module count and it is not repeated compilation or resource generation. No generated"
             say "file changed (content=$changed_content mtime=$changed_mtime) and the collector warning"

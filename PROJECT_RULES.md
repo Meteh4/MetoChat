@@ -4,6 +4,7 @@
 > This document defines the **binding** engineering rules of MetoChat.
 > Everyone contributing to the project (humans and AI assistants alike) must follow these rules.
 > Any deviation must be justified in an **ADR** (Architecture Decision Record) under `docs/adr/` and approved in the PR.
+> Documentation map: [DOCUMENTATION.md](DOCUMENTATION.md) links every area to its document — keep new documents reachable from it.
 
 **Keywords:** The words **MUST**, **MUST NOT**, and **SHOULD** in this document are to be interpreted as described in RFC 2119.
 
@@ -41,7 +42,7 @@
 | --- | --- |
 | **R-LANG-1** | **Source code:** all identifiers (packages, modules, classes, functions, variables, parameters, constants, enum entries, resource keys) MUST be English. |
 | **R-LANG-2** | **Comments & KDoc:** all code comments, KDoc, and `TODO`/`FIXME` notes MUST be English. |
-| **R-LANG-3** | **User-facing text:** all UI strings (labels, buttons, errors, notifications, empty states, accessibility `contentDescription`s) MUST be English and live in `composeResources/values/strings.xml`. English is the only supported UI language; adding another locale requires an approved ADR. **Native-only surfaces** (Jetpack Glance widgets, `WidgetConfigActivity`, notification channels, WidgetKit extension) cannot read Compose Resources from their process: they use `androidApp/src/main/res/values/strings.xml` or English Swift literals in `iosApp/WidgetExtension` instead. No user-facing literal is allowed anywhere else. |
+| **R-LANG-3** | **User-facing text:** all UI strings (labels, buttons, errors, notifications, empty states, accessibility `contentDescription`s) MUST be English and live in `composeResources/values/strings.xml`. English is the only supported UI language; adding another locale requires an approved ADR. **Native-only surfaces** (Jetpack Glance widgets, `WidgetConfigActivity`, notification channels, WidgetKit extension, the iOS share extension) cannot read Compose Resources from their process: they use `androidApp/src/main/res/values/strings.xml` or English Swift literals in `iosApp/WidgetExtension`/`iosApp/ShareExtension` instead. No user-facing literal is allowed anywhere else. Enforced by `tools/verify-language-policy.py`. |
 | **R-LANG-4** | **Logs & errors:** log messages, exception messages, and error codes MUST be English. |
 | **R-LANG-5** | **Git:** branch names, commit messages, PR titles, PR descriptions, and code review comments MUST be English. |
 | **R-LANG-6** | **Issues & docs:** GitHub issues, ADRs, READMEs, CHANGELOG entries, and all Markdown files MUST be English. |
@@ -662,7 +663,7 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 | **R-PAGE-5** | In the UI, the next page is requested by `LoadMoreNearEnd` (a few rows before the end) and its state is shown by `LoadMoreFooter` (`core:ui`). ViewModels drive it with `LoadMoreController`, exposing a `LoadMoreStatus` (`Idle` / `Loading` / `Failed`). |
 | **R-PAGE-6** | A failed page load sets `Failed` and **stops automatic loading** until the user taps retry: a list must never spin in a request loop while the server is unreachable. |
 | **R-PAGE-7** | Live updates never reload every page: a change signal refetches the **first page** and reconciles it with the stored items (§8.8); older pages stay as they are. |
-| **R-PAGE-8** | Searching a paginated list is a **server question**: the list's RPC takes the term (`p_query`) and returns a page of the matching rows in the same order, never a filter over the pages already loaded (the device only holds those, so anything further down would be missed). Term and cursor travel together, a new term restarts from the first page, and while the server is unreachable the UI may fall back to matching what is stored (`MetoUserSearch`), so a search offline still finds the pages the device knows. A search the server could not answer is surfaced as its own state with a retry, never as "nothing matches"; the answer is a snapshot, so its rows are shown from the store when the store has them (a chat read or muted since) and a chat deleted meanwhile leaves the results. The chat list searches through `search_my_conversations` (`p_query` beside the cursor) and leaves `get_my_conversations` untouched — and a search answers inside the list on screen, the Archive included (`p_archived`, [ADR 0033](docs/adr/0033-conversation-archive.md)) —, because its plan cuts the page before the per-row work while a search must read the newest message of every candidate to match its text; the term covers the peer's name and handle and the newest visible message's text, and the server's matches are not re-matched on the device — they were found on the message text, which a formatted preview no longer holds. A search inside a plaintext chat goes through `search_messages` and has **no** offline fallback: the pages the device holds are the newest ones, so matching them would answer "no matches" for text that is simply further up — the bar says the search needs a connection instead. Conversation message search owns a separate `ChatSearchRoute(conversationId)` and route-scoped ViewModel, not the chat's state or composer ([ADR 0055](docs/adr/0055-conversation-search-destination.md)); the chat and search share a bounded account-scoped ciphertext opener in memory. An end-to-end encrypted chat is the explicit exception ([ADR 0054](docs/adr/0054-encrypted-chat-device-search.md)): the query never leaves the device, and the search matches the already opened timeline locally. Its UI must say the scope is on-device / loaded messages only, so unloaded older history is never silently reported as "no matches". |
+| **R-PAGE-8** | Searching a paginated list is a **server question**: the list's RPC takes the term (`p_query`) and returns a page of the matching rows in the same order, never a filter over the pages already loaded (the device only holds those, so anything further down would be missed). Term and cursor travel together, a new term restarts from the first page, and while the server is unreachable the UI may fall back to matching what is stored (`MetoUserSearch`), so a search offline still finds the pages the device knows. A search the server could not answer is surfaced as its own state with a retry, never as "nothing matches"; the answer is a snapshot, so its rows are shown from the store when the store has them (a chat read or muted since) and a chat deleted meanwhile leaves the results. The chat list searches through `search_my_conversations` (`p_query` beside the cursor) and leaves `get_my_conversations` untouched — and a search answers inside the list on screen, the Archive included (`p_archived`, [ADR 0033](docs/adr/0033-conversation-archive.md)) —, because its plan cuts the page before the per-row work while a search must read the newest message of every candidate to match its text; the term covers the peer's name and handle and the newest visible message's text, and the server's matches are not re-matched on the device — they were found on the message text, which a formatted preview no longer holds. A search inside a plaintext chat goes through `search_messages` and has **no** offline fallback: the pages the device holds are the newest ones, so matching them would answer "no matches" for text that is simply further up — the bar says the search needs a connection instead. Conversation message search owns a separate `ChatSearchRoute(conversationId)` and route-scoped ViewModel, not the chat's state or composer ([ADR 0055](docs/adr/0055-conversation-search-destination.md)). There is no encrypted-chat exception: end-to-end encryption was removed (ADR 0087), so every chat is searched on the server through `search_messages` — the query leaves the device like any other RPC term — and the offline rule above applies to all chats alike. |
 
 ### 8.5 Realtime
 
@@ -914,27 +915,29 @@ section; where the two disagree, this document wins.
 | **R-WIDGET-1** | `WidgetSnapshot` is the only payload. `core:data` publishes it from Room (R-OFF-1) through `WidgetSnapshotSink`; `WidgetReloader` asks the OS to redraw **after** a successful write. No `println`, no `!!`, no swallowed `CancellationException`. |
 | **R-WIDGET-2** | Sign-out writes the explicit `WidgetSnapshot.SignedOut`; it must never delete `snapshot.json`. A missing file means "never published" — a different native empty state. |
 | **R-WIDGET-3** | A message id is **never** part of a `NavKey`. Widget deep links hand it to the ephemeral `PendingMessageJump` port, consumed once by `feature:chat:impl` through `ChatOpenIntents` (R-NAV-3). |
-| **R-WIDGET-4** | The snapshot honours a **fresh server-confirmed** "show previews" switch and `ThemePreference`; unconfirmed/offline at publish time means no message text. Archived chats and own incoming-feed messages are excluded. A sealed row may appear as generic metadata, or as locally opened text only after the chat/timeline trust checks; the **entire signed-in snapshot must be AES-GCM encrypted** with a device-only Android Keystore / iOS shared Keychain widget key before entering a file (especially the iOS App Group). No E2EE identity or sender key is shared with WidgetKit. A widget instance may hide more, never show more; sign-out overwrites the file and invalidates the widget key. |
+| **R-WIDGET-4** | The snapshot honours a **fresh server-confirmed** "show previews" switch and `ThemePreference`; unconfirmed/offline at publish time means no message text. Archived chats and own incoming-feed messages are excluded. The snapshot is **plaintext JSON in app-private storage** (Android `filesDir`, iOS App Group container): messages are plaintext everywhere since ADR 0087, so there is no sealed row and no widget encryption key; what protects the file is the platform sandbox plus an explicit signed-out overwrite on sign-out. A widget instance may hide more, never show more. |
 | **R-WIDGET-5** | Deep-link shape, file names, App Group id, refresh action and all limits live in `WidgetContract`. Native Swift/Android literals mirror them with a cross-reference comment; `scripts/verify-widgets.sh` enforces the agreement. |
 | **R-WIDGET-6** | Avatar downloads are HTTPS-only, size-capped and streamed; file names are validated before reading. JSON/bitmap decoding happens on an IO dispatcher, and decoded avatars are downsampled and cached. |
 | **R-WIDGET-7** | Options (scope, previews, unread-only, theme) belong to the **widget instance**, not to the snapshot. Android uses a configuration Activity + per-id `SharedPreferences`; iOS uses `AppIntentConfiguration`. Deleting a widget removes its settings and page index. |
-| **R-WIDGET-8** | Native widgets ship real picker previews (`previewImage`, `previewLayout` on API 31+, SwiftUI placeholders), content descriptions, and the release checklist at `docs/qa/home-screen-widgets-release-checklist.md`. |
+| **R-WIDGET-8** | Native widgets ship real picker previews (`previewImage`, `previewLayout` on API 31+, SwiftUI placeholders), content descriptions, and the release checklist at `docs/qa.md#release-checklists`. |
 
-### 11.10 Locally decrypted push previews (ADR 0050)
+### 11.10 Push previews (plaintext)
 
-`send-push` cannot read an E2EE row, so its OS notification is generic. A data-only push may be
-opened **on the device** before it is posted; the server is never given the plaintext. These rules
-apply to every platform that implements that step (Android in phase 1, an iOS Notification Service
-Extension in the separate phase 2).
+Messages are stored on the server in plaintext (ADR 0087), so the push path is a preview decision,
+not a decryption step. `send-push` builds the notification preview from the stored message when
+the recipient's "show previews" switch is on and sends it through FCM (data-only message the app
+renders itself) / APNs; when the switch is off it sends kind-only wording. On Android the app may
+additionally enrich the posted notification from its local Room cache — the same plaintext the
+timeline shows. These rules apply to every platform that implements that step.
 
 | Rule | Requirement |
 |---|---|
-| **R-PUSH-1** | Plaintext never goes to the server: no new RPC, Edge Function field, analytics event or log line carries the opened text. The server keeps its generic sealed-row wording and never attaches a sealed file. |
-| **R-PUSH-2** | Opened **notification** plaintext is never persisted: not in Room, an app-owned file, a `PendingIntent` extra, a shortcut or an app-owned `Bundle`. It is passed to the OS notification poster (whose visible notification necessarily contains it); sign-out/dismissal keep existing cleanup. Device-encrypted *widget* snapshots are governed separately by R-WIDGET-4. |
+| **R-PUSH-1** | The server preview is a derived display string, never content at rest: it is built per notification from the stored row (truncated, kind-fallback wording when previews are off) and no RPC, Edge Function log line or analytics event carries message text beyond the push payload itself. Push providers therefore see the preview text when previews are on — the claims policy (§17, `docs/security/product-claims-policy.md`) discloses this; nothing may describe push payloads as generic or content-free while previews are on. |
+| **R-PUSH-2** | A device-enriched preview is read from the local store the timeline already holds; the enrichment step itself persists nothing extra — no app-owned file, `PendingIntent` extra, shortcut or `Bundle` copy is created for it. It is passed to the OS notification poster (whose visible notification necessarily contains it); sign-out/dismissal keep existing cleanup. Widget snapshots are governed separately by R-WIDGET-4. |
 | **R-PUSH-3** | `preview_enabled` is honoured on the server **and** on the device. The device uses `NotificationRepository.confirmedPreferences()` — a fresh server answer — not the in-memory defaults of a freshly started push process or a mirror changed on another device. An unconfirmed, failed or timed-out read means off. |
-| **R-PUSH-4** | Opening a pushed row reuses the chat's own path: pinned direct peer keys **or** the group's pinned epoch key plus independent sender signature, the `SealedContent` conversation/client-id binding, and a check that the row's conversation equals the push's conversation. A tampered or moved row cannot inject text. |
-| **R-PUSH-5** | Every wait is bounded and every failure is a fallback to the server's wording, not an error: unsigned-in, offline, Koin missing, stale preference, missing row, sync timeout, wrong key, unsupported kind. No `!!`, no `println`, no swallowed `CancellationException`, no PII in Kermit lines. |
-| **R-PUSH-6** | Redeploying `send-push` uses `scripts/bundle-send-push.sh` (pinned esbuild, recorded hashes); the live version and its E2EE markers are verified after every deploy. iOS `mutable-content` and the NSE target belong to phase 2, never to an Android change. |
+| **R-PUSH-4** | A pushed row is matched against the local store before any text is shown: the row's conversation must equal the push's conversation. A row of another chat must not become the text of the notification, however it got into the local store. |
+| **R-PUSH-5** | Every wait is bounded and every failure is a fallback to the server's wording, not an error: unsigned-in, offline, Koin missing, stale preference, missing row, sync timeout, unsupported kind. No `!!`, no `println`, no swallowed `CancellationException`, no PII in Kermit lines. |
+| **R-PUSH-6** | Redeploying `send-push` uses `scripts/bundle-send-push.sh` (pinned esbuild, recorded hashes); the live version is verified after every deploy. Preview wording changes ship server- and client-side together so the two never disagree about what "previews off" shows. |
 
 ## 12. Performance & Recomposition Rules
 
@@ -991,12 +994,12 @@ Verification tools: Android Studio **Layout Inspector (recomposition counts)**, 
 
 ## 14. Testing Strategy — Owner-Run Manual Validation
 
-> **Owner decision (2026-11-08):** MetoChat will not add CI/CD. The project owner performs all testing manually on their own devices and development tools. The E2EE delivery plan is [MetoChat_E2EE_Remediation_Roadmap.md](./MetoChat_E2EE_Remediation_Roadmap.md).
+> **Owner decision (2026-11-08):** MetoChat will not add CI/CD. The project owner performs all testing manually on their own devices and development tools.
 
 | Manual check | Scope | Evidence owner |
 | --- | --- | --- |
-| Local security | Vault, encrypted records, account switch, schema upgrade/downgrade | Project owner |
-| Protocol behavior | DM/group send/receive, key change, revocation, retry, recovery | Project owner |
+| Local security | Local database and files, account switch, sign-out erasure, schema upgrade/downgrade | Project owner |
+| Messaging behavior | DM/group send/receive, retry, offline outbox, drafts, delivery/read state | Project owner |
 | Backend behavior | RLS/RPC, Storage lifecycle, Realtime, deployed functions | Project owner |
 | Platform behavior | Android/iOS/Desktop as declared, push, widgets, extensions | Project owner |
 | Regression | A recorded manual reproduction of each fixed bug and its expected result | Project owner |
@@ -1007,7 +1010,7 @@ Verification tools: Android Studio **Layout Inspector (recomposition counts)**, 
 - The owner records build/commit, platform/OS/device, environment, procedure, expected/actual result, and pass/fail/blocked evidence. An unavailable device/platform is **blocked**, not passed.
 - Implementation completion and manual acceptance are separate checkboxes. A failed manual check stays unchecked and links to an atomic fix task.
 - **Owner command handoff (2026-11-08):** after each atomic implementation task, tell the owner every local command needed to inspect/build/manually validate that task. Include the working directory, platform/tool prerequisites, expected result, and what output to report. Say explicitly when no runtime command is needed. The agent MUST NOT run these builds/tests or mark OWNER acceptance from an assumption; the owner runs them on their own devices/tools.
-- Record each task's command handoff in [the E2EE owner handoff log](./docs/qa/e2ee-owner-handoff.md) and repeat the outstanding commands in the response. A pushed commit is available for local validation, not proof that validation passed.
+- Repeat the outstanding commands in the response and record the outcome in the task's QA evidence. A pushed commit is available for local validation, not proof that validation passed.
 - If automated tooling is later requested, that is a new explicit owner decision; it must not be inferred from older repository documents.
 
 ---
@@ -1054,7 +1057,7 @@ chore(deps): bump supabase-bom
 
 **Owner decision (2026-11-08):** do not add GitHub Actions, hosted runners, continuous deployment, automated test/coverage gates, or agent-run validation. The project owner performs builds, installation, functional/security/regression checks, backend verification, and release acceptance manually using their own devices and tools.
 
-- The atomic implementation and OWNER procedures in [the E2EE roadmap](./MetoChat_E2EE_Remediation_Roadmap.md) are the delivery checklist.
+- The atomic implementation and OWNER procedures recorded for each task (ADR + QA evidence) are the delivery checklist; the removed E2EE roadmap is superseded by [ADR 0087](docs/adr/0087-remove-e2ee-plaintext-messaging.md).
 - A commit, push, source inspection, or existing test file is not a passed manual check and does not deploy a Supabase migration/function.
 - Backend deployment and rollout enablement require separate explicit owner actions and recorded live-version evidence.
 - Static-analysis/style rules remain code standards; running tools or adding automation is not a hidden CI requirement. Any local tool invocation is owner-directed.
@@ -1074,8 +1077,8 @@ are configured separately in `gradle.properties` and raising the wrong one chang
 A max heap is a ceiling, not a reservation, so a larger `-Xmx` costs nothing on a machine with free
 RAM; on 8 GB or less, lower `org.gradle.workers.max` instead of taking heap away. Release links are
 the expensive case (LTO optimizes every module together) — link Debug while developing.
-`-XX:+HeapDumpOnOutOfMemoryError` MUST NOT be committed: E2EE plaintext lives only in memory
-(ADR 0048) and a heap dump writes it to disk.
+`-XX:+HeapDumpOnOutOfMemoryError` MUST NOT be committed: a heap dump writes the signed-in
+account's message content and session material to disk.
 
 ### 16.4 Versioning & releases
 
@@ -1101,6 +1104,7 @@ the expensive case (LTO optimizes every module together) — link Debug while de
 
 - Secrets (`local.properties`, keystores, `google-services.json`, `.env`) are **never** committed. Deployment secrets are managed by the owner in the approved backend/provider secret stores; no CI secret flow is implied.
 - Only the Supabase **publishable/anon** key is embedded in the client; all authorization is enforced server-side via **RLS**. Client-side checks exist for UX only.
+- **There is no end-to-end encryption** (ADR 0087): message content, polls, locations and attachment files are stored plaintext on the server and in the local database, protected in transit by TLS and at rest only by platform/account access control. No code, string, README or store copy may claim otherwise; the claim register is `docs/security/product-claims-policy.md`.
 - Session tokens are stored in the platform's secure storage (Android: EncryptedSharedPreferences/DataStore + Keystore, iOS: Keychain) — the supabase-kt `SessionManager` is customized accordingly.
 - User input (messages, profile fields) is validated server-side with length/format constraints (`CHECK` constraints).
 - R8/obfuscation is enabled in release builds; logs contain no personal data.
@@ -1157,6 +1161,10 @@ The following list must be ticked in every PR description:
 - [ ] The changed behavior has an atomic OWNER procedure in the roadmap/evidence register, and the owner recorded the actual result for the exact candidate.
 - [ ] The owner manually built/checked every platform claimed by the change; unavailable platforms are blocked or excluded from the claim.
 - [ ] Any owner-requested local style/static-analysis check has a recorded result; no CI/coverage pipeline is implied.
+- [ ] A fixed bug has a recorded manual regression reproduction; failed acceptance remains unchecked and links to a fix task.
+- [ ] ADR / README / CHANGELOG updated if needed.
+- [ ] Supabase schema changes include a reviewed migration + RLS policy; deployment is a separate owner action with live-version evidence.
+corded result; no CI/coverage pipeline is implied.
 - [ ] A fixed bug has a recorded manual regression reproduction; failed acceptance remains unchecked and links to a fix task.
 - [ ] ADR / README / CHANGELOG updated if needed.
 - [ ] Supabase schema changes include a reviewed migration + RLS policy; deployment is a separate owner action with live-version evidence.

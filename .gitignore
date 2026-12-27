@@ -6,10 +6,6 @@ xcuserdata
 !src/**/build/
 local.properties
 .idea/*
-!.idea/dictionaries/
-.idea/dictionaries/*
-!.idea/dictionaries/project.xml
-!.idea/dictionaries/metochat.dic
 .DS_Store
 captures
 .externalNativeBuild
@@ -21,10 +17,6 @@ captures
 !*.xcworkspace/contents.xcworkspacedata
 **/xcshareddata/WorkspaceSettings.xcsettings
 node_modules/
-
-# Rust build artifacts for the MLS core.
-/native/mls-core/target/
-/core/crypto/src/androidMain/jniLibs/
 
 # Local Python tool and test bytecode.
 .venv/
@@ -43,6 +35,18 @@ supabase/.temp/
 MetoChatEvidence/
 **/EV-*/
 
-# Local UniFFI iOS XCFramework and generated Swift bindings.
-/iosApp/Frameworks/MetoChatMlsCore.xcframework/
-/iosApp/iosApp/Generated/MlsCore/
+# Secrets and signing material — never commit. This repository is public;
+# credentials live in local.properties / environment variables (see
+# local.properties.example), signing keys stay on the release machine.
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+key.properties
+*.p12
+*.pfx
+*.mobileprovision
+*.key
+*.pem
+google-services.json

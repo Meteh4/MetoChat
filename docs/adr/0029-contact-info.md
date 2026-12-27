@@ -4,8 +4,8 @@
 - **Status:** Accepted
 - **Date:** 2026-10-16
 - **Amended:** 2026-10-25 — decision 3 no longer shows the sender the reason for a refusal
-  ([senior review](../reviews/2026-10-25-blocked-refusal-privacy-review.md),
-  [analyst gap register](../reviews/2026-10-25-blocked-refusal-privacy-analysis.md))
+  (senior review,
+  analyst gap register)
 
 ## Context
 
@@ -82,7 +82,7 @@ blocker, who owns the decision, is told everything.
 show, at the cost of hinting at the block". A privacy and security review
 (`engineering-privacy-engineer`, `security-architect`; evaluated as a team by a Senior UI designer,
 Senior UX designer, Senior Compose Multiplatform developer and Senior Kotlin developer —
-[senior review](../reviews/2026-10-25-blocked-refusal-privacy-review.md)) rejected that trade-off:
+senior review) rejected that trade-off:
 `MC017` fires while **either** side has blocked the other, so the hint revealed the *blocker's*
 private action to the person they blocked. That contradicted this decision's own promise that only
 the blocker can read the row and "the blocked user is never told"; the block dialog's *"They won't
@@ -101,7 +101,7 @@ those rows — `user_blocks` RLS is unchanged and the RPC is `security invoker`.
 Unblock action behind a short confirmation, and the success toast offers an Undo that re-blocks;
 the other person is never notified in either direction. Messages sent while blocked are still not
 delivered later, and the sheet says so. See the
-[senior review](../reviews/2026-10-25-blocked-accounts-sheet.md).
+senior review.
 
 ### 4. Reports are written, never read, by clients
 
@@ -189,5 +189,5 @@ sheet as on the screen, opens their contact info (`GroupsEffect.OpenContact`).
   deterministically. Client wording cannot hide a server error code. Closing that channel (a
   generic SQLSTATE/message, or the accept-and-discard pipeline) is a server-side decision for a
   later ADR; see the risk register in the
-  [senior review](../reviews/2026-10-25-blocked-refusal-privacy-review.md) and the ranked options
-  in the [analyst gap register](../reviews/2026-10-25-blocked-refusal-privacy-analysis.md).
+  senior review and the ranked options
+  in the analyst gap register.

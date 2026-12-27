@@ -1,6 +1,9 @@
 <!--suppress SpellCheckingInspection -->
 # ADR 0055: Conversation search owns a destination
 
+> **Partially superseded (ADR 0087, 2026-12-27) — E2EE/MLS parts removed.** End-to-end encryption is not in the app: messages are stored and synced as plaintext (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). The parts of this ADR that describe sealed/encrypted content, keys, or MLS no longer describe current behaviour; the remaining decisions stand.
+
+
 - **Status:** Accepted
 - **Date:** 2026-10-29
 - **Supersedes:** ADR 0054 §Decision 5 (embedded search UI), not its encryption or coverage policy.

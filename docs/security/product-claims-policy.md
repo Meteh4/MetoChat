@@ -6,14 +6,20 @@
 > source routes S3 listing through a database listing; the deployed version is not established.
 > The old P00-092 procedure must not be run or used to infer physical erasure or recoverability.
 > A documented independent method is needed; until then physical status remains Unknown. See the
-> STOP notice in `docs/qa/storage-orphan-reconciliation-runbook.md`.
+> STOP notice in `docs/qa.md#retention-and-storage-safety`.
 
-- **Roadmap task:** P00-017 (owner decision, decided 2026-11-08)
-- **Date:** 2026-11-08
-- **Status:** Approved policy. This document defines what the product may say. It does **not** assert that any listed claim is currently true — every claim is gated on the evidence column, and no M-gate has been passed.
+- **Roadmap task:** P00-017 (owner decision, decided 2026-11-08); **updated 2026-12-27 under
+  [ADR 0087](../../docs/adr/0087-remove-e2ee-plaintext-messaging.md)** — end-to-end encryption was
+  removed from the app, so this policy now governs plaintext-era claims.
+- **Date:** 2026-11-08; plaintext revision 2026-12-27
+- **Status:** Approved policy. This document defines what the product may say. In the plaintext
+  era its centre of gravity is §5: encryption claims are prohibited because there is no
+  encryption to claim.
 - **Related requirement:** SR-35 (primary), SR-19, SR-22, SR-34, SR-42, SR-43
-- **Companion documents:** `supabase-trust-boundary-matrix.md` (field-level leakage), `e2ee-threat-model.md` §5 (non-goals), `e2ee-security-requirements.md`
+- **Companion documents:** `supabase-trust-boundary-matrix.md` (field-level leakage),
+  `incidents.md` (INC-001, INC-002)
 - **Consumed by:** P09-014, P09-018…P09-022, P09-028, P09-047, P09-077
+
 
 ## 1. Why this is a policy and not a style preference
 
@@ -37,82 +43,118 @@ In August 2025 the FTC also warned companies that **weakening a represented secu
 
 Every row in §3 carries an evidence gate. Until this project has passed that gate with recorded owner evidence, the claim may appear **only** in planning documents marked as a target, never in the README feature list, store listing, onboarding, or a security screen.
 
-This is stricter than "be accurate". A design that is correct on paper but unvalidated on a device is still an unsupported claim. The repository currently has **zero passed M-gates**, so as of this date **none of the §3 claims may be published**.
+This is stricter than "be accurate". A design that is correct on paper but unvalidated on a device is still an unsupported claim. For end-to-end encryption there is today no implementation for a gate to pass at all (ADR 0087), so §3 permits only the factual plaintext claims listed there, each with its required accompaniment. Anything stronger needs a new ADR, an implementation, and a new evidence gate recorded here first.
 
-## 3. Permitted claims, each with its gate
+## 3. Permitted claims (plaintext era)
 
-| Claim (maximum wording) | Evidence gate | Must be accompanied by |
-| --- | --- | --- |
-| "Messages in this conversation are end-to-end encrypted" — **only** on a new-suite conversation whose capability gate is on | M03, M04, M09 | §4 metadata disclosure; per-conversation scope, not app-wide |
-| "Only the devices in this conversation can read new messages" | M02, M04 | The device list must be visible and revocable; verification state shown honestly (P09-018) |
-| "New messages stay unreadable to a device removed from the conversation" | M02, M04 | Epoch granularity; does not cover already-delivered messages or media (§5) |
-| "Past messages become unreadable to a compromised device after secrets are deleted and a clean update round-trip" | M03, M04 | FS **and** PCS stated separately; bounded by ADR 0078 §2 retention |
-| "Your backup is encrypted and we cannot open it" — only if history backup is enabled | M08 | Operator cannot reset it; losing the Recovery Secret loses the history (ADR 0079) |
-| "Notifications for these conversations do not include message text" | M07 | New-suite scope only; legacy conversations differ (ADR 0080) |
+These are the strongest security-adjacent wordings the product may use today. Each must carry its
+required accompaniment wherever it appears; a permitted claim never licenses dropping the
+accompaniment.
 
-Wording may be translated or simplified. It may not be **strengthened**. "Unhackable", "military-grade", "100% secure", "completely private", and "zero-knowledge" as an unqualified app-wide adjective are prohibited regardless of evidence.
+| Claim (maximum wording) | Must be accompanied by |
+| --- | --- |
+| "End-to-end encrypted" / "E2EE" / "encrypted messages" (any affirmative form) | **No implementation exists.** E2EE/MLS was removed (ADR 0087); content is stored plaintext server-side. The negated form in the §6a disclosure is mandatory, not a claim. |
+| "Only you and the recipient can read your messages" / "only your devices can read…" | False by construction: the server stores the content and every signed-in device of the recipient syncs it. |
+| "Zero-knowledge" (any form) | The server is a trusted content store, the opposite of zero-knowledge (ADR 0087). |
+| "Messages are stored on MetoChat's servers and synced to your devices" | §4 in plain language: the server stores message content itself, readable by the operator and by anyone who gains database/Storage access |
+| "MetoChat messages are not end-to-end encrypted" | The mandatory disclosure in §6a (README `## Security status`, store listing, onboarding, security screen) |
+| "Notification previews show message text only when you turn previews on" | Push providers then see that preview text; with previews off notifications carry only the kind of message |
+| "Deleting a message for everyone removes it from the server" | §5: recipient devices, exports and screenshots may still hold copies |
 
-## 4. Required residual-metadata disclosure
+Wording may be translated or simplified. It may not be **strengthened**. "Unhackable",
+"military-grade", "100% secure", "completely private", and "zero-knowledge" as an unqualified
+app-wide adjective are prohibited regardless of evidence — and in the plaintext era "secure" or
+"private" standing alone is an overclaim by itself.
 
-The following must be disclosed wherever the product makes an E2EE claim, in plain language, not only in a policy page. It is derived from `supabase-trust-boundary-matrix.md` and is not a new analysis:
 
-**The service can still see:**
-- that an account exists, its identifiers, and its profile/social graph (friends, blocks, reports);
-- which accounts and **devices** are in a conversation, and when membership changed;
-- **when** messages are sent and their approximate **size**, and which conversation they belong to;
-- that an attachment exists, its size and type, and when it was accessed;
-- device registrations, public keys, push tokens, and platform;
-- network metadata such as IP addresses at the provider.
+## 4. Required disclosure: what the service can see
 
-**The service cannot see:** message content, media content, or private keys — for new-suite conversations, subject to the gates in §3.
+The following must be disclosed wherever the product describes its security, in plain language,
+not only in a policy page. It follows `supabase-trust-boundary-matrix.md`'s current (plaintext)
+section:
 
-**Push providers (Apple/Google) additionally see** that a notification occurred, its timing, size, and target device. Generic payloads hide content, not existence (ADR 0080 §5).
+**The service stores and can read:**
+- message content itself — text, poll questions/options and ballots, locations, link previews,
+  reply references — because messages are stored server-side as plaintext (ADR 0087);
+- attachment files and sticker media in Storage, and who can fetch them;
+- everything it always saw as metadata: that an account exists, its identifiers and
+  profile/social graph (friends, blocks, reports); which accounts and devices are in a
+  conversation and when membership changed; when messages are sent and their approximate size;
+  that an attachment exists, its size and type, and when it was accessed; device registrations
+  and push tokens; network metadata such as IP addresses at the provider.
 
-Group membership, leaf identity, and message timing are **not** hidden from the Delivery Service. This is an MLS property (RFC 9750), not an implementation gap to be fixed later, and must never be implied otherwise.
+**Push providers (Apple/Google) additionally see** the notification's timing, size and target
+device — and, when the user's "show previews" switch is on, the preview text and picture the
+notification carries. With previews off they see kind-only wording ("Photo", "Voice message"),
+which hides content but not existence.
+
+**There is no "cannot see" list for content.** TLS encrypts the connection between device and
+server; it does not hide content from the server. The local database on a device holds the same
+plaintext, protected only by the device's own account/sandbox security.
+
 
 ## 5. Prohibited claims
 
 | Prohibited | Why |
 | --- | --- |
-| "As secure as Signal" / "WhatsApp-level security" / any product equivalence | Different protocols, different metadata posture, different audit history. Adopting a product *shape* (ADR 0079) is not inheriting its assurance. |
-| "Quantum-safe" / "post-quantum protected" | P00-051/052 chose classical-only. X25519 HPKE is retroactively breakable by a future cryptographically relevant quantum computer. |
+| "As secure as Signal" / "WhatsApp-level security" / any product equivalence | Different protocols, different metadata posture, different audit history — and unlike those products, MetoChat stores content plaintext (ADR 0087). |
+| "Quantum-safe" / "post-quantum protected" | There is no content encryption to be quantum-safe: plaintext is stored, so a future computer is not the threat — today's server access is. |
 | "Deleted for everyone means it is gone" | Recipient devices may hold plaintext, exports, screenshots, or OS notification copies (ADR 0080 §1). |
-| "Your messages are never stored" | Ciphertext is stored; backed-up plaintext access persists by consent (ADR 0079 §5). |
-| "Independently audited" / "audited encryption" / "security reviewed" / "certified" | OpenMLS has an upstream audit. **MetoChat's integration does not, and none is planned** — the owner decided this explicitly under P00-018 on 2026-11-08. This prohibition is permanent under the current decision, not a temporary gate. |
+| "Your messages are never stored" | Plaintext messages are stored server-side until deleted (ADR 0087); that is how sync works. |
+| "Independently audited" / "audited encryption" / "security reviewed" / "certified" | **MetoChat has not been independently audited and none is planned** — the owner decided this explicitly under P00-018 on 2026-11-08. The negated disclosure is mandatory (§6a); this prohibition is permanent under the current decision, not a temporary gate. |
 | "Metadata-free" / "anonymous" / "no one can see who you talk to" | Contradicts §4 directly. |
-| "We can recover your account if you lose your key" | Contradicts ADR 0079. Support cannot recover history. |
-| "Encrypted backups, like WhatsApp" | No HSM, no attempt counter, no parity (ADR 0079 §4/§6). |
+| "We can recover your account if you lose your key" / any key-recovery wording | There are no message keys (ADR 0087); account access is by sign-in credentials only, and support still cannot read or restore history beyond what the server holds. |
+| "Encrypted backups, like WhatsApp" / "your backup is encrypted" | There is no encrypted backup: history re-syncs as plaintext from the server, and the local database is plaintext on the device. |
 | "Works on all platforms" while a platform is BLOCKED | Capability-gated per P09-001…P09-013; unsupported writers must not be implied compatible. |
-| "Forward secret" applied to media without qualification | Media is not forward-secured by epoch deletion (SR-19, P06-065). |
+| "Forward secret" / "forward secrecy" (any form) | No epoch secrets exist to rotate or delete (ADR 0087); a server-side copy persists until retention/deletion removes it. |
 | "Deleting your account erases your data" / "we permanently delete your files" | **Verified gap, not a hypothetical.** INC-002: **three** live functions (`delete_account`, `reconcile_user_data_export_jobs`, `purge_expired_link_previews`) delete `storage.objects` rows via SQL while bypassing `storage.protect_delete`. A fourth, `retention_run`, did so until the owner deployed the safety guard on 2026-11-09 11:40 UTC; it is contained, but containment of retention did not touch the erasure paths (P00-112). Supabase documents that this **orphans** the physical object rather than removing it, so account deletion and DSAR cleanup remove access, not bytes. Unsubstantiated until P06 replaces the path and P00-092/P00-094 resolve the existing exposure. |
-| "Independent key transparency" / a "transparency log" or "verifiable by third parties" claim about the key | P02-053 approved **option A** (owner, 2026-11-16): this app keeps a client-checkpoint tamper-evident history only; the operator-controlled append-only tables are not an independent witness, and no third party can diff two views of them (ADR 0075). Witnesses would be P11-004 work. Two properties of the lint are deliberate: the negation must sit in the **same sentence**, so "...history only. Operator tables are not independent transparency." trips on its first sentence and is fixed by writing the disclaimer as one sentence, and a compound sentence that negates an unrelated clause self-exempts -- the same accepted trade as the media forward-secrecy rule. |
+| "Independent key transparency" / a "transparency log" or "verifiable by third parties" claim about keys | There are no keys and no transparency log (ADR 0087). The 2026-11-16 option-A decision (ADR 0075) governed a key-history design that was removed with MLS; do not revive its wording for append-only server tables, which are operator-controlled and independently unverifiable. |
 
 ## 6. Existing repository wording that must change
 
-Recorded here so P09-022 has a concrete target rather than a general instruction:
+Recorded here so the correction has a concrete target rather than a general instruction:
 
-1. **`README.md`, notification feature bullet** — currently states *"E2EE messages still show their text on Android"* and describes local decryption as the E2EE behaviour. Under ADR 0080 this is **legacy-only**. It must be scoped explicitly, or it becomes a claim about the new suite that the new suite deliberately does not satisfy. **Corrected under P09-022 (2026-11-09).**
-2. **The same bullet** asserts *"Plaintext never reaches the server, is never written back to the database and is never logged."* The first two are design properties; **"never logged"** is an evidence-gated claim (P09-015…P09-017, P09-043) and may not be stated as established before that review is performed. **Corrected under P09-022:** the first two are retained as design properties and the log claim is replaced with an explicit "not reviewed yet".
-3. **Store listings and onboarding**, when written, inherit this policy by P09-028 and may not exceed §3.
-4. **Account-deletion UI and `deleteAccount` KDoc** — asserted that photos, voice notes, and stickers are "permanently deleted". INC-002 falsified this: `delete_account` removes catalog rows, which orphans the physical files. **Corrected under P09-079** (2026-11-09); the strings now disclose that uploaded files may remain in server storage. ADR 0036's "Full compliance … and Storage objects" premise carries a correction notice. Do not restore the stronger wording until P06 lands and the owner validates it under P09-047.
+1. **`README.md`, notification feature bullet and Security status** — previously described a
+   legacy E2EE suite locally decrypting notifications and a planned MLS migration. **Corrected
+   2026-12-27 under ADR 0087:** the bullet now states that previews come from the stored plaintext
+   message when the switch is on, and Security status opens with the not-end-to-end-encrypted
+   disclosure. Any store listing or screenshot caption must match.
+2. **The log claim** — the old bullet asserted plaintext "is never logged" as established. In the
+   plaintext era the honest statement is narrower: message text must not be logged (PROJECT_RULES
+   §13), and whether it reaches logs has **not** been independently reviewed. Do not strengthen
+   either direction without evidence.
+3. **Store listings and onboarding**, when written, inherit this policy and may not exceed §3.
+   In particular they may not import E2EE vocabulary from competitor listings.
+4. **Account-deletion UI and `deleteAccount` KDoc** — asserted that photos, voice notes, and
+   stickers are "permanently deleted". INC-002 falsified this: `delete_account` removes catalog
+   rows, which orphans the physical files. **Corrected under P09-079** (2026-11-09); the strings
+   now disclose that uploaded files may remain in server storage. ADR 0036 carries a correction
+   notice (ADR 0087). Do not restore the stronger wording until the storage-erasure path is
+   re-verified live under the attachment registry and a new §3-gated claim is recorded.
 
-## 6a. Mandatory assurance disclosure (P00-018, decided 2026-11-08)
 
-The owner selected "no independent security review planned". This is a legitimate choice, but it changes what must be **said**, not only what must not be said.
+## 6a. Mandatory disclosure (plaintext era, ADR 0087)
 
-Wherever the product describes its security — README security section, store listing, onboarding, and the security screen — it must state plainly that **the implementation has not been independently audited**. Burying this only in a policy page does not satisfy the requirement, because the E2EE claim and its assurance limit are material to the same decision.
+Wherever the product describes its security — README security section, store listing, onboarding,
+and the security screen — it must state plainly, in this order of substance:
 
-Suggested wording, which may be translated but not weakened:
+1. **MetoChat messages are not end-to-end encrypted**; message content is stored on the server
+   as plaintext and synced to the user's devices, so the operator (or anyone who gains
+   server/database access) can read it. TLS protects the connection, not the content.
+2. **MetoChat has not been independently audited.** It is tested manually by the project owner
+   against a documented scope; do not rely on it where a design flaw could put the user at risk.
 
-> MetoChat's encryption has not been independently audited. It is tested manually by the project owner against a documented scope. Do not rely on it for situations where a design flaw could put you at risk.
+Burying this only in a policy page does not satisfy the requirement, because the absence of
+encryption is material to the same decision the security description informs.
 
 What this decision does **not** change:
-- the evidence gates in §3 still apply in full;
-- an upstream library audit still does not cover this integration, its FFI boundary, its storage provider, or its backend policies;
-- manual owner testing is still not an audit (ADR 0074);
-- a future decision to commission a review requires a new task and does not retroactively validate earlier releases.
+- §5's prohibitions still apply in full, now including every affirmative encryption claim;
+- a future decision to add E2EE must pass through a new ADR and evidence gates before any
+  wording here changes — the disclosure is removed only when the implementation exists;
+- manual owner testing is still not an independent audit (ADR 0074).
 
-## 6b. Enforcement (P09-080, added 2026-11-09)
+
+## 6b. Enforcement (P09-080, added 2026-11-09; plaintext rules added 2026-12-27 under ADR 0087)
 
 This policy was previously advisory: P09-022 and P09-079 corrected specific wording by hand, and
 nothing prevented it from drifting back. `tools/verify-product-claims.py` now checks it:
@@ -124,30 +166,35 @@ as an argument, not a comment (see AUDIT-080).
 ```bash
 python3 tools/verify-product-claims.py
 python3 tools/verify-product-claims.py --list-rules
-python3 -m unittest discover -s tools -p 'test_*.py'
+python3 -m unittest discover -s tools -p 'test_verify_product_claims.py'
 ```
 
-Coverage: 15 rules across the §5 families, over every `strings.xml` locale (including `values-tr`)
-plus `README.md`. It also **requires** the §6a not-audited disclosure in the README
-`## Security status` section — a positive "independently audited" claim does not satisfy it.
+Coverage: the §5 families (including the plaintext-era encryption rules), over every
+`strings.xml` (English-only today under R-LANG-3; the `*-tr` rules cover a
+future locale from the day it appears) plus `README.md`. It also **requires** both §6a
+disclosures in the README `## Security status` section — *not end-to-end encrypted* with the
+stored-plaintext consequence, and *not independently audited*. An affirmative encryption or audit
+claim does not satisfy either requirement.
 
 Three behaviours are deliberate, each regression-tested:
 
 - **XML comments are not claims.** The P09-079 guard-rail comment in the profile strings literally
   contains *"permanently deleted"*. Only element text is scanned, so the comment that exists to
   prevent the violation is not reported as one.
-- **Mandated negations are not violations.** "has **not** been independently audited" and "does
-  **not** erase uploaded files" are required disclosures. English negation is checked before the
-  phrase; Turkish copular negation follows it ("kuantum güvenli **değildir**"), and morphological
-  negation is a distinct word ("denetlenmemiştir"). Both directions were found by probe.
+- **Mandated negations are not violations.** "messages are **not** end-to-end encrypted",
+  "has **not** been independently audited" and "does **not** erase uploaded files" are required
+  disclosures. English negation is checked before the phrase; Turkish copular negation follows it
+  ("kuantum güvenli **değildir**"), and morphological negation is a distinct word
+  ("denetlenmemiştir"). Both directions were found by probe.
 - **Account deletion is not file erasure.** Deleting the account row really is permanent, so
   "permanently delete your account" passes; the file-erasure rules require a file noun in the same
   sentence. INC-002 falsified the *file* claim, not the account one.
 
 **Limits, stated plainly.** This matches known phrasings in English and Turkish. A paraphrased or
 new-language overclaim will pass. A green run means *no known prohibited phrasing was found* — never
-*the claims are accurate*. Human review under P09-047 and the M09 gate (P09-076) is still required,
-and §3's evidence gates are untouched. No CI job and no build dependency were added.
+*the claims are accurate*. Human review under P09-047 is still required, and §3's accompaniment
+rules are untouched. No CI job and no build dependency were added.
+
 
 ## 6c. INC-001 media loss — notification deferred (P00-090, owner, 2026-11-09)
 
@@ -163,7 +210,7 @@ A notice that can state neither what was lost nor whether it can be restored wou
 informing them. The owner judged that establishing scope first produces a more useful disclosure.
 
 **Named unblock:** **P00-092**, the read-only S3-protocol orphan inventory
-(`docs/qa/storage-orphan-reconciliation-runbook.md`). It establishes per-bucket whether backend bytes
+(`docs/qa.md#retention-and-storage-safety`). It establishes per-bucket whether backend bytes
 still exist for catalog rows that are gone. **P00-093** (restore catalog rows for surviving bytes)
 consumes the same output, so one procedure answers both.
 
@@ -188,6 +235,15 @@ That is a narrow finding, not an all-clear:
 
 **No claim of recovery is made.** Containment (INC-001 §6) stopped further loss; it did not undo the 72
 deletions, and this section does not imply otherwise.
+
+**Update (ADR 0087, 2026-12-27):** the mechanism that produced this loss — E2EE media that never
+registered attachment rows, so the retention sweep read live objects as orphans — was removed
+together with E2EE. The attachment registry (ADR 0070's plaintext-era implementation,
+`2027011812xx` migrations) is the replacement mechanism, and `retention_run` no longer sweeps
+Storage objects by SQL catalogue diff. What does **not** change: the 72 deletions are still
+unaccounted object-by-object, physical-byte survival is still Unknown by the method correction at
+the top of this document, and the notification question (P00-090) stays deferred until scope is
+established live. Do not cite the registry as proof the historical loss was recovered.
 
 ## 7. Change control
 

@@ -4,7 +4,7 @@
 A Kotlin Multiplatform chat app for **Android, iOS and Desktop (JVM)**, built with Compose Multiplatform,
 Navigation 3, Koin and Supabase.
 
-> 📐 **Project rules:** See [PROJECT_RULES.md](./PROJECT_RULES.md) for all architecture, coding, performance, and process standards. These rules are binding.
+> 📐 **Project rules:** See [PROJECT_RULES.md](./PROJECT_RULES.md) for all architecture, coding, performance, and process standards. These rules are binding. Documentation map: [DOCUMENTATION.md](./DOCUMENTATION.md).
 
 ## Features
 
@@ -64,18 +64,15 @@ Navigation 3, Koin and Supabase.
     in the chat list is still the record
   - Notification settings: direct messages, groups, friend requests, whether the text is shown, and
     a per-chat mute (1 hour, 8 hours, 1 week, or until switched back on)
-  - **Legacy E2EE conversations only: message text is shown in Android notifications**
-    ([ADR 0050](./docs/adr/0050-locally-decrypted-rich-notifications.md)). The server sends a generic
-    "New message" line and the app opens the ciphertext from its own offline cache before posting the
-    notification. Plaintext is not sent to the server and is not written back to the database;
-    whether it reaches logs has **not** been reviewed yet. Previews off, a missing key, an offline
-    device or any other failure keeps the generic wording; sealed photos still have no picture.
-    This is the behaviour of the **current legacy suite**, not a promise about the planned MLS suite:
-    under [ADR 0080](./docs/adr/0080-generic-push-and-preview-boundary.md) new-suite payloads stay
-    generic and content appears only after an authenticated in-app receive. Because the legacy path
-    renders text into the OS notification, the OS may retain it — Android's notification history and
-    iOS's notification store are outside the app's control. iOS rich previews need a separate
-    Notification Service Extension phase; Desktop already opens previews locally
+  - **Message text in notifications follows the "show previews" switch.** Messages are stored on
+    the server as plaintext (see [Security status](#security-status) below —
+    [ADR 0087](./docs/adr/0087-remove-e2ee-plaintext-messaging.md)), so when previews are on the
+    `send-push` Edge Function builds the preview from the stored message and sends it through
+    FCM/APNs; on Android the app may also enrich the notification from its own offline cache with
+    the same preview text and a photo. With previews off, the server and the device both use
+    kind-only wording ("Photo", "Voice message", …) and no picture. Because the text is rendered
+    into the OS notification, the OS may retain it — Android's notification history and iOS's
+    notification store are outside the app's control
   - A tap opens the conversation itself (`metochat://chat/<id>`), with the app's own back stack
     behind it
   - On Android, notifications are conversations ([ADR 0023](./docs/adr/0023-conversation-notifications.md)):
@@ -86,30 +83,39 @@ Navigation 3, Koin and Supabase.
 
 ## Security status
 
-MetoChat is under an in-progress end-to-end-encryption remediation. Read this before relying on it.
+> **MetoChat messages are not end-to-end encrypted.** Message content is stored on the server as
+> plaintext and synced to your devices; anyone with access to the MetoChat Supabase project (the
+> operator, a compromised database, a leaked service key) can read your messages and attachments.
+> Transport is encrypted (TLS), but that protects the connection, not the content from the server.
+> MetoChat has also **not been independently audited** as a plaintext messenger: it is tested
+> manually by the project owner against a documented scope. Do not rely on it for situations
+> where a design flaw could put you at risk.
 
-> **MetoChat's encryption has not been independently audited.** It is tested manually by the project
-> owner against a documented scope. Do not rely on it for situations where a design flaw could put
-> you at risk.
-
-- **What exists today** is a legacy X25519/AES-GCM suite. A migration to **MLS (RFC 9420) via OpenMLS**
-  is planned and tracked in [the roadmap](./MetoChat_E2EE_Remediation_Roadmap.md); it is **not
-  implemented yet**. No milestone gate has passed, so no stronger claim is made here.
-- **E2EE does not hide metadata.** The service can still see that an account exists, its profile and
-  social graph, which accounts and devices are in a conversation, when messages are sent and their
-  approximate size, that an attachment exists, and device/push registrations. Push providers see that
-  a notification happened. Group membership and message timing are **not** hidden from the delivery
-  service — that is a property of MLS itself, not a gap scheduled for later.
-- **Known open issues.** Two Storage incidents are documented and unresolved: a retention sweep
-  deleted catalog rows for live media (contained 2026-11-09), and account deletion removes catalog
-  rows without erasing the underlying files. See
-  [INC-001](./docs/security/incident-retention-storage-loss.md) and
-  [INC-002](./docs/security/incident-storage-erasure-failure.md).
+- **What exists today** is plaintext messaging. An earlier legacy X25519/AES-GCM suite and a
+  planned MLS (RFC 9420) via OpenMLS migration were both removed before either was ever shipped
+  as the product's behaviour ([ADR 0087](./docs/adr/0087-remove-e2ee-plaintext-messaging.md);
+  Supabase migration `20270119120000_plaintext_messaging.sql`; local database v25). End-to-end encryption is not
+  planned for now; bringing it back would be a new programme with its own ADR and evidence
+  gates, and no claim about it may ship before those gates pass.
+- **The service sees content and metadata.** Beyond the metadata it always saw — that an account
+  exists, its profile and social graph, which accounts are in a conversation, when messages are
+  sent and their approximate size, that an attachment exists, and device/push registrations — it
+  now also stores the message text, locations, poll contents and attachment files themselves.
+  Push providers see that a notification happened, and the preview text too whenever the
+  "show previews" switch is on.
+- **Known open issues.** Two Storage incidents are documented: a retention sweep deleted
+  catalog rows for live media (contained 2026-11-09, under the removed encryption design — the
+  attachment registry is the plaintext-era replacement mechanism), and account deletion removes
+  catalog rows without erasing the underlying files. See
+  [INC-001](docs/security/incidents.md#inc-001-retention-sweep-deletes-live-media-2026-11-09) and
+  [INC-002](docs/security/incidents.md#inc-002-erasure-deletes-catalog-rows-not-physical-bytes). Both records predate the
+  plaintext switch; their current live status must be re-verified against the deployed project
+  rather than assumed closed.
 - **Deleting your account does not erase uploaded files** from server storage today, and no deletion
   can erase copies already on a recipient's device.
 
 The binding claim register is [product-claims-policy.md](./docs/security/product-claims-policy.md);
-the threat model and requirements live alongside it in `docs/security/`.
+the trust boundary and incident records live alongside it in `docs/security/`.
 
 ## Getting started
 
@@ -123,7 +129,7 @@ the threat model and requirements live alongside it in `docs/security/`.
    Project settings > Your apps > the Android app, one-to-one with its `google-services.json`);
    without them the app runs normally and reports that notifications are unavailable in this build.
    iOS push additionally needs the `APNS_*` secrets and the entitlements described in
-   [supabase/README.md](./supabase/README.md) §5 — §5.1 lists where each value comes from; Desktop
+   [Push notifications](./supabase/push.md) — its §5.1 lists where each value comes from; Desktop
    needs nothing and shows notifications inside its window. Android asks for the notification
    permission **in the app** (Profile → Notifications → "Allow notifications", R-PERM-1: no prompt
    while the app opens) and registers the device once it is granted.
@@ -199,11 +205,11 @@ The app handles these URLs of the `metochat` scheme:
   chat at exactly that message. The message id travels through an ephemeral one-shot hand-off,
   never through the saved navigation route ([ADR 0049](./docs/adr/0049-home-screen-widgets.md)).
   Native release validation follows the
-  [home-screen widgets QA checklist](./docs/qa/home-screen-widgets-release-checklist.md); run
+  [home-screen widgets QA checklist](docs/qa.md#release-checklists); run
   `bash scripts/verify-widgets.sh` for toolchain-free structural checks.
 - `metochat://user/<handle>` — friend invites shared as links or QR codes. On Android/iOS, a valid
   invite opens a profile confirmation before any request is sent; malformed invites open an
   explanatory state instead of reaching auth. Desktop does not register a custom URL scheme and
   accepts the same value through Add friend's paste field instead
   ([ADR 0047](./docs/adr/0047-qr-user-invites.md), R-NAV-13). Physical release validation follows
-  the [QR invite QA checklist](./docs/qa/qr-user-invites-release-checklist.md).
+  the [QR invite QA checklist](docs/qa.md#release-checklists).

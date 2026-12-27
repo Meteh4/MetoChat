@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Auto Backup and device-to-device transfer, for Android 12+ (ADR 0048 §2.5).
+    Auto Backup and device-to-device transfer, for Android 12+ (ADR 0087).
 
     `cloud-backup` is what leaves the device; `device-transfer` is what a new phone receives over
-    the cable. Both would otherwise carry the E2EE identity key and the decrypted media, which would
-    make the password-sealed key backup beside the point: the key would simply arrive in the new
-    install, without the password.
+    the cable. Both would otherwise carry the signed-in account's plaintext Room cache, media,
+    drafts and outbox scratch files. That data is re-synced from the server after sign-in on the
+    new device; copying it through a backup would also bypass the sign-out erasure that protects
+    the previous account on a shared or resold device.
 -->
 <data-extraction-rules>
     <cloud-backup>

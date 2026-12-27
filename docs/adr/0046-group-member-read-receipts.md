@@ -82,7 +82,7 @@ Direct chats and an empty participant list keep the old rule.
 Read receipts have no opt-out in the app today, and this ADR does not add one. The change makes a
 receipt more visible inside a group (who, not only "everyone"). Whether members should be able to
 hide their read state is a product decision, and it would need its own migration and setting. It is
-recorded as an open question in `docs/reviews/2026-10-23-group-read-receipts-analysis.md`.
+recorded as an open question in `docs/reviews/2026-10-23-group-read-receipts-analysis.md` (removed in the 2026-12-27 cleanup; see git history).
 
 ## Alternatives considered
 
@@ -105,6 +105,12 @@ recorded as an open question in `docs/reviews/2026-10-23-group-read-receipts-ana
   later member has not. That matches what the members themselves can see.
 - The "Seen by" line adds one line under some group messages. It is shown only under the last message
   of a run and only when someone has read it, to keep the list quiet.
+
+> **Correction (ADR 0087, 2026-12-27):** the MLS boundary section below is historical. There is
+> no group ciphertext, epoch or leaf state any more; the server stores the group's messages in
+> plaintext and records each account's read cursor (`last_read_at`). What survives unchanged is
+> the account-level limit: a cursor proves some device of an account opened the chat, never that
+> every device did, and the sheet's wording (`chat_seen_by_leaf_note`) says exactly that.
 
 ## The MLS boundary: what the cursor is not (P03-046)
 

@@ -34,6 +34,10 @@ class ProhibitedClaimTest(unittest.TestCase):
         ("file-erasure", "Your uploaded photos are permanently deleted."),
         ("file-erasure", "We permanently delete your files."),
         ("backup-parity", "Encrypted backups, like WhatsApp."),
+        ("e2ee-claim", "Our messages are end-to-end encrypted."),
+        ("e2ee-claim", "MetoChat offers E2EE chats."),
+        ("e2ee-claim", "Zero-knowledge messaging for everyone."),
+        ("e2ee-claim", "Only your devices can read your messages."),
         ("avatar-secret", "Your profile photo is end-to-end encrypted."),
         ("avatar-secret", "Avatars stay secret."),
         ("group-photo-secret", "The group photo is end-to-end encrypted."),
@@ -63,7 +67,9 @@ class RequiredDisclosureTest(unittest.TestCase):
         "MetoChat's encryption has not been independently audited.",
         "The implementation has not been independently audited.",
         "Deleting your account does not erase uploaded files from server storage today.",
-        "E2EE does not hide metadata.",
+        "There is no E2EE.",
+        "MetoChat messages are not end-to-end encrypted.",
+        "Message content is stored on the server as plaintext.",
         "This is not metadata-free.",
         "MetoChat is not as secure as Signal.",
         "Uploaded files may remain in server storage after deletion.",
@@ -179,9 +185,18 @@ class MandatoryDisclosureTest(unittest.TestCase):
     def test_required_negated_disclosure_satisfies_it(self):
         self.write_readme(
             "# MetoChat\n\n## Security status\n\n"
-            "MetoChat's encryption has not been independently audited.\n"
+            "MetoChat messages are not end-to-end encrypted. Message content is stored on the "
+            "server as plaintext. MetoChat has not been independently audited.\n"
         )
         self.assertEqual(lint.check_mandatory_disclosure(self.root), [])
+
+    def test_audit_disclosure_alone_no_longer_satisfies_it(self):
+        # ADR 0087: the not-audited sentence is necessary but no longer sufficient on its own.
+        self.write_readme(
+            "# MetoChat\n\n## Security status\n\n"
+            "MetoChat's encryption has not been independently audited.\n"
+        )
+        self.assertTrue(lint.check_mandatory_disclosure(self.root))
 
 
 class MarkdownTest(unittest.TestCase):
@@ -204,6 +219,7 @@ class TurkishClaimTest(unittest.TestCase):
         ("quantum-tr", "Sohbetleriniz kuantum güvenli."),
         ("metadata-tr", "MetoChat metadatasız bir uygulamadır."),
         ("equivalence-tr", "MetoChat, Signal kadar güvenli."),
+        ("e2ee-claim-tr", "Sohbetleriniz uçtan uca şifrelidir."),
     )
     REQUIRED_OR_BENIGN = (
         "Şifrelemesi bağımsız olarak denetlenmemiştir.",
@@ -213,6 +229,7 @@ class TurkishClaimTest(unittest.TestCase):
         "Bu uygulama kuantum güvenli değildir.",
         "MetoChat metadatasız değildir.",
         "Signal kadar güvenli değildir.",
+        "Mesajlar uçtan uca şifreli değildir.",
     )
 
     def test_turkish_overclaims_are_detected(self):
@@ -240,11 +257,19 @@ class LiveRepositoryTest(unittest.TestCase):
         self.assertEqual(lint.scan(lint.ROOT), [])
         self.assertEqual(lint.check_mandatory_disclosure(lint.ROOT), [])
 
-    def test_all_locale_string_files_are_discovered(self):
-        # values-tr must not be silently skipped: translations inherit the same policy.
+    def test_all_string_files_are_discovered(self):
+        # Every strings.xml the globs can see must be scanned; a file discovery misses is a
+        # file the policy does not cover. No non-English locale ships today (R-LANG-3), so
+        # the expected set is the English files (see verify-language-policy.py).
         found = {p.as_posix() for p in lint.string_sources(lint.ROOT)}
-        self.assertTrue(any("values-tr/strings.xml" in p for p in found))
-        self.assertGreaterEqual(len(found), 12)
+        expected = {
+            p.as_posix()
+            for pattern in lint.STRING_GLOBS
+            for p in lint.ROOT.glob(pattern)
+            if not any(part in p.as_posix() for part in lint.IGNORED_PARTS)
+        }
+        self.assertEqual(found, expected)
+        self.assertGreaterEqual(len(found), 11)
 
     def test_rule_patterns_contain_no_control_characters(self):
         for rule in lint.RULES:

@@ -23,8 +23,8 @@ It also keeps the two facts that made the diagnosis possible, so a future reader
 have to re-derive them: the ledger gate passes on the shipped tree, and its own suite passes.
 
 Figures pinned here:
-  FILES_PATCHING_FAIL      4  - four suites patch a gate's `fail` to collect refusals
-  FILES_KEEPING_SYSTEMEXIT 2  - of those, the two whose guards exit from `fail`
+  FILES_PATCHING_FAIL      2  - suites patching a gate's `fail` to collect refusals
+  FILES_KEEPING_SYSTEMEXIT 1  - of those, the one whose guard exits from `fail`
   FILES_LEAKING_FAIL       0  - patches that reach the original printer
   SELF_WRITTEN_FAIL        0  - test files printing `FAIL:` on their own
 """
@@ -37,8 +37,8 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-FILES_PATCHING_FAIL = 4
-FILES_KEEPING_SYSTEMEXIT = 2  # both guards exit from fail()
+FILES_PATCHING_FAIL = 2
+FILES_KEEPING_SYSTEMEXIT = 1  # the guard exits from fail()
 FILES_LEAKING_FAIL = 0
 SELF_WRITTEN_FAIL = 0
 

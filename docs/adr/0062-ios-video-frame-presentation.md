@@ -47,7 +47,7 @@ the assumption that output frames are presentation-oriented must be tested on th
 - Run common/JVM tests including `VideoFrameTransformTest`, and compile the iOS framework on macOS.
 - On a real iPhone, compare playback with Photos/AVPlayer for portrait and landscape videos with
   identity, 90, 180 and 270 degree track transforms, and mirrored front-camera content. Include
-  already-rotated pixel data, square video, iPhone and Android sources, local and downloaded E2EE
+  already-rotated pixel data, square video, iPhone and Android sources, local and downloaded
   files, and trim-editor preview. Check the first and final frames against the poster.
 - Verify the single poster disappears when the first frame actually appears, including slow
   startup, offline/error, rapid swipes between items, pause, background/foreground, replay and

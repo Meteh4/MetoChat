@@ -1,5 +1,8 @@
 # ADR 0080: Generic push and the notification preview boundary
 
+> **Partially superseded (ADR 0087, 2026-12-27) — E2EE/MLS parts removed.** End-to-end encryption is not in the app: messages are stored and synced as plaintext (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). The parts of this ADR that describe sealed/encrypted content, keys, or MLS no longer describe current behaviour; the remaining decisions stand.
+
+
 - **Status:** Accepted, 2026-11-08, under owner delegation ("devam edebilirsin" following the offer to research and decide P00-014). No code, schema, or dependency has been changed by this record.
 - **Date:** 2026-11-08
 - **Owners:** mobile-lead, backend-lead, protocol-engineer
