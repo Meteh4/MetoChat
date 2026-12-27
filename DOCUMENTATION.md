@@ -36,7 +36,7 @@ Last reorganised 2026-12-27 (documentation cleanup alongside
 | Engineering rules (binding) | [PROJECT_RULES.md](PROJECT_RULES.md) | Module boundaries, stack, UI/UX rules, testing, security rules |
 | Architecture decisions | [docs/adr/README.md](docs/adr/README.md) | Index of living ADRs and removed superseded ones |
 | Backend (Supabase) | [supabase/README.md](supabase/README.md) | Migrations, Edge Functions, deployment rules, operator boundary |
-| Backend source | `supabase/migrations/`, `supabase/functions/`, `supabase/config.toml` | The schema and functions themselves (149 migrations of history) |
+| Backend source | `supabase/migrations/`, `supabase/functions/`, `supabase/config.toml` | The schema and functions themselves (the full migration history) |
 | Local database (Room) | [core/database/README.md](core/database/README.md) | Schema v25 (plaintext), entities, migration checklist |
 | Room schema exports | [core/database/schemas/README.md](core/database/schemas/README.md) | Committed schema JSON history and its known gaps |
 | Security & privacy claims | [docs/security/product-claims-policy.md](docs/security/product-claims-policy.md) | What may be claimed publicly, mandatory disclosures, enforcement |
@@ -47,6 +47,7 @@ Last reorganised 2026-12-27 (documentation cleanup alongside
 | Storage incidents | [docs/security/incidents.md](docs/security/incidents.md) | INC-001 / INC-002 distilled records and their standing caveats |
 | QA & verification | [docs/qa.md](docs/qa.md) | Checks to run, isolated rehearsals, deployment order, rollback limits, release checklists |
 | Branding | [docs/branding/README.md](docs/branding/README.md) | Icons and store assets |
+| Licence & notices | `LICENSE`, `NOTICE` | Licence text and third-party notices |
 | Share targets | [docs/share-targets.md](docs/share-targets.md) | OS share-target contracts |
 | Upstream patch | `docs/upstream/` | The carried ComposeMediaPlayer macOS patch |
 | Design system | [core/designsystem/COMPONENT_RULES.md](core/designsystem/COMPONENT_RULES.md) | Component catalogue rules for `core:designsystem` |
@@ -65,6 +66,7 @@ there is no CI — the owner runs these before accepting a change.
 | README ↔ migrations | `python3 tools/verify-readme-functions.py` | Every function named in README exists in the migration chain |
 | Operator boundary | `python3 tools/verify-operator-boundary-doc.py` | The operator table in `supabase/README.md` matches the tree |
 | Witness hygiene | `python3 tools/verify-witness-hygiene.py` | PGlite replay tables in the two test READMEs match the migrations |
+| Documentation integrity | `python3 tools/verify-documentation.py` | Markdown links, heading anchors, hub reachability, ADR index completeness |
 | Migration schemas | `python3 tools/verify-migration-schemas.py` | Migration chain integrity |
 | Room schemas | `python3 tools/verify-room-schemas.py` | Committed Room schema exports |
 | Message access gates | `python3 tools/verify-message-access-gates.py` | Client-callable functions touching message tables are gated |

@@ -3,7 +3,8 @@
 The decision records that still describe the living system. `PROJECT_RULES.md` (repository
 root) remains the binding rulebook; an ADR is added when a rule is deviated from or a
 significant decision is taken. This index is the map — `DOCUMENTATION.md` at the repository
-root is the documentation hub.
+root is the documentation hub. When adding an ADR, add its row here in the same PR:
+`tools/verify-documentation.py` fails when the index and `docs/adr/` disagree.
 
 ## Living records
 

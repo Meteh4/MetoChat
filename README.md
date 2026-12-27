@@ -4,7 +4,7 @@
 A Kotlin Multiplatform chat app for **Android, iOS and Desktop (JVM)**, built with Compose Multiplatform,
 Navigation 3, Koin and Supabase.
 
-> 📐 **Project rules:** See [PROJECT_RULES.md](./PROJECT_RULES.md) for all architecture, coding, performance, and process standards. These rules are binding.
+> 📐 **Project rules:** See [PROJECT_RULES.md](./PROJECT_RULES.md) for all architecture, coding, performance, and process standards. These rules are binding. Documentation map: [DOCUMENTATION.md](./DOCUMENTATION.md).
 
 ## Features
 

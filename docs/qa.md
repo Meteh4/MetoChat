@@ -17,7 +17,8 @@ python3 tools/verify-readme-functions.py      # README function names exist in m
 python3 tools/verify-witness-hygiene.py       # PGlite replay tables vs the migration chain
 python3 tools/verify-migration-schemas.py     # migration chain integrity
 python3 tools/verify-room-schemas.py          # committed Room schema exports
-bash scripts/verify-widgets.sh                # widget snapshot contract (159 assertions)
+bash scripts/verify-widgets.sh                # widget snapshot contract (structural, toolchain-free)
+python3 tools/verify-documentation.py        # doc links, anchors, hub reachability, ADR index
 bash scripts/selftest                         # owner-run Gradle module sweep
 python3 -m unittest discover -s tools -p 'test_verify_*.py'   # gate mutation suites
 ```

@@ -89,5 +89,5 @@ media editor's caption float over a photo with nothing behind them to scroll.
   show the in-field control and it clears the caret; a sheet closed by its drag leaves no keyboard
   over the screen underneath.
 - On device, Android: no screen gains a new control, and the back button still closes the keyboard.
-- Sections of `docs/reviews/2026-11-06-ios-keyboard-dismissal-analysis.md` record the research and
+- Sections of `docs/reviews/2026-11-06-ios-keyboard-dismissal-analysis.md` (removed in the 2026-12-27 cleanup; see git history) record the research and
   the audit this decision answers (F-K1–F-K7).

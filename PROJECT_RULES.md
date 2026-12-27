@@ -4,6 +4,7 @@
 > This document defines the **binding** engineering rules of MetoChat.
 > Everyone contributing to the project (humans and AI assistants alike) must follow these rules.
 > Any deviation must be justified in an **ADR** (Architecture Decision Record) under `docs/adr/` and approved in the PR.
+> Documentation map: [DOCUMENTATION.md](DOCUMENTATION.md) links every area to its document — keep new documents reachable from it.
 
 **Keywords:** The words **MUST**, **MUST NOT**, and **SHOULD** in this document are to be interpreted as described in RFC 2119.
 

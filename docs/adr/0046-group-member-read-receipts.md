@@ -82,7 +82,7 @@ Direct chats and an empty participant list keep the old rule.
 Read receipts have no opt-out in the app today, and this ADR does not add one. The change makes a
 receipt more visible inside a group (who, not only "everyone"). Whether members should be able to
 hide their read state is a product decision, and it would need its own migration and setting. It is
-recorded as an open question in `docs/reviews/2026-10-23-group-read-receipts-analysis.md`.
+recorded as an open question in `docs/reviews/2026-10-23-group-read-receipts-analysis.md` (removed in the 2026-12-27 cleanup; see git history).
 
 ## Alternatives considered
 

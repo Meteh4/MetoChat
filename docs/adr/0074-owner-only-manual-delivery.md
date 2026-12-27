@@ -37,7 +37,7 @@ Manual validation can provide declared-scope evidence, but it is not an independ
 - platform, OS, and device alias;
 - Supabase environment and deployed function/migration identity;
 - procedure ID, expected result, actual result, and pass/fail/blocked state;
-- redacted evidence reference where useful, using the identifier scheme and local-storage workflow approved under P00-064 (`docs/qa/manual-evidence-workflow.md`).
+- redacted evidence reference where useful, using the identifier scheme and local-storage workflow approved under P00-064 (`docs/qa/manual-evidence-workflow.md`, removed in the 2026-12-27 cleanup; see git history).
 
 Unavailable devices/platforms are blocked, not passed. Android results do not pass iOS checks. A failed manual check stays unchecked and links to an atomic fix task.
 
