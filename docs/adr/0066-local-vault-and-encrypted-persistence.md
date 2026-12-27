@@ -1,6 +1,6 @@
 # ADR 0066: Local vault, encrypted persistence, and Room safety
 
-> **Superseded — E2EE/MLS removed.** End-to-end encryption was removed from the app in favour of plaintext messaging (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). This ADR is retained as the historical record of the removed design; it no longer describes current behaviour.
+> **Superseded — E2EE/MLS removed (ADR 0087, 2026-12-27).** End-to-end encryption is not in the app: messages are stored and synced as plaintext (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). This ADR is retained as the historical record of the removed design; it no longer describes current behaviour.
 
 - **Status:** Accepted for the vault approach and the iOS accessibility trade-off (owner selections, 2026-11-08). Drafted under roadmap P01-001. **P01 implementation remains gated on M00**, and the desktop L1 root (P01-056, opened by P00-015 and decided 2026-11-08 after research).
 - **Date:** 2026-11-08

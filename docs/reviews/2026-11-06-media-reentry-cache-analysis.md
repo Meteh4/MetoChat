@@ -1,6 +1,9 @@
 <!--suppress SpellCheckingInspection -->
 # Analysis — Avoiding re-entrant "loading" animations for already-cached chat media
 
+> **Historical review (ADR 0087, 2026-12-27).** End-to-end encryption was removed (plaintext messaging); statements below about encrypted/sealed chats describe the removed design and the dated review's context, not current behaviour.
+
+
 - **Analyzed:** branch `arena/9ab7f72c-metochat`, HEAD `e03f387` (base) after reverting the
   earlier same-session fix attempt (commit `4f047a7`, reverted in `5ccdf88`).
 - **Date:** 2026-11-06

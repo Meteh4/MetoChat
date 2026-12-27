@@ -1,6 +1,6 @@
 # ADR 0078: MLS operational policy
 
-> **Superseded — E2EE/MLS removed.** End-to-end encryption was removed from the app in favour of plaintext messaging (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). This ADR is retained as the historical record of the removed design; it no longer describes current behaviour.
+> **Superseded — E2EE/MLS removed (ADR 0087, 2026-12-27).** End-to-end encryption is not in the app: messages are stored and synced as plaintext (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). This ADR is retained as the historical record of the removed design; it no longer describes current behaviour.
 
 - **Status:** Accepted under owner delegation, 2026-11-08. Sections are added one decision at a time (P00-080, P00-081, P00-082). No code, schema, or dependency has been added by this record.
 - **Date:** 2026-11-08

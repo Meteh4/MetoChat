@@ -1,5 +1,8 @@
 # ADR 0074: Owner-only manual delivery and no CI/CD
 
+> **Partially superseded (ADR 0087, 2026-12-27) — E2EE/MLS parts removed.** End-to-end encryption is not in the app: messages are stored and synced as plaintext (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). The parts of this ADR that describe sealed/encrypted content, keys, or MLS no longer describe current behaviour; the remaining decisions stand.
+
+
 - **Status:** Accepted 2026-11-08 (P00-060). This ratifies the owner's own standing instruction rather than recording a delegated choice: the owner has repeatedly and explicitly directed that the project adds no CI/CD and that all builds, tests, and validation are performed manually on their own devices and tools. No new option was selected here.
 - **Date:** 2026-11-08
 - **Owners:** project-owner, security-architect, qa-lead, release-owner

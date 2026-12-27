@@ -1,6 +1,6 @@
 # ADR 0076: Rust MLS core and mobile FFI boundary
 
-> **Superseded — E2EE/MLS removed.** End-to-end encryption was removed from the app in favour of plaintext messaging (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). This ADR is retained as the historical record of the removed design; it no longer describes current behaviour.
+> **Superseded — E2EE/MLS removed (ADR 0087, 2026-12-27).** End-to-end encryption is not in the app: messages are stored and synced as plaintext (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). This ADR is retained as the historical record of the removed design; it no longer describes current behaviour.
 
 - **Status:** Accepted under owner delegation, 2026-11-08 (roadmap P00-079). No code, crate, binding, or build has been produced by this record.
 - **Date:** 2026-11-08

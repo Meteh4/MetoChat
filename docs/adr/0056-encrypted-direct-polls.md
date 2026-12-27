@@ -1,5 +1,8 @@
 # ADR 0056: Encrypted polls in direct conversations
 
+> **Superseded — E2EE/MLS removed (ADR 0087, 2026-12-27).** End-to-end encryption is not in the app: messages are stored and synced as plaintext (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). This ADR is retained as the historical record of the removed design; it no longer describes current behaviour.
+
+
 ## Status
 
 Proposed. The migration and clients must be deployed together and verified on two devices before release.

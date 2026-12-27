@@ -1,5 +1,8 @@
 # ADR 0057: Group end-to-end encryption rollout
 
+> **Superseded — E2EE/MLS removed (ADR 0087, 2026-12-27).** End-to-end encryption is not in the app: messages are stored and synced as plaintext (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). This ADR is retained as the historical record of the removed design; it no longer describes current behaviour.
+
+
 ## Status
 
 Proposed; **not fully integrated, validated, or enabled**. The current group sender-key SQL and

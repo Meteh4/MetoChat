@@ -1,5 +1,8 @@
 # ADR 0049: Home-screen widgets (Android Glance + iOS WidgetKit)
 
+> **Partially superseded (ADR 0087, 2026-12-27) — E2EE/MLS parts removed.** End-to-end encryption is not in the app: messages are stored and synced as plaintext (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). The parts of this ADR that describe sealed/encrypted content, keys, or MLS no longer describe current behaviour; the remaining decisions stand.
+
+
 - Status: Accepted (corrected after a professional review — all P0/P1/P2 findings resolved)
 - Date: 2026-10-26
 - Platforms: Android, iOS (Desktop has no home screen, so no widget)

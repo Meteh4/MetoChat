@@ -22,9 +22,10 @@ Two properties are essential and are covered by tests:
    explicitly; copular negation instead FOLLOWS the phrase ("kuantum güvenli değildir"), so a
    trailing-negation check is applied. Both directions were found by probe, not by inspection.
 
-3. **Negated statements are disclosures, not claims.** README says the encryption
-   "has **not** been independently audited" and that deleting an account "does **not** erase
-   uploaded files". Those are the *required* disclosures. A substring gate would flag the exact
+3. **Negated statements are disclosures, not claims.** README says messages are
+   "**not** end-to-end encrypted", that the implementation "has **not** been independently
+   audited", and that deleting an account "does **not** erase uploaded files". Those are the
+   *required* disclosures (ADR 0087 plaintext era, policy §6a). A substring gate would flag the exact
    wording the policy mandates, so a negation window is applied per rule.
 
 This is a LINT, NOT A LEGAL OR SECURITY REVIEW. It matches known phrasings; a novel or paraphrased
@@ -99,6 +100,18 @@ class Rule:
 
 RULES: tuple[Rule, ...] = (
     Rule(
+        "e2ee-claim",
+        r"\b(?:end[- ]to[- ]end (?:encrypt\w*|e2ee)|e2ee)\b"
+        r"|\bzero[- ]knowledge\b"
+        r"|\bonly (?:you|your devices?|the devices?)\b[^.;!?]{0,40}\bcan read\b",
+        "ADR 0087: there is no end-to-end encryption — content is stored plaintext server-side. "
+        "The negated form is MANDATORY (§6a).",
+        # Sentence scope, accepted knowingly (same trade as key-transparency): the honest
+        # sentences negate after the phrase ("End-to-end encryption is not planned for now"),
+        # which a prefix window cannot see.
+        negation_scope="sentence",
+    ),
+    Rule(
         "equivalence",
         r"\bas secure as (?:signal|whatsapp|telegram)\b"
         r"|\b(?:whatsapp|signal)[- ](?:level|grade) (?:security|encryption)\b"
@@ -108,7 +121,7 @@ RULES: tuple[Rule, ...] = (
     Rule(
         "quantum",
         r"\bquantum[- ](?:safe|secure|proof|resistant)\b|\bpost[- ]quantum (?:protected|secure|safe)\b",
-        "P00-051/052 chose classical-only; X25519 HPKE is retroactively breakable.",
+        "ADR 0087: no content encryption exists to be quantum-safe; plaintext is stored server-side.",
         negatable=False,
     ),
     Rule(
@@ -126,7 +139,7 @@ RULES: tuple[Rule, ...] = (
     Rule(
         "never-stored",
         r"\b(?:messages?|data|plaintext)\s+(?:are|is)\s+never stored\b|\bnever stored on\b",
-        "Ciphertext is stored; consented backup plaintext access persists (ADR 0079 §5).",
+        "Plaintext messages are stored server-side until deleted (ADR 0087); that is how sync works.",
         negatable=False,
     ),
     Rule(
@@ -139,7 +152,7 @@ RULES: tuple[Rule, ...] = (
         "operator-recovery",
         r"\bwe can (?:recover|restore|reset)\b[^.;!?]{0,40}\b(?:account|key|keys|history|messages)\b"
         r"|\bsupport can recover\b",
-        "Contradicts ADR 0079: support cannot recover history.",
+        "ADR 0087: there are no message keys; support cannot recover history beyond what the server holds.",
     ),
     Rule(
         "recipient-erasure",
@@ -159,7 +172,7 @@ RULES: tuple[Rule, ...] = (
     Rule(
         "backup-parity",
         r"\bencrypted backups?,? (?:just )?like (?:whatsapp|signal)\b",
-        "No HSM, no attempt counter, no parity (ADR 0079 §4/§6).",
+        "ADR 0087: there is no encrypted backup; history re-syncs as plaintext from the server.",
     ),
 )
 
@@ -173,7 +186,7 @@ RULES: tuple[Rule, ...] = (
 # --------------------------------------------------------------------------------------
 # Turkish copular negation follows the phrase ("kuantum güvenli değildir"), unlike English,
 # where the cue precedes it. Checked AFTER the match for -tr rules.
-TR_NEGATION_AFTER = re.compile(r"^\W*(?:değil\w*|sayılmaz\w*|kabul edilmez\w*)", re.IGNORECASE)
+TR_NEGATION_AFTER = re.compile(r"^\W*(?:değil\w*|yoktur|sayılmaz\w*|kabul edilmez\w*)", re.IGNORECASE)
 
 TR_FILE_NOUN = re.compile(
     r"\b(?:dosya\w*|fotoğraf\w*|resim\w*|video\w*|sesli\s+not\w*|sticker\w*|"
@@ -182,6 +195,13 @@ TR_FILE_NOUN = re.compile(
 )
 
 RULES += (
+    Rule(
+        "e2ee-claim-tr",
+        r"\buçtan uca şifrel\w*\b|\bsıfır bilgi\b",
+        "ADR 0087: mesajlar uçtan uca şifreli değildir; içerik sunucuda düz metin saklanır. "
+        "Olumsuz biçimi zorunludur (§6a).",
+        negatable=False,
+    ),
     Rule(
         "equivalence-tr",
         r"\b(?:signal|whatsapp|telegram) kadar güvenli\b"
@@ -192,7 +212,7 @@ RULES += (
     Rule(
         "quantum-tr",
         r"\bkuantum (?:güvenli|güvenlidir|dayanıklı)\b|\bkuantum sonrası korun\w*\b",
-        "Classical-only was chosen under P00-051/052 (§5).",
+        "ADR 0087: içerik şifresi yoktur; mesajlar sunucuda düz metin saklanır (§5).",
         negatable=False,
     ),
     Rule(
@@ -239,9 +259,8 @@ RULES += (
     Rule(
         "group-pcs",
         r"\b(?:groups?|group chats?|chats?)\b[^.]{0,60}\b(?:post[- ]compromise\b|PCS\b)",
-        "P04-039 + P04-010: the P04-068 self-update round trip does not prove PCS against a compromised peer, "
-        "and no peer-evicting Remove exists; no copy may promise post-compromise recovery for groups "
-        "(docs/security/group-fs-pcs-limits.md). The negated form is required.",
+        "ADR 0087: there are no epoch secrets and no post-compromise recovery mechanism; "
+        "no copy may promise PCS or key rotation recovery for groups. The negated form is required.",
         negation_scope="sentence",
     ),
     # P06-018: avatars are public profile metadata and group photos are server-readable objects in a private
@@ -255,7 +274,7 @@ RULES += (
         r"|\b(?:encrypt\w*|end[- ]to[- ]end|e2ee|secret)\b[^.]{0,40}"
         r"\b(?:avatars?|profile (?:photos?|pictures?|images?))\b",
         "Avatars live in a public bucket and are deliberately visible; they are not E2EE content "
-        "(P06-018, docs/security/message-kind-security-matrix.md §1).",
+        "(ADR 0087: the server stores content plaintext; avatars are public profile metadata). ",
         negation_scope="sentence",
     ),
     Rule(
@@ -299,9 +318,8 @@ RULES += (
         r"\b(?:key|keys|device[- ]key|identity[- ]key|membership)\s+(?:transparency|transparence)\b"
         r"|\btransparency\s+(?:log|ledger|tree|monitor|authority|service)\w*\b"
         r"|\bindependent\s+(?:key\s+)?transparency\b",
-        "P02-053 approved option A: operator-controlled append-only tables are a client-checkpoint tamper-evident "
-        "history, not independent key transparency (ADR 0075). A published tree, transparency log, or third-party "
-        "attestation is P11-004 work and must not be implied by product copy.",
+        "ADR 0087: there are no keys and no transparency log; append-only server tables are "
+        "operator-controlled and independently unverifiable. Must not be implied by product copy.",
         # Sentence scope, accepted knowingly: the honest statement of the level usually negates *after* the phrase
         # ("Key transparency level: client-checkpoint history only. Operator tables are not independent
         # transparency"), which a 60-char lookbehind would miss, and flagging honest copy is how gates get
@@ -346,7 +364,12 @@ def check_text(text: str, origin: str) -> list[str]:
 
 
 def strip_markdown_code(text: str) -> str:
-    """Remove fenced code blocks; sample commands are not product claims."""
+    """Remove fenced code blocks; sample commands are not product claims.
+
+    Markdown link destinations are blanked too: a file name such as
+    `0087-remove-e2ee-plaintext-messaging.md` is a path, not a claim, and flagging it would
+    force every honest ADR link to be renamed. Link text stays scanned.
+    """
     out: list[str] = []
     fenced = False
     for line in text.splitlines():
@@ -355,7 +378,7 @@ def strip_markdown_code(text: str) -> str:
             out.append("")
             continue
         out.append("" if fenced else line)
-    return "\n".join(out)
+    return re.sub(r"\]\([^)]*\)", "]()", "\n".join(out))
 
 
 def string_sources(root: Path) -> list[Path]:
@@ -389,12 +412,11 @@ def scan(root: Path) -> list[str]:
         text = strip_markdown_code(readme.read_text(encoding="utf-8"))
         findings.extend(check_text(text, "README.md"))
 
-    findings.extend(check_media_fs_statement(root))
     return findings
 
 
 def check_mandatory_disclosure(root: Path) -> list[str]:
-    """§6a: a security-describing surface must carry the not-audited disclosure, not just the policy."""
+    """§6a: a security-describing surface must carry both plaintext-era disclosures, not just the policy."""
     readme = root / "README.md"
     if not readme.is_file():
         return []
@@ -402,27 +424,23 @@ def check_mandatory_disclosure(root: Path) -> list[str]:
     if "## Security status" not in text:
         return [f"README.md: missing '## Security status' section required by {POLICY} §6a"]
     section = text.split("## Security status", 1)[1].split("\n## ", 1)[0]
+    missing: list[str] = []
+    if not re.search(r"\bnot\b[^.;]{0,40}\b(?:end[- ]to[- ]end encrypt\w*|e2ee)\b", section, re.IGNORECASE):
+        missing.append(
+            f"README.md: 'Security status' must state that messages are NOT end-to-end encrypted "
+            f"({POLICY} §6a, ADR 0087)"
+        )
+    if not re.search(r"\bstored\b[^.;]{0,40}\bplaintext\b", section, re.IGNORECASE):
+        missing.append(
+            f"README.md: 'Security status' must state that message content is stored as plaintext "
+            f"on the server ({POLICY} §6a, ADR 0087)"
+        )
     if not re.search(r"\bnot\b[^.;]{0,40}\bindependently audited\b", section, re.IGNORECASE):
-        return [
-            f"README.md: 'Security status' must state that the encryption has NOT been "
+        missing.append(
+            f"README.md: 'Security status' must state that the implementation has NOT been "
             f"independently audited ({POLICY} §6a)"
-        ]
-    return []
-
-
-def check_media_fs_statement(root: Path) -> list[str]:
-    """P06-065: the media-FS asymmetry may be revisited by rewriting the decision, never by deleting it."""
-    adr = root / "docs" / "adr" / "0078-mls-operational-policy.md"
-    if not adr.is_file():
-        return []
-    text = adr.read_text(encoding="utf-8")
-    if not re.search(r"does not forward-secure attachments", text, re.IGNORECASE):
-        return [
-            "docs/adr/0078-mls-operational-policy.md: §3 must keep its asymmetry statement "
-            "('Deleting past-epoch secrets does not forward-secure attachments'); if the decision changed, "
-            "rewrite the decision rather than removing the disclosure (P06-065)"
-        ]
-    return []
+        )
+    return missing
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -445,7 +463,7 @@ def main(argv: list[str] | None = None) -> int:
     count = len(string_sources(args.root))
     print(
         f"Product claims lint: OK ({count} string files + README, {len(RULES)} rules; "
-        "§6a disclosure present). This is a phrasing lint, NOT a review of claim accuracy."
+        "§6a disclosures present). This is a phrasing lint, NOT a review of claim accuracy."
     )
     return 0
 

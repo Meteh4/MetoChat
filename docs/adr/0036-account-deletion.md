@@ -216,7 +216,13 @@ already left our infrastructure:
   removes the export's server-side object, not the file the user already has.
 
 This is a property of end-to-end encryption rather than a shortcoming of the deletion path: the service
-never held the plaintext, so it cannot withdraw it from places it was never able to read. What the service
+never held the plaintext, so it cannot withdraw it from places it was never able to read.
+
+> **Correction (ADR 0087, 2026-12-27):** the sentence above is historical. End-to-end encryption
+> was removed; the service stores message content in plaintext, so it *can* read its own copies
+> and delete them, but it still cannot withdraw copies that already left the server (recipient
+> devices, exports, screenshots). The bound stated below is unchanged; only its justification
+> is now reach, not unreadability. What the service
 can promise is bounded and checkable — the server-side deletion above, through the registry and the worker
 — and the product must not imply more. Recipients' *server-side* copies in shared conversations are a
 different question with its own policy (P06-037); they are not part of this statement.

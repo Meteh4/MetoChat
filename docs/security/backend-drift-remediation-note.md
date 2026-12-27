@@ -1,5 +1,8 @@
 # Backend drift and containment — remediation note (P00-028)
 
+> **Historical record (ADR 0087, 2026-12-27).** End-to-end encryption/MLS was removed: messages are stored plaintext server-side and locally (database v25; migration `20270119120000_plaintext_messaging.sql`). This dated record is retained as evidence of the removed design and no longer describes current behaviour; its measurements were made against the pre-removal tree/project.
+
+
 - **Task:** P00-028 — document observed backend drift and containment options from owner-supplied evidence only.
 - **Date:** 2026-11-09
 - **Sources:** `docs/qa/p00b-backend-inventory-runbook.md` §7a (**owner-ratified 2026-11-09**) and §7b;

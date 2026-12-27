@@ -1,5 +1,8 @@
 # INC-002 — Erasure paths delete catalog rows but leave physical bytes
 
+> **Historical incident (ADR 0087, 2026-12-27).** Catalog-row deletion without physical erasure is a Storage-lifecycle property, not an encryption one, so the mechanism described below is not removed by the plaintext switch. Its listed functions were later given registry/journal-backed successors (`2027011812xx` migrations); whether physical erasure is now complete must be re-verified live and is not claimed closed by this record.
+
+
 
 > **Method correction, 2026-11-09:** References below to the project S3-compatible listing or S3
 > diff as an independent/authoritative physical-backend inventory are superseded. Upstream Storage

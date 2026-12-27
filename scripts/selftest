@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the P01 vault/secrets tests of :core:data (JVM-hosted Android target) plus :core:database's migration-chain tests, and prints the counts itself.
+# Runs the :core:data local/media/widget tests (JVM-hosted Android target) plus :core:database's migration-chain tests, and prints the counts itself.
 #
 # Two things this script does that a typed gradle command cannot be trusted to do:
 #   * `--no-build-cache` + `cleanTest…` forces the test task to actually execute, so "BUILD SUCCESSFUL" with everything up-to-date cannot be
@@ -9,7 +9,7 @@
 # Known gap, recorded rather than hidden: the `core.data.notification` package is **not** in the filter below — only the one class this loop added (P01-031) is.
 # Four notification classes therefore run nowhere in this loop.
 #
-# Deliberately no dot in the file name: a path like `scripts/e2ee-tests.sh` is turned into a markdown link by some clients before it reaches a
+# Deliberately no dot in the file name: a dotted path can be turned into a markdown link by some clients before it reaches a
 # shell, and a mangled filter matches nothing.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -21,11 +21,9 @@ DB_RESULTS="core/database/build/test-results/jvmTest"
 
 status=0
 ./gradlew :core:data:cleanTestAndroidHostTest :core:data:testAndroidHostTest \
-    --tests "com.metoly.metochat.core.data.e2ee.*" \
     --tests "com.metoly.metochat.core.data.media.*" \
     --tests "*OfflineFirstComposerDraftRepositoryTest" \
     --tests "com.metoly.metochat.core.data.local.*" \
-    --tests "com.metoly.metochat.core.data.device.*" \
     --tests "*OwnerScopedAnnouncementsTest" \
     --tests "com.metoly.metochat.core.data.widget.*" \
     --tests "*OutboxWriterTest" \
@@ -49,7 +47,7 @@ status=0
     --no-build-cache \
     "$@" || status=$?
 
-# iosMain is compiled by nothing in this loop either, and the iOS half of the vault (P01-004) is written there. Kotlin/Native needs the Apple toolchain, so
+# iosMain is compiled by nothing in this loop either, and the iOS half of :core:data is written there. Kotlin/Native needs the Apple toolchain, so
 # this step runs only on the macOS host the owner builds on.
 if [ "$(uname -s)" = "Darwin" ]; then
     ./gradlew :core:data:compileKotlinIosSimulatorArm64 \
@@ -57,7 +55,7 @@ if [ "$(uname -s)" = "Darwin" ]; then
         "$@" || status=$?
 fi
 
-# The desktop target of the same module (P01-057/058) is compiled by nothing here either, and it is the other half of the vault story.
+# The desktop target of the same module (P01-057/058) is compiled by nothing here either.
 ./gradlew :core:data:compileKotlinJvm \
     --no-build-cache \
     "$@" || status=$?
@@ -92,7 +90,7 @@ def suites(directory):
         rows.append((suite.get("name", os.path.basename(path)).rsplit(".", 1)[-1], t, f, e, s, failures))
     return rows
 
-groups = [("e2ee + media results", suites(results)), ("database migration results", suites(db_results))]
+groups = [("core:data results", suites(results)), ("database migration results", suites(db_results))]
 total = failures = errors = skipped = counted = 0
 for title, rows in groups:
     print("\n== %s ==" % title)

@@ -1,6 +1,6 @@
 # 0082 — What a vault erase removes, and how it can be exhaustive
 
-> **Superseded — E2EE/MLS removed.** End-to-end encryption was removed from the app in favour of plaintext messaging (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). This ADR is retained as the historical record of the removed design; it no longer describes current behaviour.
+> **Superseded — E2EE/MLS removed (ADR 0087, 2026-12-27).** End-to-end encryption is not in the app: messages are stored and synced as plaintext (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). This ADR is retained as the historical record of the removed design; it no longer describes current behaviour.
 
 - **Status:** Proposed (unblocks P01-030; P01-029 already publishes the blocked state the failure path needs)
 - **Date:** 2026-11-12

@@ -1,5 +1,8 @@
 # E2EE dependency and license inventory
 
+> **Superseded in part (ADR 0087, 2026-12-27).** The MLS/OpenMLS stack inventoried in §2 was never integrated into the shipped client and was removed as a plan: **no cryptographic protocol dependency (OpenMLS, libsignal, matrix-sdk-crypto, cryptography-kotlin) is used by this repository today.** §1's platform rows (Keystore/Keychain work only for session-token storage now) and §2/§2.1a/§2.1b remain as the dated record of the selection that was abandoned; do not treat any candidate below as a current dependency or license obligation of shipped artifacts.
+
+
 - **Roadmap task:** P00-019
 - **Date:** 2026-11-08
 - **Status:** Selection recorded — the owner selected MLS via **OpenMLS 0.9.2** on 2026-11-08 (P00-010). libsignal remains owner NO-GO. No dependency has been added or upgraded by this document.

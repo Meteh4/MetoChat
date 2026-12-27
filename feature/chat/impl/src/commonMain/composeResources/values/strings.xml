@@ -637,13 +637,7 @@
     <string name="chat_seen_by_subtitle">%1$d of %2$d members have read this message</string>
     <string name="chat_seen_by_section_seen">Seen</string>
     <string name="chat_seen_by_section_not_seen">Not seen yet</string>
-    <!-- P03-046: what the counts above do not cover. A read cursor is an account fact (ADR 0046), while the
-         Delivery Service records only the group ciphertext at one epoch (ADR 0077) — never a per-device delivery. -->
+    <!-- ADR 0046 as corrected by ADR 0087: a read cursor is an account fact (some device of the
+         member opened the chat), never proof that every device of the member received or opened it. -->
     <string name="chat_seen_by_leaf_note">Read status follows each member account. It does not show whether every device of a member received or opened this message.</string>
-    <!-- E2EE (ADR 0048) -->
-    <!-- P03-048: the MLS group could not be resolved, so nothing was sent and nothing was downgraded. -->
-    <string name="chat_error_verification_required">Sending is paused: the encryption key is not ready, changed, or rejected. Retry if the first key is unavailable; review a changed or rejected key with the other person in Security.</string>
-    <!-- P03-047: a leaf added after a send gets future epochs only; this row is history that was never
-         addressed to this device. It stays sealed, and nothing re-encrypts it here. -->
-    <!-- Optional security details and exceptional key checks (ADR 0048) -->
 </resources>

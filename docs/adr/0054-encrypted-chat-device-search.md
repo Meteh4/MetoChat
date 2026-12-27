@@ -1,6 +1,9 @@
 <!--suppress SpellCheckingInspection -->
 # ADR 0054: Restore chat search with an on-device path for encrypted chats
 
+> **Partially superseded (ADR 0087, 2026-12-27) — E2EE/MLS parts removed.** End-to-end encryption is not in the app: messages are stored and synced as plaintext (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). The parts of this ADR that describe sealed/encrypted content, keys, or MLS no longer describe current behaviour; the remaining decisions stand.
+
+
 - **Status:** Accepted; embedded-screen decision superseded by [ADR 0055](0055-conversation-search-destination.md)
 - **Date:** 2026-10-29
 - **Supersedes:** The hidden-search-entry decision in ADR 0048 §2.6 and the encrypted-chat part of R-PAGE-8. Plaintext chat search is unchanged.

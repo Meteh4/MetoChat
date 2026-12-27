@@ -1,5 +1,8 @@
 # ADR 0059: Recovering an unopened first-contact ciphertext
 
+> **Superseded — E2EE/MLS removed (ADR 0087, 2026-12-27).** End-to-end encryption is not in the app: messages are stored and synced as plaintext (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). This ADR is retained as the historical record of the removed design; it no longer describes current behaviour.
+
+
 - **Status:** Accepted for the client-side recovery path; device validation pending
 - **Date:** 2026-11-05
 - **Scope:** Direct-chat opening and local preview refresh; does not replace ADR 0048 or ADR 0052

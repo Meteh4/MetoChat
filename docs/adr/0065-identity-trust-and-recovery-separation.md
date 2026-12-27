@@ -1,6 +1,6 @@
 # ADR 0065: Identity, trust and recovery separation
 
-> **Superseded — E2EE/MLS removed.** End-to-end encryption was removed from the app in favour of plaintext messaging (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). This ADR is retained as the historical record of the removed design; it no longer describes current behaviour.
+> **Superseded — E2EE/MLS removed (ADR 0087, 2026-12-27).** End-to-end encryption is not in the app: messages are stored and synced as plaintext (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). This ADR is retained as the historical record of the removed design; it no longer describes current behaviour.
 
 - **Status:** **Proposed** — drafted 2026-11-12 under the roadmap's own delegation for P02-001. It supersedes ADR 0052 **only when the owner approves it**; until then ADR 0052 stands exactly as accepted, and nothing in this document is a claim that shipped behaviour has changed.
 - **Date:** 2026-11-12

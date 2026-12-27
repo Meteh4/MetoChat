@@ -358,6 +358,4 @@
         <item quantity="one">%1$d account</item>
         <item quantity="other">%1$d accounts</item>
     </plurals>
-    <!-- E2EE key backup (ADR 0048) -->
-    <!-- E2EE device linking (ADR 0052) -->
 </resources>

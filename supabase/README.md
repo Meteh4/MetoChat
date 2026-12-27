@@ -4,6 +4,13 @@
 MetoChat uses Supabase for its whole backend: authentication, database, RPCs and Realtime. Everything here is versioned;
 changing the schema through the dashboard is forbidden (see `PROJECT_RULES.md` §8.3).
 
+> **Current state — plaintext messaging (ADR 0087, 2026-12-27).** There is no end-to-end
+> encryption: `20270119120000_plaintext_messaging.sql` removed the sealed/MLS server surface, so
+> message content and attachment files are stored as the client sent them and the server can read
+> them. Sections below that describe sealed rows, the MLS device directory or ciphertext-only
+> writes describe the schema **before** that migration and are kept as the historical/operator
+> record of it; they do not describe the current schema. Applied migrations are never edited.
+
 ```
 supabase/
 ├── config.toml                # Auth settings (redirect URLs, OTP length, password policy, providers)
@@ -233,7 +240,10 @@ If a provider is not enabled in Supabase, the app shows "This sign-in method is 
 
 Social-graph and chat writes go through `security definer` RPCs that enforce the rules atomically (no self-friendship, chats only between friends, one direct chat per pair). Sticker backups use authenticated table upserts protected by the RLS policies below:
 
-**Pre-release message write guard:** `20261130120000_message_security_write_guard.sql` guards
+> **Historical (superseded by `20270119120000_plaintext_messaging.sql`):** the next two
+> paragraphs describe the write guard and location shape of the removed sealed/MLS design.
+
+**Pre-release message write guard (historical):** `20261130120000_message_security_write_guard.sql` guards
 UPDATEs of previously sealed rows against plaintext downgrades and refuses new plaintext content
 in edits to legacy user rows inside enabled groups. Message identity and encryption markers are
 immutable across UPDATEs, preventing direct-to-group row moves or retroactive sealing. It also locks
@@ -243,7 +253,7 @@ refresh, content-clearing deletes, quote scrubbing and server-authored membershi
 possible. It does **not** make direct chats or disabled groups E2EE, protect Storage/attachments, or
 replace the universal ciphertext-only release migration ([ADR 0058](../docs/adr/0058-protocol-first-automatic-e2ee.md)). The migration has only been exercised with isolated PGlite fixtures; do not treat it as applied to a live project.
 
-**Encrypted location shape:** `20261201120000_encrypted_location_shape.sql` permits `location`
+**Encrypted location shape (historical):** `20261201120000_encrypted_location_shape.sql` permits `location`
 messages whose coordinates and label are only in the sealed envelope and requires public location
 columns to be null for every encrypted row, including direct chats. Plaintext locations retain
 mandatory coordinates. The atomic constraint change refuses to apply if existing sealed rows have
@@ -340,6 +350,11 @@ so avatar URLs can be cached forever. See [ADR 0017](../docs/adr/0017-profile-ed
 Broadcast payloads are only refresh signals; the app re-reads through the RPCs above. `friendships` stays in the `supabase_realtime` publication (Postgres Changes as refresh signals). See [ADR 0002](../docs/adr/0002-messaging-architecture.md) for the design.
 
 ### The MLS device directory: what RLS decides, and what it cannot
+
+> **Historical — removed by `20270119120000_plaintext_messaging.sql` (ADR 0087).** The MLS device
+> directory tables (`mls_devices`, `mls_key_packages`, …) and their RPCs were dropped; there is
+> no device directory and no client-side key validation any more. This section is kept as the
+> record of how that surface was authorised while it existed.
 
 Everything in the table above is authorization. The MLS device directory is the one part of this schema where
 authorization and *trust* come apart, so they are stated separately here rather than assumed from each other. The
@@ -717,6 +732,11 @@ isolated procedure is in
 
 ### The operator's view: grants, RLS, function lifecycle, and what stays visible
 
+> **Snapshot note (ADR 0087):** the live read-back column below was read on 2026-11-16, under the
+> sealed/MLS schema. Its sealed-row counts (`messages_sealed`, `messages_flagged_encrypted`, …)
+> describe columns the plaintext migration dropped; the grants/RLS material above the generated
+> table is the durable part. Re-read the live project before quoting its numbers as current.
+
 **P09-024.** Everything above this line describes the schema from the point of view of the app. This section is for
 the person who runs the project: what the database is actually allowed to do, how that is enforced, and where the
 enforcement stops. It was written from two sources kept deliberately apart — `supabase/migrations/` for what this
@@ -894,14 +914,14 @@ none of which are shared between Android and iOS.
    `supabase/functions/` stay the source of truth: the next `supabase functions deploy send-push`
    replaces the pasted bundle with the CLI's own. For a reproducible bundle with a pinned esbuild
    and recorded SHA-256 hashes, run `scripts/bundle-send-push.sh [project-ref]`; it also writes the
-   exact body the Management API accepts and never deploys by itself. ADR 0050 §6 records the
-   deployed version and hashes.
-   **Never put message plaintext into this function or its payload.** A sealed row has `body = NULL`
-   and its attachments are ciphertext, so `send-push` deliberately sends a generic line and no
-   picture. Android opens the ciphertext on the device before posting the notification
-   ([ADR 0050](../docs/adr/0050-locally-decrypted-rich-notifications.md)); the iOS Notification
-   Service Extension is a separate phase and will additionally need `"mutable-content": 1` on APNs
-   message/mention alert pushes — do not add that header until the extension exists.
+   exact body the Management API accepts and never deploys by itself. Record the deployed version
+   and bundle hashes with each deploy.
+   **The preview is built here, from the stored row.** Messages are plaintext (ADR 0087), so when the
+   recipient's `preview_enabled` is on, the function puts the (truncated) message text into the push
+   title/body and may attach the photo/sticker path; when it is off, it sends kind-only wording and
+   no picture. Android receives a data-only message and renders the notification itself (it may
+   enrich it from its local cache); APNs carries the alert directly. The function must still never
+   log message text, tokens or provider responses beyond status-only lines.
 3. **Function secrets** (`supabase secrets set NAME=value`, never in this repository — §5.1 says
    where each value comes from):
    ```bash

@@ -1,6 +1,9 @@
 <!--suppress SpellCheckingInspection -->
 # Chat Search Restoration — Review
 
+> **Historical review (ADR 0087, 2026-12-27).** End-to-end encryption was removed (plaintext messaging); statements below about encrypted/sealed chats describe the removed design and the dated review's context, not current behaviour.
+
+
 - **Date:** 2026-10-29
 - **Decision:** [ADR 0054](../adr/0054-encrypted-chat-device-search.md)
 - **Scope:** Restore the missing **Search messages** action without sending encrypted-chat queries

@@ -1,6 +1,9 @@
 <!--suppress SpellCheckingInspection -->
 # Conversation Search Destination — Review
 
+> **Historical review (ADR 0087, 2026-12-27).** End-to-end encryption was removed (plaintext messaging); statements below about encrypted/sealed chats describe the removed design and the dated review's context, not current behaviour.
+
+
 - **Date:** 2026-10-29
 - **Decision:** [ADR 0055](../adr/0055-conversation-search-destination.md)
 

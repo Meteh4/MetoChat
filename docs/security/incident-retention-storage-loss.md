@@ -1,5 +1,8 @@
 # INC-001 — Live retention sweep is deleting referenced E2EE media
 
+> **Historical incident (ADR 0087, 2026-12-27).** This incident occurred under the removed E2EE design, whose media never registered attachment rows. The plaintext-era attachment registry (ADR 0070, `2027011812xx` migrations) is the replacement mechanism; whether the 72 lost objects' bytes survived remains Unknown (see `product-claims-policy.md` §6c). The facts and containment below are the record as written.
+
+
 
 > **Method correction, 2026-11-09:** References below to the project S3-compatible listing or S3
 > diff as an independent/authoritative physical-backend inventory are superseded. Upstream Storage

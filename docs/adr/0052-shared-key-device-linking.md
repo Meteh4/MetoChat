@@ -1,5 +1,8 @@
 # ADR 0052: Shared-key QR device linking for E2EE history
 
+> **Superseded — E2EE/MLS removed (ADR 0087, 2026-12-27).** End-to-end encryption is not in the app: messages are stored and synced as plaintext (local database v25; Supabase migration `20270119120000_plaintext_messaging.sql`). This ADR is retained as the historical record of the removed design; it no longer describes current behaviour.
+
+
 - **Status:** Accepted; implementation in progress, not validated on staging or real devices
 - **Proposed replacement:** [ADR 0065](0065-identity-trust-and-recovery-separation.md) (Proposed, 2026-11-12). **Not in force.** This ADR remains the accepted model until the owner approves that one.
 - **Date:** 2026-10-28

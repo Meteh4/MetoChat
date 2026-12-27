@@ -24,7 +24,7 @@ import kotlinx.serialization.serializer
  * with no connection. A draft that cannot be read or written is logged and left out rather than
  * shown as an error — losing one is a nuisance, an error dialog on every keystroke is not.
  *
- * Drafts written by the legacy pre-plaintext format (`sealed1:` payloads) cannot be read by this
+ * Drafts written by the legacy pre-plaintext (removed-E2EE) format (`sealed1:` payloads) cannot be read by this
  * version and are left out.
  */
 internal class OfflineFirstComposerDraftRepository(

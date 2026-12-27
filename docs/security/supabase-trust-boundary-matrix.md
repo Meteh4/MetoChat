@@ -3,8 +3,8 @@
 - **Roadmap task:** P00-061
 - **Date:** 2026-11-08
 - **Status:** Repository-defined baseline. Live deployed drift, grants, cron state, and function versions require owner manual evidence under P00-B; this document does not check those owner tasks.
-- **Backend decision:** Supabase remains the backend. The target is zero-knowledge content/private-key storage where feasible, with explicit residual metadata leakage.
-- **Protocol role (2026-11-08):** with MLS selected (OpenMLS 0.9.2, P00-010), Supabase is the **Delivery Service**: KeyPackage directory, ordered commit/proposal log, Welcome delivery, and message relay. It is **not** the Authentication Service; clients validate leaf credentials themselves.
+- **Backend decision:** Supabase remains the backend. **Current (ADR 0087, 2026-12-27): Supabase is a trusted plaintext content store** — message content and attachment files are stored server-side as sent, so the operator (or anyone with database/service access) can read them. The zero-knowledge target below is the removed design.
+- **Protocol role (2026-11-08, superseded by ADR 0087):** with MLS selected (OpenMLS 0.9.2, P00-010), Supabase was to be the **Delivery Service** (KeyPackage directory, commit/proposal log, Welcome delivery) and **not** the Authentication Service. Neither role exists any more: there is no MLS directory or leaf validation, and the server stores content itself. The tables below are retained as the historical target design; §2's `device_keys`/`group_sender_keys`/MLS rows and §3's ciphertext rows describe surfaces dropped by `20270119120000_plaintext_messaging.sql`.
 
 ## 1. Roles
 

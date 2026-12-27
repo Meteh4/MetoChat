@@ -1,5 +1,8 @@
 # Realtime authorization cache, membership removal, and what each layer actually gates
 
+> **Historical record (ADR 0087, 2026-12-27).** End-to-end encryption/MLS was removed: messages are stored plaintext server-side and locally (database v25; migration `20270119120000_plaintext_messaging.sql`). This dated record is retained as evidence of the removed design and no longer describes current behaviour; its measurements were made against the pre-removal tree/project.
+
+
 **Box:** P04-020. **Written:** 2026-11-17. **Owned by:** `tools/verify-realtime-hints-only.py` (P03-050, the
 hint-carries-no-data invariant) and `tools/verify-realtime-authz-cache-limits-doc.py` (this page's numbers, re-derived
 from `supabase/migrations/` and from the tree). The three sections below exist because the acceptance names three

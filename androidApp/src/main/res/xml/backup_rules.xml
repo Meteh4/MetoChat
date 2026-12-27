@@ -1,17 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
     What Android's Auto Backup may copy off the device, for Android 11 and older
-    (ADR 0048 §2.5). Android 12+ reads `data_extraction_rules.xml`, which excludes the same things.
+    (ADR 0087). Android 12+ reads `data_extraction_rules.xml`, which excludes the same things.
 
     Nothing of the app's own data is included:
-    - `database` holds the Room cache including the `crypto:` identity key — the key that opens
-      every E2EE message;
-    - `file` holds the decrypted copies of sealed media, the outbox and the sticker library;
+    - `database` holds the Room cache: plaintext copies of the account's messages, drafts and
+      outbox. There is no encryption key in it (E2EE was removed, ADR 0087) — the exclusion is
+      about keeping a signed-in account's private cache off cloud backups entirely;
+    - `file` holds the downloaded/kept media, the outbox work directories and the sticker
+      library;
     - `external` is not used at all.
 
-    Settings do follow the user, through the preferences below. History does not need a backup: it
-    comes back from the server as ciphertext, and the password-sealed key backup is the one path
-    that is allowed to restore readability — which is the promise the backup sheet makes.
+    Settings do follow the user, through the preferences below. History does not need a backup:
+    it comes back from the server after sign-in.
 -->
 <full-backup-content>
     <exclude domain="database" path="." />

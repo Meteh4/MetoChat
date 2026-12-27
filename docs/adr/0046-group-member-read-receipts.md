@@ -106,6 +106,12 @@ recorded as an open question in `docs/reviews/2026-10-23-group-read-receipts-ana
 - The "Seen by" line adds one line under some group messages. It is shown only under the last message
   of a run and only when someone has read it, to keep the list quiet.
 
+> **Correction (ADR 0087, 2026-12-27):** the MLS boundary section below is historical. There is
+> no group ciphertext, epoch or leaf state any more; the server stores the group's messages in
+> plaintext and records each account's read cursor (`last_read_at`). What survives unchanged is
+> the account-level limit: a cursor proves some device of an account opened the chat, never that
+> every device did, and the sheet's wording (`chat_seen_by_leaf_note`) says exactly that.
+
 ## The MLS boundary: what the cursor is not (P03-046)
 
 Under MLS (ADR 0067, ADR 0077) two facts must not collapse into one:

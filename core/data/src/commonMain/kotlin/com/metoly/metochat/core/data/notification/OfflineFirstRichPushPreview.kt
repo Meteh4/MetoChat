@@ -20,14 +20,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Turns the generic OS notification of a pushed message into its text, on this device (ADR 0050,
- * Android).
+ * Enriches the OS notification of a pushed message with its text, on this device (Android;
+ * ADR 0050 mechanism, plaintext since ADR 0087).
  *
- * The server still sends the same data-only push. Before the notification is posted, the message
- * Room already holds — or that one normal pager refresh brings in — supplies the same preview text
- * and, for a photo, the same stored image source the chat timeline uses.
+ * Messages are plaintext, so there is nothing to decrypt: the server's data-only push already
+ * carries the preview wording when previews are on. Before the notification is posted, the
+ * message Room already holds — or that one normal pager refresh brings in — supplies the same
+ * preview text and, for a photo, the same stored image source the chat timeline uses.
  *
- * Every uncertainty resolves to `null`, i.e. to the server's generic wording: unsigned-in, offline,
+ * Every uncertainty resolves to `null`, i.e. to the server's wording: unsigned-in, offline,
  * previews switched off or not yet known, a row of another conversation, a missing row, a deleted
  * message, or unsupported content. The preview is only shown in the notification; it is never
  * logged.
