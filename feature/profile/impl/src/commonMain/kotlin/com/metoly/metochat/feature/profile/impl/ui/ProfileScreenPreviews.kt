@@ -7,12 +7,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
+import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
-import org.koin.compose.viewmodel.koinViewModel
+import com.metoly.metochat.core.domain.friend.repository.BlockedUsersRepository
+import com.metoly.metochat.core.domain.friend.usecase.LoadBlockedUsersPageUseCase
+import com.metoly.metochat.core.domain.friend.usecase.SetBlockedUserUseCase
+import com.metoly.metochat.core.model.friend.BlockedUser
+import com.metoly.metochat.core.model.notification.PushPermission
+import com.metoly.metochat.core.model.notification.PushPlatform
 import com.metoly.metochat.core.model.presence.PresenceVisibility
 import com.metoly.metochat.core.model.settings.ThemePreference
 import com.metoly.metochat.core.model.user.DataExportDeliveryMethod
@@ -23,6 +30,22 @@ import com.metoly.metochat.feature.profile.impl.ui.blocked.BlockedUsersViewModel
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
+
+private object PreviewBlockedUsersRepository : BlockedUsersRepository {
+    override suspend fun loadPage(after: BlockedUser?, limit: Int) = AppResult.Success(emptyList<BlockedUser>())
+
+    override suspend fun setBlocked(userId: UserId, blocked: Boolean) = AppResult.Success(Unit)
+}
+
+private val ReadmeProfile = ProfileUiState(
+    userId = "preview-user",
+    username = "avery",
+    nickname = "@avery",
+    fullName = "Avery Morgan",
+    bio = "Coffee, code, and weekend adventures.",
+    email = "avery@example.com",
+    devices = ProfileDevicesUi(signedInDeviceCount = 2),
+)
 
 private fun previewState(state: ProfileUiState = ProfileUiState()) = state.copy(
     username = "metin_k",
@@ -37,6 +60,12 @@ private fun previewState(state: ProfileUiState = ProfileUiState()) = state.copy(
 @Composable
 private fun ProfilePreview(state: ProfileUiState, darkTheme: Boolean) {
     MetoChatTheme(darkTheme = darkTheme) {
+        val blockedUsersViewModel = remember {
+            BlockedUsersViewModel(
+                loadPage = LoadBlockedUsersPageUseCase(PreviewBlockedUsersRepository),
+                setBlocked = SetBlockedUserUseCase(PreviewBlockedUsersRepository),
+            )
+        }
         ProfileScreen(
             state = state,
             toastState = rememberMetoToastState(),
@@ -46,9 +75,32 @@ private fun ProfilePreview(state: ProfileUiState, darkTheme: Boolean) {
             canPromptForNotifications = true,
             onOpenStorage = {},
             onOpenDevices = {},
-            blockedUsersViewModel = koinViewModel<BlockedUsersViewModel>(),
+            blockedUsersViewModel = blockedUsersViewModel,
         )
     }
+}
+
+@Preview(name = "README — Profile", widthDp = 392, heightDp = 852)
+@Composable
+private fun ProfileReadmePreview() {
+    ProfilePreview(state = ReadmeProfile, darkTheme = false)
+}
+
+@Preview(name = "README — Notification settings", widthDp = 392, heightDp = 852)
+@Composable
+private fun SettingsReadmePreview() {
+    ProfilePreview(
+        state = ReadmeProfile.copy(
+            sheet = ProfileSheet.Notifications,
+            notifications = NotificationSettingsUiState(
+                isPushSupported = true,
+                platform = PushPlatform.Android,
+                permission = PushPermission.Granted,
+                previewEnabled = false,
+            ),
+        ),
+        darkTheme = true,
+    )
 }
 
 @Preview

@@ -6,6 +6,12 @@ Navigation 3, Koin and Supabase.
 
 > 📐 **Project rules:** See [PROJECT_RULES.md](./PROJECT_RULES.md) for all architecture, coding, performance, and process standards. These rules are binding. Documentation map: [DOCUMENTATION.md](./DOCUMENTATION.md).
 
+## Screenshots
+
+Sign-in, a group chat, profile, and notification settings, rendered from Compose previews with sample data.
+
+![MetoChat screens in phone frames: sign-in, group chat with a quoted reply, reactions, a deleted message and poll results, profile, and notification settings.](docs/screenshots/metochat-screens.png)
+
 ## Features
 
 - **Authentication** (Supabase Auth)

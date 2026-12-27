@@ -19,12 +19,49 @@ import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
+import com.metoly.metochat.feature.chat.impl.ui.model.PollOptionUi
+import com.metoly.metochat.feature.chat.impl.ui.model.PollUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ReactionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ReplyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.TextLinkUi
 import kotlinx.collections.immutable.persistentListOf
 
 internal val PreviewPeer = ChatPeerUi(title = "Jane Doe", handle = "@jane", avatarUrl = null)
+
+internal val ReadmePreviewChatItems = persistentListOf(
+    previewMessage(5, "Saturday it is. I'll book a table!", isMine = true, status = MessageStatusUi.Seen).copy(
+        messageId = "readme-reply",
+        reply = ReplyUi(
+            messageId = "readme-plan",
+            isFromMe = false,
+            senderName = "Jane",
+            kind = MessageKind.Text,
+            text = "Coffee by the waterfront this weekend?",
+        ),
+        reactions = persistentListOf(ReactionUi(emoji = "❤️", count = 1, isMine = false)),
+    ),
+    previewMessage(4, "", isMine = false).copy(
+        messageId = "readme-poll",
+        senderName = "Riley",
+        body = MessageBodyUi.Poll(
+            PollUi(
+                question = "When should we meet?",
+                multiple = false,
+                options = persistentListOf(
+                    PollOptionUi(id = "saturday", text = "Saturday, 10 AM", votes = 2, selected = true),
+                    PollOptionUi(id = "sunday", text = "Sunday, 11 AM", votes = 1, selected = false),
+                ),
+            ),
+        ),
+    ),
+    previewMessage(3, "", isMine = false).copy(messageId = "readme-deleted", body = MessageBodyUi.Deleted),
+    previewMessage(2, "Coffee by the waterfront this weekend?", isMine = false).copy(
+        messageId = "readme-plan",
+        senderName = "Jane",
+        reactions = persistentListOf(ReactionUi(emoji = "☕", count = 1, isMine = true)),
+    ),
+    DaySeparatorUi(key = "readme-day", label = DateLabel.Today),
+)
 
 internal fun previewMessage(
     id: Int,

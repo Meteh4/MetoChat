@@ -92,6 +92,20 @@ private fun ChatPreview(
     }
 }
 
+@Preview(name = "README — Conversation", widthDp = 392, heightDp = 852)
+@Composable
+private fun ChatReadmePreview() {
+    ChatPreview(
+        state = ChatUiState(
+            peer = PreviewPeer.copy(title = "Weekend Crew", handle = "", isGroup = true, memberCount = 4),
+            items = ReadmePreviewChatItems,
+        ),
+        darkTheme = true,
+        canRecordVoice = true,
+        peerOnlineMemberCount = 2,
+    )
+}
+
 @Preview
 @Composable
 private fun ChatConversationDarkPreview() {
