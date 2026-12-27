@@ -50,7 +50,7 @@ Last reorganised 2026-12-27 (documentation cleanup alongside
 | Storage incidents | [docs/security/incidents.md](docs/security/incidents.md) | INC-001 / INC-002 distilled records and their standing caveats |
 | QA & verification | [docs/qa.md](docs/qa.md) | Checks to run, isolated rehearsals, deployment order, rollback limits, release checklists |
 | Branding | [docs/branding/README.md](docs/branding/README.md) | Icons and store assets |
-| Licence & notices | `LICENSE`, `NOTICE` | Licence text and third-party notices |
+| Licence, notices & security policy | `LICENSE`, `NOTICE`, [SECURITY.md](SECURITY.md) | Licence text, third-party notices, and how to report a vulnerability |
 | Share targets | [docs/share-targets.md](docs/share-targets.md) | OS share-target contracts |
 | Upstream patch | `docs/upstream/` | The carried ComposeMediaPlayer macOS patch |
 | Design system | [core/designsystem/COMPONENT_RULES.md](core/designsystem/COMPONENT_RULES.md) | Component catalogue rules for `core:designsystem` |
