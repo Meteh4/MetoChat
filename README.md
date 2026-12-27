@@ -129,7 +129,7 @@ the trust boundary and incident records live alongside it in `docs/security/`.
    Project settings > Your apps > the Android app, one-to-one with its `google-services.json`);
    without them the app runs normally and reports that notifications are unavailable in this build.
    iOS push additionally needs the `APNS_*` secrets and the entitlements described in
-   [supabase/README.md](./supabase/README.md) §5 — §5.1 lists where each value comes from; Desktop
+   [Push notifications](./supabase/push.md) — its §5.1 lists where each value comes from; Desktop
    needs nothing and shows notifications inside its window. Android asks for the notification
    permission **in the app** (Profile → Notifications → "Allow notifications", R-PERM-1: no prompt
    while the app opens) and registers the device once it is granted.

@@ -26,8 +26,9 @@ STAGED: list[Path] = []
 def stage() -> Path:
     root = Path(tempfile.mkdtemp(prefix="operator-boundary-"))
     shutil.copytree(ROOT / "supabase" / "migrations", root / "supabase" / "migrations")
-    (root / "supabase" / "README.md").write_text((ROOT / "supabase" / "README.md").read_text(encoding="utf-8"),
-                                                  encoding="utf-8")
+    doc = root / guard.DOC
+    doc.parent.mkdir(parents=True, exist_ok=True)
+    doc.write_text((ROOT / guard.DOC).read_text(encoding="utf-8"), encoding="utf-8")
     STAGED.append(root)
     return root
 
@@ -57,12 +58,12 @@ class Anchor(Gate):
         text = (ROOT / guard.DOC).read_text(encoding="utf-8")
         section = guard.section_text(text)
         self.assertTrue(section.startswith("\n") or section == "", "the heading must be followed by content")
-        self.assertIn("Residual metadata", section)
-        self.assertNotIn("\n## 5. ", section, "the section must end before the next top-level heading")
+        self.assertIn("Residual content and metadata", section)
+        self.assertEqual(1, text.count("\n## "), "operations.md has exactly one top-level section heading")
 
     def test_declared_and_live_agree_where_the_document_says_they_do(self):
         d = guard.declared(ROOT)
-        # Files declare 49 RLS enables; the live read-back is 48 — the section states both.
+        # Files declare 49 RLS enables ever; the live read-back is 32 tables — dropped tables explain the gap.
         self.assertEqual(d["rls_tables"], 49)
         self.assertEqual(d["force_rls"], guard.LIVE_KEYS["rls_forced"])
         self.assertEqual(len(d["no_truncate"]), guard.LIVE_KEYS["svc_truncate_refused"])
@@ -82,7 +83,7 @@ class GeneratedTable(Gate):
         text = path.read_text(encoding="utf-8")
         lines = text.splitlines()
         i = lines.index(guard.BEGIN)
-        lines[i + 3] = lines[i + 3].replace("| 49 | 48 of 48 |", "| 47 | 48 of 48 |")
+        lines[i + 3] = lines[i + 3].replace("| 49 ever enabled | 32 of 32 |", "| 47 ever enabled | 32 of 32 |")
         self.assertNotEqual(lines[i + 3], text.splitlines()[i + 3])
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         self.assertTrue(any("first difference at row 3" in f for f in guard.findings(root)), guard.findings(root))
@@ -95,18 +96,18 @@ class GeneratedTable(Gate):
         found = guard.findings(root)
         self.assertTrue(any("no longer matches the tree" in f for f in found), found)
         rendered = "\n".join(guard.render_table(guard.declared(root)))
-        self.assertIn("| 50 | 48 of 48 |", rendered, "the derived row must show the new count, not the old one")
+        self.assertIn("| 50 ever enabled | 32 of 32 |", rendered, "the derived row must show the new count, not the old one")
 
 
 class LiveNumbers(Gate):
     def test_a_wrong_number_is_a_finding(self):
-        root = mutate(stage(), ("rls_on = 48 |", "rls_on = 47 |"))
-        self.assertTrue(any("rls_on = 47, but this turn's read recorded 48" in f for f in guard.findings(root)),
+        root = mutate(stage(), ("rls_on = 32 |", "rls_on = 31 |"))
+        self.assertTrue(any("rls_on = 31, but this turn's read recorded 32" in f for f in guard.findings(root)),
                         guard.findings(root))
 
     def test_a_missing_number_is_a_finding(self):
-        root = mutate(stage(), ("tables_without_policies = 19", "tables with no policy"))
-        self.assertTrue(any("`tables_without_policies = 19` is not stated" in f for f in guard.findings(root)),
+        root = mutate(stage(), ("tables_without_policies = 8", "tables with no policy"))
+        self.assertTrue(any("`tables_without_policies = 8` is not stated" in f for f in guard.findings(root)),
                         guard.findings(root))
 
     def test_recheck_query_must_stay_read_only(self):
@@ -153,17 +154,15 @@ class Claims(Gate):
         path.write_text(text[:start] + text[end:], encoding="utf-8")
         self.assertTrue(any("residual-metadata half" in f for f in guard.findings(root)), guard.findings(root))
 
-    def test_flag_sentence_must_carry_both_counts(self):
-        root = mutate(stage(), ("`messages.is_encrypted` is a flag, not proof: the project reported "
-                                "messages_flagged_encrypted = 8",
-                                "`messages.is_encrypted` is a per-row flag the client sets; the project reports "
-                                "messages_other_flag = 8"))
-        self.assertTrue(any("does not both call the column a flag and cite" in f for f in guard.findings(root)),
+    def test_flag_sentence_must_say_dropped(self):
+        root = mutate(stage(), ("`messages.is_encrypted` was dropped by the plaintext migration",
+                                "`messages.is_encrypted` remains the seal flag"))
+        self.assertTrue(any("plaintext migration dropped the column" in f for f in guard.findings(root)),
                         guard.findings(root))
 
     def test_a_fourth_protected_table_is_a_finding(self):
-        root = mutate(stage(), ("`mls_device_revocation_audit`\nrefuses TRUNCATE",
-                                "`mls_device_revocation_audit` and `messages`\nrefuses TRUNCATE"))
+        root = mutate(stage(), ("`storage_deletion_journal`\nrefuses TRUNCATE",
+                                "`storage_deletion_journal` and `messages`\nrefuses TRUNCATE"))
         self.assertTrue(any("the migrations install the guard on" in f for f in guard.findings(root)),
                         guard.findings(root))
 
@@ -184,7 +183,7 @@ class Claims(Gate):
         path = root / guard.DOC
         text = path.read_text(encoding="utf-8")
         start = text.index(guard.HEADING)
-        end = text.index("## 5. Push notifications", start)
+        end = len(text)  # the operator section runs to the end of operations.md
         path.write_text(text[:start] + text[end:], encoding="utf-8")
         self.assertEqual([f"{guard.DOC}: the operator section ({guard.HEADING!r}) is missing — P09-024 has "
                           f"nothing to check"], guard.findings(root))

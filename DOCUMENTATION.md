@@ -35,7 +35,10 @@ Last reorganised 2026-12-27 (documentation cleanup alongside
 | Product overview | [README.md](README.md) | What the app is, features, security status |
 | Engineering rules (binding) | [PROJECT_RULES.md](PROJECT_RULES.md) | Module boundaries, stack, UI/UX rules, testing, security rules |
 | Architecture decisions | [docs/adr/README.md](docs/adr/README.md) | Index of living ADRs and removed superseded ones |
-| Backend (Supabase) | [supabase/README.md](supabase/README.md) | Migrations, Edge Functions, deployment rules, operator boundary |
+| Backend (Supabase) — entry | [supabase/README.md](supabase/README.md) | Connect the app, apply the configuration, troubleshooting; links to the sub-documents below |
+| Backend schema & storage | [supabase/schema.md](supabase/schema.md), [supabase/storage.md](supabase/storage.md) | Tables/RPCs/error codes; retention, attachment registry, deletion journal |
+| Backend operations, auth & push | [supabase/operations.md](supabase/operations.md), [supabase/auth.md](supabase/auth.md), [supabase/push.md](supabase/push.md) | Operator boundary (guarded), Google/Apple sign-in, FCM/APNs setup |
+| Backend history | [supabase/history.md](supabase/history.md) | Historical: the removed MLS device directory, kept verbatim |
 | Backend source | `supabase/migrations/`, `supabase/functions/`, `supabase/config.toml` | The schema and functions themselves (the full migration history) |
 | Local database (Room) | [core/database/README.md](core/database/README.md) | Schema v25 (plaintext), entities, migration checklist |
 | Room schema exports | [core/database/schemas/README.md](core/database/schemas/README.md) | Committed schema JSON history and its known gaps |
@@ -64,7 +67,7 @@ there is no CI — the owner runs these before accepting a change.
 |---|---|---|
 | Product-claims lint | `python3 tools/verify-product-claims.py` | Public E2EE/privacy claims in README and UI strings |
 | README ↔ migrations | `python3 tools/verify-readme-functions.py` | Every function named in README exists in the migration chain |
-| Operator boundary | `python3 tools/verify-operator-boundary-doc.py` | The operator table in `supabase/README.md` matches the tree |
+| Operator boundary | `python3 tools/verify-operator-boundary-doc.py` | The operator table in `supabase/operations.md` matches the tree and the pinned live read-back |
 | Witness hygiene | `python3 tools/verify-witness-hygiene.py` | PGlite replay tables in the two test READMEs match the migrations |
 | Documentation integrity | `python3 tools/verify-documentation.py` | Markdown links, heading anchors, hub reachability, ADR index completeness |
 | Migration schemas | `python3 tools/verify-migration-schemas.py` | Migration chain integrity |
@@ -86,10 +89,10 @@ there is no CI — the owner runs these before accepting a change.
 Each `tools/verify-*.py` gate has a mutation suite beside it (`tools/test_verify_*.py`);
 run the relevant one after touching a gate: `python3 -m unittest tools.test_verify_<gate>`.
 
-Known state at the 2026-12-27 cleanup: `verify-operator-boundary-doc.py` reports one
-pre-existing finding (operator table drift) that predates the cleanup; several tool test
-suites were already red on the untouched tree. Neither was introduced or hidden by the
-cleanup — check the specific gate you are about to rely on.
+Known state: `verify-operator-boundary-doc.py` is green as of the 2026-12-27 backend split
+(live values re-read SELECT-only that day; the migration ledger head matches the tree). Several
+other tool test suites were already red on the untouched tree before the cleanups — check the
+specific gate you are about to rely on.
 
 ## What the 2026-12-27 cleanup removed
 

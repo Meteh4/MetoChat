@@ -28,9 +28,9 @@ Notes:
 - Run the mutation suite of any gate you touch (`tools/test_verify_<gate>.py`).
 - `scripts/selftest` intentionally uses `cleanJvmTest --no-build-cache`: a sweep whose
   tasks are all `UP-TO-DATE` must never be readable as a test run.
-- At the 2026-12-27 cleanup, `tools/verify-operator-boundary-doc.py` already reported one
-  pre-existing finding (operator-table drift). Fix it by re-running its `--emit-table` and
-  re-reading the live half of `supabase/README.md`; do not silence it by editing the gate.
+- When the schema changes, `tools/verify-operator-boundary-doc.py` goes red by design: fix it
+  by re-running `--emit-table` and re-reading the live project (SELECT-only), updating the gate's
+  pinned live values and `supabase/operations.md` together — never by editing the gate to match drift.
 
 ## Isolated test environment
 
