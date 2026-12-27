@@ -43,13 +43,13 @@ counters — and then **executes** `retention_run()` for real, 69 assertions:
 
 **This is local evidence, not production evidence.** PGlite is not the deployed project; it proves
 the SQL compiles and behaves, and nothing more. Acceptance for P06-033 is verified against the live
-project by probe L in `docs/qa/p06-isolated-verification-runbook.md` §6h, and no test here erases
+project by probe L in `docs/qa.md#isolated-test-environment` §6h, and no test here erases
 anything — there is no Storage API, no worker and no byte deletion in the chain.
 
 ## `rehearse-probe-l.mjs` (probe L dry run, 56 checks)
 
 Probe L's SQL is written in the runbook before it is ever executed, so this lifts the blocks
-**verbatim out of `docs/qa/p06-isolated-verification-runbook.md`** — §6h.0 through §6h.3 plus §7h.1
+**verbatim out of `docs/qa.md#isolated-test-environment`** — §6h.0 through §6h.3 plus §7h.1
 and §7h.2, with no copy-paste drift — applies the real twelve-file chain to PGlite and runs them,
 asserting the structural expectations and printing the live-data values it cannot know.
 

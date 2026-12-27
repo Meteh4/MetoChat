@@ -209,7 +209,7 @@ decided — hiding is right, hiding *silently* was not.
   not configurable inside the app — the locator re-checks every 30 s while nothing is found, but a
   settings row and a "locate `ffmpeg`" flow are a later, separate decision; a bundled binary
   remains a future option behind the same locator.
-- **Audit.** [The flawlessness audit](../reviews/2026-10-22-desktop-video-transcoding-analysis.md) walked
+- **Audit.** The flawlessness audit (formerly `docs/reviews/2026-10-22-desktop-video-transcoding-analysis.md`, removed in the 2026-12-27 cleanup) walked
   this decision a second time and closed its findings in code, tests and docs: capability detection,
   the retry before a refusal, the right words at send time, HDR and colour, concurrency and the disk,
   the composer's gate, the preset, and the CI job that runs the JVM suites.

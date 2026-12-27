@@ -4,7 +4,7 @@
 - **Status:** Accepted
 - **Date:** 2026-10-29
 - **Supersedes:** The opaque selected-fill portion of R-COMP-54 and the "chips are never glass" wording in R-COMP-53 / PROJECT_RULES §11.2. The rest of the chip contract is unchanged.
-- **Review:** [Four-perspective filter-chip review](../reviews/2026-10-29-filter-chip-selection-lens-review.md)
+- **Review:** Four-perspective filter-chip review
 
 ## Context
 

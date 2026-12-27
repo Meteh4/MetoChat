@@ -6,7 +6,7 @@
 > source routes S3 listing through a database listing; the deployed version is not established.
 > The old P00-092 procedure must not be run or used to infer physical erasure or recoverability.
 > A documented independent method is needed; until then physical status remains Unknown. See the
-> STOP notice in `docs/qa/storage-orphan-reconciliation-runbook.md`.
+> STOP notice in `docs/qa.md#retention-and-storage-safety`.
 
 - **Roadmap task:** P00-017 (owner decision, decided 2026-11-08); **updated 2026-12-27 under
   [ADR 0087](../../docs/adr/0087-remove-e2ee-plaintext-messaging.md)** — end-to-end encryption was
@@ -17,7 +17,7 @@
   encryption to claim.
 - **Related requirement:** SR-35 (primary), SR-19, SR-22, SR-34, SR-42, SR-43
 - **Companion documents:** `supabase-trust-boundary-matrix.md` (field-level leakage),
-  `incident-retention-storage-loss.md` (INC-001), `incident-storage-erasure-failure.md` (INC-002)
+  `incidents.md` (INC-001, INC-002)
 - **Consumed by:** P09-014, P09-018…P09-022, P09-028, P09-047, P09-077
 
 
@@ -209,7 +209,7 @@ A notice that can state neither what was lost nor whether it can be restored wou
 informing them. The owner judged that establishing scope first produces a more useful disclosure.
 
 **Named unblock:** **P00-092**, the read-only S3-protocol orphan inventory
-(`docs/qa/storage-orphan-reconciliation-runbook.md`). It establishes per-bucket whether backend bytes
+(`docs/qa.md#retention-and-storage-safety`). It establishes per-bucket whether backend bytes
 still exist for catalog rows that are gone. **P00-093** (restore catalog rows for surviving bytes)
 consumes the same output, so one procedure answers both.
 

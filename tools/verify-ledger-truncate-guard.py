@@ -2,7 +2,7 @@
 """Static ratchet: the two append-only ledgers cannot be emptied with TRUNCATE, and the paths that look like
 they would fix it are refused too.
 
-Companion to `verify-mls-key-history-ledger.py` (H1–H6, the ledger's own shape). This file exists because of a
+Historical companion: `verify-mls-key-history-ledger.py` (removed 2026-12-27 with the MLS design). The storage-deletion-journal half of this guard is live. This file exists because of a
 measurement that contradicted the obvious fix, so its rules are as much about *not* doing things as about doing
 them. P03-100 read the live catalog before writing `20270118131000`:
 

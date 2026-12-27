@@ -70,7 +70,7 @@ decision to point at.
 - **Historical records stay:** superseded ADRs keep their original text under a
   superseded banner; applied Supabase migrations are immutable history and are not
   edited; dated QA runs and `tools/verify-mls-*` scripts remain as evidence about the
-  removed design (see `docs/qa/README.md`). None of them describe current behaviour.
+  removed design (see `docs/qa.md`). None of them describe current behaviour.
 
 ## Reintroducing E2EE later
 
@@ -79,3 +79,14 @@ a protocol-selection ADR (the OpenMLS choice in ADR 0064 was never integrated an
 not be treated as current), schema and client migrations in both directions if
 plaintext history already exists, notification/widget behaviour re-decided for sealed
 rows, and fresh evidence gates in `product-claims-policy.md` before any claim ships.
+
+## Addendum (2026-12-27): documentation cleanup
+
+Later the same day the documentation tree was consolidated (see `DOCUMENTATION.md` at the
+repository root): the fully superseded ADRs (0048, 0050, 0051, 0052, 0056, 0057, 0059, 0060, 0064, 0065, 0066, 0067, 0068, 0075, 0076, 0077, 0078, 0079, 0082, 0083, 0084, 0085, 0086) were deleted — their numbers and
+titles stay listed in `docs/adr/README.md`, and the full texts remain in git history. Dated QA
+runbooks and review notes were replaced by the single distilled `docs/qa.md`; the two incident
+records were distilled into `docs/security/incidents.md`; and the stale MLS-era gates in `tools/`
+(were already failing against the plaintext tree, or verified only the immutable migration
+history of the removed design) were deleted. This overrides the earlier statement above that
+dated QA runs and `tools/verify-mls-*` scripts remain as evidence.

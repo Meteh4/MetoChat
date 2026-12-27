@@ -101,7 +101,7 @@ def render_table(d: dict) -> list[str]:
         f"| functions a client cannot execute | — | {LIVE_KEYS['functions_locked_from_clients']} locked, {LIVE_KEYS['functions_executable_by_anon']} reachable as `anon` | the `anon` set is trigger support bodies, not RPCs |",
         f"| `set search_path = ''` pins | {d['pins']} of {d['pin_any']} pins written | {LIVE_KEYS['functions_total'] - 2} of {LIVE_KEYS['functions_total']} carry a pin | the 2 without are the append-only guards named in §4's directory section |",
         f"| policies | {d['policy_create']} created − {d['policy_drop']} dropped | {LIVE_KEYS['policies_live']} in `pg_policy`, {LIVE_KEYS['tables_without_policies']} tables with none | **no** — and that is the point: policy counts are not recoverable from text |",
-        f"| migrations defining a function | {d['new_functions']} first definitions, {d['replaced_functions']} redefinitions | — | rollback limits: `docs/qa/p09-013-rollback-limits.md` |",
+        f"| migrations defining a function | {d['new_functions']} first definitions, {d['replaced_functions']} redefinitions | — | rollback limits: `docs/qa.md#rollback-limits` |",
     ]
     return rows
 

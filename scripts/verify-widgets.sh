@@ -5,7 +5,7 @@
 # review can catch without a JDK/Gradle/Xcode: broken XML/plist, unresolved native resource
 # references, deep-link constants drifting apart between Kotlin and Swift, a message id leaking back
 # into a saved route, and forbidden logging/null-assertion patterns. Run the Gradle/Xcode commands
-# in docs/qa/home-screen-widgets-release-checklist.md on a real toolchain as well.
+# in docs/qa.md#release-checklists on a real toolchain as well.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

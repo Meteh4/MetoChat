@@ -20,7 +20,7 @@
 > This notice does not silently rewrite the historical acceptance above. SR-21 remains unmet; the
 > durable fix is P06-036…P06-042, interim containment is proposed in ADR 0081 (P00-097, undecided),
 > and user-facing wording was corrected under P09-079. Evidence:
-> `docs/security/incident-storage-erasure-failure.md`.
+> `docs/security/incidents.md#inc-002-erasure-deletes-catalog-rows-not-physical-bytes`.
 
 ## Context
 

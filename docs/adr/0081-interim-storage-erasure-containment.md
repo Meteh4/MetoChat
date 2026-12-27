@@ -6,7 +6,7 @@
 - **Date:** 2026-11-09
 - **Tasks:** P00-097…P00-101; durable fix remains P06-022…P06-042
 - **Requirements:** SR-20, SR-21
-- **Incidents:** INC-001 (`incident-retention-storage-loss.md`), INC-002 (`incident-storage-erasure-failure.md`)
+- **Incidents:** INC-001 and INC-002 (`docs/security/incidents.md`)
 
 ## 1. Context
 
@@ -168,5 +168,5 @@ nothing, since there is no path to journal.
 - Supabase Docs, *Storage: unexpectedly high usage* — direct SQL deletion leaves orphaned files
   consuming space.
 - Live `storage.protect_delete()` body and `protect_objects_delete` trigger, read 2026-11-09.
-- `docs/qa/storage-deletion-journal-runbook.md` — review, validation, deployment, re-check.
-- `docs/qa/storage-orphan-reconciliation-runbook.md` — historical inventory (P00-092).
+- `docs/qa.md#retention-and-storage-safety` — review, validation, deployment, re-check.
+- `docs/qa.md#retention-and-storage-safety` — historical inventory (P00-092).

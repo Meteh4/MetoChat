@@ -251,7 +251,7 @@ group INSERTs against the rollout
 switch and rejects signed rows that carry cleartext location coordinates or link previews. Metadata
 refresh, content-clearing deletes, quote scrubbing and server-authored membership events remain
 possible. It does **not** make direct chats or disabled groups E2EE, protect Storage/attachments, or
-replace the universal ciphertext-only release migration ([ADR 0058](../docs/adr/0058-protocol-first-automatic-e2ee.md)). The migration has only been exercised with isolated PGlite fixtures; do not treat it as applied to a live project.
+replace the universal ciphertext-only release migration (ADR 0058). The migration has only been exercised with isolated PGlite fixtures; do not treat it as applied to a live project.
 
 **Encrypted location shape (historical):** `20261201120000_encrypted_location_shape.sql` permits `location`
 messages whose coordinates and label are only in the sealed envelope and requires public location
@@ -420,12 +420,13 @@ refuses the direct call (`0A000 trigger functions can only be called as triggers
 was measured for the ledger pair, and the third one is new here, so what is claimed about it is only that its body
 raises a constant and that `tools/p02-039-tests/` runs it. It is a
 statement about a return type, so it is enforced rather than remembered: rule H6 of
-`tools/verify-mls-key-history-ledger.py` fails the day either one stops being a trigger function, and the same rule
-fails if the append-only guard's body grows a data access.
+the former `tools/verify-mls-key-history-ledger.py` (removed 2026-12-27 with the MLS design) failed the day either one stopped
+being a trigger function, and the same rule
+failed if the append-only guard's body grows a data access.
 
 24 of the 27 pin `search_path` to the empty schema. The three that do not are that trigger trio, and the wider pin
 belongs to the recorder, which has to resolve the ledger table it writes; a fourth variation would be the shape of a
-search-path hijack, so `tools/verify-directory-trust-doc.py` refuses one. The new guard pins nothing on purpose:
+search-path hijack, so the former `tools/verify-directory-trust-doc.py` (removed 2026-12-27) refused one. The new guard pins nothing on purpose:
 like the ledger's, its body reads no object, so a pinned path would be an authority with nothing to use it on.
 
 One consequence of that ceiling belongs to the operator, not the app: `get_mls_conversation_devices` may now answer
@@ -433,14 +434,14 @@ One consequence of that ceiling belongs to the operator, not the app: `get_mls_c
 refused you" and "this group has no devices". The read refuses rather than paging because its rows decide who joins
 a group; the ceiling is 10 000 rows, which is 100 participants (the `MC015` group cap, enforced in
 `create_group_conversation` and `add_group_members`) times 100 device generations each, and reaching it means a
-group's members have accumulated history the schema never prunes. `tools/verify-directory-fetch-bound.py` pins that
+group's members have accumulated history the schema never prunes. the former `tools/verify-directory-fetch-bound.py` (removed with the directory design) pinned that
 shape — one literal, one probe, a refusal in front of the answer — and `tools/p02-038-tests/` ran it against real
 Postgres, including the row at which the answer stops being returned.
 
 And the limit that no grant can express: `revoke_mls_device` retires a row in the directory. It does not evict the
 device from an MLS group, and it cannot — group removal is a separate path (`P02-026`). Revoking here changes who
 the app encrypts to next, not what the departed device can still read. The user-facing wording is held to the same
-line by `tools/verify-mls-revoke-claims.py` (R3) and `tools/verify-session-device-copy.py`.
+line by the former `tools/verify-mls-revoke-claims.py` (R3) and `tools/verify-session-device-copy.py` (both removed with the directory design).
 
 Enrollment is the one place where a client token can *grow* a table, so it carries a ceiling (`P02-036`,
 `20270118131200_mls_device_registration_quota.sql`). `register_mls_device` refuses a ninth new device identity per
@@ -728,7 +729,7 @@ supabase/functions`), and the live status codes for a missing object were observ
 against a throwaway fixture — not against user data. The code is written so a wrong guess stays safe:
 only an explicit 2xx is ever treated as `confirmed`, and everything else means "not erased". The
 isolated procedure is in
-[`docs/qa/p06-isolated-verification-runbook.md`](../docs/qa/p06-isolated-verification-runbook.md) §6j.
+[`docs/qa.md#isolated-test-environment`](../docs/qa.md#isolated-test-environment) §6j.
 
 ### The operator's view: grants, RLS, function lifecycle, and what stays visible
 
@@ -765,7 +766,7 @@ message content was read: the message table was counted, not selected from.
 | functions a client cannot execute | — | 103 locked, 10 reachable as `anon` | the `anon` set is trigger support bodies, not RPCs |
 | `set search_path = ''` pins | 357 of 358 pins written | 223 of 225 carry a pin | the 2 without are the append-only guards named in §4's directory section |
 | policies | 68 created − 9 dropped | 45 in `pg_policy`, 19 tables with none | **no** — and that is the point: policy counts are not recoverable from text |
-| migrations defining a function | 136 first definitions, 225 redefinitions | — | rollback limits: `docs/qa/p09-013-rollback-limits.md` |
+| migrations defining a function | 136 first definitions, 225 redefinitions | — | rollback limits: `docs/qa.md#rollback-limits` |
 <!-- end generated table -->
 
 **Why the middle column cannot be derived from the last one.** The repository writes 68 `create policy` statements

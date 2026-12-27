@@ -7,7 +7,7 @@ Why this exists, measured rather than imagined (2026-11-16): the P02-038 witness
 `directory fetch bound: 11 groups of assertions passed` and I recorded that as a pass. Running the same file
 straight gave exit status **99**; `npm test` gave **100**. PGlite leaves its WASM instance running after the last
 query, and a Node process that exits around it returns non-zero *with no error message*. Four of the five witness
-directories had that defect until this gate was written — every assertion passing, every `npm test` red. `docs/qa/static-verification-baseline.md` §5 already warns
+directories had that defect until this gate was written — every assertion passing, every `npm test` red. `docs/qa.md` §5 already warns
 about capturing status through a pipe; this is the same trap from the other side, where the *stdout* was believed
 and the status was never asked.
 

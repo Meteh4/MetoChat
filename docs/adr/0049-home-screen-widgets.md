@@ -306,7 +306,7 @@ xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp \
   -destination 'platform=iOS Simulator,name=iPhone 16' build
 ```
 
-Then follow [`docs/qa/home-screen-widgets-release-checklist.md`](../qa/home-screen-widgets-release-checklist.md)
+Then follow [`docs/qa.md#release-checklists`](../qa.md#release-checklists)
 on a real device: both widgets on the picker, per-instance configuration, light/dark forcing,
 previous/next, tap-to-message, sign-out, account switch, previews off, archived chats, offline and
 lock-screen families.

@@ -107,8 +107,8 @@ Navigation 3, Koin and Supabase.
   catalog rows for live media (contained 2026-11-09, under the removed encryption design — the
   attachment registry is the plaintext-era replacement mechanism), and account deletion removes
   catalog rows without erasing the underlying files. See
-  [INC-001](./docs/security/incident-retention-storage-loss.md) and
-  [INC-002](./docs/security/incident-storage-erasure-failure.md). Both records predate the
+  [INC-001](docs/security/incidents.md#inc-001-retention-sweep-deletes-live-media-2026-11-09) and
+  [INC-002](docs/security/incidents.md#inc-002-erasure-deletes-catalog-rows-not-physical-bytes). Both records predate the
   plaintext switch; their current live status must be re-verified against the deployed project
   rather than assumed closed.
 - **Deleting your account does not erase uploaded files** from server storage today, and no deletion
@@ -205,11 +205,11 @@ The app handles these URLs of the `metochat` scheme:
   chat at exactly that message. The message id travels through an ephemeral one-shot hand-off,
   never through the saved navigation route ([ADR 0049](./docs/adr/0049-home-screen-widgets.md)).
   Native release validation follows the
-  [home-screen widgets QA checklist](./docs/qa/home-screen-widgets-release-checklist.md); run
+  [home-screen widgets QA checklist](docs/qa.md#release-checklists); run
   `bash scripts/verify-widgets.sh` for toolchain-free structural checks.
 - `metochat://user/<handle>` — friend invites shared as links or QR codes. On Android/iOS, a valid
   invite opens a profile confirmation before any request is sent; malformed invites open an
   explanatory state instead of reaching auth. Desktop does not register a custom URL scheme and
   accepts the same value through Add friend's paste field instead
   ([ADR 0047](./docs/adr/0047-qr-user-invites.md), R-NAV-13). Physical release validation follows
-  the [QR invite QA checklist](./docs/qa/qr-user-invites-release-checklist.md).
+  the [QR invite QA checklist](docs/qa.md#release-checklists).

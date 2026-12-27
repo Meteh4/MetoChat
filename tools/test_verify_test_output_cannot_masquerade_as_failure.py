@@ -18,7 +18,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 GATE = ROOT / "tools/verify-test-output-cannot-masquerade-as-failure.py"
 
 LEDGER_TEST = "tools/test_verify_ledger_truncate_guard.py"
-BUDGET_TEST = "tools/test_verify_mls_write_budget.py"
+EXIT_TEST = "tools/test_verify_message_access_gates.py"
 LEDGER_GATE = "tools/verify-ledger-truncate-guard.py"
 
 
@@ -35,8 +35,8 @@ class GateTest(unittest.TestCase):
         # that verifier reads supabase/migrations - so the fixture needs the real SQL too.
         # Every gate a test file patches must exist too: the gate reads `fail()` from the gate's
         # own source to learn whether the replaced function used to raise SystemExit.
-        for name in ("test_verify_mls_write_budget", "test_verify_message_access_gates",
-                     "test_verify_mls_key_history_ledger", "test_verify_ledger_truncate_guard"):
+        for name in ("test_verify_message_access_gates",
+                     "test_verify_ledger_truncate_guard"):
             src = ROOT / "tools" / (name[len("test_"):].replace("_", "-") + ".py")
             if src.is_file():
                 shutil.copy2(src, self.tmp / "tools" / src.name)
@@ -85,7 +85,7 @@ class GateTest(unittest.TestCase):
     def test_a_patch_that_swallows_system_exit_is_caught(self) -> None:
         """The opposite mask: green-looking, but every expected refusal becomes an error."""
         self.edit(
-            BUDGET_TEST,
+            EXIT_TEST,
             "    raise SystemExit(1)",
             "    pass",
         )
@@ -103,8 +103,8 @@ class GateTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("reserved" if "reserved" in result.stdout else "prefix", result.stdout)
 
-    def test_a_fifth_patch_needing_review_is_caught(self) -> None:
-        """The pin is 4; a new file patching `guard.fail` must be looked at."""
+    def test_a_new_patch_needing_review_is_caught(self) -> None:
+        """The pin is 2; a new file patching `guard.fail` must be looked at."""
         extra = self.tmp / "tools" / "test_zz_new_suite.py"
         extra.write_text(
             "from __future__ import annotations\n"
@@ -118,7 +118,7 @@ class GateTest(unittest.TestCase):
         )
         result = self.run_gate()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("measured 5", result.stdout)
+        self.assertIn("measured 3", result.stdout)
 
     def test_the_ledger_gate_failing_on_the_real_tree_is_caught(self) -> None:
         """If the gate it audits starts failing, the old phantoms were hiding something."""

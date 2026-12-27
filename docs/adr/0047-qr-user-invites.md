@@ -172,7 +172,7 @@ DeepLinkRoutes         AddFriendViewModel
 - The code has an independent, deterministic test oracle instead of relying on visual resemblance.
 - Release candidates must compile/test Kotlin, Android, Desktop, the Kotlin iOS framework and the
   Swift app bridge. Physical sign-off follows
-  [`docs/qa/qr-user-invites-release-checklist.md`](../qa/qr-user-invites-release-checklist.md).
+  [`docs/qa.md#release-checklists`](../qa.md#release-checklists).
 
 ### Trade-offs
 

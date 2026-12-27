@@ -918,7 +918,7 @@ section; where the two disagree, this document wins.
 | **R-WIDGET-5** | Deep-link shape, file names, App Group id, refresh action and all limits live in `WidgetContract`. Native Swift/Android literals mirror them with a cross-reference comment; `scripts/verify-widgets.sh` enforces the agreement. |
 | **R-WIDGET-6** | Avatar downloads are HTTPS-only, size-capped and streamed; file names are validated before reading. JSON/bitmap decoding happens on an IO dispatcher, and decoded avatars are downsampled and cached. |
 | **R-WIDGET-7** | Options (scope, previews, unread-only, theme) belong to the **widget instance**, not to the snapshot. Android uses a configuration Activity + per-id `SharedPreferences`; iOS uses `AppIntentConfiguration`. Deleting a widget removes its settings and page index. |
-| **R-WIDGET-8** | Native widgets ship real picker previews (`previewImage`, `previewLayout` on API 31+, SwiftUI placeholders), content descriptions, and the release checklist at `docs/qa/home-screen-widgets-release-checklist.md`. |
+| **R-WIDGET-8** | Native widgets ship real picker previews (`previewImage`, `previewLayout` on API 31+, SwiftUI placeholders), content descriptions, and the release checklist at `docs/qa.md#release-checklists`. |
 
 ### 11.10 Push previews (plaintext)
 
