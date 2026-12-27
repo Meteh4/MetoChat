@@ -21,11 +21,11 @@ guard = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(guard)
 
 ROOT = Path(__file__).resolve().parents[1]
-WITNESS = "p02-038-tests"
-TEST_FILE = "directory-fetch-bound.test.mjs"
+WITNESS = "p02-028-tests"
+TEST_FILE = "push-cleanup.test.mjs"
 CLOSE_COMMENT = "// PGlite's runtime leaves the WASM instance alive"
 
-STAMP = "20270118131600_mls_directory_fetch_bound.sql"
+STAMP = "20270118131500_push_registration_session_binding.sql"
 
 
 def stage(directory: str = WITNESS) -> Path:
@@ -123,10 +123,10 @@ class Gate(unittest.TestCase):
         root = stage()
         pkg = root / "tools" / WITNESS / "package.json"
         data = json.loads(pkg.read_text(encoding="utf-8"))
-        data["scripts"]["test"] = "node directory-fetch-bound.test.mjs"  # the second file is dropped
+        data["scripts"]["test"] = "node other.test.mjs"  # the real witness is dropped from the script
         pkg.write_text(json.dumps(data, indent=2), encoding="utf-8")
         found = findings(root)
-        self.assertTrue(any("does not run directory-scoping.test.mjs" in f for f in found), found)
+        self.assertTrue(any("does not run push-cleanup.test.mjs" in f for f in found), found)
 
     def test_a_directory_with_no_manifest_is_a_finding(self):
         root = stage()
@@ -182,7 +182,7 @@ class Gate(unittest.TestCase):
         # `migrations/NNNN_name.sql` would call that directory documented while seeing none of what it applies.
         root = stage()
         p = test_path(root, name="bare-chain.test.mjs")
-        p.write_text('const db = new PGlite();\nconst CHAIN = ["20270118131600_mls_directory_fetch_bound.sql"];\n'
+        p.write_text('const db = new PGlite();\nconst CHAIN = ["' + STAMP + '"];\n'
                      "await db.exec('select 1');\nawait db.close();\n", encoding="utf-8")
         pkg = root / "tools" / WITNESS / "package.json"
         data = json.loads(pkg.read_text(encoding="utf-8"))
@@ -191,7 +191,7 @@ class Gate(unittest.TestCase):
         readme = root / "tools" / WITNESS / "README.md"
         # The README also names the migration in prose as a bare timestamp, and the gate's rule is "the stamp
         # appears somewhere in this file" — so a mutation that only edited the table would prove nothing.
-        readme.write_text(readme.read_text(encoding="utf-8").replace("20270118131600", "19990101100000"),
+        readme.write_text(readme.read_text(encoding="utf-8").replace(STAMP[:14], "19990101100000"),
                           encoding="utf-8")
         found = findings(root)
         self.assertTrue(any(STAMP in f for f in found), found)

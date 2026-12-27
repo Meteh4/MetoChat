@@ -2,10 +2,12 @@
 
 A lint rule that never fires is decoration. These tests feed the rule the sentences it forbids and the
 negated forms that are required, and they check the ADR guard by deleting the sentence from a copy.
+
+The ADR-guard case was retired in the plaintext rewrite: `check_media_fs_statement` was
+removed from the claims gate and ADR 0078 was superseded (ADR 0087) and deleted, so there
+is no statement left for that guard to fire on. The four sentence-level rules remain.
 """
 import importlib.util
-import shutil
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -35,20 +37,6 @@ class MediaForwardSecrecyClaims(unittest.TestCase):
         findings = claims.check_text(
             "Eski anahtarları silmek medyaya erişimi kaldırır.", "test:tr")
         self.assertTrue(any("[media-fs-tr]" in f for f in findings), findings)
-
-    def test_adr_guard_fires_when_the_sentence_is_removed(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "docs" / "adr").mkdir(parents=True)
-            shutil.copy(ROOT / "docs" / "adr" / "0078-mls-operational-policy.md",
-                        root / "docs" / "adr" / "0078-mls-operational-policy.md")
-            self.assertEqual(claims.check_media_fs_statement(root), [])
-            adr = root / "docs" / "adr" / "0078-mls-operational-policy.md"
-            adr.write_text(adr.read_text(encoding="utf-8").replace(
-                "does not forward-secure attachments", "is forward secure"), encoding="utf-8")
-            findings = claims.check_media_fs_statement(root)
-            self.assertEqual(len(findings), 1, findings)
-            self.assertIn("asymmetry statement", findings[0])
 
 
 if __name__ == "__main__":

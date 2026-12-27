@@ -195,6 +195,11 @@ class LiveRepositoryTest(unittest.TestCase):
         # `public.mls_key_packages` rows via `prune_mls_key_packages()`, and its two mentions of
         # `storage.objects` are comments asserting that no Storage sweep happens here.
         "20270118130200_mls_key_package_pruning.sql",
+        # The plaintext migration redefined `retention_run` (24->25). Reviewed: the new
+        # body deletes expired `messages`/`message_tombstones` rows only and carries an
+        # explicit guard comment that no `storage.objects` DELETE is executed; the
+        # contained queue sweep from `20270118120300` is inherited unchanged.
+        "20270119120000_plaintext_messaging.sql",
         # P03-023 did not redefine `retention_run`, but the same provenance rule now covers a
         # second retention-adjacent function; see AUDIT-328 for why that file is in the history.
     )

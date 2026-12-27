@@ -172,8 +172,8 @@ class GateCases(unittest.TestCase):
         )
         root = edit_file(
             newest,
-            "create or replace view public.message_details\nwith (security_invoker = true)\nas",
-            "create or replace view public.message_details\nas",
+            "create view public.message_details\nwith (security_invoker = true)\nas",
+            "create view public.message_details\nas",
         )
         self.assert_fails(root, "message_details")
 
