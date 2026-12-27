@@ -66,7 +66,11 @@ android {
     }
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 + resource shrinking (PROJECT_RULES: R8 is enabled in release builds).
+            // Keep rules live in proguard-rules.pro; a release build also needs a
+            // signing config before it can be installed anywhere.
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
