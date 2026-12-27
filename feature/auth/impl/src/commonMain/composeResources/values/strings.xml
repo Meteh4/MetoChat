@@ -56,6 +56,7 @@
     <string name="auth_requirement_digit">At least one number</string>
     <string name="auth_requirement_met">Met</string>
     <string name="auth_requirement_not_met">Not met</string>
+    <string name="auth_requirement_status">%1$s: %2$s</string>
 
     <!-- Validation errors -->
     <string name="auth_error_email_blank">Enter your email address.</string>

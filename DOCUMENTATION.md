@@ -79,6 +79,7 @@ there is no CI — the owner runs these before accepting a change.
 | Push cleanup | `python3 tools/verify-push-cleanup-scoping.py`, `tools/verify-push-cleanup-retry.py` | Device-token cleanup follows its session, and only that |
 | Sign-out separation | `python3 tools/verify-signout-separation.py` | Local logout never becomes global logout or an erasure claim |
 | Kotlin IO imports | `python3 tools/verify-kotlin-io-imports.py` | `java.io` stays out of common code |
+| Language policy | `python3 tools/verify-language-policy.py` | R-LANG-3: English-only UI strings — no locale directories, no hardcoded UI literals, no locale branching |
 | Test-output honesty | `python3 tools/verify-test-output-cannot-masquerade-as-failure.py` | Gate `FAIL:` output cannot masquerade as a test failure |
 | Design-system reuse | `python3 tools/design-system-reuse-check.py` | Shared component reuse |
 | App icons / resources | `python3 scripts/verify-app-icons.py`, `python3 scripts/verify-compose-resources.py` | Icon assets and Compose Resources |

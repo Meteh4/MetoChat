@@ -7,7 +7,6 @@ import UniformTypeIdentifiers
 final class ShareViewController: UIViewController {
     private let group = "group.com.metoly.metochat.Metochat"
     private let state = ShareViewState()
-    private var isTurkish: Bool { Locale.current.language.languageCode?.identifier == "tr" }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -170,7 +169,6 @@ private struct ShareExtensionView: View {
     let onClose: () -> Void
     @Environment(\.colorScheme) private var colorScheme
 
-    private var tr: Bool { Locale.current.language.languageCode?.identifier == "tr" }
     private var dark: Bool { colorScheme == .dark }
     private var background: Color { dark ? Color(red: 0.075, green: 0.075, blue: 0.094) : Color(red: 0.984, green: 0.973, blue: 1) }
     private var surface: Color { dark ? Color(red: 0.165, green: 0.161, blue: 0.184) : Color(red: 0.937, green: 0.929, blue: 0.957) }
@@ -187,7 +185,7 @@ private struct ShareExtensionView: View {
                         .frame(width: 44, height: 44).background(surface, in: Circle())
                 }
                 .disabled(state.phase == .preparing)
-                .accessibilityLabel(tr ? "Kapat" : "Close")
+                .accessibilityLabel("Close")
             }
             HStack(spacing: 16) {
                 Image(systemName: "bubble.left.and.bubble.right.fill")
@@ -196,15 +194,15 @@ private struct ShareExtensionView: View {
                     .frame(width: 58, height: 58)
                     .background(accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 20))
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(tr ? "MetoChat’e paylaş" : "Share to MetoChat")
+                    Text("Share to MetoChat")
                         .font(.system(.title2, design: .rounded, weight: .bold))
                         .foregroundStyle(ink)
-                    Text(tr ? "Önce kaydet, sonra sohbetini seç." : "Save first, then choose your chat.")
+                    Text("Save first, then choose your chat.")
                         .font(.subheadline).foregroundStyle(ink.opacity(0.68))
                 }
             }
             VStack(alignment: .leading, spacing: 14) {
-                Text(tr ? "PAYLAŞILACAK İÇERİK" : "SHARED CONTENT")
+                Text("SHARED CONTENT")
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .tracking(1.1).foregroundStyle(accent)
                 if let text = state.sourceText, !text.isEmpty {
@@ -212,11 +210,11 @@ private struct ShareExtensionView: View {
                 } else if let name = state.sourceName, !name.isEmpty {
                     Label(name, systemImage: "paperclip").lineLimit(2).foregroundStyle(ink)
                 } else {
-                    Label(tr ? "Metin, bağlantı veya dosya" : "Text, link or file", systemImage: "square.and.arrow.up")
+                    Label("Text, link or file", systemImage: "square.and.arrow.up")
                         .foregroundStyle(ink)
                 }
                 if state.sourceCount > 1 {
-                    Text(tr ? "\(state.sourceCount) öğe" : "\(state.sourceCount) items")
+                    Text("\(state.sourceCount) items")
                         .font(.caption).foregroundStyle(ink.opacity(0.65))
                 }
             }
@@ -225,14 +223,12 @@ private struct ShareExtensionView: View {
             .background(surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
 
             if state.phase == .saved {
-                Label(tr ? "Kaydedildi. Bu sayfayı kapatıp MetoChat’i aç; sohbet seçici orada hazır olacak."
-                         : "Saved. Close this sheet and open MetoChat; your chat picker will be ready there.",
+                Label("Saved. Close this sheet and open MetoChat; your chat picker will be ready there.",
                       systemImage: "checkmark.circle.fill")
                     .font(.subheadline).foregroundStyle(accent)
                     .fixedSize(horizontal: false, vertical: true)
             } else if state.phase == .failed {
-                Label(tr ? "İçerik hazırlanamadı. Kaynak uygulamadan tekrar paylaşmayı dene."
-                         : "Couldn't prepare this share. Please try again from the source app.",
+                Label("Couldn't prepare this share. Please try again from the source app.",
                       systemImage: "exclamationmark.circle.fill")
                     .font(.subheadline).foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
@@ -253,8 +249,7 @@ private struct ShareExtensionView: View {
             .disabled(state.phase == .preparing)
             .opacity(state.phase == .preparing ? 0.6 : 1)
             if state.phase == .ready {
-                Text(tr ? "iOS uygulamayı otomatik açmazsa MetoChat’i kendin açabilirsin."
-                     : "If iOS doesn't open MetoChat automatically, you can open it yourself.")
+                Text("If iOS doesn't open MetoChat automatically, you can open it yourself.")
                     .font(.caption).foregroundStyle(ink.opacity(0.6))
                     .frame(maxWidth: .infinity).multilineTextAlignment(.center)
             }
@@ -270,10 +265,10 @@ private struct ShareExtensionView: View {
 
     private var buttonTitle: String {
         switch state.phase {
-        case .ready: tr ? "MetoChat için kaydet" : "Save for MetoChat"
-        case .preparing: tr ? "Hazırlanıyor…" : "Preparing…"
-        case .saved: tr ? "Tamam" : "Done"
-        case .failed: tr ? "Kapat" : "Close"
+        case .ready: "Save for MetoChat"
+        case .preparing: "Preparing…"
+        case .saved: "Done"
+        case .failed: "Close"
         }
     }
 }

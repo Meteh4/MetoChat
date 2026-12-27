@@ -15,9 +15,11 @@ Two properties are essential and are covered by tests:
    `Do not restore "permanently deleted" for uploaded files`. A naive text scan reports the
    repository's own guard rail as a violation. Only element text is examined.
 
-2. **Turkish is covered too.** A `values-tr` locale ships and the owner is Turkish-speaking.
-   An end-to-end probe caught that an English-only rule set passed a Turkish overclaim sitting in
-   the same file as a failing English one, so `*-tr` rules were added. Turkish negation is
+2. **Turkish is covered too.** No non-English locale ships today (R-LANG-3 is English-only;
+   the ad-hoc Turkish share strings were removed when `verify-language-policy.py` landed), but
+   the `*-tr` rules stay so a future locale is covered from the day it appears. An end-to-end
+   probe caught that an English-only rule set passed a Turkish overclaim sitting in the same
+   file as a failing English one, so `*-tr` rules were added. Turkish negation is
    partly morphological ("denetlenmemiştir"), so those rules match affirmative inflections
    explicitly; copular negation instead FOLLOWS the phrase ("kuantum güvenli değildir"), so a
    trailing-negation check is applied. Both directions were found by probe, not by inspection.
@@ -177,8 +179,8 @@ RULES: tuple[Rule, ...] = (
 )
 
 # --------------------------------------------------------------------------------------
-# Turkish (values-tr). The owner is Turkish-speaking and a tr locale ships, so an
-# English-only lint would let the same overclaim through in the language actually used.
+# Turkish (values-tr). No tr locale ships today (R-LANG-3), but the rules stay: a future
+# locale must not reopen the hole an English-only lint would leave.
 # Found by an end-to-end probe: a tr violation passed while the en one in the SAME file
 # failed. Turkish negation is morphological (-me/-ma), so the English negation window does
 # not apply; instead the affirmative and negative inflections are distinct words and are

@@ -257,11 +257,19 @@ class LiveRepositoryTest(unittest.TestCase):
         self.assertEqual(lint.scan(lint.ROOT), [])
         self.assertEqual(lint.check_mandatory_disclosure(lint.ROOT), [])
 
-    def test_all_locale_string_files_are_discovered(self):
-        # values-tr must not be silently skipped: translations inherit the same policy.
+    def test_all_string_files_are_discovered(self):
+        # Every strings.xml the globs can see must be scanned; a file discovery misses is a
+        # file the policy does not cover. No non-English locale ships today (R-LANG-3), so
+        # the expected set is the English files (see verify-language-policy.py).
         found = {p.as_posix() for p in lint.string_sources(lint.ROOT)}
-        self.assertTrue(any("values-tr/strings.xml" in p for p in found))
-        self.assertGreaterEqual(len(found), 12)
+        expected = {
+            p.as_posix()
+            for pattern in lint.STRING_GLOBS
+            for p in lint.ROOT.glob(pattern)
+            if not any(part in p.as_posix() for part in lint.IGNORED_PARTS)
+        }
+        self.assertEqual(found, expected)
+        self.assertGreaterEqual(len(found), 11)
 
     def test_rule_patterns_contain_no_control_characters(self):
         for rule in lint.RULES:

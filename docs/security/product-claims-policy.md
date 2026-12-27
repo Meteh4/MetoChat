@@ -170,7 +170,8 @@ python3 -m unittest discover -s tools -p 'test_verify_product_claims.py'
 ```
 
 Coverage: the §5 families (including the plaintext-era encryption rules), over every
-`strings.xml` locale (including `values-tr`) plus `README.md`. It also **requires** both §6a
+`strings.xml` (English-only today under R-LANG-3; the `*-tr` rules cover a
+future locale from the day it appears) plus `README.md`. It also **requires** both §6a
 disclosures in the README `## Security status` section — *not end-to-end encrypted* with the
 stored-plaintext consequence, and *not independently audited*. An affirmative encryption or audit
 claim does not satisfy either requirement.

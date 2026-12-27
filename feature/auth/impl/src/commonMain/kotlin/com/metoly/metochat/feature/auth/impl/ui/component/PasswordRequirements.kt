@@ -66,9 +66,11 @@ private fun RequirementRow(label: String, met: Boolean) {
         label = "requirementColor",
     )
     val status = stringResource(if (met) Res.string.auth_requirement_met else Res.string.auth_requirement_not_met)
+    // Resolved here, not inside the semantics lambda below: that lambda is not a composable context.
+    val description = stringResource(Res.string.auth_requirement_status, label, status)
 
     Row(
-        modifier = Modifier.clearAndSetSemantics { contentDescription = "$label: $status" },
+        modifier = Modifier.clearAndSetSemantics { contentDescription = description },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
     ) {

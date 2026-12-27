@@ -26,7 +26,6 @@ import androidx.compose.ui.window.rememberWindowState
 import com.metoly.metochat.di.initKoin
 import com.metoly.metochat.platform.initDesktopPlatform
 import java.io.File
-import java.util.Locale
 
 fun main() {
     initDesktopPlatform()
@@ -48,7 +47,7 @@ fun main() {
             Box(Modifier.fillMaxSize()) {
                 App()
                 if (hovering) {
-                    val label = if (Locale.getDefault().language == "tr") "MetoChat’e paylaşmak için bırak" else "Drop to share with MetoChat"
+                    val label = "Drop to share with MetoChat"
                     Box(
                         modifier = Modifier.fillMaxSize().background(Color(0xAA131318)).semantics { contentDescription = label },
                         contentAlignment = Alignment.Center,
